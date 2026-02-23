@@ -6,6 +6,17 @@ import simd
 nonisolated(unsafe) fileprivate var globalMetalTextureCacheQueue = DispatchQueue(label: "MetalTextureCacheQueue")
 nonisolated(unsafe) fileprivate var globalMetalTextureCache: [String: MTLTexture] = [:]
 
+public class DeallocationTracker {
+    public let name: String
+    public init(_ name: String) {
+        self.name = name
+        print("[Memory Tracker] + ALLOCATED: \(name)")
+    }
+    deinit {
+        print("[Memory Tracker] - DEALLOCATED: \(name)")
+    }
+}
+
 public class WavefrontIntegrator: Integrator {
     private let camera: Camera
     private let film: Film
@@ -20,6 +31,9 @@ public class WavefrontIntegrator: Integrator {
     
     // Cached AS and Geometry
     private var ias: MTLAccelerationStructure?
+    private var iasDescriptorBuffer: MTLBuffer?
+    private var primitiveAccelerationStructures: [MTLAccelerationStructure] = []
+    private var primitiveGeometryBuffers: [(MTLBuffer, MTLBuffer)] = []
     private var vertexBuffer: MTLBuffer?
     private var normalBuffer: MTLBuffer?
     private var indexBuffer: MTLBuffer?
@@ -29,7 +43,10 @@ public class WavefrontIntegrator: Integrator {
     private var instanceDataBuffer: MTLBuffer?
     private var textures: [MTLTexture] = []
     
+    private var memoryTrackers: [DeallocationTracker] = []
+    
     public init(camera: Camera, sampler: Sampler, film: Film) {
+        memoryTrackers.append(DeallocationTracker("WavefrontIntegrator"))
         self.camera = camera
         self.sampler = sampler
         self.film = film
@@ -71,7 +88,9 @@ public class WavefrontIntegrator: Integrator {
             
             // Build PAS for this mesh
             // In a real PBRT, we might cache PAS for shared shapes
-            guard let pas = asBuilder.buildPrimitiveAccelerationStructure(mesh: mesh) else { return }
+            guard let buildResult = asBuilder.buildPrimitiveAccelerationStructure(mesh: mesh) else { return }
+            
+            primitiveGeometryBuffers.append((buildResult.vBuf, buildResult.iBuf))
             
             let vOffset = UInt32(allVertices.count)
             let iOffset = UInt32(allIndices.count)
@@ -193,7 +212,7 @@ public class WavefrontIntegrator: Integrator {
                 }
             }
             
-            instances.append((accel: pas, transform: geo.shape.objectToWorld, vertexOffset: vOffset, indexOffset: iOffset, materialIndex: matIdx))
+            instances.append((accel: buildResult.accel, transform: geo.shape.objectToWorld, vertexOffset: vOffset, indexOffset: iOffset, materialIndex: matIdx))
         }
     }
     
@@ -244,7 +263,13 @@ public class WavefrontIntegrator: Integrator {
             self.instanceDataBuffer = context.device.makeBuffer(bytes: gpuInstanceData, length: gpuInstanceData.count * MemoryLayout<GPU_InstanceData>.stride, options: .storageModeShared)
             
             // Build IAS
-            ias = asBuilder.buildInstanceAccelerationStructure(instances: gatheredInstances.map { ($0.accel, $0.transform) })
+            self.primitiveAccelerationStructures = gatheredInstances.map { $0.accel }
+            if let buildResult = asBuilder.buildInstanceAccelerationStructure(instances: gatheredInstances.map { ($0.accel, $0.transform) }) {
+                print("[Memory Tracker] Captured top-level instance acceleration structure and buffer")
+                ias = buildResult.ias
+                self.iasDescriptorBuffer = buildResult.instanceBuffer
+                self.memoryTrackers.append(DeallocationTracker("IASDescriptorBuffer"))
+            }
             
             // Build Light Buffer
             let gpuLights = scene.lights.compactMap { light -> GPU_Light? in
@@ -294,78 +319,104 @@ public class WavefrontIntegrator: Integrator {
         let threadsPerGrid = MTLSize(width: res.x, height: res.y, depth: 1)
         
         for s in 0..<totalSamples {
-            let commandBuffer = context.commandQueue.makeCommandBuffer()!
-            
-            var resValue = simd_uint2(UInt32(res.x), UInt32(res.y))
-            var sampleIdx = UInt32(s)
-            
-            let maxDepth = 5
-            for bounce in 0..<maxDepth {
-                // Kernel A: Generate Rays (only at bounce 0)
-                if bounce == 0 {
-                    let genEncoder = commandBuffer.makeComputeCommandEncoder()!
-                    genEncoder.setComputePipelineState(generateRaysPipeline)
-                    genEncoder.setBuffer(rayBuffer, offset: 0, index: 0)
-                    genEncoder.setBytes(&resValue, length: MemoryLayout<simd_uint2>.size, index: 1)
-                    genEncoder.setBytes(&sampleIdx, length: MemoryLayout<UInt32>.size, index: 2)
-                    
-                    if let pc = camera as? PerspectiveCamera {
-                        var cToW = pc.cameraToWorld.m.toSIMD4x4()
-                        var rToC = pc.rasterToCamera.m.toSIMD4x4()
-                        genEncoder.setBytes(&cToW, length: MemoryLayout<simd_float4x4>.size, index: 3)
-                        genEncoder.setBytes(&rToC, length: MemoryLayout<simd_float4x4>.size, index: 4)
+            autoreleasepool {
+                let commandBuffer = context.commandQueue.makeCommandBuffer()!
+                
+                var resValue = simd_uint2(UInt32(res.x), UInt32(res.y))
+                var sampleIdx = UInt32(s)
+                
+                let maxDepth = 5
+                for bounce in 0..<maxDepth {
+                    // Kernel A: Generate Rays (only at bounce 0)
+                    if bounce == 0 {
+                        let genEncoder = commandBuffer.makeComputeCommandEncoder()!
+                        genEncoder.setComputePipelineState(generateRaysPipeline)
+                        genEncoder.setBuffer(rayBuffer, offset: 0, index: 0)
+                        genEncoder.setBytes(&resValue, length: MemoryLayout<simd_uint2>.size, index: 1)
+                        genEncoder.setBytes(&sampleIdx, length: MemoryLayout<UInt32>.size, index: 2)
+                        
+                        if let pc = camera as? PerspectiveCamera {
+                            var cToW = pc.cameraToWorld.m.toSIMD4x4()
+                            var rToC = pc.rasterToCamera.m.toSIMD4x4()
+                            genEncoder.setBytes(&cToW, length: MemoryLayout<simd_float4x4>.size, index: 3)
+                            genEncoder.setBytes(&rToC, length: MemoryLayout<simd_float4x4>.size, index: 4)
+                        }
+                        
+                        genEncoder.dispatchThreads(threadsPerGrid, threadsPerThreadgroup: threadsPerThreadgroup)
+                        genEncoder.endEncoding()
                     }
                     
-                    genEncoder.dispatchThreads(threadsPerGrid, threadsPerThreadgroup: threadsPerThreadgroup)
-                    genEncoder.endEncoding()
+                    // Kernel B: Ray-Surface Intersection (Hardware RT)
+                    let intersectEncoder = commandBuffer.makeComputeCommandEncoder()!
+                    intersectEncoder.setComputePipelineState(intersectRaysPipeline)
+                    intersectEncoder.setBuffer(rayBuffer, offset: 0, index: 0)
+                    intersectEncoder.setBuffer(hitBuffer, offset: 0, index: 1)
+                    intersectEncoder.setBytes(&resValue, length: MemoryLayout<simd_uint2>.size, index: 2)
+                    intersectEncoder.setAccelerationStructure(accel, bufferIndex: 3)
+                    
+                    if #available(macOS 13.0, iOS 16.0, *) {
+                        intersectEncoder.useResources(self.primitiveAccelerationStructures, usage: .read)
+                    } else {
+                        for pas in self.primitiveAccelerationStructures {
+                            intersectEncoder.useResource(pas, usage: .read)
+                        }
+                    }
+                    if let descBuf = self.iasDescriptorBuffer {
+                        intersectEncoder.useResource(descBuf, usage: .read)
+                    }
+                    
+                    intersectEncoder.dispatchThreads(threadsPerGrid, threadsPerThreadgroup: threadsPerThreadgroup)
+                    intersectEncoder.endEncoding()
+                    
+                    // Kernel C: Shade Surface
+                    let shadeEncoder = commandBuffer.makeComputeCommandEncoder()!
+                    shadeEncoder.setComputePipelineState(shadeSurfacePipeline)
+                    shadeEncoder.setBuffer(rayBuffer, offset: 0, index: 0)
+                    shadeEncoder.setBuffer(hitBuffer, offset: 0, index: 1)
+                    shadeEncoder.setBuffer(pixelBuffer, offset: 0, index: 2)
+                    shadeEncoder.setBytes(&resValue, length: MemoryLayout<simd_uint2>.size, index: 3)
+                    shadeEncoder.setBuffer(vBuf, offset: 0, index: 4)
+                    shadeEncoder.setBuffer(iBuf, offset: 0, index: 5)
+                    shadeEncoder.setBuffer(nBuf, offset: 0, index: 13)
+                    shadeEncoder.setBytes(&sampleIdx, length: MemoryLayout<UInt32>.size, index: 6)
+                    shadeEncoder.setBuffer(lightBuffer!, offset: 0, index: 7)
+                    var lCount = UInt32(scene.lights.count)
+                    shadeEncoder.setBytes(&lCount, length: MemoryLayout<UInt32>.size, index: 8)
+                    shadeEncoder.setBuffer(matBuf, offset: 0, index: 9)
+                    shadeEncoder.setAccelerationStructure(accel, bufferIndex: 10)
+                    
+                    if #available(macOS 13.0, iOS 16.0, *) {
+                        shadeEncoder.useResources(self.primitiveAccelerationStructures, usage: .read)
+                    } else {
+                        for pas in self.primitiveAccelerationStructures {
+                            shadeEncoder.useResource(pas, usage: .read)
+                        }
+                    }
+                    if let descBuf = self.iasDescriptorBuffer {
+                        shadeEncoder.useResource(descBuf, usage: .read)
+                    }
+                    
+                    shadeEncoder.setBuffer(instBuf, offset: 0, index: 11)
+                    shadeEncoder.setBuffer(uvBuf, offset: 0, index: 12)
+                    
+                    if !self.textures.isEmpty {
+                        shadeEncoder.setTextures(self.textures, range: 0..<self.textures.count)
+                    }
+                    
+                    shadeEncoder.dispatchThreads(threadsPerGrid, threadsPerThreadgroup: threadsPerThreadgroup)
+                    shadeEncoder.endEncoding()
                 }
                 
-                // Kernel B: Ray-Surface Intersection (Hardware RT)
-                let intersectEncoder = commandBuffer.makeComputeCommandEncoder()!
-                intersectEncoder.setComputePipelineState(intersectRaysPipeline)
-                intersectEncoder.setBuffer(rayBuffer, offset: 0, index: 0)
-                intersectEncoder.setBuffer(hitBuffer, offset: 0, index: 1)
-                intersectEncoder.setBytes(&resValue, length: MemoryLayout<simd_uint2>.size, index: 2)
-                intersectEncoder.setAccelerationStructure(accel, bufferIndex: 3)
-                intersectEncoder.dispatchThreads(threadsPerGrid, threadsPerThreadgroup: threadsPerThreadgroup)
-                intersectEncoder.endEncoding()
+                commandBuffer.commit()
+                commandBuffer.waitUntilCompleted()
                 
-                // Kernel C: Shade Surface
-                let shadeEncoder = commandBuffer.makeComputeCommandEncoder()!
-                shadeEncoder.setComputePipelineState(shadeSurfacePipeline)
-                shadeEncoder.setBuffer(rayBuffer, offset: 0, index: 0)
-                shadeEncoder.setBuffer(hitBuffer, offset: 0, index: 1)
-                shadeEncoder.setBuffer(pixelBuffer, offset: 0, index: 2)
-                shadeEncoder.setBytes(&resValue, length: MemoryLayout<simd_uint2>.size, index: 3)
-                shadeEncoder.setBuffer(vBuf, offset: 0, index: 4)
-                shadeEncoder.setBuffer(iBuf, offset: 0, index: 5)
-                shadeEncoder.setBuffer(nBuf, offset: 0, index: 13)
-                shadeEncoder.setBytes(&sampleIdx, length: MemoryLayout<UInt32>.size, index: 6)
-                shadeEncoder.setBuffer(lightBuffer!, offset: 0, index: 7)
-                var lCount = UInt32(scene.lights.count)
-                shadeEncoder.setBytes(&lCount, length: MemoryLayout<UInt32>.size, index: 8)
-                shadeEncoder.setBuffer(matBuf, offset: 0, index: 9)
-                shadeEncoder.setAccelerationStructure(accel, bufferIndex: 10)
-                shadeEncoder.setBuffer(instBuf, offset: 0, index: 11)
-                shadeEncoder.setBuffer(uvBuf, offset: 0, index: 12)
                 
-                if !self.textures.isEmpty {
-                    shadeEncoder.setTextures(self.textures, range: 0..<self.textures.count)
-                }
+                // Read back to Film for live preview (throttle readbacks for performance?)
+                // We'll read back every sample for simplicity and real-time accuracy since UI updates are throttled inside ContentView anyway.
+                readBackToFilm(pixelBuffer: pixelBuffer, res: res, currentSamples: s + 1)
                 
-                shadeEncoder.dispatchThreads(threadsPerGrid, threadsPerThreadgroup: threadsPerThreadgroup)
-                shadeEncoder.endEncoding()
+                progress?(Double(s + 1) / Double(totalSamples))
             }
-            
-            commandBuffer.commit()
-            commandBuffer.waitUntilCompleted()
-            
-            
-            // Read back to Film for live preview (throttle readbacks for performance?)
-            // We'll read back every sample for simplicity and real-time accuracy since UI updates are throttled inside ContentView anyway.
-            readBackToFilm(pixelBuffer: pixelBuffer, res: res, currentSamples: s + 1)
-            
-            progress?(Double(s + 1) / Double(totalSamples))
         }
     }
     
@@ -373,6 +424,12 @@ public class WavefrontIntegrator: Integrator {
         let pixelPtr = pixelBuffer.contents().assumingMemoryBound(to: GPU_FilmPixel.self)
         let totalSamplesFloat = Float(currentSamples)
         let invW = totalSamplesFloat > 0.0 ? (1.0 / totalSamplesFloat) : 1.0
+        
+        var globalRadianceSum: Float = 0.0
+        var maxBrightness: Float = 0.0
+        var hotPixels = 0
+        var midPixels = 0
+        var darkPixels = 0
         
         for y in 0..<res.y {
             for x in 0..<res.x {
@@ -386,15 +443,27 @@ public class WavefrontIntegrator: Integrator {
                     1.0
                 ])
                 
-                if x == 20 && y == 50 {
-                    if currentSamples % 10 == 0 || currentSamples <= 2 {
-                        print("GPU Object Pixel at sample \(currentSamples): avgColor=(\(avgColor.values[0]), \(avgColor.values[1]), \(avgColor.values[2])) raw accum=(\(gpuPixel.color.x))")
-                    }
+                let brightness = (avgColor.values[0] + avgColor.values[1] + avgColor.values[2]) / 3.0
+                globalRadianceSum += brightness
+                
+                if brightness > maxBrightness {
+                    maxBrightness = brightness
                 }
+                
+                if brightness > 1.0 { hotPixels += 1 }
+                else if brightness > 0.2 { midPixels += 1 }
+                else { darkPixels += 1 }
+                
+                // Set pixel directly with weight 1.0 since it's already averaged
                 
                 // Set pixel directly with weight 1.0 since it's already averaged
                 film.setPixel(x: x, y: y, L: avgColor, weight: 1.0)
             }
+        }
+        
+        let finalAvg = globalRadianceSum / Float(res.x * res.y)
+        if currentSamples % 1 == 0 {
+            print("GLOBAL INSTRUMENTATION [Sample \(currentSamples)]: Average Screen Brightness = \(finalAvg) | PEAK BRIGHTNESS = \(maxBrightness) | Pixels(Hot/Mid/Dark) = \(hotPixels)/\(midPixels)/\(darkPixels)")
         }
     }
 }

@@ -244,7 +244,7 @@ struct ContentView: View {
             if let targetURL = customSceneURL {
                 do {
                     let lexer = try PBRTLexer(contentsOf: targetURL)
-                    let parser = PBRTParser(lexer: lexer)
+                    let parser = PBRTParser(lexer: lexer, overrideResolution: res)
                     if let parsed = parser.parse() {
                         scene = parsed.scene
                         camera = parsed.camera

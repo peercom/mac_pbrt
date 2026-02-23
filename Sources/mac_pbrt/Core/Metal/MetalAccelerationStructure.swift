@@ -10,7 +10,7 @@ public class MetalAccelerationStructureBuilder {
         self.commandQueue = commandQueue
     }
     
-    public func buildPrimitiveAccelerationStructure(mesh: TriangleMesh) -> MTLAccelerationStructure? {
+    public func buildPrimitiveAccelerationStructure(mesh: TriangleMesh) -> (accel: MTLAccelerationStructure, vBuf: MTLBuffer, iBuf: MTLBuffer)? {
         // 1. Create Vertex and Index Buffers
         let vertexSize = MemoryLayout<Point3f>.stride
         let vertexBuffer = device.makeBuffer(bytes: mesh.p, length: mesh.p.count * vertexSize, options: .storageModeShared)!
@@ -50,10 +50,10 @@ public class MetalAccelerationStructureBuilder {
         commandBuffer.commit()
         commandBuffer.waitUntilCompleted()
         
-        return accelerationStructure
+        return (accelerationStructure, vertexBuffer, indexBuffer)
     }
     
-    public func buildInstanceAccelerationStructure(instances: [(accel: MTLAccelerationStructure, transform: Transform)]) -> MTLAccelerationStructure? {
+    public func buildInstanceAccelerationStructure(instances: [(accel: MTLAccelerationStructure, transform: Transform)]) -> (ias: MTLAccelerationStructure, instanceBuffer: MTLBuffer)? {
         var descriptors: [MTLAccelerationStructureInstanceDescriptor] = []
         
         for (index, instance) in instances.enumerated() {
@@ -101,6 +101,6 @@ public class MetalAccelerationStructureBuilder {
         commandBuffer.commit()
         commandBuffer.waitUntilCompleted()
         
-        return accelerationStructure
+        return (accelerationStructure, instanceBuffer)
     }
 }

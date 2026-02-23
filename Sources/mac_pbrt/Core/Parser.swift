@@ -155,12 +155,13 @@ public class PBRTParser {
     private var state: ParserState
     private var builder: SceneBuilder
     
-    // Are we before or after WorldBegin?
     private var inWorldBlock = false
+    private let overrideResolution: (x: Int, y: Int)?
     
     /// Primary init — creates fresh state and builder
-    public init(lexer: PBRTLexer) {
+    public init(lexer: PBRTLexer, overrideResolution: (x: Int, y: Int)? = nil) {
         self.lexer = lexer
+        self.overrideResolution = overrideResolution
         let st = ParserState()
         self.state = st
         self.builder = SceneBuilder(state: st)
@@ -170,6 +171,7 @@ public class PBRTParser {
     /// Secondary init for Include — reuses existing state and builder
     public init(lexer: PBRTLexer, state: ParserState, builder: SceneBuilder) {
         self.lexer = lexer
+        self.overrideResolution = nil
         self.state = state
         self.builder = builder
         self.inWorldBlock = true
@@ -226,11 +228,16 @@ public class PBRTParser {
         case "Film":
             let _ = parseString() // e.g., "image"
             let params = parseParamList()
-            if let x = params["xresolution"] as? Int {
-                state.filmResolution.x = x
-            }
-            if let y = params["yresolution"] as? Int {
-                state.filmResolution.y = y
+            
+            if let override = overrideResolution {
+                state.filmResolution = override
+            } else {
+                if let x = params["xresolution"] as? Int {
+                    state.filmResolution.x = x
+                }
+                if let y = params["yresolution"] as? Int {
+                    state.filmResolution.y = y
+                }
             }
             
         case "LookAt":

@@ -20,6 +20,36 @@ inline float sinPhi(float3 w) {
     return (sint == 0.0f) ? 0.0f : clamp(w.y / sint, -1.0f, 1.0f);
 }
 
+// Standard PCG32 Generator State
+struct RNG {
+    uint64_t state;
+    uint64_t inc;
+};
+
+inline uint32_t pcg32_random_r(thread RNG* rng) {
+    uint64_t oldstate = rng->state;
+    // Advance internal state
+    rng->state = oldstate * 6364136223846793005ULL + (rng->inc | 1);
+    // Calculate output function (XSH RR), uses old state for max ILP
+    uint32_t xorshifted = ((oldstate >> 18u) ^ oldstate) >> 27u;
+    uint32_t rot = oldstate >> 59u;
+    return (xorshifted >> rot) | (xorshifted << ((-rot) & 31));
+}
+
+inline float rand_float(thread RNG* rng) {
+    // Generate a uniform random float in [0, 1) using 24 bits of precision
+    uint32_t r = pcg32_random_r(rng);
+    return (r >> 8) * (1.0f / 16777216.0f); // 2^24
+}
+
+inline void init_rng(thread RNG* rng, uint64_t initstate, uint64_t initseq) {
+    rng->state = 0U;
+    rng->inc = (initseq << 1u) | 1u;
+    pcg32_random_r(rng);
+    rng->state += initstate;
+    pcg32_random_r(rng);
+}
+
 inline float3 fresnel_conductor(float cosThetaI, float3 etaI, float3 etaT, float3 k) {
     cosThetaI = clamp(cosThetaI, -1.0f, 1.0f);
     float3 eta = etaT / etaI;
@@ -95,11 +125,16 @@ kernel void generate_rays(
     
     uint index = id.y * resolution.x + id.x;
     
+    RNG rng;
+    // We want a unique sequence for each pixel. We keep the state per-pixel and advance it based on the sample index.
+    init_rng(&rng, index, sampleIndex * 3812497ULL);
+    
     // Use rasterToCamera with pixel coordinates + jitter for anti-aliasing
-    float2 jitter = float2(
-        fract(sin(dot(float2(id.x, id.y) + sampleIndex, float2(12.9898f, 78.233f))) * 43758.5453f) - 0.5f,
-        fract(cos(dot(float2(id.y, id.x) - sampleIndex, float2(4.898f, 7.23f))) * 23421.631f) - 0.5f
-    );
+    float r1 = rand_float(&rng);
+    float r2 = rand_float(&rng);
+    
+    // Use rasterToCamera with pixel coordinates + jitter for anti-aliasing
+    float2 jitter = float2(r1 - 0.5f, r2 - 0.5f);
     float2 pRaster = float2(id.x, id.y) + 0.5f + jitter;
     float4 pCamera = invProjection * float4(pRaster.x, pRaster.y, 0.0f, 1.0f);
     pCamera /= pCamera.w;
@@ -173,9 +208,11 @@ kernel void shade_surface(
     uint index = id.y * resolution.x + id.x;
     
     GPU_Ray ray = rays[index];
+    
     if (!ray.active) return;
     
     GPU_Intersection hit = hits[index];
+    
     if (hit.materialIndex < 0) {
         float3 color = float3(0.0f);
         bool hasInfinite = false;
@@ -199,8 +236,6 @@ kernel void shade_surface(
         float3 addedLight = color * ray.throughput;
         if (!isnan(addedLight.x) && !isnan(addedLight.y) && !isnan(addedLight.z) &&
             !isinf(addedLight.x) && !isinf(addedLight.y) && !isinf(addedLight.z)) {
-            // Clamp to prevent fireflies / overexposure from exploding throughputs
-            addedLight = clamp(addedLight, float3(0.0f), float3(10.0f));
             pixels[index].color += float4(addedLight, 1.0f);
         }
         
@@ -261,6 +296,7 @@ kernel void shade_surface(
         
         rays[index].origin = hit.p + n * 0.005f;
         rays[index].direction = wi;
+        rays[index].tMax = 1e30f;
         rays[index].throughput *= albedo;
         // Ray stays active
     } else if (mat.type == 2) { // Glass
@@ -277,12 +313,15 @@ kernel void shade_surface(
         
         float F = fresnel_dielectric(cosThetaIVal, 1.0f, mat.eta.x);
         
-        float rnd = fract(sin(dot(hit.p.xy, float2(12.9898f, 78.233f))) * 43758.5453f + (float)sampleIndex * 0.17f);
+        RNG rng;
+        init_rng(&rng, index, sampleIndex * 3812497ULL + as_type<uint>(ray.direction.x) + as_type<uint>(ray.direction.y));
+        float rnd = rand_float(&rng);
         
         if (sin2ThetaT >= 1.0f || rnd < F) {
             float3 wi = reflect(-wo, n_face);
             rays[index].origin = hit.p + n_face * 0.005f;
             rays[index].direction = wi;
+            rays[index].tMax = 1e30f;
             // CPU Mirror reflection doesn't tint with Kt, uses Kr (currently Kr is stored in albedo if it's a mirror, but here glass Kt is stored in albedo). 
             // In a full PBRT implementation Glass has Kt and Kr. Here we approximate by leaving throughput unmodified for reflection (or you could multiply by a Kr if passed).
             // Actually, we must multiply by F to conserve energy if we were splitting rays, but since we roulette, the expected value already accounts for it if we divide by the PDF.
@@ -293,9 +332,11 @@ kernel void shade_surface(
             float3 wi = eta * -wo + (eta * cosThetaIVal - cosThetaT) * n_face;
             rays[index].origin = hit.p - n_face * 0.005f;
             rays[index].direction = wi;
+            rays[index].tMax = 1e30f;
             // For transmission, we must multiply by the albedo (Kt).
             // In CPU we also divided by abs(wi.z) because of solid angle compression, but here we keep it simple.
             rays[index].throughput *= albedo; 
+            if (isnan(rays[index].throughput.x) || isinf(rays[index].throughput.x)) rays[index].active = false;
         }
         return;
     } else if (mat.type == 3) { // Metal
@@ -344,32 +385,36 @@ kernel void shade_surface(
                 float3 wi = L;
                 float3 wi_l = float3(dot(wi, ss), dot(wi, ts), dot(wi, n));
                 if (wo_l.z * wi_l.z > 0.0f) {
-                    float3 wh_l = wo_l + wi_l;
-                    if (wh_l.x != 0.0f || wh_l.y != 0.0f || wh_l.z != 0.0f) {
-                        wh_l = normalize(wh_l);
-                        if (wh_l.z < 0.0f) wh_l = -wh_l;
-                        
-                        float3 F_light = fresnel_conductor(abs(dot(wi_l, wh_l)), float3(1.0f), mat.eta, mat.k);
-                        float D_light = trowbridge_reitz_D(wh_l, alphax, alphay);
-                        float G_light = trowbridge_reitz_G(wo_l, wi_l, alphax, alphay);
-                        float3 f_light = F_light * D_light * G_light / (4.0f * abs(wi_l.z) * abs(wo_l.z));
-                        
-                        float cosTheta = max(0.0f, dot(n, wi));
-                        radiance += Li * f_light * cosTheta;
+                        float3 wh_l = wo_l + wi_l;
+                        if (wh_l.x != 0.0f || wh_l.y != 0.0f || wh_l.z != 0.0f) {
+                            wh_l = normalize(wh_l);
+                            if (wh_l.z < 0.0f) wh_l = -wh_l;
+                            
+                            float denom = 4.0f * abs(wi_l.z) * abs(wo_l.z);
+                            if (denom > 1e-6f) {
+                                float3 F_light = fresnel_conductor(abs(dot(wi_l, wh_l)), float3(1.0f), mat.eta, mat.k);
+                                float D_light = trowbridge_reitz_D(wh_l, alphax, alphay);
+                                float G_light = trowbridge_reitz_G(wo_l, wi_l, alphax, alphay);
+                                float3 f_light = F_light * D_light * G_light / denom;
+                                
+                                float cosTheta = max(0.0f, dot(n, wi));
+                                radiance += Li * f_light * cosTheta;
+                            }
+                        }
                     }
-                }
             }
         }
         float3 addedLight = radiance * throughput;
         if (!isnan(addedLight.x) && !isnan(addedLight.y) && !isnan(addedLight.z) &&
             !isinf(addedLight.x) && !isinf(addedLight.y) && !isinf(addedLight.z)) {
-            addedLight = clamp(addedLight, float3(0.0f), float3(10.0f));
             pixels[index].color += float4(addedLight, 1.0f);
         }
         
         // Indirect Lighting (Bounce)
-        float rnd1 = fract(sin(dot(hit.p.xy, float2(12.9898f, 78.233f))) * 43758.5453f + (float)sampleIndex * 0.1f);
-        float rnd2 = fract(cos(dot(hit.p.yz, float2(4.898f, 7.23f))) * 23421.631f + (float)sampleIndex * 0.13f);
+        RNG rng;
+        init_rng(&rng, index, sampleIndex * 3812497ULL + as_type<uint>(ray.direction.x) + as_type<uint>(ray.direction.y));
+        float rnd1 = rand_float(&rng);
+        float rnd2 = rand_float(&rng);
         
         float phi = 2.0f * M_PI_F * rnd2;
         float tanTheta2 = alphax * alphax * rnd1 / (1.0f - rnd1);
@@ -392,16 +437,30 @@ kernel void shade_surface(
         float G_bounce = trowbridge_reitz_G(wo_l, wi_l, alphax, alphay);
         
         float pdf = D_bounce * abs(wh_l.z) / (4.0f * dot(wo_l, wh_l));
-        if (pdf <= 0.0f || isnan(pdf) || isinf(pdf)) {
+        if (pdf <= 1e-6f || isnan(pdf) || isinf(pdf)) {
             rays[index].active = false;
             return;
         }
         
-        float3 f_bounce = F_bounce * D_bounce * G_bounce / (4.0f * abs(wi_l.z) * abs(wo_l.z));
+        float denom = 4.0f * abs(wi_l.z) * abs(wo_l.z);
+        if (denom <= 1e-6f) {
+            rays[index].active = false;
+            return;
+        }
+        
+        float3 f_bounce = F_bounce * D_bounce * G_bounce / denom;
         
         rays[index].origin = hit.p + n * 0.005f;
         rays[index].direction = wi;
-        rays[index].throughput *= f_bounce * absCosTheta(wi_l) / pdf;
+        rays[index].tMax = 1e30f;
+        
+        float3 updatedThroughput = rays[index].throughput * f_bounce * absCosTheta(wi_l) / pdf;
+        if (isnan(updatedThroughput.x) || isnan(updatedThroughput.y) || isnan(updatedThroughput.z) || 
+            isinf(updatedThroughput.x) || isinf(updatedThroughput.y) || isinf(updatedThroughput.z)) {
+            rays[index].active = false;
+            return;
+        }
+        rays[index].throughput = updatedThroughput;
         return;
     } else { // Matte (Diffuse)
         float3 radiance = float3(0, 0, 0);
@@ -445,10 +504,11 @@ kernel void shade_surface(
             }
         }
         
+        
         float3 addedLight = radiance * throughput;
+        
         if (!isnan(addedLight.x) && !isnan(addedLight.y) && !isnan(addedLight.z) &&
             !isinf(addedLight.x) && !isinf(addedLight.y) && !isinf(addedLight.z)) {
-            addedLight = clamp(addedLight, float3(0.0f), float3(10.0f));
             pixels[index].color += float4(addedLight, 1.0f);
         }
         rays[index].active = false;

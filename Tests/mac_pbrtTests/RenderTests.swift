@@ -65,22 +65,28 @@ final class RenderTests: XCTestCase {
     }
     
     func testHeadlessRenderGPU() throws {
-        let sceneURL = URL(fileURLWithPath: "/Users/holgervonameln/Desktop/quadrics.pbrt")
-        let lexer = try PBRTLexer(contentsOf: sceneURL)
+        let url = URL(fileURLWithPath: "/Users/holgervonameln/Desktop/quadrics.pbrt")
+        let lexer = try PBRTLexer(contentsOf: url)
         let parser = PBRTParser(lexer: lexer)
         
         guard let parsed = parser.parse() else {
             XCTFail("Failed to parse scene")
             return
         }
+        print("Test Parsed Quadrics scene!")
+        if let agg = parsed.scene.aggregate as? BVHAccel {
+            print("Test Scene BVH has \(agg.primitives.count) primitives")
+        } else if let agg = parsed.scene.aggregate as? SimpleAggregate {
+            print("Test Scene SimpleAgg has \(agg.primitives.count) primitives")
+        }
         
         // Use parsed resolution if available
-        var res = (x: 100, y: 75)
+        var res = (x: 400, y: 300)
         if let perspCamera = parsed.camera as? PerspectiveCamera {
             res = perspCamera.fullResolution
         }
         let film = Film(resolution: res, diagonal: 1.0, filename: "out_gpu.png")
-        let sampler = IndependentSampler(samplesPerPixel: 100)
+        let sampler = IndependentSampler(samplesPerPixel: 25)
         
         let integrator = WavefrontIntegrator(camera: parsed.camera, sampler: sampler, film: film)
         

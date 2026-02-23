@@ -53,10 +53,15 @@ public class Film {
             let weight = weights[index]
             let normalizedPixel = weight > 0 ? (pixel * (1.0 / weight)) : pixel
             
+            // Sanitize values
+            let valR = normalizedPixel.values[0].isNaN || normalizedPixel.values[0].isInfinite ? 0.0 : normalizedPixel.values[0]
+            let valG = normalizedPixel.values[1].isNaN || normalizedPixel.values[1].isInfinite ? 0.0 : normalizedPixel.values[1]
+            let valB = normalizedPixel.values[2].isNaN || normalizedPixel.values[2].isInfinite ? 0.0 : normalizedPixel.values[2]
+            
             // Simple Exposure Tone Mapping
-            var r = 1.0 - exp(-normalizedPixel.values[0] * exposure)
-            var g = 1.0 - exp(-normalizedPixel.values[1] * exposure)
-            var b = 1.0 - exp(-normalizedPixel.values[2] * exposure)
+            var r = 1.0 - exp(-valR * exposure)
+            var g = 1.0 - exp(-valG * exposure)
+            var b = 1.0 - exp(-valB * exposure)
             
             // Gamma Correction (2.2)
             r = pow(max(0, r), 1.0 / 2.2)
