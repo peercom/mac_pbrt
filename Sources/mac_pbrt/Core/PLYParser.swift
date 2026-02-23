@@ -9,16 +9,16 @@ public class PLYParser {
     }
     
     enum PropertyType: String {
-        case char, uchar
-        case short, ushort
+        case char, uchar, int8, uint8
+        case short, ushort, int16, uint16
         case int, uint, int32, uint32
         case float, float32
         case double, float64
         
         var byteSize: Int {
             switch self {
-            case .char, .uchar: return 1
-            case .short, .ushort: return 2
+            case .char, .uchar, .int8, .uint8: return 1
+            case .short, .ushort, .int16, .uint16: return 2
             case .int, .uint, .int32, .uint32: return 4
             case .float, .float32: return 4
             case .double, .float64: return 8
@@ -231,13 +231,13 @@ public class PLYParser {
                 if offset + type.byteSize > data.count { return 0 }
                 var val: Int = 0
                 switch type {
-                case .char: val = Int(data[offset])
-                case .uchar: val = Int(data[offset])
-                case .short:
+                case .char, .int8: val = Int(Int8(bitPattern: data[offset]))
+                case .uchar, .uint8: val = Int(data[offset])
+                case .short, .int16:
                     var v: Int16 = 0
                     _ = withUnsafeMutableBytes(of: &v) { data.copyBytes(to: $0, from: offset..<offset+2) }
                     val = isLittle ? Int(Int16(littleEndian: v)) : Int(Int16(bigEndian: v))
-                case .ushort:
+                case .ushort, .uint16:
                     var v: UInt16 = 0
                     _ = withUnsafeMutableBytes(of: &v) { data.copyBytes(to: $0, from: offset..<offset+2) }
                     val = isLittle ? Int(UInt16(littleEndian: v)) : Int(UInt16(bigEndian: v))
@@ -269,7 +269,7 @@ public class PLYParser {
                     _ = withUnsafeMutableBytes(of: &v) { data.copyBytes(to: $0, from: offset..<offset+8) }
                     v = isLittle ? UInt64(littleEndian: v) : UInt64(bigEndian: v)
                     val = Float(Double(bitPattern: v))
-                case .char, .uchar, .short, .ushort, .int, .uint, .int32, .uint32:
+                case .char, .uchar, .int8, .uint8, .short, .ushort, .int16, .uint16, .int, .uint, .int32, .uint32:
                     val = Float(readInt(type))
                     offset -= type.byteSize // readInt advances offset, revert since readFloat will advance it next
                 }
