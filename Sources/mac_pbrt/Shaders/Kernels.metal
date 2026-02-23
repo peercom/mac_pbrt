@@ -161,6 +161,7 @@ kernel void shade_surface(
     raytracing::instance_acceleration_structure accel [[buffer(10)]],
     device GPU_InstanceData *instanceData [[buffer(11)]],
     device float2 *uvs [[buffer(12)]],
+    device packed_float3 *normals [[buffer(13)]],
     array<texture2d<float>, 128> textures [[texture(0)]],
     uint2 id [[thread_position_in_grid]]
 ) {
@@ -210,7 +211,7 @@ kernel void shade_surface(
     float3 p2 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i2], 1.0f)).xyz;
     
     float3 cp = cross(p1 - p0, p2 - p0);
-    float3 n = dot(cp, cp) > 0.0f ? normalize(cp) : float3(0, 1, 0);
+    float3 geom_n = dot(cp, cp) > 0.0f ? normalize(cp) : float3(0, 1, 0);
     
     float2 uv0 = uvs[inst.vertexOffset + i0];
     float2 uv1 = uvs[inst.vertexOffset + i1];
@@ -219,6 +220,19 @@ kernel void shade_surface(
     float b_v = hit.barycentrics.y;
     float b_w = 1.0f - b_u - b_v;
     float2 hit_uv = b_w * uv0 + b_u * uv1 + b_v * uv2;
+    
+    float3 n0 = normals[inst.vertexOffset + i0];
+    float3 n1 = normals[inst.vertexOffset + i1];
+    float3 n2 = normals[inst.vertexOffset + i2];
+    float3 n_obj = b_w * n0 + b_u * n1 + b_v * n2;
+    float len_n_obj = length(n_obj);
+    if (len_n_obj > 0.0f) n_obj /= len_n_obj;
+    else n_obj = float3(0, 1, 0);
+    
+    float3x3 normalMatrix = float3x3(inst.objectToWorld[0].xyz, inst.objectToWorld[1].xyz, inst.objectToWorld[2].xyz);
+    float3 n = normalize(normalMatrix * n_obj);
+    if (length(n) < 0.1f || isnan(n.x)) { n = geom_n; }
+    if (dot(n, geom_n) < 0.0f) { n = -n; }
     
     // Shading
     GPU_Material mat = materials[inst.materialIndex];
@@ -271,11 +285,69 @@ kernel void shade_surface(
         float3 ss = (abs(n.x) > 0.1f) ? normalize(cross(n, float3(0, 1, 0))) : normalize(cross(n, float3(1, 0, 0)));
         float3 ts = cross(n, ss);
         
-        float rnd1 = fract(sin(dot(hit.p.xy, float2(12.9898f, 78.233f))) * 43758.5453f + (float)sampleIndex * 0.1f);
-        float rnd2 = fract(cos(dot(hit.p.yz, float2(4.898f, 7.23f))) * 23421.631f + (float)sampleIndex * 0.13f);
-        
         float alphax = max(0.001f, mat.roughness.x);
         float alphay = max(0.001f, mat.roughness.y);
+        
+        float3 wo = -ray.direction;
+        float3 wo_l = float3(dot(wo, ss), dot(wo, ts), dot(wo, n));
+        
+        // Direct Lighting (Shadow Rays)
+        float3 radiance = float3(0, 0, 0);
+        for (uint i = 0; i < lightCount; ++i) {
+            GPU_Light light = lights[i];
+            float3 L;
+            float3 Li;
+            float dist;
+            
+            if (light.type == 2) {
+                radiance += light.color * 0.25f; // Ambient approximation
+                continue;
+            } else if (light.type == 0) {
+                float3 toLight = light.position - hit.p;
+                dist = length(toLight);
+                L = toLight / dist;
+                Li = light.color / (dist * dist);
+            } else {
+                L = normalize(light.direction);
+                Li = light.color;
+                dist = 1000.0f;
+            }
+            
+            raytracing::ray shadowRay;
+            shadowRay.origin = hit.p + n * 0.005f;
+            shadowRay.direction = L;
+            shadowRay.min_distance = 0.0f;
+            shadowRay.max_distance = dist - 0.002f;
+            
+            raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
+            typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
+            result = inter.intersect(shadowRay, accel);
+            
+            if (result.type == raytracing::intersection_type::none) {
+                float3 wi = L;
+                float3 wi_l = float3(dot(wi, ss), dot(wi, ts), dot(wi, n));
+                if (wo_l.z * wi_l.z > 0.0f) {
+                    float3 wh_l = wo_l + wi_l;
+                    if (wh_l.x != 0.0f || wh_l.y != 0.0f || wh_l.z != 0.0f) {
+                        wh_l = normalize(wh_l);
+                        if (wh_l.z < 0.0f) wh_l = -wh_l;
+                        
+                        float3 F_light = fresnel_conductor(abs(dot(wi_l, wh_l)), float3(1.0f), mat.eta, mat.k);
+                        float D_light = trowbridge_reitz_D(wh_l, alphax, alphay);
+                        float G_light = trowbridge_reitz_G(wo_l, wi_l, alphax, alphay);
+                        float3 f_light = F_light * D_light * G_light / (4.0f * abs(wi_l.z) * abs(wo_l.z));
+                        
+                        float cosTheta = max(0.0f, dot(n, wi));
+                        radiance += Li * f_light * cosTheta;
+                    }
+                }
+            }
+        }
+        pixels[index].color += float4(radiance * throughput, 1.0f);
+        
+        // Indirect Lighting (Bounce)
+        float rnd1 = fract(sin(dot(hit.p.xy, float2(12.9898f, 78.233f))) * 43758.5453f + (float)sampleIndex * 0.1f);
+        float rnd2 = fract(cos(dot(hit.p.yz, float2(4.898f, 7.23f))) * 23421.631f + (float)sampleIndex * 0.13f);
         
         float phi = 2.0f * M_PI_F * rnd2;
         float tanTheta2 = alphax * alphax * rnd1 / (1.0f - rnd1);
@@ -283,9 +355,6 @@ kernel void shade_surface(
         float st = sqrt(max(0.0f, 1.0f - ct * ct));
         
         float3 wh_l = float3(st * cos(phi), st * sin(phi), ct);
-        
-        float3 wo = -ray.direction;
-        float3 wo_l = float3(dot(wo, ss), dot(wo, ts), dot(wo, n));
         if (wo_l.z * wh_l.z < 0.0f) wh_l = -wh_l;
         
         float3 wi_l = -wo_l + 2.0f * dot(wo_l, wh_l) * wh_l;
@@ -296,21 +365,21 @@ kernel void shade_surface(
         
         float3 wi = normalize(wi_l.x * ss + wi_l.y * ts + wi_l.z * n);
         
-        float3 F = fresnel_conductor(abs(dot(wi_l, wh_l)), float3(1.0f), mat.eta, mat.k);
-        float D = trowbridge_reitz_D(wh_l, alphax, alphay);
-        float G = trowbridge_reitz_G(wo_l, wi_l, alphax, alphay);
+        float3 F_bounce = fresnel_conductor(abs(dot(wi_l, wh_l)), float3(1.0f), mat.eta, mat.k);
+        float D_bounce = trowbridge_reitz_D(wh_l, alphax, alphay);
+        float G_bounce = trowbridge_reitz_G(wo_l, wi_l, alphax, alphay);
         
-        float pdf = D * abs(wh_l.z) / (4.0f * dot(wo_l, wh_l));
+        float pdf = D_bounce * abs(wh_l.z) / (4.0f * dot(wo_l, wh_l));
         if (pdf <= 0.0f || isnan(pdf) || isinf(pdf)) {
             rays[index].active = false;
             return;
         }
         
-        float3 f = F * D * G / (4.0f * abs(wi_l.z) * abs(wo_l.z));
+        float3 f_bounce = F_bounce * D_bounce * G_bounce / (4.0f * abs(wi_l.z) * abs(wo_l.z));
         
         rays[index].origin = hit.p + n * 0.005f;
         rays[index].direction = wi;
-        rays[index].throughput *= f * absCosTheta(wi_l) / pdf;
+        rays[index].throughput *= f_bounce * absCosTheta(wi_l) / pdf;
         return;
     } else { // Matte (Diffuse)
         float3 radiance = float3(0, 0, 0);

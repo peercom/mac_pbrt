@@ -7,7 +7,10 @@ targets:
     platform: macOS
     deploymentTarget: "14.0"
     sources:
-      - Sources/mac_pbrt
+      - path: Sources/mac_pbrt
+        excludes:
+          - "**/*.metallib"
+          - "**/*.air"
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: com.mac-pbrt.mac-pbrt
       GENERATE_INFOPLIST_FILE: YES

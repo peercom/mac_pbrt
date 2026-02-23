@@ -138,6 +138,8 @@ public class SceneBuilder {
         var shape: Shape?
         let currentTransform = state.graphicsState.currentTransform
         
+        print("Parsing shape: \(type)")
+        
         switch type {
         case "sphere":
             let radius = (params["radius"] as? Float) ?? 1.0
@@ -150,7 +152,74 @@ public class SceneBuilder {
                 zMax: radius,
                 phiMax: 360
             )
+        case "cylinder":
+            let radius = (params["radius"] as? Float) ?? 1.0
+            let zMin = (params["zmin"] as? Float) ?? -1.0
+            let zMax = (params["zmax"] as? Float) ?? 1.0
+            let phiMax = (params["phimax"] as? Float) ?? 360.0
+            shape = Cylinder(
+                objectToWorld: currentTransform,
+                worldToObject: currentTransform.inverse(),
+                reverseOrientation: false,
+                radius: radius,
+                zMin: zMin,
+                zMax: zMax,
+                phiMax: phiMax
+            )
+        case "disk":
+            let height = (params["height"] as? Float) ?? 0.0
+            let radius = (params["radius"] as? Float) ?? 1.0
+            let innerRadius = (params["innerradius"] as? Float) ?? 0.0
+            let phiMax = (params["phimax"] as? Float) ?? 360.0
+            shape = Disk(
+                objectToWorld: currentTransform,
+                worldToObject: currentTransform.inverse(),
+                reverseOrientation: false,
+                height: height,
+                radius: radius,
+                innerRadius: innerRadius,
+                phiMax: phiMax
+            )
+        case "cone":
+            let radius = (params["radius"] as? Float) ?? 1.0
+            let height = (params["height"] as? Float) ?? 1.0
+            let phiMax = (params["phimax"] as? Float) ?? 360.0
+            shape = Cone(
+                objectToWorld: currentTransform,
+                worldToObject: currentTransform.inverse(),
+                reverseOrientation: false,
+                radius: radius,
+                height: height,
+                phiMax: phiMax
+            )
+        case "paraboloid":
+            let radius = (params["radius"] as? Float) ?? 1.0
+            let zMin = (params["zmin"] as? Float) ?? 0.0
+            let zMax = (params["zmax"] as? Float) ?? 1.0
+            let phiMax = (params["phimax"] as? Float) ?? 360.0
+            shape = Paraboloid(
+                objectToWorld: currentTransform,
+                worldToObject: currentTransform.inverse(),
+                reverseOrientation: false,
+                radius: radius,
+                zMin: zMin,
+                zMax: zMax,
+                phiMax: phiMax
+            )
+        case "hyperboloid":
+            let p1 = (params["p1"] as? Point3f) ?? Point3f(0, 0, 0)
+            let p2 = (params["p2"] as? Point3f) ?? Point3f(1, 1, 1)
+            let phiMax = (params["phimax"] as? Float) ?? 360.0
+            shape = Hyperboloid(
+                objectToWorld: currentTransform,
+                worldToObject: currentTransform.inverse(),
+                reverseOrientation: false,
+                p1: p1,
+                p2: p2,
+                phiMax: phiMax
+            )
         case "trianglemesh":
+            print("Parsing trianglemesh")
             // 1. Extract raw arrays
             if let indices = params["indices"] as? [Int],
                let points = params["P"] as? [Point3f] {
@@ -263,6 +332,7 @@ public class SceneBuilder {
                 lights.append(light)
             }
             
+            print("Finished Parsing shape: \(type)")
             let primitive = GeometricPrimitive(shape: s, material: material, areaLight: areaLight)
             primitives.append(primitive)
         }

@@ -17,6 +17,7 @@ public class WavefrontIntegrator: Integrator {
     // Cached AS and Geometry
     private var ias: MTLAccelerationStructure?
     private var vertexBuffer: MTLBuffer?
+    private var normalBuffer: MTLBuffer?
     private var indexBuffer: MTLBuffer?
     private var uvBuffer: MTLBuffer?
     private var lightBuffer: MTLBuffer?
@@ -43,6 +44,7 @@ public class WavefrontIntegrator: Integrator {
     
     private func collectPrimitives(primitive: Primitive,
                                    allVertices: inout [Point3f],
+                                   allNormals: inout [Normal3f],
                                    allIndices: inout [UInt32],
                                    allUVs: inout [simd_float2],
                                    gpuMaterials: inout [GPU_Material],
@@ -54,11 +56,11 @@ public class WavefrontIntegrator: Integrator {
         
         if let aggregate = primitive as? SimpleAggregate {
             for p in aggregate.primitives {
-                collectPrimitives(primitive: p, allVertices: &allVertices, allIndices: &allIndices, allUVs: &allUVs, gpuMaterials: &gpuMaterials, materialMap: &materialMap, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader, instances: &instances)
+                collectPrimitives(primitive: p, allVertices: &allVertices, allNormals: &allNormals, allIndices: &allIndices, allUVs: &allUVs, gpuMaterials: &gpuMaterials, materialMap: &materialMap, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader, instances: &instances)
             }
         } else if let bvh = primitive as? BVHAccel {
             for p in bvh.primitives {
-                collectPrimitives(primitive: p, allVertices: &allVertices, allIndices: &allIndices, allUVs: &allUVs, gpuMaterials: &gpuMaterials, materialMap: &materialMap, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader, instances: &instances)
+                collectPrimitives(primitive: p, allVertices: &allVertices, allNormals: &allNormals, allIndices: &allIndices, allUVs: &allUVs, gpuMaterials: &gpuMaterials, materialMap: &materialMap, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader, instances: &instances)
             }
         } else if let geo = primitive as? GeometricPrimitive {
             let mesh = geo.shape.tesselate()
@@ -71,6 +73,11 @@ public class WavefrontIntegrator: Integrator {
             let iOffset = UInt32(allIndices.count)
             
             allVertices.append(contentsOf: mesh.p)
+            if let meshNormals = mesh.n {
+                allNormals.append(contentsOf: meshNormals)
+            } else {
+                allNormals.append(contentsOf: [Normal3f](repeating: Normal3f(0,1,0), count: mesh.p.count))
+            }
             allIndices.append(contentsOf: mesh.vertexIndices.map { UInt32($0) })
             
             if let meshUVs = mesh.uv {
@@ -173,6 +180,7 @@ public class WavefrontIntegrator: Integrator {
         // 1. Build Acceleration Structure if needed
         if ias == nil {
             var allVertices: [Point3f] = []
+            var allNormals: [Normal3f] = []
             var allIndices: [UInt32] = []
             var allUVs: [simd_float2] = []
             var gpuMaterials: [GPU_Material] = []
@@ -182,13 +190,14 @@ public class WavefrontIntegrator: Integrator {
             var textureMap: [String: Int32] = [:]
             let textureLoader = MTKTextureLoader(device: context.device)
             
-            collectPrimitives(primitive: scene.aggregate, allVertices: &allVertices, allIndices: &allIndices, allUVs: &allUVs, gpuMaterials: &gpuMaterials, materialMap: &materialMap, textures: &gatheredTextures, textureMap: &textureMap, textureLoader: textureLoader, instances: &gatheredInstances)
+            collectPrimitives(primitive: scene.aggregate, allVertices: &allVertices, allNormals: &allNormals, allIndices: &allIndices, allUVs: &allUVs, gpuMaterials: &gpuMaterials, materialMap: &materialMap, textures: &gatheredTextures, textureMap: &textureMap, textureLoader: textureLoader, instances: &gatheredInstances)
             
             if gatheredInstances.isEmpty { return }
             self.textures = gatheredTextures
             
             // Create global geometry buffers
             self.vertexBuffer = context.device.makeBuffer(bytes: allVertices, length: allVertices.count * MemoryLayout<Point3f>.stride, options: .storageModeShared)
+            self.normalBuffer = context.device.makeBuffer(bytes: allNormals, length: allNormals.count * MemoryLayout<Normal3f>.stride, options: .storageModeShared)
             self.indexBuffer = context.device.makeBuffer(bytes: allIndices, length: allIndices.count * MemoryLayout<UInt32>.stride, options: .storageModeShared)
             self.uvBuffer = context.device.makeBuffer(bytes: allUVs, length: allUVs.count * MemoryLayout<simd_float2>.stride, options: .storageModeShared)
             
@@ -233,7 +242,7 @@ public class WavefrontIntegrator: Integrator {
             }
         }
         
-        guard let accel = ias, let vBuf = vertexBuffer, let iBuf = indexBuffer, let uvBuf = uvBuffer, let matBuf = materialBuffer, let instBuf = instanceDataBuffer else { return }
+        guard let accel = ias, let vBuf = vertexBuffer, let nBuf = normalBuffer, let iBuf = indexBuffer, let uvBuf = uvBuffer, let matBuf = materialBuffer, let instBuf = instanceDataBuffer else { return }
 
         // 2. Allocate buffers
         let rayBufferSize = nPixels * MemoryLayout<GPU_Ray>.stride
@@ -306,6 +315,7 @@ public class WavefrontIntegrator: Integrator {
                 shadeEncoder.setBytes(&resValue, length: MemoryLayout<simd_uint2>.size, index: 3)
                 shadeEncoder.setBuffer(vBuf, offset: 0, index: 4)
                 shadeEncoder.setBuffer(iBuf, offset: 0, index: 5)
+                shadeEncoder.setBuffer(nBuf, offset: 0, index: 13)
                 shadeEncoder.setBytes(&sampleIdx, length: MemoryLayout<UInt32>.size, index: 6)
                 shadeEncoder.setBuffer(lightBuffer!, offset: 0, index: 7)
                 var lCount = UInt32(scene.lights.count)
