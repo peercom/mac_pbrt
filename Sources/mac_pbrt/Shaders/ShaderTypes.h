@@ -37,10 +37,11 @@ typedef struct {
 
 typedef struct {
   simd_float3 albedo;
-  int type;           // 0: Matte, 1: Mirror
+  int type;           // 0: Matte, 1: Mirror, 2: Glass, 3: Metal
   int albedoTexIndex; // -1 if unused
-  int _pad1,
-      _pad2; // explicit padding to reach 32 bytes matching Swift alignment
+  simd_float2 roughness;
+  simd_float3 eta;
+  simd_float3 k;
 } GPU_Material;
 
 typedef struct {

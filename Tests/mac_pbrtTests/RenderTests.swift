@@ -65,7 +65,7 @@ final class RenderTests: XCTestCase {
     }
     
     func testHeadlessRenderGPU() throws {
-        let sceneURL = URL(fileURLWithPath: "/Users/holgervonameln/Downloads/head.pbrt")
+        let sceneURL = URL(fileURLWithPath: "/Users/holgervonameln/Desktop/test.pbrt")
         let lexer = try PBRTLexer(contentsOf: sceneURL)
         let parser = PBRTParser(lexer: lexer)
         

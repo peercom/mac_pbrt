@@ -32,11 +32,43 @@ public class SceneBuilder {
                 let kd = getSpectrumTexture(name: "Kd", params: params, defaultVal: Spectrumf(constant: 0.5))
                 return MatteMaterial(kd: kd)
             }
+        } else if type == "metal" {
+            let eta = getSpectrumTexture(name: "eta", params: params, defaultVal: Spectrumf(values: [0.15, 0.15, 0.15, 1.0])) // copper-ish fallback
+            let k = getSpectrumTexture(name: "k", params: params, defaultVal: Spectrumf(values: [3.0, 3.0, 3.0, 1.0]))
+            let uRoughness = getFloatTexture(name: "uroughness", params: params, defaultVal: 0.1)
+            let vRoughness = getFloatTexture(name: "vroughness", params: params, defaultVal: 0.1)
+            let remap = (params["remaproughness"] as? Bool) ?? true
+            return MetalMaterial(eta: eta, k: k, uRoughness: uRoughness, vRoughness: vRoughness, remapRoughness: remap)
+        } else if type == "glass" {
+            let kr = getSpectrumTexture(name: "Kr", params: params, defaultVal: Spectrumf(constant: 1.0))
+            let kt = getSpectrumTexture(name: "Kt", params: params, defaultVal: Spectrumf(constant: 1.0))
+            let uRoughness = getFloatTexture(name: "uroughness", params: params, defaultVal: 0.0)
+            let vRoughness = getFloatTexture(name: "vroughness", params: params, defaultVal: 0.0)
+            let index = getFloatTexture(name: "eta", params: params, defaultVal: 1.5)
+            let remap = (params["remaproughness"] as? Bool) ?? true
+            return GlassMaterial(kr: kr, kt: kt, uRoughness: uRoughness, vRoughness: vRoughness, index: index, remapRoughness: remap)
         } else {
             // Default to matte
             let kd = getSpectrumTexture(name: "Kd", params: params, defaultVal: Spectrumf(constant: 0.5))
             return MatteMaterial(kd: kd)
         }
+    }
+    
+    private func getFloatTexture(name: String, params: [String: Any], defaultVal: Float) -> Texture<Float> {
+        let lookupName = name.lowercased()
+        // PBRT parser may map things case insensitively sometimes
+        let texNameRaw = params[name] ?? params[lookupName]
+        if let texName = texNameRaw as? String, let tex = namedFloatTextures[texName] {
+            return tex
+        } else if let val = params[name] as? Float {
+            return ConstantTexture(value: val)
+        }
+        // Sometimes roughness is specified unified, so try the unified fallback if u/v aren't found
+        if lookupName == "uroughness" || lookupName == "vroughness" {
+            if let texName = params["roughness"] as? String, let tex = namedFloatTextures[texName] { return tex }
+            if let val = params["roughness"] as? Float { return ConstantTexture(value: val) }
+        }
+        return ConstantTexture(value: defaultVal)
     }
     
     private func getSpectrumTexture(name: String, params: [String: Any], defaultVal: Spectrumf) -> Texture<Spectrumf> {

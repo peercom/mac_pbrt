@@ -11,9 +11,8 @@ let package = Package(
         // Targets can depend on other targets in this package and products from dependencies.
         .executableTarget(
             name: "mac_pbrt",
-            exclude: ["Shaders"],
             resources: [
-                .copy("Resources/default.metallib")
+                .process("Resources")
             ]
         ),
         .testTarget(

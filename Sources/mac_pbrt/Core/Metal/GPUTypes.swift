@@ -67,17 +67,19 @@ public struct GPU_Light {
 
 public struct GPU_Material {
     public var albedo: simd_float3
-    public var type: Int32 // 0: Matte, 1: Mirror
+    public var type: Int32 // 0: Matte, 1: Mirror, 2: Glass, 3: Metal
     public var albedoTexIndex: Int32
-    public var _pad1: Int32
-    public var _pad2: Int32
+    public var roughness: simd_float2
+    public var eta: simd_float3
+    public var k: simd_float3
     
-    public init(albedo: simd_float3, type: Int32, albedoTexIndex: Int32 = -1, _pad1: Int32 = 0, _pad2: Int32 = 0) {
+    public init(albedo: simd_float3, type: Int32, albedoTexIndex: Int32 = -1, roughness: simd_float2 = .zero, eta: simd_float3 = .zero, k: simd_float3 = .zero) {
         self.albedo = albedo
         self.type = type
         self.albedoTexIndex = albedoTexIndex
-        self._pad1 = _pad1
-        self._pad2 = _pad2
+        self.roughness = roughness
+        self.eta = eta
+        self.k = k
     }
 }
 

@@ -97,6 +97,9 @@ public class WavefrontIntegrator: Integrator {
                     var albedoTexIndex: Int32 = -1
                     var albedoColor = simd_float3(0.5, 0.5, 0.5)
                     var type: Int32 = 0
+                    var roughness = simd_float2(0, 0)
+                    var eta = simd_float3(1.5, 1.5, 1.5)
+                    var k = simd_float3(0, 0, 0)
                     
                     let dummySI = SurfaceInteraction(p: Point3f(0,0,0), n: Normal3f(0,1,0), wo: Vector3f(0,1,0), uv: (0,0), dpdu: Vector3f(0,0,1), dpdv: Vector3f(1,0,0), dndu: Normal3f(0,0,0), dndv: Normal3f(0,0,0), time: 0)
                     
@@ -128,9 +131,34 @@ public class WavefrontIntegrator: Integrator {
                     } else if let mirror = mat as? MirrorMaterial {
                         type = 1
                         albedoColor = mirror.kr.evaluate(si: dummySI).toSIMD3()
+                    } else if let glass = mat as? GlassMaterial {
+                        type = 2
+                        albedoColor = glass.kt.evaluate(si: dummySI).toSIMD3()
+                        var ur = glass.uRoughness.evaluate(si: dummySI)
+                        var vr = glass.vRoughness.evaluate(si: dummySI)
+                        if glass.remapRoughness {
+                            ur = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: ur)
+                            vr = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: vr)
+                        }
+                        roughness = simd_float2(ur, vr)
+                        let etaVal = glass.index.evaluate(si: dummySI)
+                        eta = simd_float3(etaVal, etaVal, etaVal)
+                    } else if let metal = mat as? MetalMaterial {
+                        type = 3
+                        albedoColor = metal.eta.evaluate(si: dummySI).toSIMD3()
+                        var ur = metal.uRoughness.evaluate(si: dummySI)
+                        var vr = metal.vRoughness.evaluate(si: dummySI)
+                        if metal.remapRoughness {
+                            ur = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: ur)
+                            vr = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: vr)
+                        }
+                        roughness = simd_float2(ur, vr)
+                        eta = metal.eta.evaluate(si: dummySI).toSIMD3()
+                        k = metal.k.evaluate(si: dummySI).toSIMD3()
                     }
+
                     print("Created GPU_Material with albedo: \(albedoColor), texIndex: \(albedoTexIndex)")
-                    gpuMaterials.append(GPU_Material(albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex, _pad1: 0, _pad2: 0))
+                    gpuMaterials.append(GPU_Material(albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex, roughness: roughness, eta: eta, k: k))
                 }
             }
             
