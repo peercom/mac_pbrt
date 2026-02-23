@@ -1,0 +1,507 @@
+import Foundation
+import simd
+
+// MARK: - Tokens
+
+public enum PBRTToken: Equatable {
+    case string(String)
+    case number(Float)
+    case leftBracket
+    case rightBracket
+    case unquotedString(String) // For types, names, etc before parsing semantics
+}
+
+// MARK: - Lexer
+
+public class PBRTLexer {
+    private let text: String
+    private var currentIndex: String.Index
+    /// Base URL for resolving Include directives with relative paths
+    public let baseURL: URL?
+    
+    public init(string: String) {
+        self.text = string
+        self.currentIndex = string.startIndex
+        self.baseURL = nil
+    }
+    
+    public init(contentsOf url: URL) throws {
+        self.text = try String(contentsOf: url, encoding: .utf8)
+        self.currentIndex = text.startIndex
+        self.baseURL = url
+    }
+    
+    public func nextToken() -> PBRTToken? {
+        skipWhitespaceAndComments()
+        
+        guard currentIndex < text.endIndex else { return nil }
+        
+        let c = text[currentIndex]
+        
+        switch c {
+        case "[":
+            advance()
+            return .leftBracket
+        case "]":
+            advance()
+            return .rightBracket
+        case "\"":
+            return .string(readString())
+        default:
+            if isNumberStart(c) {
+                if let num = readNumber() {
+                    return .number(num)
+                }
+            }
+            let str = readUnquoted()
+            if !str.isEmpty {
+                return .unquotedString(str)
+            }
+            
+            // If we get here and couldn't read something meaningful, just advance to avoid infinite loop
+            advance()
+            return nextToken()
+        }
+    }
+    
+    public func peekToken() -> PBRTToken? {
+        let savedIndex = currentIndex
+        let token = nextToken()
+        currentIndex = savedIndex
+        return token
+    }
+    
+    private func advance() {
+        if currentIndex < text.endIndex {
+            currentIndex = text.index(after: currentIndex)
+        }
+    }
+    
+    private func skipWhitespaceAndComments() {
+        while currentIndex < text.endIndex {
+            let c = text[currentIndex]
+            if c.isWhitespace || c.isNewline {
+                advance()
+            } else if c == "#" {
+                // Skip comment to end of line
+                while currentIndex < text.endIndex && !text[currentIndex].isNewline {
+                    advance()
+                }
+            } else {
+                break
+            }
+        }
+    }
+    
+    private func isNumberStart(_ c: Character) -> Bool {
+        c.isNumber || c == "-" || c == "+" || c == "."
+    }
+    
+    private func readString() -> String {
+        advance() // Skip opening quote
+        var result = ""
+        while currentIndex < text.endIndex {
+            let c = text[currentIndex]
+            if c == "\"" {
+                advance() // Skip closing quote
+                break
+            }
+            if c == "\\" {
+                advance()
+                if currentIndex < text.endIndex {
+                    result.append(text[currentIndex])
+                    advance()
+                }
+            } else {
+                result.append(c)
+                advance()
+            }
+        }
+        return result
+    }
+    
+    private func readNumber() -> Float? {
+        var str = ""
+        while currentIndex < text.endIndex {
+            let c = text[currentIndex]
+            if c.isNumber || c == "-" || c == "+" || c == "." || c == "e" || c == "E" {
+                str.append(c)
+                advance()
+            } else {
+                break
+            }
+        }
+        return Float(str)
+    }
+    
+    private func readUnquoted() -> String {
+        var result = ""
+        while currentIndex < text.endIndex {
+            let c = text[currentIndex]
+            if c.isWhitespace || c.isNewline || c == "[" || c == "]" || c == "\"" || c == "#" {
+                break
+            }
+            result.append(c)
+            advance()
+        }
+        return result
+    }
+}
+
+// MARK: - Parser
+
+public class PBRTParser {
+    private let lexer: PBRTLexer
+    private var state: ParserState
+    private var builder: SceneBuilder
+    
+    // Are we before or after WorldBegin?
+    private var inWorldBlock = false
+    
+    /// Primary init — creates fresh state and builder
+    public init(lexer: PBRTLexer) {
+        self.lexer = lexer
+        let st = ParserState()
+        self.state = st
+        self.builder = SceneBuilder(state: st)
+        self.builder.baseURL = lexer.baseURL
+    }
+    
+    /// Secondary init for Include — reuses existing state and builder
+    public init(lexer: PBRTLexer, state: ParserState, builder: SceneBuilder) {
+        self.lexer = lexer
+        self.state = state
+        self.builder = builder
+        self.inWorldBlock = true
+    }
+    
+    /// Parse all world-block directives inline — used by Include
+    public func parseWorld() {
+        while let token = lexer.nextToken() {
+            guard case let .unquotedString(directive) = token else { continue }
+            processDirective(directive)
+        }
+    }
+    
+    public func parse() -> (scene: PBRTScene, camera: Camera)? {
+        while let token = lexer.nextToken() {
+            guard case let .unquotedString(directive) = token else {
+                continue
+            }
+            processDirective(directive)
+        }
+        
+        // Finalize Camera with correct aspect-ratio screenWindow
+        let transform = Transform.lookAt(eye: state.lookAt.eye, look: state.lookAt.look, up: state.lookAt.up)
+        
+        let aspectRatio = Float(state.filmResolution.x) / Float(state.filmResolution.y)
+        let screenWindow = Bounds3f(Point3f(-aspectRatio, -1, 0), Point3f(aspectRatio, 1, 0))
+        let camera = PerspectiveCamera(
+            cameraToWorld: transform,
+            screenWindow: screenWindow,
+            shutterOpen: 0,
+            shutterClose: 1,
+            lensRadius: 0,
+            focalDistance: 10,
+            fov: state.fov,
+            fullResolution: state.filmResolution
+        )
+        
+        return (builder.build(), camera)
+    }
+
+    // MARK: - Directive Dispatch
+
+    private func processDirective(_ directive: String) {
+        switch directive {
+        // Options Block
+        case "Camera":
+            let type = parseString()
+            let cameraParams = parseParamList()
+            state.cameraType = type
+            if let fov = cameraParams["fov"] as? Float {
+                state.fov = fov
+            }
+            
+        case "Film":
+            let _ = parseString() // e.g., "image"
+            let params = parseParamList()
+            if let x = params["xresolution"] as? Int {
+                state.filmResolution.x = x
+            }
+            if let y = params["yresolution"] as? Int {
+                state.filmResolution.y = y
+            }
+            
+        case "LookAt":
+            let ex = parseFloat(), ey = parseFloat(), ez = parseFloat()
+            let lx = parseFloat(), ly = parseFloat(), lz = parseFloat()
+            let ux = parseFloat(), uy = parseFloat(), uz = parseFloat()
+            state.lookAt = (Point3f(ex, ey, ez), Point3f(lx, ly, lz), Vector3f(ux, uy, uz))
+            let t = Transform.lookAt(eye: Point3f(ex, ey, ez), look: Point3f(lx, ly, lz), up: Vector3f(ux, uy, uz))
+            state.concatTransform(t)
+            
+        case "WorldBegin":
+            inWorldBlock = true
+            state.graphicsState.currentTransform = Transform()
+            
+        // World Block
+        case "AttributeBegin":
+            state.attributeBegin()
+        case "AttributeEnd":
+            state.attributeEnd()
+        case "TransformBegin":
+            state.transformBegin()
+        case "TransformEnd":
+            state.transformEnd()
+        case "Translate":
+            state.translate(dx: parseFloat(), dy: parseFloat(), dz: parseFloat())
+        case "Scale":
+            state.scale(sx: parseFloat(), sy: parseFloat(), sz: parseFloat())
+        case "Rotate":
+            state.rotate(angle: parseFloat(), ax: parseFloat(), ay: parseFloat(), az: parseFloat())
+        case "LightSource":
+            let type = parseString()
+            let params = parseParamList()
+            builder.addLightSource(type: type, params: params)
+        case "AreaLightSource":
+            let type = parseString()
+            var params = parseParamList()
+            params["type"] = type
+            state.graphicsState.currentAreaLight = params
+        case "Material":
+            let type = parseString()
+            let params = parseParamList()
+            state.graphicsState.currentMaterial = type
+            let mat = builder.makeMaterial(type: type, params: params)
+            builder.namedMaterials[type] = mat
+        case "Texture":
+            let name = parseString()
+            let type = parseString()
+            let texClass = parseString()
+            let params = parseParamList()
+            builder.addTexture(name: name, type: type, texClass: texClass, params: params)
+        case "Shape":
+            let type = parseString()
+            let params = parseParamList()
+            builder.addShape(type: type, params: params)
+
+        // Named Materials
+        case "MakeNamedMaterial":
+            let name = parseString()
+            let params = parseParamList()
+            let matType = (params["type"] as? String) ?? "matte"
+            let mat = builder.makeMaterial(type: matType, params: params)
+            builder.namedMaterials[name] = mat
+        case "NamedMaterial":
+            let name = parseString()
+            state.graphicsState.currentMaterial = name
+
+        // Transform Directives
+        case "ConcatTransform":
+            let _ = lexer.nextToken() // consume '['
+            var m = [[Float]](repeating: [Float](repeating: 0, count: 4), count: 4)
+            for row in 0..<4 { for col in 0..<4 { m[row][col] = parseFloat() } }
+            let _ = lexer.nextToken() // consume ']'
+            state.concatTransform(Transform(Matrix4x4(m)))
+        case "Transform":
+            let _ = lexer.nextToken() // consume '['
+            var m = [[Float]](repeating: [Float](repeating: 0, count: 4), count: 4)
+            for row in 0..<4 { for col in 0..<4 { m[row][col] = parseFloat() } }
+            let _ = lexer.nextToken() // consume ']'
+            state.graphicsState.currentTransform = Transform(Matrix4x4(m))
+
+        // File Include
+        case "Include":
+            let includePath = parseString()
+            let url: URL
+            if includePath.hasPrefix("/") {
+                url = URL(fileURLWithPath: includePath)
+            } else if let baseURL = lexer.baseURL {
+                url = baseURL.deletingLastPathComponent().appendingPathComponent(includePath)
+            } else {
+                url = URL(fileURLWithPath: includePath)
+            }
+            if let includeLexer = try? PBRTLexer(contentsOf: url) {
+                let includeParser = PBRTParser(lexer: includeLexer, state: state, builder: builder)
+                includeParser.parseWorld()
+            } else {
+                print("Warning: Could not open include file: \(includePath)")
+            }
+
+        // Gracefully skipped directives
+        case "Sampler", "Integrator", "Accelerator", "PixelFilter", "WorldEnd":
+            if let next = lexer.peekToken(), case .string = next {
+                _ = parseString()
+                _ = parseParamList()
+            }
+
+        default:
+            if let next = lexer.peekToken(), case .string = next {
+                _ = parseString()
+                _ = parseParamList()
+            }
+        }
+    }
+    
+    // MARK: - Parsers
+    
+    private func parseString() -> String {
+        guard let token = lexer.nextToken(), case let .string(str) = token else {
+            return ""
+        }
+        return str
+    }
+    
+    private func parseFloat() -> Float {
+        guard let token = lexer.nextToken(), case let .number(num) = token else {
+            return 0.0
+        }
+        return num
+    }
+    
+    private func parseParamList() -> [String: Any] {
+        var params: [String: Any] = [:]
+        
+        while let peek = lexer.peekToken() {
+            guard case let .string(paramDecl) = peek else {
+                break // Not a param list item
+            }
+            
+            _ = lexer.nextToken() // Consume the decl string
+            
+            // Param decl is "type name", e.g. "float radius"
+            let parts = paramDecl.split(separator: " ")
+            if parts.count != 2 { continue }
+            
+            let type = String(parts[0])
+            let name = String(parts[1])
+            
+            // Could be single value or array (bracketed)
+            let next = lexer.peekToken()
+            let isArray = (next == .leftBracket)
+            if isArray {
+                _ = lexer.nextToken()
+            }
+            
+            switch type {
+            case "integer":
+                if isArray {
+                    var vals: [Int] = []
+                    while lexer.peekToken() != .rightBracket && lexer.peekToken() != nil {
+                        vals.append(Int(parseFloat()))
+                    }
+                    // Single-element bracket is still a scalar in pbrt syntax
+                    params[name] = vals.count == 1 ? vals[0] : vals
+                } else {
+                    params[name] = Int(parseFloat())
+                }
+            case "float":
+                if isArray {
+                    var vals: [Float] = []
+                    while lexer.peekToken() != .rightBracket && lexer.peekToken() != nil {
+                        vals.append(parseFloat())
+                    }
+                    params[name] = vals.count == 1 ? vals[0] : vals
+                } else {
+                    params[name] = parseFloat()
+                }
+            case "string":
+                // Could be bracketed or bare
+                if isArray {
+                    // consume the string inside brackets, store as String
+                    params[name] = parseString()
+                } else {
+                    params[name] = parseString()
+                }
+            case "bool":
+                let boolStr = parseString()
+                params[name] = (boolStr == "true")
+            case "color", "rgb":
+                // Color always reads 3 floats (optionally bracketed)
+                let r = parseFloat()
+                let g = parseFloat()
+                let b = parseFloat()
+                params[name] = Spectrumf(values: [r, g, b, 1.0])
+            case "point", "point3": // Point3
+                if isArray {
+                    var vals: [Point3f] = []
+                    while lexer.peekToken() != .rightBracket && lexer.peekToken() != nil {
+                        let x = parseFloat()
+                        let y = parseFloat()
+                        let z = parseFloat()
+                        vals.append(Point3f(x, y, z))
+                    }
+                    // Single bracketed point -> scalar Point3f; multiple -> [Point3f]
+                    params[name] = vals.count == 1 ? vals[0] : vals
+                } else {
+                    let x = parseFloat()
+                    let y = parseFloat()
+                    let z = parseFloat()
+                    params[name] = Point3f(x, y, z)
+                }
+            case "normal", "normal3": // Normal3f — same structure as point
+                if isArray {
+                    var vals: [Normal3f] = []
+                    while lexer.peekToken() != .rightBracket && lexer.peekToken() != nil {
+                        let x = parseFloat()
+                        let y = parseFloat()
+                        let z = parseFloat()
+                        vals.append(Normal3f(x, y, z))
+                    }
+                    params[name] = vals.count == 1 ? vals[0] : vals
+                } else {
+                    let x = parseFloat()
+                    let y = parseFloat()
+                    let z = parseFloat()
+                    params[name] = Normal3f(x, y, z)
+                }
+            case "vector", "vector3": // Vector3f
+                if isArray {
+                    var vals: [Vector3f] = []
+                    while lexer.peekToken() != .rightBracket && lexer.peekToken() != nil {
+                        let x = parseFloat()
+                        let y = parseFloat()
+                        let z = parseFloat()
+                        vals.append(Vector3f(x, y, z))
+                    }
+                    params[name] = vals.count == 1 ? vals[0] : vals
+                } else {
+                    let x = parseFloat()
+                    let y = parseFloat()
+                    let z = parseFloat()
+                    params[name] = Vector3f(x, y, z)
+                }
+            case "texture":
+                // Store as a string reference — SceneBuilder can resolve later
+                params[name] = parseString()
+            case "spectrum", "blackbody":
+                // Skip gracefully — consume remaining tokens until next param or end-of-list
+                if isArray {
+                    while lexer.peekToken() != .rightBracket && lexer.peekToken() != nil {
+                        _ = lexer.nextToken()
+                    }
+                } else {
+                    _ = lexer.nextToken()
+                }
+            default:
+                // Skip unhandled type values
+                if isArray {
+                    while lexer.peekToken() != .rightBracket && lexer.peekToken() != nil {
+                        _ = lexer.nextToken()
+                    }
+                } else {
+                    _ = lexer.nextToken()
+                }
+            }
+            
+            if isArray {
+                // Ensure right bracket
+                if lexer.peekToken() == .rightBracket {
+                    _ = lexer.nextToken()
+                }
+            }
+        }
+        return params
+    }
+}

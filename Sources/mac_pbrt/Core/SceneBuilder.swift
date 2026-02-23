@@ -1,0 +1,274 @@
+import Foundation
+import simd
+
+public class SceneBuilder {
+    public var state: ParserState
+    public var primitives: [Primitive] = []
+    public var lights: [Light] = []
+    
+    // We need to keep track of defined materials and textures
+    public var namedMaterials: [String: Material] = [:]
+    public var namedSpectrumTextures: [String: Texture<Spectrumf>] = [:]
+    public var namedFloatTextures: [String: Texture<Float>] = [:]
+    public var baseURL: URL?
+    
+    public init(state: ParserState) {
+        self.state = state
+    }
+    
+    // MARK: - API Mapping Actions
+    
+    public func makeMaterial(type: String, params: [String: Any]) -> Material {
+        print("makeMaterial called for type: '\(type)'")
+        if type == "mirror" {
+            let kr = getSpectrumTexture(name: "Kr", params: params, defaultVal: Spectrumf(constant: 1))
+            return MirrorMaterial(kr: kr)
+        } else if type == "subsurface" {
+            if let texName = params["reflectance"] as? String, let tex = namedSpectrumTextures[texName] {
+                return MatteMaterial(kd: tex)
+            } else if let val = params["reflectance"] as? Spectrumf {
+                return MatteMaterial(kd: ConstantTexture(value: val))
+            } else {
+                let kd = getSpectrumTexture(name: "Kd", params: params, defaultVal: Spectrumf(constant: 0.5))
+                return MatteMaterial(kd: kd)
+            }
+        } else {
+            // Default to matte
+            let kd = getSpectrumTexture(name: "Kd", params: params, defaultVal: Spectrumf(constant: 0.5))
+            return MatteMaterial(kd: kd)
+        }
+    }
+    
+    private func getSpectrumTexture(name: String, params: [String: Any], defaultVal: Spectrumf) -> Texture<Spectrumf> {
+        if let texName = params[name] as? String, let tex = namedSpectrumTextures[texName] {
+            return tex
+        } else if let val = params[name] as? Spectrumf {
+            return ConstantTexture(value: val)
+        }
+        return ConstantTexture(value: defaultVal)
+    }
+    
+    public func addTexture(name: String, type: String, texClass: String, params: [String: Any]) {
+        if type == "spectrum" || type == "color" {
+            let tex = makeSpectrumTexture(texClass: texClass, params: params)
+            namedSpectrumTextures[name] = tex
+        } else if type == "float" {
+            let tex = makeFloatTexture(texClass: texClass, params: params)
+            namedFloatTextures[name] = tex
+        }
+    }
+    
+    private func makeSpectrumTexture(texClass: String, params: [String: Any]) -> Texture<Spectrumf> {
+        let mapping = UVMapping2D()
+        if texClass == "imagemap" {
+            if let filename = params["filename"] as? String {
+                let url: URL
+                if filename.hasPrefix("/") || filename.hasPrefix("http") {
+                    url = URL(string: filename) ?? URL(fileURLWithPath: filename)
+                } else if let b = baseURL {
+                    url = b.deletingLastPathComponent().appendingPathComponent(filename)
+                } else {
+                    url = URL(fileURLWithPath: filename)
+                }
+                return ImageTexture<Spectrumf>(mapping: mapping, filename: url.path) { spec in spec }
+            }
+        } else if texClass == "constant" {
+            if let value = params["value"] as? Spectrumf {
+                return ConstantTexture(value: value)
+            }
+        }
+        return ConstantTexture(value: Spectrumf(constant: 0.5))
+    }
+    
+    private func makeFloatTexture(texClass: String, params: [String: Any]) -> Texture<Float> {
+        let mapping = UVMapping2D()
+        if texClass == "imagemap" {
+            if let filename = params["filename"] as? String {
+                let url: URL
+                if filename.hasPrefix("/") || filename.hasPrefix("http") {
+                    url = URL(string: filename) ?? URL(fileURLWithPath: filename)
+                } else if let b = baseURL {
+                    url = b.deletingLastPathComponent().appendingPathComponent(filename)
+                } else {
+                    url = URL(fileURLWithPath: filename)
+                }
+                return ImageTexture<Float>(mapping: mapping, filename: url.path) { spec in spec.values[0] }
+            }
+        } else if texClass == "constant" {
+            if let value = params["value"] as? Float {
+                return ConstantTexture(value: value)
+            }
+        }
+        return ConstantTexture(value: 1.0)
+    }
+    
+    public func addShape(type: String, params: [String: Any]) {
+        var shape: Shape?
+        let currentTransform = state.graphicsState.currentTransform
+        
+        switch type {
+        case "sphere":
+            let radius = (params["radius"] as? Float) ?? 1.0
+            shape = Sphere(
+                objectToWorld: currentTransform,
+                worldToObject: currentTransform.inverse(),
+                reverseOrientation: false,
+                radius: radius,
+                zMin: -radius,
+                zMax: radius,
+                phiMax: 360
+            )
+        case "trianglemesh":
+            // 1. Extract raw arrays
+            if let indices = params["indices"] as? [Int],
+               let points = params["P"] as? [Point3f] {
+                
+                // 2. Validate data
+                if indices.count % 3 != 0 {
+                    print("Error: Triangle mesh indices count must be a multiple of 3. Got \(indices.count)")
+                    return
+                }
+                
+                let nTriangles = indices.count / 3
+                let mesh = TriangleMesh(
+                    nTriangles: nTriangles,
+                    nVertices: points.count,
+                    vertexIndices: indices,
+                    p: points,
+                    n: params["N"] as? [Normal3f],
+                    uv: params["uv"] as? [(u: Float, v: Float)]
+                )
+                
+                let matName = state.graphicsState.currentMaterial
+                let material = namedMaterials[matName] ?? makeMaterial(type: matName, params: [:])
+                
+                for i in 0..<nTriangles {
+                    let tri = Triangle(
+                        objectToWorld: currentTransform,
+                        worldToObject: currentTransform.inverse(),
+                        reverseOrientation: false,
+                        mesh: mesh,
+                        triangleIndex: i
+                    )
+                    
+                    var areaLight: AreaLight?
+                    if let lightParams = state.graphicsState.currentAreaLight {
+                        let L = (lightParams["L"] as? Spectrumf) ?? Spectrumf(constant: 400.0)
+                        let light = DiffuseAreaLight(Lemit: L, shape: tri, twoSided: false)
+                        areaLight = light
+                        lights.append(light)
+                    }
+                    
+                    let primitive = GeometricPrimitive(shape: tri, material: material, areaLight: areaLight)
+                    primitives.append(primitive)
+                }
+                
+                // 4. Return early since we process an array of shapes rather than a single shape
+                return
+            } else {
+                print("Warning: Missing 'indices' or 'P' arrays in triangle mesh")
+                return
+            }
+        case "plymesh":
+            guard let filename = params["filename"] as? String else {
+                print("Warning: Missing 'filename' for plymesh")
+                return
+            }
+            
+            let url: URL
+            if filename.hasPrefix("/") {
+                url = URL(fileURLWithPath: filename)
+            } else if let baseURL = self.baseURL {
+                url = baseURL.deletingLastPathComponent().appendingPathComponent(filename)
+            } else {
+                url = URL(fileURLWithPath: filename)
+            }
+            
+            guard let mesh = PLYParser.parse(url: url) else {
+                print("Warning: Failed to parse PLY mesh at \(url)")
+                return
+            }
+            
+            let matName = state.graphicsState.currentMaterial
+            let material = namedMaterials[matName] ?? makeMaterial(type: matName, params: [:])
+            print("Binding PLYMesh to material: \(matName) -> \(material)")
+            
+            for i in 0..<mesh.nTriangles {
+                let tri = Triangle(
+                    objectToWorld: currentTransform,
+                    worldToObject: currentTransform.inverse(),
+                    reverseOrientation: false,
+                    mesh: mesh,
+                    triangleIndex: i
+                )
+                
+                var areaLight: AreaLight?
+                if let lightParams = state.graphicsState.currentAreaLight {
+                    let L = (lightParams["L"] as? Spectrumf) ?? Spectrumf(constant: 400.0)
+                    let light = DiffuseAreaLight(Lemit: L, shape: tri, twoSided: false)
+                    areaLight = light
+                    lights.append(light)
+                }
+                
+                let primitive = GeometricPrimitive(shape: tri, material: material, areaLight: areaLight)
+                primitives.append(primitive)
+            }
+            
+            return
+        default:
+            print("Warning: Unsupported shape type '\(type)'")
+        }
+        
+        if let s = shape {
+            let matName = state.graphicsState.currentMaterial
+            let material = namedMaterials[matName] ?? makeMaterial(type: matName, params: [:])
+            
+            var areaLight: AreaLight?
+            if let lightParams = state.graphicsState.currentAreaLight {
+                let L = (lightParams["L"] as? Spectrumf) ?? Spectrumf(constant: 400.0)
+                let light = DiffuseAreaLight(Lemit: L, shape: s, twoSided: false)
+                areaLight = light
+                lights.append(light)
+            }
+            
+            let primitive = GeometricPrimitive(shape: s, material: material, areaLight: areaLight)
+            primitives.append(primitive)
+        }
+    }
+    
+    public func addLightSource(type: String, params: [String: Any]) {
+        let currentTransform = state.graphicsState.currentTransform
+        
+        switch type {
+        case "point":
+            let i = (params["I"] as? Spectrumf) ?? Spectrumf(constant: 1)
+            let from = (params["from"] as? Point3f) ?? Point3f(0, 0, 0)
+            let pLight = currentTransform.apply(from)
+            lights.append(PointLight(pLight: pLight, i: i))
+        case "distant":
+            let L = (params["L"] as? Spectrumf) ?? Spectrumf(constant: 1)
+            let from = (params["from"] as? Point3f) ?? Point3f(0, 0, 0)
+            let to = (params["to"] as? Point3f) ?? Point3f(0, 0, 1)
+            // Transform directly applying to direction in parser world space
+            let dir = currentTransform.apply(from - to).normalized()
+            lights.append(DistantLight(wLight: dir, l: L))
+        case "infinite":
+            let L = (params["L"] as? Spectrumf) ?? Spectrumf(constant: 1)
+            // Optional texture map support later via mapname parameter
+            let light = InfiniteAreaLight(lightToWorld: currentTransform, L: L)
+            lights.append(light)
+        default:
+            print("Warning: Unsupported light type '\(type)'")
+        }
+    }
+    
+    public func build() -> PBRTScene {
+        let aggregate: Primitive
+        if primitives.count > 1 {
+            aggregate = BVHAccel(primitives: primitives)
+        } else {
+            aggregate = SimpleAggregate(primitives: primitives)
+        }
+        return PBRTScene(aggregate: aggregate, lights: lights)
+    }
+}

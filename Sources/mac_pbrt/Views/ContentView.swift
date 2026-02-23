@@ -1,0 +1,376 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+extension Notification.Name {
+    static let loadSceneNotification = Notification.Name("LoadSceneNotification")
+    static let saveImageNotification = Notification.Name("SaveImageNotification")
+}
+
+struct ContentView: View {
+    @State private var isRendering = false
+    @State private var progress: Double = 0.0
+    @State private var renderedImage: NSImage?
+    
+    @AppStorage("pixelSamples") private var samples: Int = 16
+    @AppStorage("renderWidth") private var width: Int = 400
+    @AppStorage("renderHeight") private var height: Int = 300
+    @AppStorage("renderEngine") private var engineKey: String = "CPU"
+    @AppStorage("exposure") private var exposure: Double = 1.0
+    
+    @State private var showAbout = false
+    @State private var loadedSceneURL: URL?
+    
+    var body: some View {
+        ZStack {
+            // Background gradient
+            LinearGradient(colors: [.black, Color(white: 0.1)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                .ignoresSafeArea()
+
+            VStack(spacing: 20) {
+                // Header
+                headerView
+
+                // Main Render Area
+                renderAreaView
+
+                // Controls
+                controlsView
+            }
+            .padding()
+            .sheet(isPresented: $showAbout) {
+                AboutView()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .loadSceneNotification)) { _ in
+                openSceneFile()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .saveImageNotification)) { _ in
+                saveImageToFile()
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+    
+    private func openSceneFile() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.allowedContentTypes = [.data, .plainText]
+        
+        if panel.runModal() == .OK, let url = panel.url {
+            self.loadedSceneURL = url
+        }
+    }
+    
+    private func saveImageToFile() {
+        guard let image = renderedImage,
+              let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            print("No image to save")
+            return
+        }
+        
+        let bitmapRep = NSBitmapImageRep(cgImage: cgImage)
+        guard let pngData = bitmapRep.representation(using: .png, properties: [:]) else {
+            print("Failed to convert image to PNG data")
+            return
+        }
+        
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "Render.png"
+        panel.allowedContentTypes = [.png]
+        panel.canCreateDirectories = true
+        
+        if panel.runModal() == .OK, let url = panel.url {
+            do {
+                try pngData.write(to: url)
+                print("Image saved successfully to \(url.path)")
+            } catch {
+                print("Error saving image: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    var headerView: some View {
+        HStack {
+            VStack(alignment: .leading) {
+                Text("PBRT Swift")
+                    .font(.system(size: 32, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
+                Text("Physically Based Rendering Engine")
+                    .font(.subheadline)
+                    .foregroundStyle(.gray)
+            }
+            Spacer()
+            
+            Button(action: { showAbout.toggle() }) {
+                Image(systemName: "info.circle")
+                    .font(.title2)
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            
+            Circle()
+                .fill(isRendering ? Color.green : Color.gray)
+                .frame(width: 12, height: 12)
+                .blur(radius: isRendering ? 4 : 0)
+        }
+    }
+
+    var renderAreaView: some View {
+        RoundedRectangle(cornerRadius: 16)
+            .fill(.ultraThinMaterial)
+            .overlay {
+                if let image = renderedImage {
+                    Image(nsImage: image)
+                        .interpolation(.none)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .padding(8)
+                } else if isRendering {
+                    VStack {
+                        ProgressView(value: progress)
+                            .padding()
+                            .tint(.blue)
+                        Text("Tracing Rays...")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                } else {
+                    Text("Ready to Render")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .background {
+                RoundedRectangle(cornerRadius: 16)
+                    .stroke(.white.opacity(0.1), lineWidth: 1)
+            }
+    }
+
+    var controlsView: some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 20) {
+                // Resolution
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Resolution")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    HStack {
+                        TextField("W", value: $width, format: .number)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 60)
+                        Text("×")
+                        TextField("H", value: $height, format: .number)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 60)
+                    }
+                }
+
+                // Samples
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Samples")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    HStack {
+                        TextField("", value: $samples, format: .number)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 60)
+                        Stepper("", value: $samples, in: 1...8192, step: 16)
+                            .labelsHidden()
+                    }
+                }
+
+                // Engine
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Engine")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Picker("", selection: $engineKey) {
+                        Text("CPU").tag("CPU")
+                        Text("GPU (Metal)").tag("GPU")
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: 150)
+                }
+                
+                Spacer()
+                
+                Button(action: {
+                    if isRendering {
+                        isRendering = false
+                    } else {
+                        startRender()
+                    }
+                }) {
+                    Label(isRendering ? "Stop" : "Render Scene", systemImage: isRendering ? "stop.fill" : "play.fill")
+                        .font(.headline)
+                        .padding(.vertical, 8)
+                        .padding(.horizontal, 16)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(isRendering ? .red : .blue)
+                .disabled(width < 1 || height < 1)
+            }
+        }
+    }
+
+    func startRender() {
+        isRendering = true
+        progress = 0
+        renderedImage = nil
+        
+        // Capture state values before entering detached task
+        let currentWidth = width
+        let currentHeight = height
+        let currentSamples = samples
+        let isGPU = (engineKey == "GPU")
+        let currentExposure = Float(exposure)
+        let customSceneURL = loadedSceneURL
+        
+        Task.detached(priority: .userInitiated) {
+            // 1. Setup Scene & Camera
+            var scene: PBRTScene
+            var camera: Camera
+            var res = (x: currentWidth, y: currentHeight)
+
+            let samplesPerPixel = currentSamples
+            
+            if let targetURL = customSceneURL {
+                do {
+                    let lexer = try PBRTLexer(contentsOf: targetURL)
+                    let parser = PBRTParser(lexer: lexer)
+                    if let parsed = parser.parse() {
+                        scene = parsed.scene
+                        camera = parsed.camera
+                        // Use the parsed film resolution so camera coordinates match the film
+                        if let perspCamera = parsed.camera as? PerspectiveCamera {
+                            res = perspCamera.fullResolution
+                        }
+                    } else {
+                        fatalError("Failed to parse scene")
+                    }
+                } catch {
+                    fatalError("Could not load scene file: \(error)")
+                }
+            } else {
+                // Hardcoded fallback
+                let identity = Transform()
+                let greyMatte = MatteMaterial(kd: ConstantTexture(value: Spectrumf(values: [0.5, 0.5, 0.5, 1.0])))
+                let redMatte = MatteMaterial(kd: ConstantTexture(value: Spectrumf(values: [0.8, 0.2, 0.2, 1.0])))
+                let greenMatte = MatteMaterial(kd: ConstantTexture(value: Spectrumf(values: [0.2, 0.8, 0.2, 1.0])))
+                let mirror = MirrorMaterial(kr: ConstantTexture(value: Spectrumf(values: [0.9, 0.9, 0.9, 1.0])))
+                
+                let floorTransform = Transform(Matrix4x4([
+                    [1, 0, 0, 0], [0, 1, 0, -101], [0, 0, 1, 0], [0, 0, 0, 1]
+                ]))
+                let floorSphere = Sphere(objectToWorld: floorTransform, worldToObject: floorTransform.inverse(), reverseOrientation: false, radius: 100.0, zMin: -100, zMax: 100, phiMax: 360)
+                
+                let mirrorSphere = Sphere(objectToWorld: identity, worldToObject: identity, reverseOrientation: false, radius: 1.0, zMin: -1, zMax: 1, phiMax: 360)
+                
+                let leftTransform = Transform(Matrix4x4([[1, 0, 0, -2.5], [0, 1, 0, -0.5], [0, 0, 1, 1], [0, 0, 0, 1]]))
+                let rightTransform = Transform(Matrix4x4([[1, 0, 0, 2.5], [0, 1, 0, -0.5], [0, 0, 1, 1], [0, 0, 0, 1]]))
+                
+                let leftSphere = Sphere(objectToWorld: leftTransform, worldToObject: leftTransform.inverse(), reverseOrientation: false, radius: 0.5, zMin: -0.5, zMax: 0.5, phiMax: 360)
+                let rightSphere = Sphere(objectToWorld: rightTransform, worldToObject: rightTransform.inverse(), reverseOrientation: false, radius: 0.5, zMin: -0.5, zMax: 0.5, phiMax: 360)
+                
+                let primitives: [Primitive] = [
+                    GeometricPrimitive(shape: floorSphere, material: greyMatte),
+                    GeometricPrimitive(shape: mirrorSphere, material: mirror),
+                    GeometricPrimitive(shape: leftSphere, material: redMatte),
+                    GeometricPrimitive(shape: rightSphere, material: greenMatte)
+                ]
+                let aggregate = SimpleAggregate(primitives: primitives)
+                
+                let light1 = PointLight(pLight: Point3f(5, 10, -5), i: Spectrumf(values: [500, 500, 500, 1.0]))
+                let light2 = PointLight(pLight: Point3f(-5, 5, -5), i: Spectrumf(values: [100, 100, 100, 1.0]))
+                
+                scene = PBRTScene(aggregate: aggregate, lights: [light1, light2])
+                
+                let cameraToWorld = Transform(Matrix4x4([[1, 0, 0, 0], [0, 0.9659, -0.2588, 1.5], [0, 0.2588, 0.9659, -5], [0, 0, 0, 1]]))
+                let screenWindow = Bounds3f(Point3f(-1, -0.75, 0), Point3f(1, 0.75, 0))
+                
+                camera = PerspectiveCamera(
+                    cameraToWorld: cameraToWorld,
+                    screenWindow: screenWindow,
+                    shutterOpen: 0,
+                    shutterClose: 1,
+                    lensRadius: 0,
+                    focalDistance: 10,
+                    fov: 60,
+                    fullResolution: res
+                )
+            }
+            
+            // 3. Setup Film & Sampler
+            let film = Film(resolution: res, diagonal: 1.0, filename: "output.png")
+            let sampler = IndependentSampler(samplesPerPixel: samplesPerPixel)
+            
+            // 4. Integrator
+            let integrator: Integrator
+            if isGPU {
+                integrator = WavefrontIntegrator(camera: camera, sampler: sampler, film: film)
+            } else {
+                integrator = SamplerIntegrator(camera: camera, sampler: sampler, film: film)
+            }
+            
+            // 5. Render
+            integrator.render(scene: scene) { p in
+                Task { @MainActor in
+                    self.progress = p
+                }
+            }
+            
+            // 6. Finalize
+            if let cgImage = film.makeImage(exposure: currentExposure) {
+                let bitmapRep = NSBitmapImageRep(cgImage: cgImage)
+                if let pngData = bitmapRep.representation(using: .png, properties: [:]) {
+                    try? pngData.write(to: URL(fileURLWithPath: "/tmp/output.png"))
+                }
+                
+                let nsImage = NSImage(cgImage: cgImage, size: NSSize(width: res.x, height: res.y))
+                await MainActor.run {
+                    self.renderedImage = nsImage
+                    self.isRendering = false
+                    self.progress = 1.0
+                }
+            }
+        }
+    }
+}
+
+struct AboutView: View {
+    @Environment(\.dismiss) var dismiss
+
+    var body: some View {
+        VStack(spacing: 20) {
+            Text("About PBRT Swift")
+                .font(.largeTitle)
+                .bold()
+            
+            Text("This software is based on the foundational work described in:")
+                .multilineTextAlignment(.center)
+            
+            Text("Physically Based Rendering: From Theory To Implementation")
+                .font(.headline)
+                .multilineTextAlignment(.center)
+            
+            Text("By Matt Pharr, Wenzel Jakob, and Greg Humphreys")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            
+            Divider()
+            
+            Text("This macOS application brings the PBRT architecture to Swift and accelerates the rendering pipeline using Apple Metal.")
+                .font(.body)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal)
+            
+            Button("Dismiss") {
+                dismiss()
+            }
+            .keyboardShortcut(.defaultAction)
+            .padding(.top)
+        }
+        .padding(40)
+        .frame(width: 400, height: 350)
+    }
+}

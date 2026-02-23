@@ -1,0 +1,45 @@
+import Foundation
+import simd
+
+public class PBRTScene {
+    public let aggregate: Primitive
+    public let lights: [Light]
+
+    public let infiniteLights: [InfiniteAreaLight]
+
+    public init(aggregate: Primitive, lights: [Light] = []) {
+        self.aggregate = aggregate
+        self.lights = lights
+        
+        var infLights: [InfiniteAreaLight] = []
+        for light in lights {
+            if let infLight = light as? InfiniteAreaLight {
+                infLights.append(infLight)
+            }
+        }
+        self.infiniteLights = infLights
+        
+        let bounds = aggregate.bounds()
+        let center = Point3f(
+            (bounds.pMin.x + bounds.pMax.x) * 0.5,
+            (bounds.pMin.y + bounds.pMax.y) * 0.5,
+            (bounds.pMin.z + bounds.pMax.z) * 0.5
+        )
+        let diff = bounds.pMax - bounds.pMin
+        let radius = simd_length(diff.toSIMD3()) * 0.5
+        
+        for light in self.infiniteLights {
+            light.worldCenter = center
+            // Slightly expand the bounding sphere to avoid precision issues
+            light.worldRadius = max(radius, 0.001) * 1.01
+        }
+    }
+
+    public func intersect(ray: Ray) -> (tHit: Float, si: SurfaceInteraction)? {
+        aggregate.intersect(ray: ray)
+    }
+
+    public func worldBound() -> Bounds3f {
+        aggregate.bounds()
+    }
+}

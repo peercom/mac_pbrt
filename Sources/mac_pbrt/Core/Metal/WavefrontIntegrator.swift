@@ -1,0 +1,326 @@
+import Metal
+import MetalKit
+import Foundation
+import simd
+public class WavefrontIntegrator: Integrator {
+    private let camera: Camera
+    private let film: Film
+    private let sampler: Sampler
+    
+    // Metal resources
+    private let context = MetalContext.shared
+    private let asBuilder: MetalAccelerationStructureBuilder
+    private let generateRaysPipeline: MTLComputePipelineState
+    private let intersectRaysPipeline: MTLComputePipelineState
+    private let shadeSurfacePipeline: MTLComputePipelineState
+    
+    // Cached AS and Geometry
+    private var ias: MTLAccelerationStructure?
+    private var vertexBuffer: MTLBuffer?
+    private var indexBuffer: MTLBuffer?
+    private var uvBuffer: MTLBuffer?
+    private var lightBuffer: MTLBuffer?
+    private var materialBuffer: MTLBuffer?
+    private var instanceDataBuffer: MTLBuffer?
+    private var textures: [MTLTexture] = []
+    
+    public init(camera: Camera, sampler: Sampler, film: Film) {
+        self.camera = camera
+        self.sampler = sampler
+        self.film = film
+        self.asBuilder = MetalAccelerationStructureBuilder(device: context.device, commandQueue: context.commandQueue)
+        
+        // Setup pipelines
+        guard let genPipeline = context.makeComputePipelineState(functionName: "generate_rays"),
+              let intersectPipeline = context.makeComputePipelineState(functionName: "intersect_rays"),
+              let shadePipeline = context.makeComputePipelineState(functionName: "shade_surface") else {
+            fatalError("Failed to create Metal pipelines")
+        }
+        self.generateRaysPipeline = genPipeline
+        self.intersectRaysPipeline = intersectPipeline
+        self.shadeSurfacePipeline = shadePipeline
+    }
+    
+    private func collectPrimitives(primitive: Primitive,
+                                   allVertices: inout [Point3f],
+                                   allIndices: inout [UInt32],
+                                   allUVs: inout [simd_float2],
+                                   gpuMaterials: inout [GPU_Material],
+                                   materialMap: inout [ObjectIdentifier: Int32],
+                                   textures: inout [MTLTexture],
+                                   textureMap: inout [String: Int32],
+                                   textureLoader: MTKTextureLoader,
+                                   instances: inout [(accel: MTLAccelerationStructure, transform: Transform, vertexOffset: UInt32, indexOffset: UInt32, materialIndex: Int32)]) {
+        
+        if let aggregate = primitive as? SimpleAggregate {
+            for p in aggregate.primitives {
+                collectPrimitives(primitive: p, allVertices: &allVertices, allIndices: &allIndices, allUVs: &allUVs, gpuMaterials: &gpuMaterials, materialMap: &materialMap, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader, instances: &instances)
+            }
+        } else if let bvh = primitive as? BVHAccel {
+            for p in bvh.primitives {
+                collectPrimitives(primitive: p, allVertices: &allVertices, allIndices: &allIndices, allUVs: &allUVs, gpuMaterials: &gpuMaterials, materialMap: &materialMap, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader, instances: &instances)
+            }
+        } else if let geo = primitive as? GeometricPrimitive {
+            let mesh = geo.shape.tesselate()
+            
+            // Build PAS for this mesh
+            // In a real PBRT, we might cache PAS for shared shapes
+            guard let pas = asBuilder.buildPrimitiveAccelerationStructure(mesh: mesh) else { return }
+            
+            let vOffset = UInt32(allVertices.count)
+            let iOffset = UInt32(allIndices.count)
+            
+            allVertices.append(contentsOf: mesh.p)
+            allIndices.append(contentsOf: mesh.vertexIndices.map { UInt32($0) })
+            
+            if let meshUVs = mesh.uv {
+                allUVs.append(contentsOf: meshUVs.map { simd_float2($0.u, $0.v) })
+                if allUVs.count <= 3 {
+                    print("First UV: \(meshUVs[0].u), \(meshUVs[0].v)")
+                }
+            } else {
+                allUVs.append(contentsOf: [simd_float2](repeating: .zero, count: mesh.p.count))
+                if allUVs.count <= 3 {
+                    print("Missing UV, appended .zero! count: \(mesh.p.count)")
+                }
+            }
+            
+            var matIdx: Int32 = -1
+            if let mat = geo.material {
+                let id = ObjectIdentifier(mat)
+                if let existing = materialMap[id] {
+                    matIdx = existing
+                } else {
+                    matIdx = Int32(gpuMaterials.count)
+                    materialMap[id] = matIdx
+                    
+                    var albedoTexIndex: Int32 = -1
+                    var albedoColor = simd_float3(0.5, 0.5, 0.5)
+                    var type: Int32 = 0
+                    
+                    let dummySI = SurfaceInteraction(p: Point3f(0,0,0), n: Normal3f(0,1,0), wo: Vector3f(0,1,0), uv: (0,0), dpdu: Vector3f(0,0,1), dpdv: Vector3f(1,0,0), dndu: Normal3f(0,0,0), dndv: Normal3f(0,0,0), time: 0)
+                    
+                    if let matte = mat as? MatteMaterial {
+                        type = 0
+                        albedoColor = matte.kd.evaluate(si: dummySI).toSIMD3()
+                        
+                        if let imgTex = matte.kd as? ImageTexture<Spectrumf> {
+                            let filename = imgTex.filename
+                            if let existingTexIdx = textureMap[filename] {
+                                albedoTexIndex = existingTexIdx
+                            } else {
+                                let url = URL(fileURLWithPath: filename)
+                                do {
+                                    let options: [MTKTextureLoader.Option: Any] = [
+                                        .generateMipmaps: true,
+                                        .SRGB: true,
+                                        .origin: MTKTextureLoader.Origin.bottomLeft
+                                    ]
+                                    let tex = try textureLoader.newTexture(URL: url, options: options)
+                                    albedoTexIndex = Int32(textures.count)
+                                    textures.append(tex)
+                                    textureMap[filename] = albedoTexIndex
+                                } catch {
+                                    print("GPU Texture Load Error: \(error)")
+                                }
+                            }
+                        }
+                    } else if let mirror = mat as? MirrorMaterial {
+                        type = 1
+                        albedoColor = mirror.kr.evaluate(si: dummySI).toSIMD3()
+                    }
+                    print("Created GPU_Material with albedo: \(albedoColor), texIndex: \(albedoTexIndex)")
+                    gpuMaterials.append(GPU_Material(albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex, _pad1: 0, _pad2: 0))
+                }
+            }
+            
+            instances.append((accel: pas, transform: geo.shape.objectToWorld, vertexOffset: vOffset, indexOffset: iOffset, materialIndex: matIdx))
+        }
+    }
+    
+    public func render(scene: PBRTScene, progress: ((Double) -> Void)?) {
+        let res = film.fullResolution
+        let nPixels = res.x * res.y
+        
+        // 1. Build Acceleration Structure if needed
+        if ias == nil {
+            var allVertices: [Point3f] = []
+            var allIndices: [UInt32] = []
+            var allUVs: [simd_float2] = []
+            var gpuMaterials: [GPU_Material] = []
+            var materialMap: [ObjectIdentifier: Int32] = [:]
+            var gatheredInstances: [(accel: MTLAccelerationStructure, transform: Transform, vertexOffset: UInt32, indexOffset: UInt32, materialIndex: Int32)] = []
+            var gatheredTextures: [MTLTexture] = []
+            var textureMap: [String: Int32] = [:]
+            let textureLoader = MTKTextureLoader(device: context.device)
+            
+            collectPrimitives(primitive: scene.aggregate, allVertices: &allVertices, allIndices: &allIndices, allUVs: &allUVs, gpuMaterials: &gpuMaterials, materialMap: &materialMap, textures: &gatheredTextures, textureMap: &textureMap, textureLoader: textureLoader, instances: &gatheredInstances)
+            
+            if gatheredInstances.isEmpty { return }
+            self.textures = gatheredTextures
+            
+            // Create global geometry buffers
+            self.vertexBuffer = context.device.makeBuffer(bytes: allVertices, length: allVertices.count * MemoryLayout<Point3f>.stride, options: .storageModeShared)
+            self.indexBuffer = context.device.makeBuffer(bytes: allIndices, length: allIndices.count * MemoryLayout<UInt32>.stride, options: .storageModeShared)
+            self.uvBuffer = context.device.makeBuffer(bytes: allUVs, length: allUVs.count * MemoryLayout<simd_float2>.stride, options: .storageModeShared)
+            
+            // Create material buffer
+            if gpuMaterials.isEmpty {
+                gpuMaterials.append(GPU_Material(albedo: simd_float3(0.5, 0.5, 0.5), type: 0))
+            }
+            self.materialBuffer = context.device.makeBuffer(bytes: gpuMaterials, length: gpuMaterials.count * MemoryLayout<GPU_Material>.stride, options: .storageModeShared)
+            
+            // Create instance data buffer
+            let gpuInstanceData = gatheredInstances.map { inst -> GPU_InstanceData in
+                let m = inst.transform.m.toSIMD4x4()
+                let c0 = simd_float3(m.columns.0.x, m.columns.0.y, m.columns.0.z)
+                let c1 = simd_float3(m.columns.1.x, m.columns.1.y, m.columns.1.z)
+                let c2 = simd_float3(m.columns.2.x, m.columns.2.y, m.columns.2.z)
+                let c3 = simd_float3(m.columns.3.x, m.columns.3.y, m.columns.3.z)
+                let sub4x3 = simd_float4x3(c0, c1, c2, c3)
+                return GPU_InstanceData(vertexOffset: inst.vertexOffset, indexOffset: inst.indexOffset, materialIndex: inst.materialIndex, objectToWorld: sub4x3)
+            }
+            self.instanceDataBuffer = context.device.makeBuffer(bytes: gpuInstanceData, length: gpuInstanceData.count * MemoryLayout<GPU_InstanceData>.stride, options: .storageModeShared)
+            
+            // Build IAS
+            ias = asBuilder.buildInstanceAccelerationStructure(instances: gatheredInstances.map { ($0.accel, $0.transform) })
+            
+            // Build Light Buffer
+            let gpuLights = scene.lights.compactMap { light -> GPU_Light? in
+                if let pt = light as? PointLight {
+                    return GPU_Light(color: pt.i.toSIMD3(), position: pt.pLight.toSIMD3(), direction: simd_float3(0,0,0), type: 0)
+                } else if let dist = light as? DistantLight {
+                    return GPU_Light(color: dist.l.toSIMD3(), position: simd_float3(0,0,0), direction: dist.wLight.toSIMD3(), type: 1)
+                } else if let inf = light as? InfiniteAreaLight {
+                    return GPU_Light(color: inf.L.toSIMD3(), position: simd_float3(0,0,0), direction: simd_float3(0,1,0), type: 2)
+                }
+                return nil
+            }
+            if gpuLights.isEmpty {
+                // Create a dummy light buffer to satisfy Metal function signatures
+                var dummyLight = GPU_Light(color: .zero, position: .zero, direction: .zero, type: 0)
+                self.lightBuffer = context.device.makeBuffer(bytes: &dummyLight, length: MemoryLayout<GPU_Light>.stride, options: .storageModeShared)
+            } else {
+                self.lightBuffer = context.device.makeBuffer(bytes: gpuLights, length: gpuLights.count * MemoryLayout<GPU_Light>.stride, options: .storageModeShared)
+            }
+        }
+        
+        guard let accel = ias, let vBuf = vertexBuffer, let iBuf = indexBuffer, let uvBuf = uvBuffer, let matBuf = materialBuffer, let instBuf = instanceDataBuffer else { return }
+
+        // 2. Allocate buffers
+        let rayBufferSize = nPixels * MemoryLayout<GPU_Ray>.stride
+        let hitBufferSize = nPixels * MemoryLayout<GPU_Intersection>.stride
+        let pixelBufferSize = nPixels * MemoryLayout<GPU_FilmPixel>.stride
+        
+        guard let rayBuffer = context.device.makeBuffer(length: rayBufferSize, options: .storageModePrivate),
+              let hitBuffer = context.device.makeBuffer(length: hitBufferSize, options: .storageModePrivate),
+              let pixelBuffer = context.device.makeBuffer(length: pixelBufferSize, options: .storageModeShared) else {
+            return
+        }
+        
+        // 3. Launch Kernels
+        let totalSamples = sampler.samplesPerPixel
+        
+        // Clear Pixel Buffer once at the start of all samples
+        let initialCommandBuffer = context.commandQueue.makeCommandBuffer()!
+        let initialBlitEncoder = initialCommandBuffer.makeBlitCommandEncoder()!
+        initialBlitEncoder.fill(buffer: pixelBuffer, range: 0..<pixelBufferSize, value: 0)
+        initialBlitEncoder.endEncoding()
+        initialCommandBuffer.commit()
+        initialCommandBuffer.waitUntilCompleted()
+        
+        let threadsPerThreadgroup = MTLSize(width: 16, height: 16, depth: 1)
+        let threadsPerGrid = MTLSize(width: res.x, height: res.y, depth: 1)
+        
+        for s in 0..<totalSamples {
+            let commandBuffer = context.commandQueue.makeCommandBuffer()!
+            
+            var resValue = simd_uint2(UInt32(res.x), UInt32(res.y))
+            var sampleIdx = UInt32(s)
+            
+            let maxDepth = 5
+            for bounce in 0..<maxDepth {
+                // Kernel A: Generate Rays (only at bounce 0)
+                if bounce == 0 {
+                    let genEncoder = commandBuffer.makeComputeCommandEncoder()!
+                    genEncoder.setComputePipelineState(generateRaysPipeline)
+                    genEncoder.setBuffer(rayBuffer, offset: 0, index: 0)
+                    genEncoder.setBytes(&resValue, length: MemoryLayout<simd_uint2>.size, index: 1)
+                    genEncoder.setBytes(&sampleIdx, length: MemoryLayout<UInt32>.size, index: 2)
+                    
+                    if let pc = camera as? PerspectiveCamera {
+                        var cToW = pc.cameraToWorld.m.toSIMD4x4()
+                        var rToC = pc.rasterToCamera.m.toSIMD4x4()
+                        genEncoder.setBytes(&cToW, length: MemoryLayout<simd_float4x4>.size, index: 3)
+                        genEncoder.setBytes(&rToC, length: MemoryLayout<simd_float4x4>.size, index: 4)
+                    }
+                    
+                    genEncoder.dispatchThreads(threadsPerGrid, threadsPerThreadgroup: threadsPerThreadgroup)
+                    genEncoder.endEncoding()
+                }
+                
+                // Kernel B: Ray-Surface Intersection (Hardware RT)
+                let intersectEncoder = commandBuffer.makeComputeCommandEncoder()!
+                intersectEncoder.setComputePipelineState(intersectRaysPipeline)
+                intersectEncoder.setBuffer(rayBuffer, offset: 0, index: 0)
+                intersectEncoder.setBuffer(hitBuffer, offset: 0, index: 1)
+                intersectEncoder.setBytes(&resValue, length: MemoryLayout<simd_uint2>.size, index: 2)
+                intersectEncoder.setAccelerationStructure(accel, bufferIndex: 3)
+                intersectEncoder.dispatchThreads(threadsPerGrid, threadsPerThreadgroup: threadsPerThreadgroup)
+                intersectEncoder.endEncoding()
+                
+                // Kernel C: Shade Surface
+                let shadeEncoder = commandBuffer.makeComputeCommandEncoder()!
+                shadeEncoder.setComputePipelineState(shadeSurfacePipeline)
+                shadeEncoder.setBuffer(rayBuffer, offset: 0, index: 0)
+                shadeEncoder.setBuffer(hitBuffer, offset: 0, index: 1)
+                shadeEncoder.setBuffer(pixelBuffer, offset: 0, index: 2)
+                shadeEncoder.setBytes(&resValue, length: MemoryLayout<simd_uint2>.size, index: 3)
+                shadeEncoder.setBuffer(vBuf, offset: 0, index: 4)
+                shadeEncoder.setBuffer(iBuf, offset: 0, index: 5)
+                shadeEncoder.setBytes(&sampleIdx, length: MemoryLayout<UInt32>.size, index: 6)
+                shadeEncoder.setBuffer(lightBuffer!, offset: 0, index: 7)
+                var lCount = UInt32(scene.lights.count)
+                shadeEncoder.setBytes(&lCount, length: MemoryLayout<UInt32>.size, index: 8)
+                shadeEncoder.setBuffer(matBuf, offset: 0, index: 9)
+                shadeEncoder.setAccelerationStructure(accel, bufferIndex: 10)
+                shadeEncoder.setBuffer(instBuf, offset: 0, index: 11)
+                shadeEncoder.setBuffer(uvBuf, offset: 0, index: 12)
+                
+                if !self.textures.isEmpty {
+                    shadeEncoder.setTextures(self.textures, range: 0..<self.textures.count)
+                }
+                
+                shadeEncoder.dispatchThreads(threadsPerGrid, threadsPerThreadgroup: threadsPerThreadgroup)
+                shadeEncoder.endEncoding()
+            }
+            
+            commandBuffer.commit()
+            commandBuffer.waitUntilCompleted()
+            
+            progress?(Double(s + 1) / Double(totalSamples))
+        }
+        
+        // 4. Read back and update film
+        let pixelPtr = pixelBuffer.contents().assumingMemoryBound(to: GPU_FilmPixel.self)
+        let exactSamples = Float(totalSamples)
+        
+        for y in 0..<res.y {
+            for x in 0..<res.x {
+                let idx = y * res.x + x
+                let gpuPixel = pixelPtr[idx]
+                
+                // Explicitly divide the accumulated sum by the total samples
+                let invW = exactSamples > 0 ? (1.0 / exactSamples) : 1.0
+                let avgColor = Spectrumf(values: [
+                    gpuPixel.color.x * invW,
+                    gpuPixel.color.y * invW,
+                    gpuPixel.color.z * invW,
+                    1.0
+                ])
+                
+                film.addSample(pFilm: Point3f(Float(x), Float(y), 0), L: avgColor, weight: exactSamples)
+            }
+        }
+    }
+}

@@ -1,0 +1,23 @@
+name: mac_pbrt
+options:
+  bundleIdPrefix: com.mac-pbrt
+targets:
+  mac_pbrt:
+    type: application
+    platform: macOS
+    deploymentTarget: "14.0"
+    sources:
+      - Sources/mac_pbrt
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.mac-pbrt.mac-pbrt
+      GENERATE_INFOPLIST_FILE: YES
+      ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+      ENABLE_PREVIEWS: YES
+
+  mac_pbrtTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - Tests/mac_pbrtTests
+    dependencies:
+      - target: mac_pbrt
