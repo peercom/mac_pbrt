@@ -225,8 +225,8 @@ kernel void shade_surface(
             }
         }
         
-        if (!hasInfinite) {
-            // Gradient background fallback
+        if (!hasInfinite || (color.x == 0 && color.y == 0 && color.z == 0)) {
+            // Gradient background fallback or if the infinite light is pure black
             float3 d = ray.direction;
             float t = 0.5f * (d.y + 1.0f);
             color = (1.0f - t) * float3(1.0f, 1.0f, 1.0f) + t * float3(0.5f, 0.7f, 1.0f);
@@ -449,6 +449,155 @@ kernel void shade_surface(
         }
         
         float3 f_bounce = F_bounce * D_bounce * G_bounce / denom;
+        
+        rays[index].origin = hit.p + n * 0.005f;
+        rays[index].direction = wi;
+        rays[index].tMax = 1e30f;
+        
+        float3 updatedThroughput = rays[index].throughput * f_bounce * absCosTheta(wi_l) / pdf;
+        if (isnan(updatedThroughput.x) || isnan(updatedThroughput.y) || isnan(updatedThroughput.z) || 
+            isinf(updatedThroughput.x) || isinf(updatedThroughput.y) || isinf(updatedThroughput.z)) {
+            rays[index].active = false;
+            return;
+        }
+        rays[index].throughput = updatedThroughput;
+        return;
+    } else if (mat.type == 4) { // Plastic (Coated Diffuse)
+        float3 ss = (abs(n.x) > 0.1f) ? normalize(cross(n, float3(0, 1, 0))) : normalize(cross(n, float3(1, 0, 0)));
+        float3 ts = cross(n, ss);
+        
+        float alphax = max(0.001f, mat.roughness.x);
+        float alphay = max(0.001f, mat.roughness.y);
+        
+        float3 wo = -ray.direction;
+        float3 wo_l = float3(dot(wo, ss), dot(wo, ts), dot(wo, n));
+        
+        // Direct Lighting
+        float3 radiance = float3(0, 0, 0);
+        for (uint i = 0; i < lightCount; ++i) {
+            GPU_Light light = lights[i];
+            float3 L;
+            float3 Li;
+            float dist;
+            
+            if (light.type == 2) {
+                radiance += albedo * light.color * 0.25f;
+                continue;
+            } else if (light.type == 0) {
+                float3 toLight = light.position - hit.p;
+                dist = length(toLight);
+                L = toLight / dist;
+                Li = light.color / (dist * dist);
+            } else {
+                L = normalize(light.direction);
+                Li = light.color;
+                dist = 1000.0f;
+            }
+            
+            raytracing::ray shadowRay;
+            shadowRay.origin = hit.p + n * 0.005f;
+            shadowRay.direction = L;
+            shadowRay.min_distance = 0.0f;
+            shadowRay.max_distance = dist - 0.002f;
+            
+            raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
+            typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
+            result = inter.intersect(shadowRay, accel);
+            
+            if (result.type == raytracing::intersection_type::none) {
+                float3 wi = L;
+                float3 wi_l = float3(dot(wi, ss), dot(wi, ts), dot(wi, n));
+                if (wo_l.z * wi_l.z > 0.0f) {
+                    // Diffuse Lobe
+                    float F_i = fresnel_dielectric(abs(wi_l.z), 1.0f, 1.5f); // Hardware IOR 1.5 for coat
+                    float F_o = fresnel_dielectric(abs(wo_l.z), 1.0f, 1.5f);
+                    float3 f_diffuse = albedo * (1.0f - F_i) * (1.0f - F_o) * (1.0f / M_PI_F);
+                    
+                    // Specular Lobe
+                    float3 f_specular = float3(0.0f);
+                    float3 wh_l = wo_l + wi_l;
+                    if (wh_l.x != 0.0f || wh_l.y != 0.0f || wh_l.z != 0.0f) {
+                        wh_l = normalize(wh_l);
+                        if (wh_l.z < 0.0f) wh_l = -wh_l;
+                        
+                        float denom = 4.0f * abs(wi_l.z) * abs(wo_l.z);
+                        if (denom > 1e-6f) {
+                            float F_spec = fresnel_dielectric(abs(dot(wi_l, wh_l)), 1.0f, 1.5f);
+                            float D_spec = trowbridge_reitz_D(wh_l, alphax, alphay);
+                            float G_spec = trowbridge_reitz_G(wo_l, wi_l, alphax, alphay);
+                            f_specular = mat.k * F_spec * D_spec * G_spec / denom; // mat.k holds Ks
+                        }
+                    }
+                    float cosTheta = max(0.0f, dot(n, L));
+                    radiance += Li * (f_diffuse + f_specular) * cosTheta;
+                }
+            }
+        }
+        
+        float3 addedLight = radiance * throughput;
+        if (!isnan(addedLight.x) && !isnan(addedLight.y) && !isnan(addedLight.z) &&
+            !isinf(addedLight.x) && !isinf(addedLight.y) && !isinf(addedLight.z)) {
+            pixels[index].color += float4(addedLight, 1.0f);
+        }
+        
+        // Indirect Lighting (Bounce)
+        RNG rng;
+        init_rng(&rng, index, sampleIndex * 3812497ULL + as_type<uint>(ray.direction.x) + as_type<uint>(ray.direction.y));
+        float rnd0 = rand_float(&rng);
+        float rnd1 = rand_float(&rng);
+        float rnd2 = rand_float(&rng);
+        
+        float coatProb = fresnel_dielectric(abs(wo_l.z), 1.0f, 1.5f);
+        // Do not clamp the probability; physically, grazing angles can be 100% specular
+
+        
+        float3 wi;
+        float3 wi_l;
+        float3 f_bounce = float3(0.0f);
+        float pdf = 0.0f;
+        
+        if (rnd0 < coatProb) { // Sample Specular Coat
+            float phi = 2.0f * M_PI_F * rnd2;
+            float tanTheta2 = alphax * alphax * rnd1 / (1.0f - rnd1);
+            float ct = 1.0f / sqrt(1.0f + tanTheta2);
+            float st = sqrt(max(0.0f, 1.0f - ct * ct));
+            float3 wh_l = float3(st * cos(phi), st * sin(phi), ct);
+            if (wo_l.z * wh_l.z < 0.0f) wh_l = -wh_l;
+            
+            wi_l = -wo_l + 2.0f * dot(wo_l, wh_l) * wh_l;
+            if (wo_l.z * wi_l.z <= 0.0f) { rays[index].active = false; return; }
+            wi = normalize(wi_l.x * ss + wi_l.y * ts + wi_l.z * n);
+            
+            float F_spec = fresnel_dielectric(abs(dot(wi_l, wh_l)), 1.0f, 1.5f);
+            float D_spec = trowbridge_reitz_D(wh_l, alphax, alphay);
+            float G_spec = trowbridge_reitz_G(wo_l, wi_l, alphax, alphay);
+            
+            float specPdf = D_spec * abs(wh_l.z) / (4.0f * dot(wo_l, wh_l));
+            if (specPdf <= 1e-6f) { rays[index].active = false; return; }
+            
+            pdf = specPdf * coatProb;
+            float denom = 4.0f * abs(wi_l.z) * abs(wo_l.z);
+            if (denom > 1e-6f) {
+                f_bounce = mat.k * F_spec * D_spec * G_spec / denom;
+            }
+        } else { // Sample Diffuse Base
+            float r_diff = sqrt(rnd1);
+            float theta_diff = 2.0f * M_PI_F * rnd2;
+            float x_diff = r_diff * cos(theta_diff);
+            float y_diff = r_diff * sin(theta_diff);
+            float z_diff = sqrt(max(0.0f, 1.0f - x_diff * x_diff - y_diff * y_diff));
+            if (wo_l.z < 0.0f) z_diff = -z_diff;
+            wi_l = normalize(float3(x_diff, y_diff, z_diff));
+            wi = normalize(wi_l.x * ss + wi_l.y * ts + wi_l.z * n);
+            
+            float diffPdf = abs(wi_l.z) * (1.0f / M_PI_F);
+            if (diffPdf <= 1e-6f) { rays[index].active = false; return; }
+            
+            pdf = diffPdf * (1.0f - coatProb);
+            float F_i = fresnel_dielectric(abs(wi_l.z), 1.0f, 1.5f);
+            float F_o = fresnel_dielectric(abs(wo_l.z), 1.0f, 1.5f);
+            f_bounce = albedo * (1.0f - F_i) * (1.0f - F_o) * (1.0f / M_PI_F);
+        }
         
         rays[index].origin = hit.p + n * 0.005f;
         rays[index].direction = wi;

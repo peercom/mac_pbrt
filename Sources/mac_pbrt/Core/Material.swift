@@ -74,3 +74,28 @@ public struct SpecularReflection: BxDF {
         return (f, wi, pdf)
     }
 }
+
+public class PlasticMaterial: Material {
+    public let kd: Texture<Spectrumf> // Diffuse reflectivity
+    public let ks: Texture<Spectrumf> // Specular reflectivity
+    public let roughness: Texture<Float> // Roughness
+
+    public init(kd: Texture<Spectrumf>, ks: Texture<Spectrumf>, roughness: Texture<Float>) {
+        self.kd = kd
+        self.ks = ks
+        self.roughness = roughness
+    }
+
+    public func computeBSDF(si: inout SurfaceInteraction) {
+        let bsdf = BSDF(si: si)
+        // Add diffuse base
+        let r = kd.evaluate(si: si)
+        if !r.isBlack() {
+            bsdf.add(LambertianReflection(r: r))
+        }
+        // Specular coat evaluation is handled in the GPU shader explicitly for performance
+        // (we just map this class to type 4 in WavefrontIntegrator).
+        si.bsdf = bsdf
+    }
+}
+

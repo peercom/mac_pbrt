@@ -47,6 +47,48 @@ public class SceneBuilder {
             let index = getFloatTexture(name: "eta", params: params, defaultVal: 1.5)
             let remap = (params["remaproughness"] as? Bool) ?? true
             return GlassMaterial(kr: kr, kt: kt, uRoughness: uRoughness, vRoughness: vRoughness, index: index, remapRoughness: remap)
+        } else if type == "diffuse" {
+            let kd = getSpectrumTexture(name: "reflectance", params: params, defaultVal: Spectrumf(constant: 0.5))
+            return MatteMaterial(kd: kd)
+        } else if type == "dielectric" {
+            let eta = getFloatTexture(name: "eta", params: params, defaultVal: 1.5)
+            let remap = (params["remaproughness"] as? Bool) ?? true
+            // PBRT dielectric uses U/V roughness
+            let uRoughness = getFloatTexture(name: "uroughness", params: params, defaultVal: 0.0)
+            let vRoughness = getFloatTexture(name: "vroughness", params: params, defaultVal: 0.0)
+            return GlassMaterial(kr: ConstantTexture(value: Spectrumf(constant: 1.0)), kt: ConstantTexture(value: Spectrumf(constant: 1.0)), uRoughness: uRoughness, vRoughness: vRoughness, index: eta, remapRoughness: remap)
+        } else if type == "conductor" {
+            let eta = getSpectrumTexture(name: "eta", params: params, defaultVal: Spectrumf(values: [0.15, 0.15, 0.15, 1.0]))
+            let k = getSpectrumTexture(name: "k", params: params, defaultVal: Spectrumf(values: [3.0, 3.0, 3.0, 1.0]))
+            let uRoughness = getFloatTexture(name: "uroughness", params: params, defaultVal: 0.1)
+            let vRoughness = getFloatTexture(name: "vroughness", params: params, defaultVal: 0.1)
+            let remap = (params["remaproughness"] as? Bool) ?? true
+            return MetalMaterial(eta: eta, k: k, uRoughness: uRoughness, vRoughness: vRoughness, remapRoughness: remap)
+        } else if type == "coateddiffuse" {
+            let reflectance = getSpectrumTexture(name: "reflectance", params: params, defaultVal: Spectrumf(constant: 0.5))
+            // The BMW scene passes roughness as a float array [ 0 ]
+            let roughness = getFloatTexture(name: "roughness", params: params, defaultVal: 0.001)
+            return PlasticMaterial(kd: reflectance, ks: ConstantTexture(value: Spectrumf(constant: 1.0)), roughness: roughness)
+        } else if type == "mix" {
+            // For now, if it's a mix, we'll try to just return the first material or average their diffuse coats
+            if let matNames = params["materials"] as? [String] {
+                if matNames.count >= 2 {
+                    let m1 = namedMaterials[matNames[0]]
+                    let m2 = namedMaterials[matNames[1]]
+                    let amount = getFloatTexture(name: "amount", params: params, defaultVal: 0.5)
+                    
+                    // Super basic approximation: just return m1 for now if we can't blend them easily in the shader
+                    // In a full implementation we'd create a MixMaterial and handle it in the Integrator or Kernel.
+                    if let matte1 = m1 as? MatteMaterial, let matte2 = m2 as? MatteMaterial {
+                        // We could linearly interpolate if they are constant textures, but for now just fallback to matte1
+                        return matte1
+                    }
+                    return m1 ?? MatteMaterial(kd: ConstantTexture(value: Spectrumf(constant: 0.5)))
+                } else if matNames.count == 1 {
+                    return namedMaterials[matNames[0]] ?? MatteMaterial(kd: ConstantTexture(value: Spectrumf(constant: 0.5)))
+                }
+            }
+            return MatteMaterial(kd: ConstantTexture(value: Spectrumf(constant: 0.5)))
         } else {
             // Default to parsed reflectance if available
             if let paramsRefl = params["reflectance"] as? Spectrumf {

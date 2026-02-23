@@ -169,6 +169,13 @@ public class WavefrontIntegrator: Integrator {
                                 }
                             }
                         }
+                    } else if let plastic = mat as? PlasticMaterial {
+                        type = 4
+                        albedoColor = plastic.kd.evaluate(si: dummySI).toSIMD3()
+                        var r = plastic.roughness.evaluate(si: dummySI)
+                        r = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: r)
+                        roughness = simd_float2(r, r)
+                        k = plastic.ks.evaluate(si: dummySI).toSIMD3() // Store Ks in k for now
                     } else if let mirror = mat as? MirrorMaterial {
                         type = 1
                         albedoColor = mirror.kr.evaluate(si: dummySI).toSIMD3()
@@ -298,6 +305,13 @@ public class WavefrontIntegrator: Integrator {
                                 }
                             }
                         }
+                    } else if let plastic = mat as? PlasticMaterial {
+                        type = 4
+                        albedoColor = plastic.kd.evaluate(si: dummySI).toSIMD3()
+                        var r = plastic.roughness.evaluate(si: dummySI)
+                        r = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: r)
+                        roughness = simd_float2(r, r)
+                        k = plastic.ks.evaluate(si: dummySI).toSIMD3()
                     } else if let mirror = mat as? MirrorMaterial {
                         type = 1
                         albedoColor = mirror.kr.evaluate(si: dummySI).toSIMD3()
