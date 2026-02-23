@@ -83,6 +83,126 @@ public class WavefrontIntegrator: Integrator {
             for p in bvh.primitives {
                 collectPrimitives(primitive: p, allVertices: &allVertices, allNormals: &allNormals, allIndices: &allIndices, allUVs: &allUVs, gpuMaterials: &gpuMaterials, materialMap: &materialMap, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader, instances: &instances)
             }
+        } else if let meshPrim = primitive as? MeshPrimitive {
+            let mesh = meshPrim.mesh
+            
+            // Build PAS for this mesh directly
+            guard let buildResult = asBuilder.buildPrimitiveAccelerationStructure(mesh: mesh) else { return }
+            
+            primitiveGeometryBuffers.append((buildResult.vBuf, buildResult.iBuf))
+            
+            let vOffset = UInt32(allVertices.count)
+            let iOffset = UInt32(allIndices.count)
+            
+            allVertices.append(contentsOf: mesh.p)
+            if let meshNormals = mesh.n {
+                allNormals.append(contentsOf: meshNormals)
+            } else {
+                allNormals.append(contentsOf: [Normal3f](repeating: Normal3f(0,1,0), count: mesh.p.count))
+            }
+            allIndices.append(contentsOf: mesh.vertexIndices.map { UInt32($0) })
+            
+            if let meshUVs = mesh.uv {
+                allUVs.append(contentsOf: meshUVs.map { simd_float2($0.u, $0.v) })
+            } else {
+                allUVs.append(contentsOf: [simd_float2](repeating: .zero, count: mesh.p.count))
+            }
+            
+            var matIdx: Int32 = -1
+            if let mat = meshPrim.material {
+                let id = ObjectIdentifier(mat)
+                if let existing = materialMap[id] {
+                    matIdx = existing
+                } else {
+                    matIdx = Int32(gpuMaterials.count)
+                    materialMap[id] = matIdx
+                    
+                    var albedoTexIndex: Int32 = -1
+                    var albedoColor = simd_float3(0.5, 0.5, 0.5)
+                    var type: Int32 = 0
+                    var roughness = simd_float2(0, 0)
+                    var eta = simd_float3(1.5, 1.5, 1.5)
+                    var k = simd_float3(0, 0, 0)
+                    
+                    let dummySI = SurfaceInteraction(p: Point3f(0,0,0), n: Normal3f(0,1,0), wo: Vector3f(0,1,0), uv: (0,0), dpdu: Vector3f(0,0,1), dpdv: Vector3f(1,0,0), dndu: Normal3f(0,0,0), dndv: Normal3f(0,0,0), time: 0)
+                    
+                    if let matte = mat as? MatteMaterial {
+                        type = 0
+                        albedoColor = matte.kd.evaluate(si: dummySI).toSIMD3()
+                        
+                        if let imgTex = matte.kd as? ImageTexture<Spectrumf> {
+                            let filename = imgTex.filename
+                            if let existingTexIdx = textureMap[filename] {
+                                albedoTexIndex = existingTexIdx
+                            } else {
+                                var cachedTex: MTLTexture? = nil
+                                globalMetalTextureCacheQueue.sync {
+                                    cachedTex = globalMetalTextureCache[filename]
+                                }
+                                
+                                if let tex = cachedTex {
+                                    albedoTexIndex = Int32(textures.count)
+                                    textures.append(tex)
+                                    textureMap[filename] = albedoTexIndex
+                                    print("GPU Texture Cache Hit: \(filename)")
+                                } else {
+                                    let url = URL(fileURLWithPath: filename)
+                                    do {
+                                        let options: [MTKTextureLoader.Option: Any] = [
+                                            .generateMipmaps: true,
+                                            .SRGB: true,
+                                            .origin: MTKTextureLoader.Origin.bottomLeft
+                                        ]
+                                        let tex = try textureLoader.newTexture(URL: url, options: options)
+                                        
+                                        globalMetalTextureCacheQueue.sync {
+                                            globalMetalTextureCache[filename] = tex
+                                        }
+                                        
+                                        albedoTexIndex = Int32(textures.count)
+                                        textures.append(tex)
+                                        textureMap[filename] = albedoTexIndex
+                                        print("GPU Texture Cache Miss: Loaded \(filename)")
+                                    } catch {
+                                        print("GPU Texture Load Error: \(error)")
+                                    }
+                                }
+                            }
+                        }
+                    } else if let mirror = mat as? MirrorMaterial {
+                        type = 1
+                        albedoColor = mirror.kr.evaluate(si: dummySI).toSIMD3()
+                    } else if let glass = mat as? GlassMaterial {
+                        type = 2
+                        albedoColor = glass.kt.evaluate(si: dummySI).toSIMD3()
+                        var ur = glass.uRoughness.evaluate(si: dummySI)
+                        var vr = glass.vRoughness.evaluate(si: dummySI)
+                        if glass.remapRoughness {
+                            ur = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: ur)
+                            vr = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: vr)
+                        }
+                        roughness = simd_float2(ur, vr)
+                        let etaVal = glass.index.evaluate(si: dummySI)
+                        eta = simd_float3(etaVal, etaVal, etaVal)
+                    } else if let metal = mat as? MetalMaterial {
+                        type = 3
+                        albedoColor = metal.eta.evaluate(si: dummySI).toSIMD3()
+                        var ur = metal.uRoughness.evaluate(si: dummySI)
+                        var vr = metal.vRoughness.evaluate(si: dummySI)
+                        if metal.remapRoughness {
+                            ur = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: ur)
+                            vr = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: vr)
+                        }
+                        roughness = simd_float2(ur, vr)
+                        eta = metal.eta.evaluate(si: dummySI).toSIMD3()
+                        k = metal.k.evaluate(si: dummySI).toSIMD3()
+                    }
+
+                    gpuMaterials.append(GPU_Material(albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex, roughness: roughness, eta: eta, k: k))
+                }
+            }
+            
+            instances.append((accel: buildResult.accel, transform: meshPrim.objectToWorld, vertexOffset: vOffset, indexOffset: iOffset, materialIndex: matIdx))
         } else if let geo = primitive as? GeometricPrimitive {
             let mesh = geo.shape.tesselate()
             
@@ -207,7 +327,7 @@ public class WavefrontIntegrator: Integrator {
                         k = metal.k.evaluate(si: dummySI).toSIMD3()
                     }
 
-                    print("Created GPU_Material with albedo: \(albedoColor), texIndex: \(albedoTexIndex)")
+                    // Remove the extreme print spam that locks up STDOUT for millions of polygons
                     gpuMaterials.append(GPU_Material(albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex, roughness: roughness, eta: eta, k: k))
                 }
             }
@@ -235,10 +355,22 @@ public class WavefrontIntegrator: Integrator {
             
             collectPrimitives(primitive: scene.aggregate, allVertices: &allVertices, allNormals: &allNormals, allIndices: &allIndices, allUVs: &allUVs, gpuMaterials: &gpuMaterials, materialMap: &materialMap, textures: &gatheredTextures, textureMap: &textureMap, textureLoader: textureLoader, instances: &gatheredInstances)
             
+            let vMB = Double(allVertices.count * MemoryLayout<Point3f>.stride) / 1_048_576.0
+            let nMB = Double(allNormals.count * MemoryLayout<Normal3f>.stride) / 1_048_576.0
+            let iMB = Double(allIndices.count * MemoryLayout<UInt32>.stride) / 1_048_576.0
+            let uvMB = Double(allUVs.count * MemoryLayout<simd_float2>.stride) / 1_048_576.0
+            print("\n[Memory Tracker] Primitive Collection Complete.")
+            print("[Memory Tracker] Vertices: \(allVertices.count) (\(String(format: "%.2f", vMB)) MB)")
+            print("[Memory Tracker] Normals : \(allNormals.count) (\(String(format: "%.2f", nMB)) MB)")
+            print("[Memory Tracker] Indices : \(allIndices.count) (\(String(format: "%.2f", iMB)) MB)")
+            print("[Memory Tracker] UVs     : \(allUVs.count) (\(String(format: "%.2f", uvMB)) MB)")
+            print("[Memory Tracker] Instances: \(gatheredInstances.count)")
+            
             if gatheredInstances.isEmpty { return }
             self.textures = gatheredTextures
             
             // Create global geometry buffers
+            print("[Memory Tracker] Allocating Metal Geometry Buffers...")
             self.vertexBuffer = context.device.makeBuffer(bytes: allVertices, length: allVertices.count * MemoryLayout<Point3f>.stride, options: .storageModeShared)
             self.normalBuffer = context.device.makeBuffer(bytes: allNormals, length: allNormals.count * MemoryLayout<Normal3f>.stride, options: .storageModeShared)
             self.indexBuffer = context.device.makeBuffer(bytes: allIndices, length: allIndices.count * MemoryLayout<UInt32>.stride, options: .storageModeShared)

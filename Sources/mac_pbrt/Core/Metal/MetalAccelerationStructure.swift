@@ -54,14 +54,15 @@ public class MetalAccelerationStructureBuilder {
     }
     
     public func buildInstanceAccelerationStructure(instances: [(accel: MTLAccelerationStructure, transform: Transform)]) -> (ias: MTLAccelerationStructure, instanceBuffer: MTLBuffer)? {
-        var descriptors: [MTLAccelerationStructureInstanceDescriptor] = []
+        var descriptors: [MTLAccelerationStructureUserIDInstanceDescriptor] = []
         
         for (index, instance) in instances.enumerated() {
-            var descriptor = MTLAccelerationStructureInstanceDescriptor()
+            var descriptor = MTLAccelerationStructureUserIDInstanceDescriptor()
             descriptor.accelerationStructureIndex = UInt32(index)
             descriptor.options = .opaque
             descriptor.intersectionFunctionTableOffset = 0
             descriptor.mask = 0xFF
+            descriptor.userID = UInt32(index)
             
             // Convert Transform to Metal matrix (row-major 4x3)
             let mat = instance.transform.m.m
@@ -74,16 +75,22 @@ public class MetalAccelerationStructureBuilder {
             descriptors.append(descriptor)
         }
         
-        let instanceBuffer = device.makeBuffer(bytes: descriptors, length: descriptors.count * MemoryLayout<MTLAccelerationStructureInstanceDescriptor>.size, options: .storageModeShared)!
+        let instanceBuffer = device.makeBuffer(bytes: descriptors, length: descriptors.count * MemoryLayout<MTLAccelerationStructureUserIDInstanceDescriptor>.size, options: .storageModeShared)!
         
         // 2. Setup IAS Descriptor
         let iasDescriptor = MTLInstanceAccelerationStructureDescriptor()
+        iasDescriptor.instanceDescriptorType = .userID
         iasDescriptor.instanceDescriptorBuffer = instanceBuffer
         iasDescriptor.instanceCount = descriptors.count
         iasDescriptor.instancedAccelerationStructures = instances.map { $0.accel }
         
         // 3. Calculate sizes and allocate
         let sizes = device.accelerationStructureSizes(descriptor: iasDescriptor)
+        
+        let asMB = Double(sizes.accelerationStructureSize) / 1_048_576.0
+        let scratchMB = Double(sizes.buildScratchBufferSize) / 1_048_576.0
+        print("[Memory Tracker] IAS Size: \(String(format: "%.2f", asMB)) MB, Scratch: \(String(format: "%.2f", scratchMB)) MB")
+        
         guard let accelerationStructure = device.makeAccelerationStructure(size: sizes.accelerationStructureSize) else {
             return nil
         }

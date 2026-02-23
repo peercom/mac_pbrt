@@ -177,7 +177,7 @@ kernel void intersect_rays(
     if (result.type == raytracing::intersection_type::none) {
         hit.materialIndex = -1;
     } else {
-        hit.materialIndex = (int)result.instance_id; // Temporary: we use instance_id to find GPU_InstanceData
+        hit.materialIndex = (int)result.get_user_instance_id(); // Read the userID passed via MTLAccelerationStructureUserIDInstanceDescriptor
         hit.primitiveIndex = result.primitive_id;
         hit.barycentrics = result.triangle_barycentric_coord;
         hit.distance = result.distance;

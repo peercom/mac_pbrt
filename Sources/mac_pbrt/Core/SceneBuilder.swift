@@ -48,9 +48,22 @@ public class SceneBuilder {
             let remap = (params["remaproughness"] as? Bool) ?? true
             return GlassMaterial(kr: kr, kt: kt, uRoughness: uRoughness, vRoughness: vRoughness, index: index, remapRoughness: remap)
         } else {
-            // Default to matte
-            let kd = getSpectrumTexture(name: "Kd", params: params, defaultVal: Spectrumf(constant: 0.5))
-            return MatteMaterial(kd: kd)
+            // Default to parsed reflectance if available
+            if let paramsRefl = params["reflectance"] as? Spectrumf {
+                return MatteMaterial(kd: ConstantTexture(value: paramsRefl))
+            }
+            
+            // Otherwise, deterministic color based on type/name hash, to make objects visible
+            var hash: UInt32 = 5381
+            for char in type.utf8 {
+                hash = ((hash &<< 5) &+ hash) &+ UInt32(char)
+            }
+            let r = Float((hash & 0xFF0000) >> 16) / 255.0
+            let g = Float((hash & 0x00FF00) >> 8) / 255.0
+            let b = Float(hash & 0x0000FF) / 255.0
+            let spec = Spectrumf(values: [r * 0.8 + 0.2, g * 0.8 + 0.2, b * 0.8 + 0.2, 1.0])
+            
+            return MatteMaterial(kd: ConstantTexture(value: spec))
         }
     }
     
@@ -243,25 +256,11 @@ public class SceneBuilder {
                 let matName = state.graphicsState.currentMaterial
                 let material = namedMaterials[matName] ?? makeMaterial(type: matName, params: [:])
                 
-                for i in 0..<nTriangles {
-                    let tri = Triangle(
-                        objectToWorld: currentTransform,
-                        worldToObject: currentTransform.inverse(),
-                        reverseOrientation: false,
-                        mesh: mesh,
-                        triangleIndex: i
-                    )
-                    
-                    var areaLight: AreaLight?
-                    if let lightParams = state.graphicsState.currentAreaLight {
-                        let L = (lightParams["L"] as? Spectrumf) ?? Spectrumf(constant: 400.0)
-                        let light = DiffuseAreaLight(Lemit: L, shape: tri, twoSided: false)
-                        areaLight = light
-                        lights.append(light)
-                    }
-                    
-                    let primitive = GeometricPrimitive(shape: tri, material: material, areaLight: areaLight)
-                    primitives.append(primitive)
+                let meshPrim = MeshPrimitive(mesh: mesh, material: material, objectToWorld: currentTransform, worldToObject: currentTransform.inverse())
+                primitives.append(meshPrim)
+                
+                if primitives.count % 100_000 == 0 {
+                    print("[Memory Tracker] SceneBuilder holds \(primitives.count) primitives so far...")
                 }
                 
                 // 4. Return early since we process an array of shapes rather than a single shape
@@ -294,25 +293,11 @@ public class SceneBuilder {
             let material = namedMaterials[matName] ?? makeMaterial(type: matName, params: [:])
             print("Binding PLYMesh to material: \(matName) -> \(material)")
             
-            for i in 0..<mesh.nTriangles {
-                let tri = Triangle(
-                    objectToWorld: currentTransform,
-                    worldToObject: currentTransform.inverse(),
-                    reverseOrientation: false,
-                    mesh: mesh,
-                    triangleIndex: i
-                )
-                
-                var areaLight: AreaLight?
-                if let lightParams = state.graphicsState.currentAreaLight {
-                    let L = (lightParams["L"] as? Spectrumf) ?? Spectrumf(constant: 400.0)
-                    let light = DiffuseAreaLight(Lemit: L, shape: tri, twoSided: false)
-                    areaLight = light
-                    lights.append(light)
-                }
-                
-                let primitive = GeometricPrimitive(shape: tri, material: material, areaLight: areaLight)
-                primitives.append(primitive)
+            let meshPrim = MeshPrimitive(mesh: mesh, material: material, objectToWorld: currentTransform, worldToObject: currentTransform.inverse())
+            primitives.append(meshPrim)
+            
+            if primitives.count % 100_000 == 0 {
+                print("[Memory Tracker] SceneBuilder holds \(primitives.count) primitives so far...")
             }
             
             return

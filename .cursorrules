@@ -1,2 +1,3 @@
 1) Always make sure new files are added to the xcode project (by running `xcodegen generate`).
 2) Always consult https://pbr-book.org/4ed/contents when implementing or researching PBRT behaviors.
+3) Always refer to the PBRT C++ reference implementation at https://github.com/mmp/pbrt-v4.

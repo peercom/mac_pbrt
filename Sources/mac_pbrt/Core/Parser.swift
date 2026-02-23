@@ -100,51 +100,70 @@ public class PBRTLexer {
     private func readString() -> String {
         advance() // Skip opening quote
         var result = ""
+        // Use a fast path for simple strings without escapes
+        let start = currentIndex
         while currentIndex < text.endIndex {
             let c = text[currentIndex]
             if c == "\"" {
+                result = String(text[start..<currentIndex])
                 advance() // Skip closing quote
-                break
+                return result
             }
             if c == "\\" {
+                // Slower path for escaped strings: fallback to append
+                result = String(text[start..<currentIndex])
                 advance()
                 if currentIndex < text.endIndex {
                     result.append(text[currentIndex])
                     advance()
                 }
-            } else {
-                result.append(c)
-                advance()
+                while currentIndex < text.endIndex {
+                    let ec = text[currentIndex]
+                    if ec == "\"" {
+                        advance()
+                        return result
+                    }
+                    if ec == "\\" {
+                        advance()
+                        if currentIndex < text.endIndex {
+                            result.append(text[currentIndex])
+                            advance()
+                        }
+                    } else {
+                        result.append(ec)
+                        advance()
+                    }
+                }
+                return result
             }
+            advance()
         }
-        return result
+        return String(text[start..<currentIndex])
     }
     
     private func readNumber() -> Float? {
-        var str = ""
+        let start = currentIndex
         while currentIndex < text.endIndex {
             let c = text[currentIndex]
             if c.isNumber || c == "-" || c == "+" || c == "." || c == "e" || c == "E" {
-                str.append(c)
                 advance()
             } else {
                 break
             }
         }
-        return Float(str)
+        return Float(text[start..<currentIndex])
     }
     
     private func readUnquoted() -> String {
-        var result = ""
+        let start = currentIndex
         while currentIndex < text.endIndex {
             let c = text[currentIndex]
             if c.isWhitespace || c.isNewline || c == "[" || c == "]" || c == "\"" || c == "#" {
                 break
             }
-            result.append(c)
             advance()
         }
-        return result
+        return String(text[start..<currentIndex])
     }
 }
 
@@ -378,7 +397,7 @@ public class PBRTParser {
             _ = lexer.nextToken() // Consume the decl string
             
             // Param decl is "type name", e.g. "float radius"
-            let parts = paramDecl.split(separator: " ")
+            let parts = paramDecl.split(separator: " ", maxSplits: 1)
             if parts.count != 2 { continue }
             
             let type = String(parts[0])

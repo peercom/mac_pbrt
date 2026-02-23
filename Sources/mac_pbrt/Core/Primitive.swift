@@ -57,3 +57,42 @@ public struct SimpleAggregate: Primitive {
         return closestHit
     }
 }
+
+public struct MeshPrimitive: Primitive {
+    public let mesh: TriangleMesh
+    public let material: Material?
+    public let objectToWorld: Transform
+    public let worldToObject: Transform
+    
+    public init(mesh: TriangleMesh, material: Material?, objectToWorld: Transform, worldToObject: Transform) {
+        self.mesh = mesh
+        self.material = material
+        self.objectToWorld = objectToWorld
+        self.worldToObject = worldToObject
+    }
+    
+    public func bounds() -> Bounds3f {
+        var b = Bounds3f()
+        for i in 0..<mesh.p.count {
+            b = b.union(objectToWorld.apply(mesh.p[i]))
+        }
+        return b
+    }
+    
+    public func intersect(ray: Ray) -> (tHit: Float, si: SurfaceInteraction)? {
+        // GPU only parser - Fallback for CPU
+        var closestHit: (tHit: Float, si: SurfaceInteraction)? = nil
+        var rayCopy = ray
+        let nTriangles = mesh.nTriangles
+        
+        for i in 0..<nTriangles {
+            let tri = Triangle(objectToWorld: objectToWorld, worldToObject: worldToObject, reverseOrientation: false, mesh: mesh, triangleIndex: i)
+            if var hit = tri.intersect(ray: rayCopy) {
+                material?.computeBSDF(si: &hit.si)
+                closestHit = hit
+                rayCopy.tMax = hit.tHit
+            }
+        }
+        return closestHit
+    }
+}

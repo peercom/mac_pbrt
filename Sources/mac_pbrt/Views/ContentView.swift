@@ -338,7 +338,18 @@ struct ContentView: View {
                 
                 if now.timeIntervalSince(lastUpdateTime) >= 0.5 || p >= 1.0 {
                     let centerColor = film.getPixel(x: resX / 2, y: resY / 2)
-                    print("GUI Live Preview [\(String(format: "%.1f", p * 100))%]: Center Pixel = (\(centerColor.values[0]), \(centerColor.values[1]), \(centerColor.values[2]))")
+                    let debugText = "GUI Live Preview [\(String(format: "%.1f", p * 100))%]: Center Pixel = (\(centerColor.values[0]), \(centerColor.values[1]), \(centerColor.values[2]))\n"
+                    print(debugText)
+                    if let data = debugText.data(using: .utf8) {
+                        let fileURL = URL(fileURLWithPath: "/Users/holgervonameln/Desktop/pbrt_debug.txt")
+                        if let handle = try? FileHandle(forWritingTo: fileURL) {
+                            handle.seekToEndOfFile()
+                            handle.write(data)
+                            try? handle.close()
+                        } else {
+                            try? data.write(to: fileURL)
+                        }
+                    }
                     
                     previewImage = film.makeImage(exposure: currentExposure)
                     lastUpdateTime = now
@@ -353,10 +364,11 @@ struct ContentView: View {
             }
             
             // 6. Finalize
+            let outPath = UserDefaults.standard.string(forKey: "cli_out") ?? "/tmp/output.png"
             if let cgImage = film.makeImage(exposure: currentExposure) {
                 let bitmapRep = NSBitmapImageRep(cgImage: cgImage)
                 if let pngData = bitmapRep.representation(using: .png, properties: [:]) {
-                    try? pngData.write(to: URL(fileURLWithPath: "/tmp/output.png"))
+                    try? pngData.write(to: URL(fileURLWithPath: outPath))
                 }
                 
                 let nsImage = NSImage(cgImage: cgImage, size: NSSize(width: resX, height: resY))
@@ -365,12 +377,18 @@ struct ContentView: View {
                     self.isRendering = false
                     self.currentStep = "Finished"
                     self.progress = 1.0
+                    if UserDefaults.standard.string(forKey: "cli_file") != nil {
+                        exit(0)
+                    }
                 }
             } else {
                 await MainActor.run {
                     self.isRendering = false
                     self.currentStep = "Finished"
                     self.progress = 1.0
+                    if UserDefaults.standard.string(forKey: "cli_file") != nil {
+                        exit(0)
+                    }
                 }
             }
         }

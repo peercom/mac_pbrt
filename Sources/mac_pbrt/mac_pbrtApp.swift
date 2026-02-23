@@ -1,7 +1,6 @@
 import SwiftUI
 import Foundation
 
-@main
 struct mac_pbrtApp: App {
     var body: some Scene {
         WindowGroup {
@@ -25,6 +24,79 @@ struct mac_pbrtApp: App {
         
         Settings {
             SettingsView()
+        }
+    }
+}
+
+@main
+enum MainLoader {
+    static func main() async {
+        setbuf(stdout, nil)
+        
+        let args = CommandLine.arguments
+        if let fileIdx = args.firstIndex(of: "--file"), fileIdx + 1 < args.count {
+            let path = args[fileIdx + 1]
+            let fileURL = URL(fileURLWithPath: path)
+            let isGPU = args.contains("--gpu")
+            let outPath = args.firstIndex(of: "--out").map { args[$0 + 1] } ?? "/tmp/output.png"
+            
+            print("Starting Headless CLI Render for: \(path)")
+            print("GPU Engine: \(isGPU)")
+            print("Output Path: \(outPath)")
+            
+            // Render headlessly
+            await runHeadless(sceneURL: fileURL, isGPU: isGPU, outPath: outPath)
+            exit(0)
+        } else {
+            // No CLI Arguments, run standard SwiftUI app
+            mac_pbrtApp.main()
+        }
+    }
+    
+    static func runHeadless(sceneURL: URL, isGPU: Bool, outPath: String) async {
+        do {
+            let lexer = try PBRTLexer(contentsOf: sceneURL)
+            let parser = PBRTParser(lexer: lexer)
+            guard let parsed = parser.parse() else {
+                print("Failed to parse scene!")
+                return
+            }
+            
+            let scene = parsed.scene
+            let camera = parsed.camera
+            
+            var res = (x: 400, y: 300)
+            if let perspCamera = camera as? PerspectiveCamera {
+                res = perspCamera.fullResolution
+            }
+            
+            // Hardcoding 16 samples for UI test CLI default match
+            let samplesPerPixel = UserDefaults.standard.integer(forKey: "pixelSamples") > 0 ? UserDefaults.standard.integer(forKey: "pixelSamples") : 16
+            
+            let film = Film(resolution: res, diagonal: 1.0, filename: "output.png")
+            let sampler = IndependentSampler(samplesPerPixel: samplesPerPixel)
+            
+            let integrator: Integrator
+            if isGPU {
+                integrator = WavefrontIntegrator(camera: camera, sampler: sampler, film: film)
+            } else {
+                integrator = SamplerIntegrator(camera: camera, sampler: sampler, film: film)
+            }
+            
+            print("Building Acceleration Structures & Tracing Rays...")
+            integrator.render(scene: scene) { p in
+                print("Render Progress: \(String(format: "%.1f", p * 100))%")
+            }
+            
+            if let cgImage = film.makeImage(exposure: 1.0) {
+                let bitmapRep = NSBitmapImageRep(cgImage: cgImage)
+                if let pngData = bitmapRep.representation(using: .png, properties: [:]) {
+                    try? pngData.write(to: URL(fileURLWithPath: outPath))
+                    print("Finished Render. Output saved to \(outPath)")
+                }
+            }
+        } catch {
+            print("CLI Render Error: \(error)")
         }
     }
 }

@@ -352,6 +352,11 @@ public class PLYParser {
             return nil
         }
         
+        let vMB = Double(vertices.count * MemoryLayout<Point3f>.stride) / 1_048_576.0
+        let iMB = Double(indices.count * MemoryLayout<Int>.stride) / 1_048_576.0
+        
+        print("[Memory Tracker] PLY Mesh Loaded: \(nTriangles) Triangles, \(vertices.count) Vertices (V: \(String(format: "%.2f", vMB)) MB, I: \(String(format: "%.2f", iMB)) MB)")
+        
         return TriangleMesh(
             nTriangles: nTriangles,
             nVertices: vertices.count,
