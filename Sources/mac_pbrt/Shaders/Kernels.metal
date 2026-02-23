@@ -95,8 +95,12 @@ kernel void generate_rays(
     
     uint index = id.y * resolution.x + id.x;
     
-    // Use rasterToCamera directly with pixel coordinates
-    float2 pRaster = float2(id.x, id.y) + 0.5f;
+    // Use rasterToCamera with pixel coordinates + jitter for anti-aliasing
+    float2 jitter = float2(
+        fract(sin(dot(float2(id.x, id.y) + sampleIndex, float2(12.9898f, 78.233f))) * 43758.5453f) - 0.5f,
+        fract(cos(dot(float2(id.y, id.x) - sampleIndex, float2(4.898f, 7.23f))) * 23421.631f) - 0.5f
+    );
+    float2 pRaster = float2(id.x, id.y) + 0.5f + jitter;
     float4 pCamera = invProjection * float4(pRaster.x, pRaster.y, 0.0f, 1.0f);
     pCamera /= pCamera.w;
     
@@ -192,7 +196,13 @@ kernel void shade_surface(
         }
         
         // Background color should also be affected by throughput from previous mirror bounces
-        pixels[index].color += float4(color * ray.throughput, 1.0f);
+        float3 addedLight = color * ray.throughput;
+        if (!isnan(addedLight.x) && !isnan(addedLight.y) && !isnan(addedLight.z) &&
+            !isinf(addedLight.x) && !isinf(addedLight.y) && !isinf(addedLight.z)) {
+            // Clamp to prevent fireflies / overexposure from exploding throughputs
+            addedLight = clamp(addedLight, float3(0.0f), float3(10.0f));
+            pixels[index].color += float4(addedLight, 1.0f);
+        }
         
         rays[index].active = false;
         return;
@@ -273,11 +283,18 @@ kernel void shade_surface(
             float3 wi = reflect(-wo, n_face);
             rays[index].origin = hit.p + n_face * 0.005f;
             rays[index].direction = wi;
+            // CPU Mirror reflection doesn't tint with Kt, uses Kr (currently Kr is stored in albedo if it's a mirror, but here glass Kt is stored in albedo). 
+            // In a full PBRT implementation Glass has Kt and Kr. Here we approximate by leaving throughput unmodified for reflection (or you could multiply by a Kr if passed).
+            // Actually, we must multiply by F to conserve energy if we were splitting rays, but since we roulette, the expected value already accounts for it if we divide by the PDF.
+            // Since our PDF is exactly F for reflection and 1-F for transmission, the F's cancel out! 
+            // So we just keep throughput as is for reflection.
         } else {
             float cosThetaT = sqrt(1.0f - sin2ThetaT);
             float3 wi = eta * -wo + (eta * cosThetaIVal - cosThetaT) * n_face;
             rays[index].origin = hit.p - n_face * 0.005f;
             rays[index].direction = wi;
+            // For transmission, we must multiply by the albedo (Kt).
+            // In CPU we also divided by abs(wi.z) because of solid angle compression, but here we keep it simple.
             rays[index].throughput *= albedo; 
         }
         return;
@@ -343,7 +360,12 @@ kernel void shade_surface(
                 }
             }
         }
-        pixels[index].color += float4(radiance * throughput, 1.0f);
+        float3 addedLight = radiance * throughput;
+        if (!isnan(addedLight.x) && !isnan(addedLight.y) && !isnan(addedLight.z) &&
+            !isinf(addedLight.x) && !isinf(addedLight.y) && !isinf(addedLight.z)) {
+            addedLight = clamp(addedLight, float3(0.0f), float3(10.0f));
+            pixels[index].color += float4(addedLight, 1.0f);
+        }
         
         // Indirect Lighting (Bounce)
         float rnd1 = fract(sin(dot(hit.p.xy, float2(12.9898f, 78.233f))) * 43758.5453f + (float)sampleIndex * 0.1f);
@@ -423,7 +445,12 @@ kernel void shade_surface(
             }
         }
         
-        pixels[index].color += float4(radiance * throughput, 1.0f);
+        float3 addedLight = radiance * throughput;
+        if (!isnan(addedLight.x) && !isnan(addedLight.y) && !isnan(addedLight.z) &&
+            !isinf(addedLight.x) && !isinf(addedLight.y) && !isinf(addedLight.z)) {
+            addedLight = clamp(addedLight, float3(0.0f), float3(10.0f));
+            pixels[index].color += float4(addedLight, 1.0f);
+        }
         rays[index].active = false;
     }
 }

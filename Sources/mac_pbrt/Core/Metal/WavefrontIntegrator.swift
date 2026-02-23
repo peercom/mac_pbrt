@@ -2,6 +2,10 @@ import Metal
 import MetalKit
 import Foundation
 import simd
+
+nonisolated(unsafe) fileprivate var globalMetalTextureCacheQueue = DispatchQueue(label: "MetalTextureCacheQueue")
+nonisolated(unsafe) fileprivate var globalMetalTextureCache: [String: MTLTexture] = [:]
+
 public class WavefrontIntegrator: Integrator {
     private let camera: Camera
     private let film: Film
@@ -119,19 +123,39 @@ public class WavefrontIntegrator: Integrator {
                             if let existingTexIdx = textureMap[filename] {
                                 albedoTexIndex = existingTexIdx
                             } else {
-                                let url = URL(fileURLWithPath: filename)
-                                do {
-                                    let options: [MTKTextureLoader.Option: Any] = [
-                                        .generateMipmaps: true,
-                                        .SRGB: true,
-                                        .origin: MTKTextureLoader.Origin.bottomLeft
-                                    ]
-                                    let tex = try textureLoader.newTexture(URL: url, options: options)
+                                // 1. Check Global Cache
+                                var cachedTex: MTLTexture? = nil
+                                globalMetalTextureCacheQueue.sync {
+                                    cachedTex = globalMetalTextureCache[filename]
+                                }
+                                
+                                if let tex = cachedTex {
                                     albedoTexIndex = Int32(textures.count)
                                     textures.append(tex)
                                     textureMap[filename] = albedoTexIndex
-                                } catch {
-                                    print("GPU Texture Load Error: \(error)")
+                                    print("GPU Texture Cache Hit: \(filename)")
+                                } else {
+                                    // 2. Load from disk
+                                    let url = URL(fileURLWithPath: filename)
+                                    do {
+                                        let options: [MTKTextureLoader.Option: Any] = [
+                                            .generateMipmaps: true,
+                                            .SRGB: true,
+                                            .origin: MTKTextureLoader.Origin.bottomLeft
+                                        ]
+                                        let tex = try textureLoader.newTexture(URL: url, options: options)
+                                        
+                                        globalMetalTextureCacheQueue.sync {
+                                            globalMetalTextureCache[filename] = tex
+                                        }
+                                        
+                                        albedoTexIndex = Int32(textures.count)
+                                        textures.append(tex)
+                                        textureMap[filename] = albedoTexIndex
+                                        print("GPU Texture Cache Miss: Loaded \(filename)")
+                                    } catch {
+                                        print("GPU Texture Load Error: \(error)")
+                                    }
                                 }
                             }
                         }
@@ -336,20 +360,25 @@ public class WavefrontIntegrator: Integrator {
             commandBuffer.commit()
             commandBuffer.waitUntilCompleted()
             
+            
+            // Read back to Film for live preview (throttle readbacks for performance?)
+            // We'll read back every sample for simplicity and real-time accuracy since UI updates are throttled inside ContentView anyway.
+            readBackToFilm(pixelBuffer: pixelBuffer, res: res, currentSamples: s + 1)
+            
             progress?(Double(s + 1) / Double(totalSamples))
         }
-        
-        // 4. Read back and update film
+    }
+    
+    private func readBackToFilm(pixelBuffer: MTLBuffer, res: (x: Int, y: Int), currentSamples: Int) {
         let pixelPtr = pixelBuffer.contents().assumingMemoryBound(to: GPU_FilmPixel.self)
-        let exactSamples = Float(totalSamples)
+        let totalSamplesFloat = Float(currentSamples)
+        let invW = totalSamplesFloat > 0.0 ? (1.0 / totalSamplesFloat) : 1.0
         
         for y in 0..<res.y {
             for x in 0..<res.x {
                 let idx = y * res.x + x
                 let gpuPixel = pixelPtr[idx]
                 
-                // Explicitly divide the accumulated sum by the total samples
-                let invW = exactSamples > 0 ? (1.0 / exactSamples) : 1.0
                 let avgColor = Spectrumf(values: [
                     gpuPixel.color.x * invW,
                     gpuPixel.color.y * invW,
@@ -357,7 +386,14 @@ public class WavefrontIntegrator: Integrator {
                     1.0
                 ])
                 
-                film.addSample(pFilm: Point3f(Float(x), Float(y), 0), L: avgColor, weight: exactSamples)
+                if x == 20 && y == 50 {
+                    if currentSamples % 10 == 0 || currentSamples <= 2 {
+                        print("GPU Object Pixel at sample \(currentSamples): avgColor=(\(avgColor.values[0]), \(avgColor.values[1]), \(avgColor.values[2])) raw accum=(\(gpuPixel.color.x))")
+                    }
+                }
+                
+                // Set pixel directly with weight 1.0 since it's already averaged
+                film.setPixel(x: x, y: y, L: avgColor, weight: 1.0)
             }
         }
     }

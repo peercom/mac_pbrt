@@ -5,6 +5,10 @@ public enum ImageWrapMode {
     case repeatMode, black, clamp
 }
 
+nonisolated(unsafe) fileprivate var mipmapCacheQueue = DispatchQueue(label: "MIPMapCacheQueue")
+nonisolated(unsafe) fileprivate var mipmapDataCache: [String: Any] = [:]
+nonisolated(unsafe) fileprivate var mipmapResCache: [String: (width: Int, height: Int)] = [:]
+
 public class MIPMap<T> {
     private var resolution: (width: Int, height: Int) = (0, 0)
     private var data: [T] = []
@@ -14,6 +18,22 @@ public class MIPMap<T> {
     public init(filename: String, wrapMode: ImageWrapMode = .repeatMode, scale: Float = 1.0, convert: @escaping (Spectrumf) -> T) {
         self.wrapMode = wrapMode
         self.fallback = convert(Spectrumf(constant: 0))
+        
+        let cacheKey = "\(filename)_\(scale)_\(T.self)"
+        var loadedFromCache = false
+        mipmapCacheQueue.sync {
+            if let cachedData = mipmapDataCache[cacheKey] as? [T], let cachedRes = mipmapResCache[cacheKey] {
+                self.data = cachedData
+                self.resolution = cachedRes
+                loadedFromCache = true
+            }
+        }
+        
+        if loadedFromCache {
+            print("MIPMap: Loaded texture from cache: \(filename)")
+            return
+        }
+
         
         let url: URL
         if filename.hasPrefix("file://") || filename.hasPrefix("http") {
@@ -54,6 +74,11 @@ public class MIPMap<T> {
         }
         self.data = texData
         print("MIPMap: Successfully loaded \(width)x\(height) texture.")
+        
+        mipmapCacheQueue.sync {
+            mipmapDataCache[cacheKey] = self.data
+            mipmapResCache[cacheKey] = self.resolution
+        }
     }
     
     public func lookup(s: Float, t: Float) -> T {

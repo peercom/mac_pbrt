@@ -9,6 +9,7 @@ extension Notification.Name {
 struct ContentView: View {
     @State private var isRendering = false
     @State private var progress: Double = 0.0
+    @State private var currentStep: String = ""
     @State private var renderedImage: NSImage?
     
     @AppStorage("pixelSamples") private var samples: Int = 16
@@ -58,6 +59,9 @@ struct ContentView: View {
         
         if panel.runModal() == .OK, let url = panel.url {
             self.loadedSceneURL = url
+            self.renderedImage = nil
+            self.progress = 0.0
+            self.currentStep = "Loaded \(url.lastPathComponent)"
         }
     }
     
@@ -126,15 +130,6 @@ struct ContentView: View {
                         .aspectRatio(contentMode: .fit)
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                         .padding(8)
-                } else if isRendering {
-                    VStack {
-                        ProgressView(value: progress)
-                            .padding()
-                            .tint(.blue)
-                        Text("Tracing Rays...")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
                 } else {
                     Text("Ready to Render")
                         .foregroundStyle(.secondary)
@@ -210,13 +205,25 @@ struct ContentView: View {
                 .tint(isRendering ? .red : .blue)
                 .disabled(width < 1 || height < 1)
             }
+
+            if isRendering {
+                VStack(spacing: 4) {
+                    ProgressView(value: progress)
+                        .tint(.blue)
+                    Text(currentStep)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.top, 4)
+            }
         }
     }
 
     func startRender() {
         isRendering = true
         progress = 0
-        renderedImage = nil
+        currentStep = "Parsing Scene..."
+        // We do *not* clear the previous renderedImage here, so it remains visible as the background until the new render updates it.
         
         // Capture state values before entering detached task
         let currentWidth = width
@@ -300,6 +307,10 @@ struct ContentView: View {
                 )
             }
             
+            Task { @MainActor in
+                self.currentStep = "Building Acceleration Structures..."
+            }
+            
             // 3. Setup Film & Sampler
             let film = Film(resolution: res, diagonal: 1.0, filename: "output.png")
             let sampler = IndependentSampler(samplesPerPixel: samplesPerPixel)
@@ -313,9 +324,31 @@ struct ContentView: View {
             }
             
             // 5. Render
+            Task { @MainActor in
+                self.currentStep = "Tracing Rays..."
+            }
+            
+            var lastUpdateTime = Date()
+            let resX = res.x
+            let resY = res.y
+            
             integrator.render(scene: scene) { p in
+                let now = Date()
+                var previewImage: CGImage? = nil
+                
+                if now.timeIntervalSince(lastUpdateTime) >= 0.5 || p >= 1.0 {
+                    let centerColor = film.getPixel(x: resX / 2, y: resY / 2)
+                    print("GUI Live Preview [\(String(format: "%.1f", p * 100))%]: Center Pixel = (\(centerColor.values[0]), \(centerColor.values[1]), \(centerColor.values[2]))")
+                    
+                    previewImage = film.makeImage(exposure: currentExposure)
+                    lastUpdateTime = now
+                }
+                
                 Task { @MainActor in
                     self.progress = p
+                    if let cgImage = previewImage {
+                        self.renderedImage = NSImage(cgImage: cgImage, size: NSSize(width: resX, height: resY))
+                    }
                 }
             }
             
@@ -326,10 +359,17 @@ struct ContentView: View {
                     try? pngData.write(to: URL(fileURLWithPath: "/tmp/output.png"))
                 }
                 
-                let nsImage = NSImage(cgImage: cgImage, size: NSSize(width: res.x, height: res.y))
+                let nsImage = NSImage(cgImage: cgImage, size: NSSize(width: resX, height: resY))
                 await MainActor.run {
                     self.renderedImage = nsImage
                     self.isRendering = false
+                    self.currentStep = "Finished"
+                    self.progress = 1.0
+                }
+            } else {
+                await MainActor.run {
+                    self.isRendering = false
+                    self.currentStep = "Finished"
                     self.progress = 1.0
                 }
             }

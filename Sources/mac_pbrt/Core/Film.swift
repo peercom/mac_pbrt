@@ -26,6 +26,19 @@ public class Film {
         }
     }
 
+    public func setPixel(x: Int, y: Int, L: Spectrumf, weight: Float = 1.0) {
+        if x >= 0 && x < fullResolution.x && y >= 0 && y < fullResolution.y {
+            let index = y * fullResolution.x + x
+            pixels[index] = L
+            weights[index] = weight
+        }
+    }
+
+    public func clear() {
+        self.pixels = Array(repeating: Spectrumf(constant: 0), count: fullResolution.x * fullResolution.y)
+        self.weights = Array(repeating: 0.0, count: fullResolution.x * fullResolution.y)
+    }
+
     public func getPixel(x: Int, y: Int) -> Spectrumf {
         pixels[y * fullResolution.x + x]
     }

@@ -65,7 +65,7 @@ final class RenderTests: XCTestCase {
     }
     
     func testHeadlessRenderGPU() throws {
-        let sceneURL = URL(fileURLWithPath: "/Users/holgervonameln/Desktop/test.pbrt")
+        let sceneURL = URL(fileURLWithPath: "/Users/holgervonameln/Desktop/quadrics.pbrt")
         let lexer = try PBRTLexer(contentsOf: sceneURL)
         let parser = PBRTParser(lexer: lexer)
         
@@ -80,7 +80,7 @@ final class RenderTests: XCTestCase {
             res = perspCamera.fullResolution
         }
         let film = Film(resolution: res, diagonal: 1.0, filename: "out_gpu.png")
-        let sampler = IndependentSampler(samplesPerPixel: 16)
+        let sampler = IndependentSampler(samplesPerPixel: 100)
         
         let integrator = WavefrontIntegrator(camera: parsed.camera, sampler: sampler, film: film)
         
