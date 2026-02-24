@@ -63,6 +63,54 @@ public class WavefrontIntegrator: Integrator {
         self.intersectRaysPipeline = intersectPipeline
         self.shadeSurfacePipeline = shadePipeline
     }
+    private func loadGPUTexture(tex: Texture<Spectrumf>, textures: inout [MTLTexture], textureMap: inout [String: Int32], textureLoader: MTKTextureLoader) -> Int32 {
+        var targetImgTex: ImageTexture<Spectrumf>? = nil
+        if let imgTex = tex as? ImageTexture<Spectrumf> {
+            targetImgTex = imgTex
+        } else if let scaleTex = tex as? ScaleTexture<Spectrumf>, let imgTex = scaleTex.tex as? ImageTexture<Spectrumf> {
+            targetImgTex = imgTex
+        }
+        
+        guard let imgTex = targetImgTex else { return -1 }
+        let filename = imgTex.filename
+        if let existingTexIdx = textureMap[filename] {
+            return existingTexIdx
+        }
+        
+        var cachedTex: MTLTexture? = nil
+        globalMetalTextureCacheQueue.sync {
+            cachedTex = globalMetalTextureCache[filename]
+        }
+        
+        if let texMetal = cachedTex {
+            let albedoTexIndex = Int32(textures.count)
+            textures.append(texMetal)
+            textureMap[filename] = albedoTexIndex
+            print("GPU Texture Cache Hit: \(filename)")
+            return albedoTexIndex
+        } else {
+            let url = URL(fileURLWithPath: filename)
+            do {
+                let options: [MTKTextureLoader.Option: Any] = [
+                    .generateMipmaps: true,
+                    .SRGB: true,
+                    .origin: MTKTextureLoader.Origin.bottomLeft
+                ]
+                let texMetal = try textureLoader.newTexture(URL: url, options: options)
+                globalMetalTextureCacheQueue.sync {
+                    globalMetalTextureCache[filename] = texMetal
+                }
+                let albedoTexIndex = Int32(textures.count)
+                textures.append(texMetal)
+                textureMap[filename] = albedoTexIndex
+                print("GPU Texture Cache Miss: Loaded \(filename)")
+                return albedoTexIndex
+            } catch {
+                print("GPU Texture Load Error: \(error)")
+                return -1
+            }
+        }
+    }
     
     private func collectPrimitives(primitive: Primitive,
                                    allVertices: inout [Point3f],
@@ -130,49 +178,11 @@ public class WavefrontIntegrator: Integrator {
                     if let matte = mat as? MatteMaterial {
                         type = 0
                         albedoColor = matte.kd.evaluate(si: dummySI).toSIMD3()
-                        
-                        if let imgTex = matte.kd as? ImageTexture<Spectrumf> {
-                            let filename = imgTex.filename
-                            if let existingTexIdx = textureMap[filename] {
-                                albedoTexIndex = existingTexIdx
-                            } else {
-                                var cachedTex: MTLTexture? = nil
-                                globalMetalTextureCacheQueue.sync {
-                                    cachedTex = globalMetalTextureCache[filename]
-                                }
-                                
-                                if let tex = cachedTex {
-                                    albedoTexIndex = Int32(textures.count)
-                                    textures.append(tex)
-                                    textureMap[filename] = albedoTexIndex
-                                    print("GPU Texture Cache Hit: \(filename)")
-                                } else {
-                                    let url = URL(fileURLWithPath: filename)
-                                    do {
-                                        let options: [MTKTextureLoader.Option: Any] = [
-                                            .generateMipmaps: true,
-                                            .SRGB: true,
-                                            .origin: MTKTextureLoader.Origin.bottomLeft
-                                        ]
-                                        let tex = try textureLoader.newTexture(URL: url, options: options)
-                                        
-                                        globalMetalTextureCacheQueue.sync {
-                                            globalMetalTextureCache[filename] = tex
-                                        }
-                                        
-                                        albedoTexIndex = Int32(textures.count)
-                                        textures.append(tex)
-                                        textureMap[filename] = albedoTexIndex
-                                        print("GPU Texture Cache Miss: Loaded \(filename)")
-                                    } catch {
-                                        print("GPU Texture Load Error: \(error)")
-                                    }
-                                }
-                            }
-                        }
+                        albedoTexIndex = loadGPUTexture(tex: matte.kd, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
                     } else if let plastic = mat as? PlasticMaterial {
                         type = 4
                         albedoColor = plastic.kd.evaluate(si: dummySI).toSIMD3()
+                        albedoTexIndex = loadGPUTexture(tex: plastic.kd, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
                         var r = plastic.roughness.evaluate(si: dummySI)
                         r = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: r)
                         roughness = simd_float2(r, r)
@@ -264,51 +274,11 @@ public class WavefrontIntegrator: Integrator {
                     if let matte = mat as? MatteMaterial {
                         type = 0
                         albedoColor = matte.kd.evaluate(si: dummySI).toSIMD3()
-                        
-                        if let imgTex = matte.kd as? ImageTexture<Spectrumf> {
-                            let filename = imgTex.filename
-                            if let existingTexIdx = textureMap[filename] {
-                                albedoTexIndex = existingTexIdx
-                            } else {
-                                // 1. Check Global Cache
-                                var cachedTex: MTLTexture? = nil
-                                globalMetalTextureCacheQueue.sync {
-                                    cachedTex = globalMetalTextureCache[filename]
-                                }
-                                
-                                if let tex = cachedTex {
-                                    albedoTexIndex = Int32(textures.count)
-                                    textures.append(tex)
-                                    textureMap[filename] = albedoTexIndex
-                                    print("GPU Texture Cache Hit: \(filename)")
-                                } else {
-                                    // 2. Load from disk
-                                    let url = URL(fileURLWithPath: filename)
-                                    do {
-                                        let options: [MTKTextureLoader.Option: Any] = [
-                                            .generateMipmaps: true,
-                                            .SRGB: true,
-                                            .origin: MTKTextureLoader.Origin.bottomLeft
-                                        ]
-                                        let tex = try textureLoader.newTexture(URL: url, options: options)
-                                        
-                                        globalMetalTextureCacheQueue.sync {
-                                            globalMetalTextureCache[filename] = tex
-                                        }
-                                        
-                                        albedoTexIndex = Int32(textures.count)
-                                        textures.append(tex)
-                                        textureMap[filename] = albedoTexIndex
-                                        print("GPU Texture Cache Miss: Loaded \(filename)")
-                                    } catch {
-                                        print("GPU Texture Load Error: \(error)")
-                                    }
-                                }
-                            }
-                        }
+                        albedoTexIndex = loadGPUTexture(tex: matte.kd, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
                     } else if let plastic = mat as? PlasticMaterial {
                         type = 4
                         albedoColor = plastic.kd.evaluate(si: dummySI).toSIMD3()
+                        albedoTexIndex = loadGPUTexture(tex: plastic.kd, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
                         var r = plastic.roughness.evaluate(si: dummySI)
                         r = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: r)
                         roughness = simd_float2(r, r)

@@ -44,8 +44,8 @@ public class ConstantTexture<T>: Texture<T> {
 }
 
 public class ScaleTexture<T>: Texture<T> {
-    private let tex: Texture<T>
-    private let scale: Texture<T>
+    public let tex: Texture<T>
+    public let scale: Texture<T>
     private let multiply: (T, T) -> T
     
     public init(tex: Texture<T>, scale: Texture<T>, multiply: @escaping (T, T) -> T) {
