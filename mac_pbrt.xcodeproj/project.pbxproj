@@ -36,6 +36,7 @@
 		76D245EA075E89D82D56DBD5 /* ParserState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17998DF7FBBD3AC19B1B1B30 /* ParserState.swift */; };
 		78C0D4D0ECCF6D9FBEB01970 /* MetalAccelerationStructure.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD0573A0FEAAD323A42DF335 /* MetalAccelerationStructure.swift */; };
 		7922D2F5091DF987934C37DA /* Bounds.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65F45BD16DA357EFC03C4B67 /* Bounds.swift */; };
+		79E457E392B2532C72338051 /* LayeredBxDF.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EB02F49A8434B0F21BCFCC0 /* LayeredBxDF.swift */; };
 		7AE418547D873DF1641E9179 /* Primitive.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17D4F35BD362FA5622966E47 /* Primitive.swift */; };
 		7C77B10C1BEE800DFAD9CEC0 /* SphereTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09616CFB0270DC7D5E3DDC0C /* SphereTests.swift */; };
 		80FB3CA27978BA30A7A6B8F4 /* Ray.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D81785561C29FE5B5846B9E /* Ray.swift */; };
@@ -94,6 +95,7 @@
 		285120911F99D07872BE5535 /* WavefrontIntegrator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WavefrontIntegrator.swift; sourceTree = "<group>"; };
 		286B764FBF4E685F6FC1E8DF /* Spectrum.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Spectrum.swift; sourceTree = "<group>"; };
 		2C6BB2B50A345076AF311CFF /* CameraTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraTests.swift; sourceTree = "<group>"; };
+		2EB02F49A8434B0F21BCFCC0 /* LayeredBxDF.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LayeredBxDF.swift; sourceTree = "<group>"; };
 		39F9C9F27290D22EE786EB75 /* Integrator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Integrator.swift; sourceTree = "<group>"; };
 		3D161AA61456BDD257923417 /* PLYParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PLYParser.swift; sourceTree = "<group>"; };
 		4046960388D8661F43F8B1F4 /* mac_pbrtTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = mac_pbrtTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -249,6 +251,7 @@
 				4E9EF3434C42A1A5BD7FD9B5 /* Primes.swift */,
 				806C0EB0E6A3CA1A44039547 /* HaltonSampler.swift */,
 				E568666827FF3C9EE5CC4B03 /* Filter.swift */,
+				2EB02F49A8434B0F21BCFCC0 /* LayeredBxDF.swift */,
 			);
 			path = Core;
 			sourceTree = "<group>";
@@ -417,6 +420,7 @@
 				1FB9C2B39E2B6920F196ED1D /* Primes.swift in Sources */,
 				DBCCBBB3CD250C7710BBEBF5 /* HaltonSampler.swift in Sources */,
 				B5F6CC9822CE4D91D99E8597 /* Filter.swift in Sources */,
+				79E457E392B2532C72338051 /* LayeredBxDF.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

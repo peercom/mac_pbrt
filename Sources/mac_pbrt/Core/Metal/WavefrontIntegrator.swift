@@ -189,6 +189,18 @@ public class WavefrontIntegrator: Integrator {
                         r = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: r)
                         roughness = simd_float2(r, r)
                         k = plastic.ks.evaluate(si: dummySI).toSIMD3() // Store Ks in k for now
+                    } else if let coatedDiffuse = mat as? CoatedDiffuseMaterial {
+                        type = 4
+                        albedoColor = coatedDiffuse.reflectance.evaluate(si: dummySI).toSIMD3()
+                        albedoTexIndex = loadGPUTexture(tex: coatedDiffuse.reflectance, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
+                        var ur = coatedDiffuse.uRoughness.evaluate(si: dummySI)
+                        var vr = coatedDiffuse.vRoughness.evaluate(si: dummySI)
+                        if coatedDiffuse.remapRoughness {
+                            ur = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: ur)
+                            vr = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: vr)
+                        }
+                        roughness = simd_float2(ur, vr)
+                        k = simd_float3(1.0, 1.0, 1.0)
                     } else if let mirror = mat as? MirrorMaterial {
                         type = 1
                         albedoColor = mirror.kr.evaluate(si: dummySI).toSIMD3()
@@ -285,6 +297,18 @@ public class WavefrontIntegrator: Integrator {
                         r = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: r)
                         roughness = simd_float2(r, r)
                         k = plastic.ks.evaluate(si: dummySI).toSIMD3()
+                    } else if let coatedDiffuse = mat as? CoatedDiffuseMaterial {
+                        type = 4
+                        albedoColor = coatedDiffuse.reflectance.evaluate(si: dummySI).toSIMD3()
+                        albedoTexIndex = loadGPUTexture(tex: coatedDiffuse.reflectance, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
+                        var ur = coatedDiffuse.uRoughness.evaluate(si: dummySI)
+                        var vr = coatedDiffuse.vRoughness.evaluate(si: dummySI)
+                        if coatedDiffuse.remapRoughness {
+                            ur = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: ur)
+                            vr = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: vr)
+                        }
+                        roughness = simd_float2(ur, vr)
+                        k = simd_float3(1.0, 1.0, 1.0)
                     } else if let mirror = mat as? MirrorMaterial {
                         type = 1
                         albedoColor = mirror.kr.evaluate(si: dummySI).toSIMD3()

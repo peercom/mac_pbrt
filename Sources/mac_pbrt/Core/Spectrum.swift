@@ -28,6 +28,12 @@ public struct SampledSpectrum<T: PBRTFloat>: Spectrum {
         return res
     }
 
+    public static func - (lhs: SampledSpectrum, rhs: SampledSpectrum) -> SampledSpectrum {
+        var res = lhs
+        for i in 0..<Self.nSpectralSamples { res.values[i] -= rhs.values[i] }
+        return res
+    }
+
     public static func * (lhs: SampledSpectrum, rhs: SampledSpectrum) -> SampledSpectrum {
         var res = lhs
         for i in 0..<Self.nSpectralSamples { res.values[i] *= rhs.values[i] }

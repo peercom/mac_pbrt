@@ -1,0 +1,26 @@
+LookAt 0 2 5  0 0 0  0 1 0
+Camera "perspective" "float fov" [ 40 ]
+
+Sampler "halton" "integer pixelsamples" [ 128 ]
+Integrator "path"
+
+Film "rgb" "string filename" [ "test_coateddiffuse.png" ]
+     "integer xresolution" [ 400 ] "integer yresolution" [ 400 ]
+
+WorldBegin
+
+LightSource "infinite" "rgb L" [ 1.0 1.0 1.0 ]
+
+AttributeBegin
+    Material "coateddiffuse"
+        "rgb reflectance" [ 0.8 0.1 0.1 ]
+        "float uroughness" [ 0.05 ]
+        "float vroughness" [ 0.05 ]
+        "float thickness" [ 0.05 ]
+        "float eta" [ 1.5 ]
+        "rgb albedo" [ 0.9 0.9 0.9 ]
+        "float g" [ 0.0 ]
+    Shape "sphere" "float radius" [ 1.0 ]
+AttributeEnd
+
+WorldEnd

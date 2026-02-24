@@ -96,9 +96,23 @@ public class SceneBuilder {
             return MetalMaterial(eta: eta, k: k, uRoughness: roughness, vRoughness: roughness, remapRoughness: remap)
         } else if type == "coateddiffuse" {
             let reflectance = getSpectrumTexture(name: "reflectance", params: params, defaultVal: Spectrumf(constant: 0.5))
-            // The BMW scene passes roughness as a float array [ 0 ]
-            let roughness = getFloatTexture(name: "roughness", params: params, defaultVal: 0.001)
-            return PlasticMaterial(kd: reflectance, ks: ConstantTexture(value: Spectrumf(constant: 1.0)), roughness: roughness)
+            
+            var ur = getFloatTexture(name: "uroughness", params: params, defaultVal: 0.0)
+            var vr = getFloatTexture(name: "vroughness", params: params, defaultVal: 0.0)
+            if let paramsRoughness = params["roughness"] {
+                ur = getFloatTexture(name: "roughness", params: params, defaultVal: 0.0)
+                vr = ur
+            }
+            
+            let thickness = getFloatTexture(name: "thickness", params: params, defaultVal: 0.01)
+            let eta = getFloatTexture(name: "eta", params: params, defaultVal: 1.5)
+            let albedo = getSpectrumTexture(name: "albedo", params: params, defaultVal: Spectrumf(constant: 0.0))
+            let g = (params["g"] as? Float) ?? 0.0
+            let maxDepth = (params["maxdepth"] as? Int) ?? 10
+            let nSamples = (params["nsamples"] as? Int) ?? 1
+            let remap = (params["remaproughness"] as? Bool) ?? true
+            
+            return CoatedDiffuseMaterial(reflectance: reflectance, uRoughness: ur, vRoughness: vr, thickness: thickness, eta: eta, albedo: albedo, g: g, maxDepth: maxDepth, nSamples: nSamples, remapRoughness: remap)
         } else if type == "mix" {
             let amount = getFloatTexture(name: "amount", params: params, defaultVal: 0.5)
             

@@ -150,6 +150,62 @@ kernel void generate_rays(
     rays[index].active = true;
 }
 
+inline void sample_infinite_light(thread RNG* rng, float3 n, GPU_Light light, texture2d<float> envMap, thread float3& L, thread float3& Li, thread float& dist) {
+    float r1 = rand_float(rng);
+    float r2 = rand_float(rng);
+    float z = r1; // uniform hemisphere: cosTheta is uniform
+    float r = sqrt(max(0.0f, 1.0f - z*z));
+    float phi = 2.0f * M_PI_F * r2;
+    
+    // tangent space to world space:
+    float3 L_local = float3(r * cos(phi), r * sin(phi), z);
+    float3 ss = (abs(n.x) > 0.1f) ? normalize(cross(n, float3(0, 1, 0))) : normalize(cross(n, float3(1, 0, 0)));
+    float3 ts = cross(n, ss);
+    L = normalize(L_local.x * ss + L_local.y * ts + L_local.z * n);
+    
+    // Note: PDF for uniform hemisphere is 1 / (2PI). So weight = 2PI.
+    Li = light.color * 2.0f * M_PI_F; 
+    
+    if (!is_null_texture(envMap)) {
+        float3 d = L;
+        float px = abs(d.x), py = abs(d.y), pz = abs(d.z);
+        float r_tex = sqrt(max(0.0f, 1.0f - pz));
+        float a = max(px, py), b = min(px, py);
+        b = a == 0.0f ? 0.0f : b / a;
+        
+        const float t1 = 0.4067585662467884896f * 1e-5f;
+        const float t2 = 0.6362265452740161349f;
+        const float t3 = 0.6157201789828021349f * 1e-2f;
+        const float t4 = -0.2473337332812689441f;
+        const float t5 = 0.8817706647753162947f * 1e-1f;
+        const float t6 = 0.4190388180291657359f * 1e-1f;
+        const float t7 = -0.2513909723434835093f * 1e-1f;
+        
+        float phi_tex = b * (t1 + b * (t2 + b * (t3 + b * (t4 + b * (t5 + b * (t6 + b * t7))))));
+        if (px < py) phi_tex = 1.0f - phi_tex;
+        
+        float v = phi_tex * r_tex;
+        float u = r_tex - v;
+        if (d.z < 0.0f) { float tmp = u; u = 1.0f - v; v = 1.0f - tmp; }
+        u = copysign(u, d.x);
+        v = copysign(v, d.y);
+        float2 uv = float2(0.5f * (u + 1.0f), 0.5f * (v + 1.0f));
+        constexpr sampler linearSampler(coord::normalized, filter::linear, address::clamp_to_edge);
+        float4 texel = envMap.sample(linearSampler, uv);
+        Li = texel.xyz * light.color * 2.0f * M_PI_F;
+    }
+    
+    dist = 1000.0f;
+}
+
+inline float3 clamp_firefly(float3 L, float maxLuminance) {
+    float lum = 0.2126f * L.x + 0.7152f * L.y + 0.0722f * L.z;
+    if (lum > maxLuminance) {
+        return L * (maxLuminance / lum);
+    }
+    return L;
+}
+
 kernel void intersect_rays(
     device GPU_Ray *rays [[buffer(0)]],
     device GPU_Intersection *hits [[buffer(1)]],
@@ -275,7 +331,7 @@ kernel void shade_surface(
         }
         
         // Background color should also be affected by throughput from previous mirror bounces
-        float3 addedLight = color * ray.throughput;
+        float3 addedLight = clamp_firefly(color * ray.throughput, 10.0f);
         if (!isnan(addedLight.x) && !isnan(addedLight.y) && !isnan(addedLight.z) &&
             !isinf(addedLight.x) && !isinf(addedLight.y) && !isinf(addedLight.z)) {
             pixels[index].color += float4(addedLight, 1.0f);
@@ -393,6 +449,8 @@ kernel void shade_surface(
         
         // Direct Lighting (Shadow Rays)
         float3 radiance = float3(0, 0, 0);
+        RNG rng_dl;
+        init_rng(&rng_dl, index, sampleIndex * 3812497ULL + 12345ULL);
         for (uint i = 0; i < lightCount; ++i) {
             GPU_Light light = lights[i];
             float3 L;
@@ -400,8 +458,7 @@ kernel void shade_surface(
             float dist;
             
             if (light.type == 2) {
-                radiance += light.color * 0.25f; // Ambient approximation
-                continue;
+                sample_infinite_light(&rng_dl, n, light, envMap, L, Li, dist);
             } else if (light.type == 0) {
                 float3 toLight = light.position - hit.p;
                 dist = length(toLight);
@@ -446,7 +503,7 @@ kernel void shade_surface(
                     }
             }
         }
-        float3 addedLight = radiance * throughput;
+        float3 addedLight = clamp_firefly(radiance * throughput, 10.0f);
         if (!isnan(addedLight.x) && !isnan(addedLight.y) && !isnan(addedLight.z) &&
             !isinf(addedLight.x) && !isinf(addedLight.y) && !isinf(addedLight.z)) {
             pixels[index].color += float4(addedLight, 1.0f);
@@ -516,6 +573,8 @@ kernel void shade_surface(
         
         // Direct Lighting
         float3 radiance = float3(0, 0, 0);
+        RNG rng_dl;
+        init_rng(&rng_dl, index, sampleIndex * 3812497ULL + 12345ULL);
         for (uint i = 0; i < lightCount; ++i) {
             GPU_Light light = lights[i];
             float3 L;
@@ -523,8 +582,7 @@ kernel void shade_surface(
             float dist;
             
             if (light.type == 2) {
-                radiance += albedo * light.color * 0.25f;
-                continue;
+                sample_infinite_light(&rng_dl, n, light, envMap, L, Li, dist);
             } else if (light.type == 0) {
                 float3 toLight = light.position - hit.p;
                 dist = length(toLight);
@@ -576,7 +634,7 @@ kernel void shade_surface(
             }
         }
         
-        float3 addedLight = radiance * throughput;
+        float3 addedLight = clamp_firefly(radiance * throughput, 10.0f);
         if (!isnan(addedLight.x) && !isnan(addedLight.y) && !isnan(addedLight.z) &&
             !isinf(addedLight.x) && !isinf(addedLight.y) && !isinf(addedLight.z)) {
             pixels[index].color += float4(addedLight, 1.0f);
@@ -656,6 +714,9 @@ kernel void shade_surface(
     } else { // Matte (Diffuse)
         float3 radiance = float3(0, 0, 0);
         
+        RNG rng_dl;
+        init_rng(&rng_dl, index, sampleIndex * 3812497ULL + 34567ULL);
+        
         for (uint i = 0; i < lightCount; ++i) {
             GPU_Light light = lights[i];
             float3 L;
@@ -663,10 +724,7 @@ kernel void shade_surface(
             float dist;
             
             if (light.type == 2) { // Infinite / Ambient Approximation
-                // Scale by 0.25 to approximate an average HDRI environment map irradiance 
-                // instead of a uniformly blinding 1.0 white sky
-                radiance += albedo * light.color * 0.25f;
-                continue;
+                sample_infinite_light(&rng_dl, n, light, envMap, L, Li, dist);
             } else if (light.type == 0) { // Point
                 float3 toLight = light.position - hit.p;
                 dist = length(toLight);
@@ -696,7 +754,7 @@ kernel void shade_surface(
         }
         
         
-        float3 addedLight = radiance * throughput;
+        float3 addedLight = clamp_firefly(radiance * throughput, 10.0f);
         
         if (!isnan(addedLight.x) && !isnan(addedLight.y) && !isnan(addedLight.z) &&
             !isinf(addedLight.x) && !isinf(addedLight.y) && !isinf(addedLight.z)) {

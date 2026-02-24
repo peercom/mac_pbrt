@@ -8,10 +8,32 @@ public enum BxDFType: Int {
     case specular = 5
 }
 
+// MARK: - Local Shading Coordinate Math
+
+public func cosTheta(_ w: Vector3f) -> Float { return w.z }
+public func cos2Theta(_ w: Vector3f) -> Float { return w.z * w.z }
+public func absCosTheta(_ w: Vector3f) -> Float { return abs(w.z) }
+public func sin2Theta(_ w: Vector3f) -> Float { return max(0.0, 1.0 - cos2Theta(w)) }
+public func sinTheta(_ w: Vector3f) -> Float { return sqrt(sin2Theta(w)) }
+public func tanTheta(_ w: Vector3f) -> Float { return sinTheta(w) / cosTheta(w) }
+public func tan2Theta(_ w: Vector3f) -> Float { return sin2Theta(w) / cos2Theta(w) }
+public func cosPhi(_ w: Vector3f) -> Float { let st = sinTheta(w); return st == 0 ? 1 : min(max(w.x / st, -1.0), 1.0) }
+public func sinPhi(_ w: Vector3f) -> Float { let st = sinTheta(w); return st == 0 ? 0 : min(max(w.y / st, -1.0), 1.0) }
+public func cos2Phi(_ w: Vector3f) -> Float { let cp = cosPhi(w); return cp * cp }
+public func sin2Phi(_ w: Vector3f) -> Float { let sp = sinPhi(w); return sp * sp }
+
 public protocol BxDF {
     var type: [BxDFType] { get }
     func f(wo: Vector3f, wi: Vector3f) -> Spectrumf
     func sample_f(wo: Vector3f, u: (x: Float, y: Float)) -> (f: Spectrumf, wi: Vector3f, pdf: Float)?
+    func pdf(wo: Vector3f, wi: Vector3f) -> Float
+}
+
+public extension BxDF {
+    func pdf(wo: Vector3f, wi: Vector3f) -> Float {
+        let sameHemi = wo.z * wi.z > 0
+        return sameHemi ? abs(wi.z) * (1.0 / .pi) : 0.0
+    }
 }
 
 public class BSDF {
@@ -73,5 +95,74 @@ public class BSDF {
 extension Normal3f {
     func toVector() -> Vector3f {
         Vector3f(x, y, z)
+    }
+}
+
+// MARK: - Phase Functions
+
+public struct PhaseFunctionSample {
+    public let p: Float
+    public let wi: Vector3f
+    public let pdf: Float
+}
+
+public struct HGPhaseFunction {
+    public let g: Float
+
+    public init(g: Float) {
+        self.g = g
+    }
+
+    public func p(wo: Vector3f, wi: Vector3f) -> Float {
+        return HGPhaseFunction.HenyeyGreenstein(cosTheta: wo.dot(wi), g: g)
+    }
+
+    public func sample_p(wo: Vector3f, u: (x: Float, y: Float)) -> PhaseFunctionSample? {
+        var pdf: Float = 0.0
+        let wi = HGPhaseFunction.SampleHenyeyGreenstein(wo: wo, g: g, u: u, pdf: &pdf)
+        return PhaseFunctionSample(p: pdf, wi: wi, pdf: pdf)
+    }
+
+    public func pdf(wo: Vector3f, wi: Vector3f) -> Float {
+        return p(wo: wo, wi: wi)
+    }
+
+    public static func HenyeyGreenstein(cosTheta: Float, g: Float) -> Float {
+        let clampedG = min(max(g, -0.99), 0.99)
+        let denom = 1.0 + clampedG * clampedG + 2.0 * clampedG * cosTheta
+        return (1.0 / (4.0 * .pi)) * (1.0 - clampedG * clampedG) / (denom * sqrt(max(0.0, denom)))
+    }
+
+    public static func SampleHenyeyGreenstein(wo: Vector3f, g: Float, u: (x: Float, y: Float), pdf: inout Float) -> Vector3f {
+        let clampedG = min(max(g, -0.99), 0.99)
+
+        let cosTheta: Float
+        if abs(clampedG) < 1e-3 {
+            cosTheta = 1.0 - 2.0 * u.x
+        } else {
+            let sqrG = clampedG * clampedG
+            let term = (1.0 - sqrG) / (1.0 + clampedG - 2.0 * clampedG * u.x)
+            cosTheta = -1.0 / (2.0 * clampedG) * (1.0 + sqrG - term * term)
+        }
+
+        let sinTheta = sqrt(max(0.0, 1.0 - cosTheta * cosTheta))
+        let phi = 2.0 * .pi * u.y
+        
+        let z = wo
+        let x: Vector3f
+        if abs(z.x) > abs(z.y) {
+            let invLen = 1.0 / sqrt(z.x * z.x + z.z * z.z)
+            x = Vector3f(-z.z * invLen, 0.0, z.x * invLen)
+        } else {
+            let invLen = 1.0 / sqrt(z.y * z.y + z.z * z.z)
+            x = Vector3f(0.0, z.z * invLen, -z.y * invLen)
+        }
+        let y = z.cross(x)
+        
+        let wiLocal = Vector3f(sinTheta * cos(phi), sinTheta * sin(phi), cosTheta)
+        let wi = x * wiLocal.x + y * wiLocal.y + z * wiLocal.z
+
+        pdf = HenyeyGreenstein(cosTheta: cosTheta, g: clampedG)
+        return wi
     }
 }

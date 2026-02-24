@@ -102,3 +102,55 @@ public class GlassMaterial: Material {
         si.bsdf = bsdf
     }
 }
+
+// MARK: - CoatedDiffuseMaterial
+
+public class CoatedDiffuseMaterial: Material {
+    public let reflectance: Texture<Spectrumf>
+    public let uRoughness: Texture<Float>
+    public let vRoughness: Texture<Float>
+    public let thickness: Texture<Float>
+    public let eta: Texture<Float>
+    public let albedo: Texture<Spectrumf>
+    public let g: Float
+    public let maxDepth: Int
+    public let nSamples: Int
+    public let remapRoughness: Bool
+
+    public init(reflectance: Texture<Spectrumf>, uRoughness: Texture<Float>, vRoughness: Texture<Float>, thickness: Texture<Float>, eta: Texture<Float>, albedo: Texture<Spectrumf>, g: Float, maxDepth: Int, nSamples: Int, remapRoughness: Bool) {
+        self.reflectance = reflectance
+        self.uRoughness = uRoughness
+        self.vRoughness = vRoughness
+        self.thickness = thickness
+        self.eta = eta
+        self.albedo = albedo
+        self.g = g
+        self.maxDepth = maxDepth
+        self.nSamples = nSamples
+        self.remapRoughness = remapRoughness
+    }
+
+    public func computeBSDF(si: inout SurfaceInteraction) {
+        let e = eta.evaluate(si: si)
+        let bsdf = BSDF(si: si, eta: e)
+        
+        var ur = uRoughness.evaluate(si: si)
+        var vr = vRoughness.evaluate(si: si)
+        if remapRoughness {
+            ur = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: ur)
+            vr = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: vr)
+        }
+        let distrib = TrowbridgeReitzDistribution(alphax: ur, alphay: vr)
+        
+        let top = DielectricBxDF(eta: e, distrib: distrib)
+        let bottom = LambertianReflection(r: reflectance.evaluate(si: si))
+        
+        let t = thickness.evaluate(si: si)
+        let a = albedo.evaluate(si: si)
+        
+        let layered = LayeredBxDF(top: top, bottom: bottom, thickness: t, albedo: a, g: g, maxDepth: maxDepth, nSamples: nSamples)
+        
+        bsdf.add(layered)
+        si.bsdf = bsdf
+    }
+}
