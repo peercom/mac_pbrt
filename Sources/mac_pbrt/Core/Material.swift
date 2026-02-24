@@ -6,15 +6,23 @@ public protocol Material: AnyObject {
 
 public class MatteMaterial: Material {
     public let kd: Texture<Spectrumf> // Diffuse reflectivity
+    public let sigma: Texture<Float>  // Roughness
 
-    public init(kd: Texture<Spectrumf>) {
+    public init(kd: Texture<Spectrumf>, sigma: Texture<Float>) {
         self.kd = kd
+        self.sigma = sigma
     }
 
     public func computeBSDF(si: inout SurfaceInteraction) {
         let bsdf = BSDF(si: si)
         let r = kd.evaluate(si: si)
-        bsdf.add(LambertianReflection(r: r))
+        let sig = min(max(sigma.evaluate(si: si), 0.0), 90.0)
+        
+        if sig == 0 {
+            bsdf.add(LambertianReflection(r: r))
+        } else {
+            bsdf.add(OrenNayar(r: r, sigma: sig))
+        }
         si.bsdf = bsdf
     }
 }
@@ -30,6 +38,52 @@ public struct LambertianReflection: BxDF {
     public func f(wo: Vector3f, wi: Vector3f) -> Spectrumf {
         // Lambert's cosine law: f = R / pi
         return r * (1.0 / .pi)
+    }
+
+    public func sample_f(wo: Vector3f, u: (x: Float, y: Float)) -> (f: Spectrumf, wi: Vector3f, pdf: Float)? {
+        // Uniform hemisphere sampling placeholder (returning nil disables diffuse path tracing for now)
+        return nil
+    }
+}
+
+public struct OrenNayar: BxDF {
+    public let type: [BxDFType] = [.reflection, .diffuse]
+    private let r: Spectrumf
+    private let a, b: Float
+
+    public init(r: Spectrumf, sigma: Float) {
+        self.r = r
+        let sigmaRad = sigma * .pi / 180.0
+        let sigma2 = sigmaRad * sigmaRad
+        self.a = 1.0 - (sigma2 / (2.0 * (sigma2 + 0.33)))
+        self.b = 0.45 * sigma2 / (sigma2 + 0.09)
+    }
+
+    public func f(wo: Vector3f, wi: Vector3f) -> Spectrumf {
+        let sinThetaI = MicrofacetUtil.SinTheta(wi)
+        let sinThetaO = MicrofacetUtil.SinTheta(wo)
+
+        var maxCos: Float = 0
+        if sinThetaI > 1e-4 && sinThetaO > 1e-4 {
+            let sinPhiI = MicrofacetUtil.SinPhi(wi)
+            let cosPhiI = MicrofacetUtil.CosPhi(wi)
+            let sinPhiO = MicrofacetUtil.SinPhi(wo)
+            let cosPhiO = MicrofacetUtil.CosPhi(wo)
+            let dCos = cosPhiI * cosPhiO + sinPhiI * sinPhiO
+            maxCos = max(0.0, dCos)
+        }
+
+        let sinAlpha: Float
+        let tanBeta: Float
+        if MicrofacetUtil.AbsCosTheta(wi) > MicrofacetUtil.AbsCosTheta(wo) {
+            sinAlpha = sinThetaO
+            tanBeta = sinThetaI / MicrofacetUtil.AbsCosTheta(wi)
+        } else {
+            sinAlpha = sinThetaI
+            tanBeta = sinThetaO / MicrofacetUtil.AbsCosTheta(wo)
+        }
+
+        return r * (1.0 / .pi) * (a + b * maxCos * sinAlpha * tanBeta)
     }
 
     public func sample_f(wo: Vector3f, u: (x: Float, y: Float)) -> (f: Spectrumf, wi: Vector3f, pdf: Float)? {
@@ -96,6 +150,76 @@ public class PlasticMaterial: Material {
         // Specular coat evaluation is handled in the GPU shader explicitly for performance
         // (we just map this class to type 4 in WavefrontIntegrator).
         si.bsdf = bsdf
+    }
+}
+
+public struct ScaledBxDF: BxDF {
+    public let type: [BxDFType]
+    private let bxdf: BxDF
+    private let scale: Spectrumf
+
+    public init(bxdf: BxDF, scale: Spectrumf) {
+        self.bxdf = bxdf
+        self.scale = scale
+        self.type = bxdf.type
+    }
+
+    public func f(wo: Vector3f, wi: Vector3f) -> Spectrumf {
+        return scale * bxdf.f(wo: wo, wi: wi)
+    }
+
+    public func sample_f(wo: Vector3f, u: (x: Float, y: Float)) -> (f: Spectrumf, wi: Vector3f, pdf: Float)? {
+        if let sample = bxdf.sample_f(wo: wo, u: u) {
+            return (scale * sample.f, sample.wi, sample.pdf)
+        }
+        return nil
+    }
+}
+
+public class MixMaterial: Material {
+    public let m1: Material
+    public let m2: Material
+    public let amount: Texture<Float>
+
+    public init(m1: Material, m2: Material, amount: Texture<Float>) {
+        self.m1 = m1
+        self.m2 = m2
+        self.amount = amount
+    }
+
+    public func computeBSDF(si: inout SurfaceInteraction) {
+        let amt = min(max(amount.evaluate(si: si), 0.0), 1.0)
+        
+        var si1 = si
+        var si2 = si
+        
+        m1.computeBSDF(si: &si1)
+        m2.computeBSDF(si: &si2)
+        
+        let bsdf1 = si1.bsdf
+        let bsdf2 = si2.bsdf
+        
+        let mixedBSDF = BSDF(si: si)
+        
+        if let bsdf1 = bsdf1 {
+            let s1 = Spectrumf(constant: 1.0 - amt)
+            if !s1.isBlack() {
+                for bxdf in bsdf1.bxdfs {
+                    mixedBSDF.add(ScaledBxDF(bxdf: bxdf, scale: s1))
+                }
+            }
+        }
+        
+        if let bsdf2 = bsdf2 {
+            let s2 = Spectrumf(constant: amt)
+            if !s2.isBlack() {
+                for bxdf in bsdf2.bxdfs {
+                    mixedBSDF.add(ScaledBxDF(bxdf: bxdf, scale: s2))
+                }
+            }
+        }
+        
+        si.bsdf = mixedBSDF
     }
 }
 

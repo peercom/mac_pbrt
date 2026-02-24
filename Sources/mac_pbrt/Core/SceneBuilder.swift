@@ -34,13 +34,14 @@ public class SceneBuilder {
             let kr = getSpectrumTexture(name: "Kr", params: params, defaultVal: Spectrumf(constant: 1))
             return MirrorMaterial(kr: kr)
         } else if type == "subsurface" {
+            let sigma = getFloatTexture(name: "sigma", params: params, defaultVal: 0.0)
             if let texName = params["reflectance"] as? String, let tex = namedSpectrumTextures[texName] {
-                return MatteMaterial(kd: tex)
+                return MatteMaterial(kd: tex, sigma: sigma)
             } else if let val = params["reflectance"] as? Spectrumf {
-                return MatteMaterial(kd: ConstantTexture(value: val))
+                return MatteMaterial(kd: ConstantTexture(value: val), sigma: sigma)
             } else {
                 let kd = getSpectrumTexture(name: "Kd", params: params, defaultVal: Spectrumf(constant: 0.5))
-                return MatteMaterial(kd: kd)
+                return MatteMaterial(kd: kd, sigma: sigma)
             }
         } else if type == "metal" {
             let eta = getSpectrumTexture(name: "eta", params: params, defaultVal: Spectrumf(values: [0.15, 0.15, 0.15, 1.0])) // copper-ish fallback
@@ -62,7 +63,12 @@ public class SceneBuilder {
             if params["Kd"] == nil && params["kd"] == nil && params["reflectance"] != nil {
                 kd = getSpectrumTexture(name: "reflectance", params: params, defaultVal: Spectrumf(constant: 0.5))
             }
-            return MatteMaterial(kd: kd)
+            // PBRT diffuse models roughness primarily as `sigma` but sometimes `roughness`
+            var sigma = getFloatTexture(name: "sigma", params: params, defaultVal: 0.0)
+            if params["sigma"] == nil && params["roughness"] != nil {
+                sigma = getFloatTexture(name: "roughness", params: params, defaultVal: 0.0)
+            }
+            return MatteMaterial(kd: kd, sigma: sigma)
         } else if type == "dielectric" {
             let eta = getFloatTexture(name: "eta", params: params, defaultVal: 1.5)
             let remap = (params["remaproughness"] as? Bool) ?? true
@@ -94,29 +100,27 @@ public class SceneBuilder {
             let roughness = getFloatTexture(name: "roughness", params: params, defaultVal: 0.001)
             return PlasticMaterial(kd: reflectance, ks: ConstantTexture(value: Spectrumf(constant: 1.0)), roughness: roughness)
         } else if type == "mix" {
-            // For now, if it's a mix, we'll try to just return the first material or average their diffuse coats
+            let amount = getFloatTexture(name: "amount", params: params, defaultVal: 0.5)
+            
             if let matNames = params["materials"] as? [String] {
                 if matNames.count >= 2 {
-                    let m1 = namedMaterials[matNames[0]]
-                    let m2 = namedMaterials[matNames[1]]
-                    _ = getFloatTexture(name: "amount", params: params, defaultVal: 0.5)
+                    let m1name = matNames[0]
+                    let m2name = matNames[1]
                     
-                    // Super basic approximation: just return m1 for now if we can't blend them easily in the shader
-                    // In a full implementation we'd create a MixMaterial and handle it in the Integrator or Kernel.
-                    if let matte1 = m1 as? MatteMaterial, let _ = m2 as? MatteMaterial {
-                        // We could linearly interpolate if they are constant textures, but for now just fallback to matte1
-                        return matte1
-                    }
-                    return m1 ?? MatteMaterial(kd: ConstantTexture(value: Spectrumf(constant: 0.5)))
+                    let fallbackMat = MatteMaterial(kd: ConstantTexture(value: Spectrumf(constant: 0.5)), sigma: ConstantTexture(value: 0.0))
+                    let m1 = namedMaterials[m1name] ?? fallbackMat
+                    let m2 = namedMaterials[m2name] ?? fallbackMat
+                    
+                    return MixMaterial(m1: m1, m2: m2, amount: amount)
                 } else if matNames.count == 1 {
-                    return namedMaterials[matNames[0]] ?? MatteMaterial(kd: ConstantTexture(value: Spectrumf(constant: 0.5)))
+                    return namedMaterials[matNames[0]] ?? MatteMaterial(kd: ConstantTexture(value: Spectrumf(constant: 0.5)), sigma: ConstantTexture(value: 0.0))
                 }
             }
-            return MatteMaterial(kd: ConstantTexture(value: Spectrumf(constant: 0.5)))
+            return MatteMaterial(kd: ConstantTexture(value: Spectrumf(constant: 0.5)), sigma: ConstantTexture(value: 0.0))
         } else {
             // Default to parsed reflectance if available
             if let paramsRefl = params["reflectance"] as? Spectrumf {
-                return MatteMaterial(kd: ConstantTexture(value: paramsRefl))
+                return MatteMaterial(kd: ConstantTexture(value: paramsRefl), sigma: ConstantTexture(value: 0.0))
             }
             
             warnUnimplemented("Material '\(type)'")
@@ -131,7 +135,7 @@ public class SceneBuilder {
             let b = Float(hash & 0x0000FF) / 255.0
             let spec = Spectrumf(values: [r * 0.8 + 0.2, g * 0.8 + 0.2, b * 0.8 + 0.2, 1.0])
             
-            return MatteMaterial(kd: ConstantTexture(value: spec))
+            return MatteMaterial(kd: ConstantTexture(value: spec), sigma: ConstantTexture(value: 0.0))
         }
     }
     
@@ -174,7 +178,9 @@ public class SceneBuilder {
     }
     
     private func makeSpectrumTexture(texClass: String, params: [String: Any]) -> Texture<Spectrumf> {
-        let mapping = UVMapping2D()
+        let uscale = (params["uscale"] as? Float) ?? 1.0
+        let vscale = (params["vscale"] as? Float) ?? 1.0
+        let mapping = UVMapping2D(su: uscale, sv: vscale)
         if texClass == "imagemap" {
             if let filename = params["filename"] as? String {
                 let url: URL
@@ -195,13 +201,19 @@ public class SceneBuilder {
             let tex = getSpectrumTexture(name: "tex", params: params, defaultVal: Spectrumf(constant: 1.0))
             let scale = getSpectrumTexture(name: "scale", params: params, defaultVal: Spectrumf(constant: 1.0))
             return ScaleTexture<Spectrumf>(tex: tex, scale: scale, multiply: { a, b in a * b })
+        } else if texClass == "checkerboard" {
+            let tex1 = getSpectrumTexture(name: "tex1", params: params, defaultVal: Spectrumf(constant: 1.0))
+            let tex2 = getSpectrumTexture(name: "tex2", params: params, defaultVal: Spectrumf(constant: 0.0))
+            return CheckerboardTexture<Spectrumf>(mapping: mapping, tex1: tex1, tex2: tex2)
         }
         warnUnimplemented("Spectrum Texture '\(texClass)'")
         return ConstantTexture(value: Spectrumf(constant: 0.5))
     }
     
     private func makeFloatTexture(texClass: String, params: [String: Any]) -> Texture<Float> {
-        let mapping = UVMapping2D()
+        let uscale = (params["uscale"] as? Float) ?? 1.0
+        let vscale = (params["vscale"] as? Float) ?? 1.0
+        let mapping = UVMapping2D(su: uscale, sv: vscale)
         if texClass == "imagemap" {
             if let filename = params["filename"] as? String {
                 let url: URL
@@ -222,6 +234,10 @@ public class SceneBuilder {
             let tex = getFloatTexture(name: "tex", params: params, defaultVal: 1.0)
             let scale = getFloatTexture(name: "scale", params: params, defaultVal: 1.0)
             return ScaleTexture<Float>(tex: tex, scale: scale, multiply: { a, b in a * b })
+        } else if texClass == "checkerboard" {
+            let tex1 = getFloatTexture(name: "tex1", params: params, defaultVal: 1.0)
+            let tex2 = getFloatTexture(name: "tex2", params: params, defaultVal: 0.0)
+            return CheckerboardTexture<Float>(mapping: mapping, tex1: tex1, tex2: tex2)
         }
         warnUnimplemented("Float Texture '\(texClass)'")
         return ConstantTexture(value: 1.0)
@@ -452,12 +468,12 @@ public class SceneBuilder {
     
     public func makeSampler(name: String, params: [String: Any]) {
         let pixelsamples = (params["pixelsamples"] as? Int) ?? 16
-        if name == "halton" {
+        if name == "halton" || name == "sobol" {
             // Usually pbrt has full resolution, we can fall back to 1920x1080 if not known yet.
             // The Integrator or SceneBuilder might want to update this later if Film is parsed after Sampler.
             let fullRes = simd_int2(1920, 1080)
             self.sampler = HaltonSampler(samplesPerPixel: pixelsamples, fullResolution: fullRes)
-            print("Configured HaltonSampler with \(pixelsamples) samples per pixel.")
+            print("Configured \(name == "sobol" ? "HaltonSampler (aliased from Sobol)" : "HaltonSampler") with \(pixelsamples) samples per pixel.")
         } else if name == "independent" {
             self.sampler = IndependentSampler(samplesPerPixel: pixelsamples)
             print("Configured IndependentSampler with \(pixelsamples) samples per pixel.")

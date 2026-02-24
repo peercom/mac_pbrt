@@ -19,7 +19,7 @@ public class BSDF {
     public let ns: Normal3f
     public let ng: Normal3f
     public let ss, ts: Vector3f
-    private var bxdfs: [BxDF] = []
+    public private(set) var bxdfs: [BxDF] = []
 
     public init(si: SurfaceInteraction, eta: Float = 1.0) {
         self.eta = eta

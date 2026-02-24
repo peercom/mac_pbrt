@@ -261,9 +261,9 @@ struct ContentView: View {
             } else {
                 // Hardcoded fallback
                 let identity = Transform()
-                let greyMatte = MatteMaterial(kd: ConstantTexture(value: Spectrumf(values: [0.5, 0.5, 0.5, 1.0])))
-                let redMatte = MatteMaterial(kd: ConstantTexture(value: Spectrumf(values: [0.8, 0.2, 0.2, 1.0])))
-                let greenMatte = MatteMaterial(kd: ConstantTexture(value: Spectrumf(values: [0.2, 0.8, 0.2, 1.0])))
+                let greyMatte = MatteMaterial(kd: ConstantTexture(value: Spectrumf(values: [0.5, 0.5, 0.5, 1.0])), sigma: ConstantTexture(value: 0.0))
+                let redMatte = MatteMaterial(kd: ConstantTexture(value: Spectrumf(values: [0.8, 0.2, 0.2, 1.0])), sigma: ConstantTexture(value: 0.0))
+                let greenMatte = MatteMaterial(kd: ConstantTexture(value: Spectrumf(values: [0.2, 0.8, 0.2, 1.0])), sigma: ConstantTexture(value: 0.0))
                 let mirror = MirrorMaterial(kr: ConstantTexture(value: Spectrumf(values: [0.9, 0.9, 0.9, 1.0])))
                 
                 let floorTransform = Transform(Matrix4x4([

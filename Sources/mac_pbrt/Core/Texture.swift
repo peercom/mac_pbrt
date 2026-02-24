@@ -59,3 +59,25 @@ public class ScaleTexture<T>: Texture<T> {
         return multiply(tex.evaluate(si: si), scale.evaluate(si: si))
     }
 }
+
+public class CheckerboardTexture<T>: Texture<T> {
+    private let mapping: TextureMapping2D
+    private let tex1: Texture<T>
+    private let tex2: Texture<T>
+    
+    public init(mapping: TextureMapping2D, tex1: Texture<T>, tex2: Texture<T>) {
+        self.mapping = mapping
+        self.tex1 = tex1
+        self.tex2 = tex2
+        super.init()
+    }
+    
+    public override func evaluate(si: SurfaceInteraction) -> T {
+        let map = mapping.map(si: si)
+        if (Int(floor(map.s)) + Int(floor(map.t))) % 2 == 0 {
+            return tex1.evaluate(si: si)
+        } else {
+            return tex2.evaluate(si: si)
+        }
+    }
+}
