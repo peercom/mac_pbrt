@@ -121,7 +121,7 @@ public class SceneBuilder {
             
             var ur = getFloatTexture(name: "uroughness", params: params, defaultVal: 0.0)
             var vr = getFloatTexture(name: "vroughness", params: params, defaultVal: 0.0)
-            if let paramsRoughness = params["roughness"] {
+            if params["roughness"] != nil {
                 ur = getFloatTexture(name: "roughness", params: params, defaultVal: 0.0)
                 vr = ur
             }
@@ -193,8 +193,13 @@ public class SceneBuilder {
     }
     
     private func getSpectrumTexture(name: String, params: [String: Any], defaultVal: Spectrumf) -> Texture<Spectrumf> {
-        if let texName = params[name] as? String, let tex = namedSpectrumTextures[texName] {
-            return tex
+        if let texName = params[name] as? String {
+            if let tex = namedSpectrumTextures[texName] {
+                return tex
+            }
+            if let spec = Spectrumf.getNamedSpectrum(texName) {
+                return ConstantTexture(value: spec)
+            }
         } else if let val = params[name] as? Spectrumf {
             return ConstantTexture(value: val)
         } else if let val = params[name] as? Float {
@@ -363,6 +368,80 @@ public class SceneBuilder {
                 p2: p2,
                 phiMax: phiMax
             )
+        case "bilinearmesh":
+            print("Parsing bilinearmesh")
+            var indices = params["indices"] as? [Int]
+            guard let points = params["P"] as? [Point3f] else {
+                print("Warning: Missing 'P' arrays in bilinear mesh")
+                return
+            }
+            
+            // Implicit indices if omitted
+            if indices == nil {
+                if points.count == 4 {
+                    indices = [0, 1, 2, 3]
+                } else {
+                    print("Error: Vertex indices 'indices' must be provided with bilinear patch mesh shape if points.count != 4.")
+                    return
+                }
+            }
+            
+            guard let validIndices = indices else { return }
+            
+            if validIndices.count % 4 != 0 {
+                print("Error: Bilinear mesh indices count must be a multiple of 4. Got \(validIndices.count)")
+                return
+            }
+            
+            var triIndices: [Int] = []
+            triIndices.reserveCapacity((validIndices.count / 4) * 6)
+            
+            for i in stride(from: 0, to: validIndices.count, by: 4) {
+                let v00 = validIndices[i]
+                let v10 = validIndices[i+1]
+                let v01 = validIndices[i+2]
+                let v11 = validIndices[i+3]
+                
+                // Triangle 1: (0,0) -> (1,0) -> (1,1) == v00, v10, v11
+                triIndices.append(v00)
+                triIndices.append(v10)
+                triIndices.append(v11)
+                
+                // Triangle 2: (0,0) -> (1,1) -> (0,1) == v00, v11, v01
+                triIndices.append(v00)
+                triIndices.append(v11)
+                triIndices.append(v01)
+            }
+            
+            let uv = params["uv"] as? [(u: Float, v: Float)]
+            var triUVs: [(u: Float, v: Float)]? = nil
+            if uv != nil {
+                // Since bilinearmesh is implicitly generated out of discrete sub-patches, we just pass the raw input UV stream downward. TriangleMesh currently doesn't re-index UVs per-face, it binds them per-vertex.
+                triUVs = uv
+            }
+            
+            let nTriangles = triIndices.count / 3
+            let mesh = TriangleMesh(
+                nTriangles: nTriangles,
+                nVertices: points.count,
+                vertexIndices: triIndices,
+                p: points,
+                n: params["N"] as? [Normal3f],
+                uv: triUVs
+            )
+            
+            let matName = state.graphicsState.currentMaterial
+            let material = namedMaterials[matName] ?? makeMaterial(type: matName, params: [:])
+            
+            let meshPrim = MeshPrimitive(mesh: mesh, material: material, objectToWorld: currentTransform, worldToObject: currentTransform.inverse())
+            
+            if let activeInstance = activeInstanceName {
+                instancedPrimitives[activeInstance, default: []].append(meshPrim)
+            } else {
+                primitives.append(meshPrim)
+            }
+            
+            return
         case "trianglemesh":
             print("Parsing trianglemesh")
             // 1. Extract raw arrays
@@ -456,6 +535,7 @@ public class SceneBuilder {
                 let L = (lightParams["L"] as? Spectrumf) ?? Spectrumf(constant: 400.0)
                 let light = DiffuseAreaLight(Lemit: L, shape: s, twoSided: false)
                 areaLight = light
+                print("DEBUG: Attached AreaLight to shape '\(type)' with L=\(L)")
                 lights.append(light)
             }
             
@@ -474,19 +554,25 @@ public class SceneBuilder {
         
         switch type {
         case "point":
-            let i = (params["I"] as? Spectrumf) ?? Spectrumf(constant: 1)
+            var I = (params["I"] as? Spectrumf) ?? Spectrumf(constant: 1)
+            let scale = (params["scale"] as? Float) ?? 1.0
+            I = I * scale
             let from = (params["from"] as? Point3f) ?? Point3f(0, 0, 0)
             let pLight = currentTransform.apply(from)
-            lights.append(PointLight(pLight: pLight, i: i))
+            lights.append(PointLight(pLight: pLight, i: I))
         case "distant":
-            let L = (params["L"] as? Spectrumf) ?? Spectrumf(constant: 1)
+            var L = (params["L"] as? Spectrumf) ?? Spectrumf(constant: 1)
+            let scale = (params["scale"] as? Float) ?? 1.0
+            L = L * scale
             let from = (params["from"] as? Point3f) ?? Point3f(0, 0, 0)
             let to = (params["to"] as? Point3f) ?? Point3f(0, 0, 1)
             // Transform directly applying to direction in parser world space
             let dir = currentTransform.apply(from - to).normalized()
             lights.append(DistantLight(wLight: dir, l: L))
         case "infinite":
-            let L = (params["L"] as? Spectrumf) ?? Spectrumf(constant: 1)
+            var L = (params["L"] as? Spectrumf) ?? Spectrumf(constant: 1)
+            let scale = (params["scale"] as? Float) ?? 1.0
+            L = L * scale
             var filename: String? = nil
             if let texName = params["filename"] as? String {
                 if let base = self.baseURL {
@@ -495,7 +581,63 @@ public class SceneBuilder {
                     filename = texName
                 }
             }
-            let light = InfiniteAreaLight(lightToWorld: currentTransform, L: L, filename: filename)
+            if let fn = filename {
+                let light = ImageInfiniteLight(lightToWorld: currentTransform, L: L, filename: fn)
+                lights.append(light)
+            } else {
+                let light = InfiniteAreaLight(lightToWorld: currentTransform, L: L, filename: nil)
+                lights.append(light)
+            }
+        case "spot":
+            var I = (params["I"] as? Spectrumf) ?? Spectrumf(constant: 1)
+            let scale = (params["scale"] as? Float) ?? 1.0
+            I = I * scale
+            let coneAngle = (params["coneangle"] as? Float) ?? 30.0
+            let coneDelta = (params["conedeltaangle"] as? Float) ?? 5.0
+            let from = (params["from"] as? Point3f) ?? Point3f(0, 0, 0)
+            let to = (params["to"] as? Point3f) ?? Point3f(0, 0, 1)
+            let dir = (to - from).normalized()
+            // Orient Z+ axis matching spotlight direction vector
+            let up = abs(dir.z) < 0.999 ? Vector3f(0,0,1) : Vector3f(1,0,0)
+            let rx = dir.cross(up).normalized()
+            let ry = rx.cross(dir).normalized()
+            let T = Transform.translate(from.toVector())
+            let R = Matrix4x4([
+                [rx.x, rx.y, rx.z, 0],
+                [ry.x, ry.y, ry.z, 0],
+                [dir.x, dir.y, dir.z, 0],
+                [0, 0, 0, 1]
+            ])
+            let objToWorld = currentTransform * T * Transform(R)
+            
+            let light = SpotLight(pObjToWorld: objToWorld, I: I, totalWidth: coneAngle, falloffStart: coneAngle - coneDelta)
+            lights.append(light)
+        case "goniometric":
+            var I = (params["I"] as? Spectrumf) ?? Spectrumf(constant: 1)
+            let scale = (params["scale"] as? Float) ?? 1.0
+            I = I * scale
+            var filename: String = ""
+            if let texName = params["mapname"] as? String {
+                filename = texName
+                if let base = self.baseURL, !filename.hasPrefix("/") {
+                    filename = base.deletingLastPathComponent().appendingPathComponent(filename).path
+                }
+            }
+            let light = GoniometricLight(pObjToWorld: currentTransform, I: I, texMapName: filename)
+            lights.append(light)
+        case "projection":
+            var I = (params["I"] as? Spectrumf) ?? Spectrumf(constant: 1)
+            let scale = (params["scale"] as? Float) ?? 1.0
+            I = I * scale
+            let fov = (params["fov"] as? Float) ?? 45.0
+            var filename: String = ""
+            if let texName = params["mapname"] as? String {
+                filename = texName
+                if let base = self.baseURL, !filename.hasPrefix("/") {
+                    filename = base.deletingLastPathComponent().appendingPathComponent(filename).path
+                }
+            }
+            let light = ProjectionLight(pObjToWorld: currentTransform, I: I, texMapName: filename, fov: fov)
             lights.append(light)
         default:
             warnUnimplemented("LightSource '\(type)'")

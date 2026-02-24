@@ -11,6 +11,7 @@ struct ContentView: View {
     @State private var progress: Double = 0.0
     @State private var currentStep: String = ""
     @State private var renderedImage: NSImage?
+    @State private var currentFilm: Film?
     
     @AppStorage("pixelSamples") private var samples: Int = 16
     @AppStorage("renderWidth") private var width: Int = 400
@@ -83,10 +84,47 @@ struct ContentView: View {
         panel.allowedContentTypes = [.png]
         panel.canCreateDirectories = true
         
+        let formatView = NSView(frame: NSRect(x: 0, y: 0, width: 220, height: 30))
+        let formatLabel = NSTextField(labelWithString: "Format:")
+        formatLabel.isEditable = false
+        formatLabel.isBordered = false
+        formatLabel.drawsBackground = false
+        formatLabel.frame = NSRect(x: 0, y: 5, width: 60, height: 20)
+        let formatPopup = NSPopUpButton(frame: NSRect(x: 65, y: 4, width: 140, height: 24))
+        formatPopup.addItems(withTitles: ["PNG Image", "OpenEXR Image"])
+        formatView.addSubview(formatLabel)
+        formatView.addSubview(formatPopup)
+        
+        let accessoryWrapper = SavePanelDelegateWrapper(panel: panel)
+        formatPopup.target = accessoryWrapper
+        formatPopup.action = #selector(SavePanelDelegateWrapper.formatChanged(_:))
+        
+        panel.accessoryView = formatView
+        var retainedWrapper: SavePanelDelegateWrapper? = accessoryWrapper
+        
         if panel.runModal() == .OK, let url = panel.url {
+            retainedWrapper = nil
+            let ext = url.pathExtension.lowercased()
             do {
-                try pngData.write(to: url)
-                print("Image saved successfully to \(url.path)")
+                if ext == "exr" {
+                    guard let film = currentFilm, let hdrCGImage = film.makeHDRImage() else {
+                        print("Failed to generate HDR image")
+                        return
+                    }
+                    guard let dest = CGImageDestinationCreateWithURL(url as CFURL, "com.ilm.openexr-image" as CFString, 1, nil) else {
+                        print("Failed to create EXR destination")
+                        return
+                    }
+                    CGImageDestinationAddImage(dest, hdrCGImage, nil)
+                    if CGImageDestinationFinalize(dest) {
+                        print("EXR saved successfully to \(url.path)")
+                    } else {
+                        print("Failed to finalize EXR")
+                    }
+                } else {
+                    try pngData.write(to: url)
+                    print("Image saved successfully to \(url.path)")
+                }
             } catch {
                 print("Error saving image: \(error.localizedDescription)")
             }
@@ -315,6 +353,10 @@ struct ContentView: View {
             let film = Film(resolution: res, diagonal: 1.0, filename: "output.png", filter: scene.pixelFilter)
             let sampler = scene.sampler ?? IndependentSampler(samplesPerPixel: samplesPerPixel)
             
+            Task { @MainActor in
+                self.currentFilm = film
+            }
+            
             // 4. Integrator
             let integrator: Integrator
             if isGPU {
@@ -365,12 +407,24 @@ struct ContentView: View {
             
             // 6. Finalize
             let outPath = UserDefaults.standard.string(forKey: "cli_out") ?? "/tmp/output.png"
-            if let cgImage = film.makeImage(exposure: currentExposure) {
-                let bitmapRep = NSBitmapImageRep(cgImage: cgImage)
-                if let pngData = bitmapRep.representation(using: .png, properties: [:]) {
-                    try? pngData.write(to: URL(fileURLWithPath: outPath))
+            let outExt = URL(fileURLWithPath: outPath).pathExtension.lowercased()
+            
+            if outExt == "exr" {
+                if let hdrCGImage = film.makeHDRImage() {
+                    let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: outPath) as CFURL, "com.ilm.openexr-image" as CFString, 1, nil)!
+                    CGImageDestinationAddImage(dest, hdrCGImage, nil)
+                    CGImageDestinationFinalize(dest)
                 }
-                
+            } else {
+                if let cgImage = film.makeImage(exposure: currentExposure) {
+                    let bitmapRep = NSBitmapImageRep(cgImage: cgImage)
+                    if let pngData = bitmapRep.representation(using: .png, properties: [:]) {
+                        try? pngData.write(to: URL(fileURLWithPath: outPath))
+                    }
+                }
+            }
+
+            if let cgImage = film.makeImage(exposure: currentExposure) {
                 let nsImage = NSImage(cgImage: cgImage, size: NSSize(width: resX, height: resY))
                 await MainActor.run {
                     self.renderedImage = nsImage
@@ -391,6 +445,25 @@ struct ContentView: View {
                     }
                 }
             }
+        }
+    }
+}
+
+@MainActor
+class SavePanelDelegateWrapper: NSObject {
+    weak var panel: NSSavePanel?
+    init(panel: NSSavePanel) { self.panel = panel }
+    
+    @objc func formatChanged(_ sender: NSPopUpButton) {
+        guard let panel = panel else { return }
+        let isEXR = sender.indexOfSelectedItem == 1
+        panel.allowedContentTypes = isEXR ? [UTType("com.ilm.openexr-image")!] : [.png]
+        
+        let currentName = panel.nameFieldStringValue as NSString
+        let base = currentName.deletingPathExtension
+        
+        if !base.isEmpty {
+            panel.nameFieldStringValue = base + (isEXR ? ".exr" : ".png")
         }
     }
 }

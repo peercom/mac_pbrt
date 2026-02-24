@@ -5,7 +5,11 @@ Integrator "volpath" "integer maxdepth" [5]
 Film "rgb" "string filename" ["light_area.exr"] "integer xresolution" [400] "integer yresolution" [400]
 
 WorldBegin
-  AttributeBegin\n      Translate 0 4 0\n      AreaLightSource "diffuse" "rgb L" [20 20 20]\n      Shape "sphere" "float radius" [0.5]\n    AttributeEnd
+  AttributeBegin
+      Translate 0 4 0
+      AreaLightSource "diffuse" "rgb L" [20 20 20]
+      Shape "sphere" "float radius" [0.5]
+    AttributeEnd
   
   AttributeBegin
     Translate 0 -1 0

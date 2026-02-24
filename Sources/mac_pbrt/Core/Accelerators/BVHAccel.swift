@@ -127,20 +127,12 @@ public class BVHAccel: Primitive {
         while true {
             let node = nodes[currentNodeIndex]
             
-            // Debug the traversal logic for the center ray
-            if Int(currentRay.d.x * 1000) == -250 {
-                let hitBounds = node.bounds.intersectP(ray: currentRay, invDir: invDir, dirIsNeg: dirIsNeg)
-                print("Visit Node \(currentNodeIndex) [\(node.nPrimitives) prims] - Hit Bounds? \(hitBounds) - Ray tMax=\(currentRay.tMax)")
-            }
-
+            // Execute bounding box intersection test
             if node.bounds.intersectP(ray: currentRay, invDir: invDir, dirIsNeg: dirIsNeg) {
                 if node.nPrimitives > 0 {
                     // Intersect ray with primitives in leaf BVH node
                     for i in 0..<Int(node.nPrimitives) {
                         if let isect = primitives[node.primitivesOffset + i].intersect(ray: currentRay) {
-                            if Int(currentRay.d.x * 1000) == -250 {
-                                print("  -> Leaf triangle hit! tHit=\(isect.tHit), tMax=\(currentRay.tMax)")
-                            }
                             if isect.tHit < currentRay.tMax {
                                 currentRay.tMax = isect.tHit
                                 interaction = isect

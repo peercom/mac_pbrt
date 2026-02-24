@@ -34,18 +34,27 @@ enum MainLoader {
         setbuf(stdout, nil)
         
         let args = CommandLine.arguments
+        var filePath: String? = nil
+        
         if let fileIdx = args.firstIndex(of: "--file"), fileIdx + 1 < args.count {
-            let path = args[fileIdx + 1]
+            filePath = args[fileIdx + 1]
+        } else if let pbrtArg = args.first(where: { $0.hasSuffix(".pbrt") }) {
+            filePath = pbrtArg
+        }
+        
+        if let path = filePath {
             let fileURL = URL(fileURLWithPath: path)
             let isGPU = args.contains("--gpu")
             let outPath = args.firstIndex(of: "--out").map { args[$0 + 1] } ?? "/tmp/output.png"
+            
+            let samplesOpt = args.firstIndex(of: "--samples").flatMap { Int(args[$0 + 1]) }
             
             print("Starting Headless CLI Render for: \(path)")
             print("GPU Engine: \(isGPU)")
             print("Output Path: \(outPath)")
             
             // Render headlessly
-            await runHeadless(sceneURL: fileURL, isGPU: isGPU, outPath: outPath)
+            await runHeadless(sceneURL: fileURL, isGPU: isGPU, outPath: outPath, samplesOverride: samplesOpt)
             exit(0)
         } else {
             // No CLI Arguments, run standard SwiftUI app
@@ -53,7 +62,7 @@ enum MainLoader {
         }
     }
     
-    static func runHeadless(sceneURL: URL, isGPU: Bool, outPath: String) async {
+    static func runHeadless(sceneURL: URL, isGPU: Bool, outPath: String, samplesOverride: Int?) async {
         do {
             let lexer = try PBRTLexer(contentsOf: sceneURL)
             let parser = PBRTParser(lexer: lexer)
@@ -71,10 +80,11 @@ enum MainLoader {
             }
             
             // Hardcoding 16 samples for UI test CLI default match
-            let samplesPerPixel = UserDefaults.standard.integer(forKey: "pixelSamples") > 0 ? UserDefaults.standard.integer(forKey: "pixelSamples") : 16
+            let fallbackSamples = UserDefaults.standard.integer(forKey: "pixelSamples") > 0 ? UserDefaults.standard.integer(forKey: "pixelSamples") : 16
+            let samplesPerPixel = samplesOverride ?? fallbackSamples
             
             let film = Film(resolution: res, diagonal: 1.0, filename: "output.png", filter: scene.pixelFilter)
-            let sampler = scene.sampler ?? IndependentSampler(samplesPerPixel: samplesPerPixel)
+            let sampler = samplesOverride != nil ? IndependentSampler(samplesPerPixel: samplesOverride!) : (scene.sampler ?? IndependentSampler(samplesPerPixel: samplesPerPixel))
             
             let integrator: Integrator
             if isGPU {
@@ -88,11 +98,23 @@ enum MainLoader {
                 print("Render Progress: \(String(format: "%.1f", p * 100))%")
             }
             
-            if let cgImage = film.makeImage(exposure: 1.0) {
-                let bitmapRep = NSBitmapImageRep(cgImage: cgImage)
-                if let pngData = bitmapRep.representation(using: .png, properties: [:]) {
-                    try? pngData.write(to: URL(fileURLWithPath: outPath))
-                    print("Finished Render. Output saved to \(outPath)")
+            let ext = URL(fileURLWithPath: outPath).pathExtension.lowercased()
+            if ext == "exr" {
+                if let hdrCGImage = film.makeHDRImage() {
+                    if let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: outPath) as CFURL, "com.ilm.openexr-image" as CFString, 1, nil) {
+                        CGImageDestinationAddImage(dest, hdrCGImage, nil)
+                        if CGImageDestinationFinalize(dest) {
+                            print("Finished Render. Output saved to \(outPath)")
+                        }
+                    }
+                }
+            } else {
+                if let cgImage = film.makeImage(exposure: 1.0) {
+                    let bitmapRep = NSBitmapImageRep(cgImage: cgImage)
+                    if let pngData = bitmapRep.representation(using: .png, properties: [:]) {
+                        try? pngData.write(to: URL(fileURLWithPath: outPath))
+                        print("Finished Render. Output saved to \(outPath)")
+                    }
                 }
             }
         } catch {

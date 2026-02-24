@@ -1,0 +1,44 @@
+LookAt 0 2 6  # eye
+       0 0 0  # look at point
+       0 1 0  # up vector
+Camera "perspective" "float fov" [30]
+
+Sampler "halton" "integer pixelsamples" [256]
+Integrator "volpath" "integer maxdepth" [6]
+Film "rgb" "string filename" ["spectral_metals_test.png"] "integer xresolution" [800] "integer yresolution" [400]
+
+WorldBegin
+
+# Environment light
+LightSource "infinite" "color L" [2.0 2.0 2.0]
+
+# Floor
+AttributeBegin
+  Material "matte" "color kd" [0.8 0.8 0.8]
+  Shape "trianglemesh"
+      "integer indices" [0 2 1 0 3 2]
+      "point3 P" [-10 0 -10  10 0 -10  10 0 10  -10 0 10]
+AttributeEnd
+
+# Aluminum Sphere
+AttributeBegin
+  Translate -2 1 0
+  Material "conductor" "spectrum eta" "metal-Al-eta" "spectrum k" "metal-Al-k" "float roughness" [0.05]
+  Shape "sphere" "float radius" 1
+AttributeEnd
+
+# Gold Sphere
+AttributeBegin
+  Translate 0 1 0
+  Material "conductor" "spectrum eta" "metal-Au-eta" "spectrum k" "metal-Au-k" "float roughness" [0.05]
+  Shape "sphere" "float radius" 1
+AttributeEnd
+
+# Copper Sphere
+AttributeBegin
+  Translate 2 1 0
+  Material "conductor" "spectrum eta" "metal-Cu-eta" "spectrum k" "metal-Cu-k" "float roughness" [0.05]
+  Shape "sphere" "float radius" 1
+AttributeEnd
+
+WorldEnd

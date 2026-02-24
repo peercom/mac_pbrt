@@ -1,5 +1,11 @@
 import Foundation
 
+public protocol EnvironmentLight: Light, AnyObject {
+    var worldCenter: Point3f { get set }
+    var worldRadius: Float { get set }
+    func le(ray: Ray) -> Spectrumf
+}
+
 public protocol Light {
     var flags: LightFlags { get }
     var nSamples: Int { get }
@@ -54,8 +60,8 @@ public class DiffuseAreaLight: AreaLight {
     public let flags: LightFlags = .area
     public let nSamples: Int = 1
     
-    private let Lemit: Spectrumf
-    private let shape: Shape
+    public let Lemit: Spectrumf
+    public let shape: Shape
     private let area: Float
     private let twoSided: Bool
     

@@ -29,19 +29,24 @@ typedef struct {
 } GPU_InstanceData;
 
 typedef struct {
+  simd_float4x4 worldToLight;
   simd_float3 color;
   simd_float3 position;
   simd_float3 direction;
-  int type; // 0: Point, 1: Distant
+  simd_float2 coneAngles; // cosTotalWidth, cosFalloffStart
+  int texIndex;
+  int type; // 0: Point, 1: Distant, 2: Infinite, 3: Spot, 4: Gonio, 5:
+            // Projection
 } GPU_Light;
 
 typedef struct {
   simd_float3 albedo;
-  int type;           // 0: Matte, 1: Mirror, 2: Glass, 3: Metal
+  int type;           // 0: Matte, 1: Mirror, 2: Glass, 3: Metal, 4: Plastic
   int albedoTexIndex; // -1 if unused
   simd_float2 roughness;
   simd_float3 eta;
   simd_float3 k;
+  simd_float3 emission;
 } GPU_Material;
 
 typedef struct {

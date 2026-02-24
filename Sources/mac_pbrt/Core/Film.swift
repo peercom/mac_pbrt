@@ -2,7 +2,7 @@ import Foundation
 import CoreGraphics
 import simd
 
-public class Film {
+public class Film: @unchecked Sendable {
     public let fullResolution: (x: Int, y: Int)
     public let diagonal: Float
     public let filename: String
@@ -119,6 +119,52 @@ public class Film {
             bytesPerRow: width * 4,
             space: colorSpace,
             bitmapInfo: bitmapInfo,
+            provider: provider,
+            decode: nil,
+            shouldInterpolate: false,
+            intent: .defaultIntent
+        )
+    }
+
+    public func makeHDRImage() -> CGImage? {
+        let width = fullResolution.x
+        let height = fullResolution.y
+        let componentCount = width * height * 4
+        
+        // Allocate raw memory that we will pass to the CGDataProvider.
+        // We MUST ensure this memory stays alive for the lifetime of the CGDataProvider.
+        // Allocating a Swift Data object directly avoids the dangling pointer issue.
+        var pixelData = Data(capacity: componentCount * MemoryLayout<Float32>.size)
+        
+        for (index, pixel) in pixels.enumerated() {
+            let weight = weights[index]
+            let normalizedPixel = weight > 0 ? (pixel * (1.0 / weight)) : pixel
+            
+            // Sanitize values
+            var valR = normalizedPixel.values[0].isNaN || normalizedPixel.values[0].isInfinite ? 0.0 : normalizedPixel.values[0]
+            var valG = normalizedPixel.values[1].isNaN || normalizedPixel.values[1].isInfinite ? 0.0 : normalizedPixel.values[1]
+            var valB = normalizedPixel.values[2].isNaN || normalizedPixel.values[2].isInfinite ? 0.0 : normalizedPixel.values[2]
+            var valA: Float32 = 1.0
+            
+            withUnsafeBytes(of: &valR) { pixelData.append(contentsOf: $0) }
+            withUnsafeBytes(of: &valG) { pixelData.append(contentsOf: $0) }
+            withUnsafeBytes(of: &valB) { pixelData.append(contentsOf: $0) }
+            withUnsafeBytes(of: &valA) { pixelData.append(contentsOf: $0) }
+        }
+        
+        let colorSpace = CGColorSpace(name: CGColorSpace.linearSRGB) ?? CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGBitmapInfo.floatComponents.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        
+        guard let provider = CGDataProvider(data: pixelData as CFData) else { return nil }
+        
+        return CGImage(
+            width: width,
+            height: height,
+            bitsPerComponent: 32,
+            bitsPerPixel: 128,
+            bytesPerRow: width * 16,
+            space: colorSpace,
+            bitmapInfo: CGBitmapInfo(rawValue: bitmapInfo),
             provider: provider,
             decode: nil,
             shouldInterpolate: false,

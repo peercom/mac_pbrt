@@ -213,7 +213,8 @@ public class PBRTParser {
         }
         
         // Finalize Camera with correct aspect-ratio screenWindow
-        let transform = state.cameraTransform
+        // The CTM specifies WorldToCamera, but PerspectiveCamera expects CameraToWorld!
+        let transform = state.cameraTransform.inverse()
         
         let aspectRatio = Float(state.filmResolution.x) / Float(state.filmResolution.y)
         let screenWindow = Bounds3f(Point3f(-aspectRatio, -1, 0), Point3f(aspectRatio, 1, 0))
@@ -330,12 +331,25 @@ public class PBRTParser {
             var m = [[Float]](repeating: [Float](repeating: 0, count: 4), count: 4)
             for row in 0..<4 { for col in 0..<4 { m[row][col] = parseFloat() } }
             let _ = lexer.nextToken() // consume ']'
+            
+            // Auto-transpose column-major written matrices from specific exporters
+            if m[3][3] == 1 && m[0][3] == 0 && m[1][3] == 0 && m[2][3] == 0 && (m[3][0] != 0 || m[3][1] != 0 || m[3][2] != 0) {
+                var mt = [[Float]](repeating: [Float](repeating: 0, count: 4), count: 4)
+                for r in 0..<4 { for c in 0..<4 { mt[r][c] = m[c][r] } }
+                m = mt
+            }
             state.concatTransform(Transform(Matrix4x4(m)))
         case "Transform":
             let _ = lexer.nextToken() // consume '['
             var m = [[Float]](repeating: [Float](repeating: 0, count: 4), count: 4)
             for row in 0..<4 { for col in 0..<4 { m[row][col] = parseFloat() } }
             let _ = lexer.nextToken() // consume ']'
+            
+            if m[3][3] == 1 && m[0][3] == 0 && m[1][3] == 0 && m[2][3] == 0 && (m[3][0] != 0 || m[3][1] != 0 || m[3][2] != 0) {
+                var mt = [[Float]](repeating: [Float](repeating: 0, count: 4), count: 4)
+                for r in 0..<4 { for c in 0..<4 { mt[r][c] = m[c][r] } }
+                m = mt
+            }
             state.graphicsState.currentTransform = Transform(Matrix4x4(m))
 
         // File Include
@@ -590,17 +604,62 @@ public class PBRTParser {
                     let z = parseFloat()
                     params[name] = Vector3f(x, y, z)
                 }
+            case "point2": // UV arrays
+                if isArray {
+                    var vals: [(u: Float, v: Float)] = []
+                    while lexer.peekToken() != .rightBracket && lexer.peekToken() != nil {
+                        let u = parseFloat()
+                        let v = parseFloat()
+                        vals.append((u, v))
+                    }
+                    params[name] = vals.count == 1 ? vals[0] : vals
+                } else {
+                    let u = parseFloat()
+                    let v = parseFloat()
+                    params[name] = (u, v)
+                }
             case "texture":
                 // Store as a string reference — SceneBuilder can resolve later
-                params[name] = parseString()
-            case "spectrum", "blackbody":
-                // Skip gracefully — consume remaining tokens until next param or end-of-list
+                params[name + "_ref"] = parseString()
+            case "spectrum":
                 if isArray {
-                    while lexer.peekToken() != .rightBracket && lexer.peekToken() != nil {
-                        _ = lexer.nextToken()
+                    if case .string = lexer.peekToken() {
+                        var vals: [String] = []
+                        while lexer.peekToken() != .rightBracket && lexer.peekToken() != nil {
+                            vals.append(parseString())
+                        }
+                        params[name] = vals.count == 1 ? vals[0] : vals
+                    } else {
+                        var vals: [Float] = []
+                        while lexer.peekToken() != .rightBracket && lexer.peekToken() != nil {
+                            vals.append(parseFloat())
+                        }
+                        params[name] = vals.count == 1 ? vals[0] : vals
                     }
                 } else {
-                    _ = lexer.nextToken()
+                    if case .string = lexer.peekToken() {
+                        params[name] = parseString()
+                    } else {
+                        params[name] = parseFloat()
+                    }
+                }
+            case "blackbody":
+                if isArray {
+                    var vals: [Float] = []
+                    while lexer.peekToken() != .rightBracket && lexer.peekToken() != nil {
+                        vals.append(parseFloat())
+                    }
+                    if vals.count == 1 {
+                        // Just temperature. We don't have full blackbody mapping mathematically integrated, so map it roughly as pure white
+                        params[name] = Spectrumf(constant: 1.0)
+                    } else if vals.count == 2 {
+                        // Temperature and Scale (in legacy some formats)
+                        params[name] = Spectrumf(constant: vals[1])
+                    }
+                } else {
+                    let temp = parseFloat()
+                    // Map blackbody loosely into white 1.0
+                    params[name] = Spectrumf(constant: 1.0)
                 }
             default:
                 // Skip unhandled type values

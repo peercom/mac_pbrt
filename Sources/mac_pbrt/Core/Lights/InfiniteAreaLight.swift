@@ -1,7 +1,7 @@
 import Foundation
 import simd
 
-public class InfiniteAreaLight: Light {
+public class InfiniteAreaLight: EnvironmentLight {
     public let flags: LightFlags = [.infinite, .area]
     public let nSamples: Int = 1
     

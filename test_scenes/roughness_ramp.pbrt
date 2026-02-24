@@ -1,0 +1,60 @@
+LookAt 0 4 15  # eye
+       0 0 0   # look at point
+       0 1 0   # up vector
+Camera "perspective" "float fov" [35]
+
+Sampler "halton" "integer pixelsamples" [256]
+Integrator "volpath" "integer maxdepth" [5]
+Film "rgb" "string filename" ["roughness_ramp_test.png"] "integer xresolution" [1000] "integer yresolution" [400]
+
+WorldBegin
+
+# Environment light for reflections
+LightSource "infinite" "color L" [2.0 2.0 2.0]
+# Key light
+LightSource "distant" "point3 from" [10 10 10] "point3 to" [0 0 0] "color L" [5 5 5]
+
+# Floor
+AttributeBegin
+  Material "matte" "color kd" [0.3 0.3 0.3]
+  Shape "trianglemesh"
+      "integer indices" [0 2 1 0 3 2]
+      "point3 P" [-20 0 -20  20 0 -20  20 0 20  -20 0 20]
+AttributeEnd
+
+# Roughness 0.001
+AttributeBegin
+  Translate -6 1 0
+  Material "conductor" "spectrum eta" "metal-Cu-eta" "spectrum k" "metal-Cu-k" "float roughness" [0.001]
+  Shape "sphere" "float radius" 1
+AttributeEnd
+
+# Roughness 0.1
+AttributeBegin
+  Translate -3 1 0
+  Material "conductor" "spectrum eta" "metal-Cu-eta" "spectrum k" "metal-Cu-k" "float roughness" [0.1]
+  Shape "sphere" "float radius" 1
+AttributeEnd
+
+# Roughness 0.25
+AttributeBegin
+  Translate 0 1 0
+  Material "conductor" "spectrum eta" "metal-Cu-eta" "spectrum k" "metal-Cu-k" "float roughness" [0.25]
+  Shape "sphere" "float radius" 1
+AttributeEnd
+
+# Roughness 0.5
+AttributeBegin
+  Translate 3 1 0
+  Material "conductor" "spectrum eta" "metal-Cu-eta" "spectrum k" "metal-Cu-k" "float roughness" [0.5]
+  Shape "sphere" "float radius" 1
+AttributeEnd
+
+# Roughness 1.0
+AttributeBegin
+  Translate 6 1 0
+  Material "conductor" "spectrum eta" "metal-Cu-eta" "spectrum k" "metal-Cu-k" "float roughness" [1.0]
+  Shape "sphere" "float radius" 1
+AttributeEnd
+
+WorldEnd

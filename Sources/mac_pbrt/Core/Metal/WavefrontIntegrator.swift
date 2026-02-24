@@ -45,6 +45,11 @@ public class WavefrontIntegrator: Integrator {
     private var textures: [MTLTexture] = []
     private var environmentMap: MTLTexture?
     
+    struct MaterialCacheKey: Hashable {
+        let matId: ObjectIdentifier
+        let emission: simd_float3
+    }
+    
     private var memoryTrackers: [DeallocationTracker] = []
     
     public init(camera: Camera, sampler: Sampler, film: Film, maxDepth: Int) {
@@ -73,7 +78,11 @@ public class WavefrontIntegrator: Integrator {
             targetImgTex = imgTex
         }
         
-        guard let imgTex = targetImgTex else { return -1 }
+        guard let imgTex = targetImgTex else {
+            // Not a file-backed image map. Bake procedural evaluate() directly to metal
+            return bakeProceduralTextureGPU(tex: tex, textures: &textures)
+        }
+        
         let filename = imgTex.filename
         if let existingTexIdx = textureMap[filename] {
             return existingTexIdx
@@ -105,13 +114,46 @@ public class WavefrontIntegrator: Integrator {
                 let albedoTexIndex = Int32(textures.count)
                 textures.append(texMetal)
                 textureMap[filename] = albedoTexIndex
-                print("GPU Texture Cache Miss: Loaded \(filename)")
+                print("GPU Texture Cache Block loaded Image: \(filename)")
                 return albedoTexIndex
             } catch {
-                print("GPU Texture Load Error: \(error)")
+                print("Error loading GPU texture \(filename): \(error)")
                 return -1
             }
         }
+    }
+    
+    // Rasterize procedural Textures like Checkerboard to Metal Maps instantly
+    private func bakeProceduralTextureGPU(tex: Texture<Spectrumf>, textures: inout [MTLTexture]) -> Int32 {
+        let texRes = 256
+        let ptr = UnsafeMutablePointer<simd_float4>.allocate(capacity: texRes * texRes)
+        defer { ptr.deallocate() }
+        
+        let dummySI = SurfaceInteraction(p: Point3f(0,0,0), n: Normal3f(0,0,1), wo: Vector3f(1,0,0), uv: (0,0), dpdu: Vector3f(1,0,0), dpdv: Vector3f(0,1,0), dndu: Normal3f(0,0,0), dndv: Normal3f(0,0,0), time: 0)
+        
+        for y in 0..<texRes {
+            for x in 0..<texRes {
+                let u = Float(x) / Float(texRes)
+                let v = Float(y) / Float(texRes)
+                var si = dummySI
+                si.uv = (u,v)
+                let c = tex.evaluate(si: si).toSIMD3()
+                ptr[y * texRes + x] = simd_float4(c.x, c.y, c.z, 1.0)
+            }
+        }
+        
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba32Float, width: texRes, height: texRes, mipmapped: false)
+        desc.usage = .shaderRead
+        desc.storageMode = .shared
+        
+        guard let mtlTex = self.context.device.makeTexture(descriptor: desc) else { return -1 }
+        
+        let region = MTLRegionMake2D(0, 0, texRes, texRes)
+        mtlTex.replace(region: region, mipmapLevel: 0, withBytes: ptr, bytesPerRow: texRes * MemoryLayout<simd_float4>.stride)
+        
+        let targetIndex = Int32(textures.count)
+        textures.append(mtlTex)
+        return targetIndex
     }
     
     private func collectPrimitives(primitive: Primitive,
@@ -120,7 +162,7 @@ public class WavefrontIntegrator: Integrator {
                                    allIndices: inout [UInt32],
                                    allUVs: inout [simd_float2],
                                    gpuMaterials: inout [GPU_Material],
-                                   materialMap: inout [ObjectIdentifier: Int32],
+                                   materialMap: inout [MaterialCacheKey: Int32],
                                    textures: inout [MTLTexture],
                                    textureMap: inout [String: Int32],
                                    textureLoader: MTKTextureLoader,
@@ -162,11 +204,13 @@ public class WavefrontIntegrator: Integrator {
             var matIdx: Int32 = -1
             if let mat = meshPrim.material {
                 let id = ObjectIdentifier(mat)
-                if let existing = materialMap[id] {
+                var emissionOpt = simd_float3(0,0,0) // Note: MeshPrimitive doesn't directly hold AreaLight in mac_pbrt yet
+                let cacheKey = MaterialCacheKey(matId: id, emission: emissionOpt)
+                if let existing = materialMap[cacheKey] {
                     matIdx = existing
                 } else {
                     matIdx = Int32(gpuMaterials.count)
-                    materialMap[id] = matIdx
+                    materialMap[cacheKey] = matIdx
                     
                     var albedoTexIndex: Int32 = -1
                     var albedoColor = simd_float3(0.5, 0.5, 0.5)
@@ -201,6 +245,8 @@ public class WavefrontIntegrator: Integrator {
                         }
                         roughness = simd_float2(ur, vr)
                         k = simd_float3(1.0, 1.0, 1.0)
+                        let cdEta = coatedDiffuse.eta.evaluate(si: dummySI)
+                        eta = simd_float3(cdEta, cdEta, cdEta)
                     } else if let mirror = mat as? MirrorMaterial {
                         type = 1
                         albedoColor = mirror.kr.evaluate(si: dummySI).toSIMD3()
@@ -230,7 +276,7 @@ public class WavefrontIntegrator: Integrator {
                         k = metal.k.evaluate(si: dummySI).toSIMD3()
                     }
 
-                    gpuMaterials.append(GPU_Material(albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex, roughness: roughness, eta: eta, k: k))
+                    gpuMaterials.append(GPU_Material(albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex, roughness: roughness, eta: eta, k: k, emission: emissionOpt))
                 }
             }
             
@@ -270,11 +316,17 @@ public class WavefrontIntegrator: Integrator {
             var matIdx: Int32 = -1
             if let mat = geo.material {
                 let id = ObjectIdentifier(mat)
-                if let existing = materialMap[id] {
+                var emissionOpt = simd_float3(0,0,0)
+                if let diffArea = geo.areaLight as? DiffuseAreaLight {
+                    emissionOpt = diffArea.Lemit.toSIMD3()
+                }
+                let cacheKey = MaterialCacheKey(matId: id, emission: emissionOpt)
+                
+                if let existing = materialMap[cacheKey] {
                     matIdx = existing
                 } else {
                     matIdx = Int32(gpuMaterials.count)
-                    materialMap[id] = matIdx
+                    materialMap[cacheKey] = matIdx
                     
                     var albedoTexIndex: Int32 = -1
                     var albedoColor = simd_float3(0.5, 0.5, 0.5)
@@ -338,8 +390,8 @@ public class WavefrontIntegrator: Integrator {
                         k = metal.k.evaluate(si: dummySI).toSIMD3()
                     }
 
-                    // Remove the extreme print spam that locks up STDOUT for millions of polygons
-                    gpuMaterials.append(GPU_Material(albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex, roughness: roughness, eta: eta, k: k))
+                    // Pass emission down so AreaLights correctly emit radiation
+                    gpuMaterials.append(GPU_Material(albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex, roughness: roughness, eta: eta, k: k, emission: emissionOpt))
                 }
             }
             
@@ -358,7 +410,7 @@ public class WavefrontIntegrator: Integrator {
             var allIndices: [UInt32] = []
             var allUVs: [simd_float2] = []
             var gpuMaterials: [GPU_Material] = []
-            var materialMap: [ObjectIdentifier: Int32] = [:]
+            var materialMap: [MaterialCacheKey: Int32] = [:]
             var gatheredInstances: [(accel: MTLAccelerationStructure, transform: Transform, vertexOffset: UInt32, indexOffset: UInt32, materialIndex: Int32)] = []
             var gatheredTextures: [MTLTexture] = []
             var textureMap: [String: Int32] = [:]
@@ -405,9 +457,13 @@ public class WavefrontIntegrator: Integrator {
             }
             self.instanceDataBuffer = context.device.makeBuffer(bytes: gpuInstanceData, length: gpuInstanceData.count * MemoryLayout<GPU_InstanceData>.stride, options: .storageModeShared)
             
-            // Build IAS
             self.primitiveAccelerationStructures = gatheredInstances.map { $0.accel }
-            if let buildResult = asBuilder.buildInstanceAccelerationStructure(instances: gatheredInstances.map { ($0.accel, $0.transform) }) {
+            if let buildResult = asBuilder.buildInstanceAccelerationStructure(instances: gatheredInstances.map { inst in
+                let matIdx = Int(inst.materialIndex)
+                let isLight = matIdx >= 0 && matIdx < gpuMaterials.count && length(gpuMaterials[matIdx].emission) > 0.0
+                let mask: UInt32 = isLight ? 0x01 : 0xFF
+                return (inst.accel, inst.transform, mask)
+            }) {
                 print("[Memory Tracker] Captured top-level instance acceleration structure and buffer")
                 ias = buildResult.ias
                 self.iasDescriptorBuffer = buildResult.instanceBuffer
@@ -420,12 +476,16 @@ public class WavefrontIntegrator: Integrator {
                     return GPU_Light(color: pt.i.toSIMD3(), position: pt.pLight.toSIMD3(), direction: simd_float3(0,0,0), type: 0)
                 } else if let dist = light as? DistantLight {
                     return GPU_Light(color: dist.l.toSIMD3(), position: simd_float3(0,0,0), direction: dist.wLight.toSIMD3(), type: 1)
-                } else if let inf = light as? InfiniteAreaLight {
-                    if let file = inf.filename {
+                } else if let envLight = light as? EnvironmentLight {
+                    var mapFilename: String? = nil
+                    if let imageLight = envLight as? ImageInfiniteLight {
+                        mapFilename = imageLight.filename
+                    } else if let infLight = envLight as? InfiniteAreaLight {
+                        mapFilename = infLight.filename
+                    }
+                    if let file = mapFilename {
                         do {
                             let url = URL(fileURLWithPath: file)
-                            // Load environment map WITHOUT mipmaps to keep it simple, or with if you want.
-                            // However, we need to make sure origin is bottomLeft for PBRT equirectangular maps usually.
                             let options: [MTKTextureLoader.Option: Any] = [
                                 .generateMipmaps: false,
                                 .origin: MTKTextureLoader.Origin.bottomLeft
@@ -436,7 +496,71 @@ public class WavefrontIntegrator: Integrator {
                             print("[WavefrontIntegrator] Warning: Failed to load EXR Environment Map \(file): \(error)")
                         }
                     }
-                    return GPU_Light(color: inf.L.toSIMD3(), position: simd_float3(0,0,0), direction: simd_float3(0,1,0), type: 2)
+                    
+                    var lightL = simd_float3(1, 1, 1)
+                    if let imageLight = envLight as? ImageInfiniteLight {
+                        // ImageInfiniteLight stores its L value scaled internally or on creation.
+                        // Assuming L is available or extracting it via reflection approximations if encapsulated:
+                        lightL = imageLight.L.toSIMD3() // wait, L might be inaccessible? Let's check ImageInfiniteLight definitions.
+                    } else if let infLight = envLight as? InfiniteAreaLight {
+                        lightL = infLight.L.toSIMD3()
+                    }
+                    return GPU_Light(color: lightL, position: simd_float3(0,0,0), direction: simd_float3(0,1,0), type: 2)
+                } else if let spot = light as? SpotLight {
+                    let totalWidth = spot.cosTotalWidth
+                    let falloffStart = spot.cosFalloffStart
+                    let angles = simd_float2(totalWidth, falloffStart)
+                    let T = spot.pWorldToObj.m.toSIMD4x4()
+                    return GPU_Light(color: spot.I.toSIMD3(), position: spot.pLight.toSIMD3(), direction: simd_float3(0,0,0), type: 3, worldToLight: T, coneAngles: angles)
+                } else if let gonio = light as? GoniometricLight {
+                    var mapIndex: Int32 = -1
+                    if !gonio.texMapName.isEmpty {
+                        do {
+                            let url = URL(fileURLWithPath: gonio.texMapName)
+                            let options: [MTKTextureLoader.Option: Any] = [
+                                .generateMipmaps: true,
+                                .origin: MTKTextureLoader.Origin.bottomLeft
+                            ]
+                            let tex = try textureLoader.newTexture(URL: url, options: options)
+                            mapIndex = Int32(gatheredTextures.count)
+                            gatheredTextures.append(tex)
+                            print("[WavefrontIntegrator] Loaded Goniometric Map: \(gonio.texMapName)")
+                        } catch {
+                            print("[WavefrontIntegrator] Warning: Failed to load Goniometric Map \(gonio.texMapName): \(error)")
+                        }
+                    }
+                    let T = gonio.pWorldToObj.m.toSIMD4x4()
+                    return GPU_Light(color: gonio.I.toSIMD3(), position: gonio.pLight.toSIMD3(), direction: simd_float3(0,0,0), type: 4, worldToLight: T, texIndex: mapIndex)
+                } else if let proj = light as? ProjectionLight {
+                    var mapIndex: Int32 = -1
+                    if !proj.texMapName.isEmpty {
+                        do {
+                            let url = URL(fileURLWithPath: proj.texMapName)
+                            let options: [MTKTextureLoader.Option: Any] = [
+                                .generateMipmaps: true,
+                                .origin: MTKTextureLoader.Origin.bottomLeft
+                            ]
+                            let tex = try textureLoader.newTexture(URL: url, options: options)
+                            mapIndex = Int32(gatheredTextures.count)
+                            gatheredTextures.append(tex)
+                        } catch {
+                            print("[WavefrontIntegrator] Warning: Failed to load Projection Map \(proj.texMapName): \(error)")
+                        }
+                    }
+                    let fov = proj.fov
+                    let T = proj.worldToLightMatrix()
+                    // Reusing coneAngles x for fov bounds
+                    let boundsScale = simd_float2(tan(fov * Float.pi / 180.0 * 0.5), 0)
+                    return GPU_Light(color: proj.I.toSIMD3(), position: proj.pLight.toSIMD3(), direction: simd_float3(0,0,0), type: 5, worldToLight: T, coneAngles: boundsScale, texIndex: mapIndex)
+                } else if let area = light as? DiffuseAreaLight {
+                    let bounds = area.shape.bounds()
+                    let cx = (bounds.pMin.x + bounds.pMax.x) * 0.5
+                    let cy = (bounds.pMin.y + bounds.pMax.y) * 0.5
+                    let cz = (bounds.pMin.z + bounds.pMax.z) * 0.5
+                    let center = simd_float3(cx, cy, cz)
+                    // Approximate flux: Intensity = L * Area / 4
+                    let approxIntensity = area.Lemit * (area.shape.area() * 0.25)
+                    return GPU_Light(color: approxIntensity.toSIMD3(), position: center, direction: simd_float3(0,0,0), type: 0)
                 }
                 return nil
             }

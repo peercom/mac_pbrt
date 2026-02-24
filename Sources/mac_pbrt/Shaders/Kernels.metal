@@ -63,9 +63,9 @@ inline float3 fresnel_conductor(float cosThetaI, float3 etaI, float3 etaT, float
     float3 etak2 = etak * etak;
     
     float3 t0 = eta2 - etak2 - sinThetaI2;
-    float3 a2plusb2 = sqrt(t0 * t0 + 4.0f * eta2 * etak2);
+    float3 a2plusb2 = sqrt(max(float3(0.0f), t0 * t0 + 4.0f * eta2 * etak2));
     float3 t1 = a2plusb2 + cosThetaI2;
-    float3 a = sqrt(0.5f * (a2plusb2 + t0));
+    float3 a = sqrt(max(float3(0.0f), 0.5f * (a2plusb2 + t0)));
     float3 t2 = 2.0f * cosThetaI * a;
     float3 rs = (t1 - t2) / (t1 + t2);
     
@@ -331,7 +331,7 @@ kernel void shade_surface(
         }
         
         // Background color should also be affected by throughput from previous mirror bounces
-        float3 addedLight = clamp_firefly(color * ray.throughput, 10.0f);
+        float3 addedLight = clamp_firefly(color * ray.throughput, 10000.0f);
         if (!isnan(addedLight.x) && !isnan(addedLight.y) && !isnan(addedLight.z) &&
             !isinf(addedLight.x) && !isinf(addedLight.y) && !isinf(addedLight.z)) {
             pixels[index].color += float4(addedLight, 1.0f);
@@ -380,6 +380,13 @@ kernel void shade_surface(
     // Shading
     GPU_Material mat = materials[inst.materialIndex];
     float3 throughput = ray.throughput;
+    
+    if (length(mat.emission) > 0.0f) {
+        float3 addedLight = clamp_firefly(mat.emission * throughput, 10.0f);
+        if (!isnan(addedLight.x) && !isinf(addedLight.x)) {
+            pixels[index].color += float4(addedLight, 1.0f);
+        }
+    }
     
     float3 albedo = mat.albedo;
     if (mat.albedoTexIndex >= 0) {
@@ -464,6 +471,64 @@ kernel void shade_surface(
                 dist = length(toLight);
                 L = toLight / dist;
                 Li = light.color / (dist * dist);
+            } else if (light.type == 1) { // Distant
+                L = normalize(light.direction);
+                Li = light.color;
+                dist = 1000.0f;
+            } else if (light.type == 3) { // Spot
+                float3 toLight = light.position - hit.p;
+                dist = length(toLight);
+                L = toLight / dist;
+                float3 wLight = normalize((light.worldToLight * float4(0, 0, 1, 0)).xyz);
+                float cosThetaLight = dot(wLight, -L);
+                float falloff = 0.0f;
+                float cosTotalWidth = light.coneAngles.x;
+                float cosFalloffStart = light.coneAngles.y;
+                if (cosThetaLight >= cosFalloffStart) {
+                    falloff = 1.0f;
+                } else if (cosThetaLight > cosTotalWidth && cosTotalWidth != cosFalloffStart) {
+                    float d = (cosThetaLight - cosTotalWidth) / (cosFalloffStart - cosTotalWidth);
+                    falloff = (d * d) * (d * d);
+                }
+                Li = (light.color * falloff) / (dist * dist);
+            } else if (light.type == 4) { // Goniometric
+                float3 toLight = light.position - hit.p;
+                dist = length(toLight);
+                L = toLight / dist;
+                float3 localDir = normalize((light.worldToLight * float4(-L, 0)).xyz);
+                float theta = acos(clamp(localDir.z, -1.0f, 1.0f));
+                float phi = atan2(localDir.y, localDir.x);
+                if (phi < 0) phi += 2.0f * M_PI_F;
+                float2 uv = float2(phi * (1.0f / (2.0f * M_PI_F)), theta * (1.0f / M_PI_F));
+                float4 texColor = float4(1.0f);
+                if (light.texIndex >= 0 && light.texIndex < 128) {
+                    constexpr sampler bilinearSampler(coord::normalized, address::clamp_to_edge, filter::linear);
+                    texColor = textures[light.texIndex].sample(bilinearSampler, uv);
+                }
+                Li = (light.color * texColor.xyz) / (dist * dist);
+            } else if (light.type == 5) { // Projection
+                float3 toLight = light.position - hit.p;
+                dist = length(toLight);
+                L = toLight / dist;
+                float3 localDir = normalize((light.worldToLight * float4(-L, 0)).xyz);
+                if (localDir.z < 0.0f) {
+                    Li = float3(0.0f);
+                } else {
+                    float x = localDir.x / localDir.z;
+                    float y = localDir.y / localDir.z;
+                    float tanHalfFov = light.coneAngles.x;
+                    if (abs(x) > tanHalfFov || abs(y) > tanHalfFov) {
+                        Li = float3(0.0f);
+                    } else {
+                        float2 uv = float2(x / (2.0f * tanHalfFov) + 0.5f, y / (2.0f * tanHalfFov) + 0.5f);
+                        float4 texColor = float4(1.0f);
+                        if (light.texIndex >= 0 && light.texIndex < 128) {
+                            constexpr sampler bilinearSampler(coord::normalized, address::clamp_to_edge, filter::linear);
+                            texColor = textures[light.texIndex].sample(bilinearSampler, uv);
+                        }
+                        Li = (light.color * texColor.xyz) / (dist * dist);
+                    }
+                }
             } else {
                 L = normalize(light.direction);
                 Li = light.color;
@@ -478,7 +543,7 @@ kernel void shade_surface(
             
             raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
             typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-            result = inter.intersect(shadowRay, accel);
+            result = inter.intersect(shadowRay, accel, 0xFE);
             
             if (result.type == raytracing::intersection_type::none) {
                 float3 wi = L;
@@ -588,6 +653,64 @@ kernel void shade_surface(
                 dist = length(toLight);
                 L = toLight / dist;
                 Li = light.color / (dist * dist);
+            } else if (light.type == 1) { // Distant
+                L = normalize(light.direction);
+                Li = light.color;
+                dist = 1000.0f;
+            } else if (light.type == 3) { // Spot
+                float3 toLight = light.position - hit.p;
+                dist = length(toLight);
+                L = toLight / dist;
+                float3 wLight = normalize((light.worldToLight * float4(0, 0, 1, 0)).xyz);
+                float cosThetaLight = dot(wLight, -L);
+                float falloff = 0.0f;
+                float cosTotalWidth = light.coneAngles.x;
+                float cosFalloffStart = light.coneAngles.y;
+                if (cosThetaLight >= cosFalloffStart) {
+                    falloff = 1.0f;
+                } else if (cosThetaLight > cosTotalWidth && cosTotalWidth != cosFalloffStart) {
+                    float d = (cosThetaLight - cosTotalWidth) / (cosFalloffStart - cosTotalWidth);
+                    falloff = (d * d) * (d * d);
+                }
+                Li = (light.color * falloff) / (dist * dist);
+            } else if (light.type == 4) { // Goniometric
+                float3 toLight = light.position - hit.p;
+                dist = length(toLight);
+                L = toLight / dist;
+                float3 localDir = normalize((light.worldToLight * float4(-L, 0)).xyz);
+                float theta = acos(clamp(localDir.z, -1.0f, 1.0f));
+                float phi = atan2(localDir.y, localDir.x);
+                if (phi < 0) phi += 2.0f * M_PI_F;
+                float2 uv = float2(phi * (1.0f / (2.0f * M_PI_F)), theta * (1.0f / M_PI_F));
+                float4 texColor = float4(1.0f);
+                if (light.texIndex >= 0 && light.texIndex < 128) {
+                    constexpr sampler bilinearSampler(coord::normalized, address::clamp_to_edge, filter::linear);
+                    texColor = textures[light.texIndex].sample(bilinearSampler, uv);
+                }
+                Li = (light.color * texColor.xyz) / (dist * dist);
+            } else if (light.type == 5) { // Projection
+                float3 toLight = light.position - hit.p;
+                dist = length(toLight);
+                L = toLight / dist;
+                float3 localDir = normalize((light.worldToLight * float4(-L, 0)).xyz);
+                if (localDir.z < 0.0f) {
+                    Li = float3(0.0f);
+                } else {
+                    float x = localDir.x / localDir.z;
+                    float y = localDir.y / localDir.z;
+                    float tanHalfFov = light.coneAngles.x;
+                    if (abs(x) > tanHalfFov || abs(y) > tanHalfFov) {
+                        Li = float3(0.0f);
+                    } else {
+                        float2 uv = float2(x / (2.0f * tanHalfFov) + 0.5f, y / (2.0f * tanHalfFov) + 0.5f);
+                        float4 texColor = float4(1.0f);
+                        if (light.texIndex >= 0 && light.texIndex < 128) {
+                            constexpr sampler bilinearSampler(coord::normalized, address::clamp_to_edge, filter::linear);
+                            texColor = textures[light.texIndex].sample(bilinearSampler, uv);
+                        }
+                        Li = (light.color * texColor.xyz) / (dist * dist);
+                    }
+                }
             } else {
                 L = normalize(light.direction);
                 Li = light.color;
@@ -602,15 +725,15 @@ kernel void shade_surface(
             
             raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
             typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-            result = inter.intersect(shadowRay, accel);
+            result = inter.intersect(shadowRay, accel, 0xFE);
             
             if (result.type == raytracing::intersection_type::none) {
                 float3 wi = L;
                 float3 wi_l = float3(dot(wi, ss), dot(wi, ts), dot(wi, n));
                 if (wo_l.z * wi_l.z > 0.0f) {
                     // Diffuse Lobe
-                    float F_i = fresnel_dielectric(abs(wi_l.z), 1.0f, 1.5f); // Hardware IOR 1.5 for coat
-                    float F_o = fresnel_dielectric(abs(wo_l.z), 1.0f, 1.5f);
+                    float F_i = fresnel_dielectric(abs(wi_l.z), 1.0f, mat.eta.x); 
+                    float F_o = fresnel_dielectric(abs(wo_l.z), 1.0f, mat.eta.x);
                     float3 f_diffuse = albedo * (1.0f - F_i) * (1.0f - F_o) * (1.0f / M_PI_F);
                     
                     // Specular Lobe
@@ -622,7 +745,7 @@ kernel void shade_surface(
                         
                         float denom = 4.0f * abs(wi_l.z) * abs(wo_l.z);
                         if (denom > 1e-6f) {
-                            float F_spec = fresnel_dielectric(abs(dot(wi_l, wh_l)), 1.0f, 1.5f);
+                            float F_spec = fresnel_dielectric(abs(dot(wi_l, wh_l)), 1.0f, mat.eta.x);
                             float D_spec = trowbridge_reitz_D(wh_l, alphax, alphay);
                             float G_spec = trowbridge_reitz_G(wo_l, wi_l, alphax, alphay);
                             f_specular = mat.k * F_spec * D_spec * G_spec / denom; // mat.k holds Ks
@@ -634,7 +757,7 @@ kernel void shade_surface(
             }
         }
         
-        float3 addedLight = clamp_firefly(radiance * throughput, 10.0f);
+        float3 addedLight = clamp_firefly(radiance * ray.throughput, 10000.0f);
         if (!isnan(addedLight.x) && !isnan(addedLight.y) && !isnan(addedLight.z) &&
             !isinf(addedLight.x) && !isinf(addedLight.y) && !isinf(addedLight.z)) {
             pixels[index].color += float4(addedLight, 1.0f);
@@ -647,7 +770,7 @@ kernel void shade_surface(
         float rnd1 = rand_float(&rng);
         float rnd2 = rand_float(&rng);
         
-        float coatProb = fresnel_dielectric(abs(wo_l.z), 1.0f, 1.5f);
+        float coatProb = fresnel_dielectric(abs(wo_l.z), 1.0f, mat.eta.x);
         // Do not clamp the probability; physically, grazing angles can be 100% specular
 
         
@@ -668,7 +791,7 @@ kernel void shade_surface(
             if (wo_l.z * wi_l.z <= 0.0f) { rays[index].active = false; return; }
             wi = normalize(wi_l.x * ss + wi_l.y * ts + wi_l.z * n);
             
-            float F_spec = fresnel_dielectric(abs(dot(wi_l, wh_l)), 1.0f, 1.5f);
+            float F_spec = fresnel_dielectric(abs(dot(wi_l, wh_l)), 1.0f, mat.eta.x);
             float D_spec = trowbridge_reitz_D(wh_l, alphax, alphay);
             float G_spec = trowbridge_reitz_G(wo_l, wi_l, alphax, alphay);
             
@@ -694,8 +817,8 @@ kernel void shade_surface(
             if (diffPdf <= 1e-6f) { rays[index].active = false; return; }
             
             pdf = diffPdf * (1.0f - coatProb);
-            float F_i = fresnel_dielectric(abs(wi_l.z), 1.0f, 1.5f);
-            float F_o = fresnel_dielectric(abs(wo_l.z), 1.0f, 1.5f);
+            float F_i = fresnel_dielectric(abs(wi_l.z), 1.0f, mat.eta.x);
+            float F_o = fresnel_dielectric(abs(wo_l.z), 1.0f, mat.eta.x);
             f_bounce = albedo * (1.0f - F_i) * (1.0f - F_o) * (1.0f / M_PI_F);
         }
         
@@ -730,7 +853,77 @@ kernel void shade_surface(
                 dist = length(toLight);
                 L = toLight / dist;
                 Li = light.color / (dist * dist);
-            } else { // Distant
+            } else if (light.type == 1) { // Distant
+                L = normalize(light.direction);
+                Li = light.color;
+                dist = 1000.0f;
+            } else if (light.type == 3) { // Spot
+                float3 toLight = light.position - hit.p;
+                dist = length(toLight);
+                L = toLight / dist;
+                
+                // Spot Light Falloff
+                float3 wLight = normalize((light.worldToLight * float4(0, 0, 1, 0)).xyz);
+                float cosThetaLight = dot(wLight, -L);
+                float falloff = 0.0f;
+                float cosTotalWidth = light.coneAngles.x;
+                float cosFalloffStart = light.coneAngles.y;
+                
+                if (cosThetaLight >= cosFalloffStart) {
+                    falloff = 1.0f;
+                } else if (cosThetaLight > cosTotalWidth && cosTotalWidth != cosFalloffStart) {
+                    float d = (cosThetaLight - cosTotalWidth) / (cosFalloffStart - cosTotalWidth);
+                    falloff = (d * d) * (d * d);
+                }
+                
+                Li = (light.color * falloff) / (dist * dist);
+            } else if (light.type == 4) { // Goniometric
+                float3 toLight = light.position - hit.p;
+                dist = length(toLight);
+                L = toLight / dist;
+                
+                float3 localDir = normalize((light.worldToLight * float4(-L, 0)).xyz);
+                
+                float theta = acos(clamp(localDir.z, -1.0f, 1.0f));
+                float phi = atan2(localDir.y, localDir.x);
+                if (phi < 0) phi += 2.0f * M_PI_F;
+                
+                float2 uv = float2(phi * (1.0f / (2.0f * M_PI_F)), theta * (1.0f / M_PI_F));
+                float4 texColor = float4(1.0f);
+                if (light.texIndex >= 0 && light.texIndex < 128) {
+                    constexpr sampler bilinearSampler(coord::normalized, address::clamp_to_edge, filter::linear);
+                    texColor = textures[light.texIndex].sample(bilinearSampler, uv);
+                }
+                
+                Li = (light.color * texColor.xyz) / (dist * dist);
+            } else if (light.type == 5) { // Projection
+                float3 toLight = light.position - hit.p;
+                dist = length(toLight);
+                L = toLight / dist;
+                
+                float3 localDir = normalize((light.worldToLight * float4(-L, 0)).xyz);
+                
+                // Frustum Cull
+                if (localDir.z < 0.0f) {
+                    Li = float3(0.0f);
+                } else {
+                    float x = localDir.x / localDir.z;
+                    float y = localDir.y / localDir.z;
+                    float tanHalfFov = light.coneAngles.x;
+                    
+                    if (abs(x) > tanHalfFov || abs(y) > tanHalfFov) {
+                        Li = float3(0.0f);
+                    } else {
+                        float2 uv = float2(x / (2.0f * tanHalfFov) + 0.5f, y / (2.0f * tanHalfFov) + 0.5f);
+                        float4 texColor = float4(1.0f);
+                        if (light.texIndex >= 0 && light.texIndex < 128) {
+                            constexpr sampler bilinearSampler(coord::normalized, address::clamp_to_edge, filter::linear);
+                            texColor = textures[light.texIndex].sample(bilinearSampler, uv);
+                        }
+                        Li = (light.color * texColor.xyz) / (dist * dist);
+                    }
+                }
+            } else {
                 L = normalize(light.direction);
                 Li = light.color;
                 dist = 1000.0f;
@@ -745,7 +938,7 @@ kernel void shade_surface(
             
             raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
             typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-            result = inter.intersect(shadowRay, accel);
+            result = inter.intersect(shadowRay, accel, 0xFE);
             
             if (result.type == raytracing::intersection_type::none) {
                 float cosTheta = max(0.0f, dot(n, L));
@@ -760,6 +953,43 @@ kernel void shade_surface(
             !isinf(addedLight.x) && !isinf(addedLight.y) && !isinf(addedLight.z)) {
             pixels[index].color += float4(addedLight, 1.0f);
         }
-        rays[index].active = false;
+        
+        // Indirect Lighting (Bounce)
+        RNG rng;
+        init_rng(&rng, index, sampleIndex * 3812497ULL + as_type<uint>(ray.direction.x) + as_type<uint>(ray.direction.y));
+        float rnd1 = rand_float(&rng);
+        float rnd2 = rand_float(&rng);
+        
+        float r_diff = sqrt(rnd1);
+        float theta_diff = 2.0f * M_PI_F * rnd2;
+        float x_diff = r_diff * cos(theta_diff);
+        float y_diff = r_diff * sin(theta_diff);
+        float z_diff = sqrt(max(0.0f, 1.0f - x_diff * x_diff - y_diff * y_diff));
+        
+        float3 ss = (abs(n.x) > 0.1f) ? normalize(cross(n, float3(0, 1, 0))) : normalize(cross(n, float3(1, 0, 0)));
+        float3 ts = cross(n, ss);
+        
+        float3 wi_l = float3(x_diff, y_diff, z_diff);
+        float3 wi = normalize(wi_l.x * ss + wi_l.y * ts + wi_l.z * n);
+        
+        rays[index].origin = hit.p + n * 0.005f;
+        rays[index].direction = wi;
+        rays[index].tMax = 1e30f;
+        
+        float pdf = z_diff / M_PI_F; // cos(theta) / pi
+        if (pdf <= 1e-6f) {
+            rays[index].active = false;
+            return;
+        }
+        
+        float3 f_bounce = albedo / M_PI_F;
+        float3 updatedThroughput = rays[index].throughput * f_bounce * abs(z_diff) / pdf;
+        
+        if (isnan(updatedThroughput.x) || isnan(updatedThroughput.y) || isnan(updatedThroughput.z) || 
+            isinf(updatedThroughput.x) || isinf(updatedThroughput.y) || isinf(updatedThroughput.z)) {
+            rays[index].active = false;
+            return;
+        }
+        rays[index].throughput = updatedThroughput;
     }
 }

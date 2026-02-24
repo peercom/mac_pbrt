@@ -5,7 +5,7 @@ public class PBRTScene {
     public let aggregate: Primitive
     public let lights: [Light]
 
-    public let infiniteLights: [InfiniteAreaLight]
+    public let infiniteLights: [EnvironmentLight]
     public let sampler: Sampler?
     public let pixelFilter: Filter?
     public let integratorName: String
@@ -19,9 +19,9 @@ public class PBRTScene {
         self.integratorName = integratorName
         self.maxDepth = maxDepth
         
-        var infLights: [InfiniteAreaLight] = []
+        var infLights: [EnvironmentLight] = []
         for light in lights {
-            if let infLight = light as? InfiniteAreaLight {
+            if let infLight = light as? EnvironmentLight {
                 infLights.append(infLight)
             }
         }

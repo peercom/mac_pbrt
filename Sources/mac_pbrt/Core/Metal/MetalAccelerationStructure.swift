@@ -53,7 +53,7 @@ public class MetalAccelerationStructureBuilder {
         return (accelerationStructure, vertexBuffer, indexBuffer)
     }
     
-    public func buildInstanceAccelerationStructure(instances: [(accel: MTLAccelerationStructure, transform: Transform)]) -> (ias: MTLAccelerationStructure, instanceBuffer: MTLBuffer)? {
+    public func buildInstanceAccelerationStructure(instances: [(accel: MTLAccelerationStructure, transform: Transform, mask: UInt32)]) -> (ias: MTLAccelerationStructure, instanceBuffer: MTLBuffer)? {
         var descriptors: [MTLAccelerationStructureUserIDInstanceDescriptor] = []
         
         for (index, instance) in instances.enumerated() {
@@ -61,7 +61,7 @@ public class MetalAccelerationStructureBuilder {
             descriptor.accelerationStructureIndex = UInt32(index)
             descriptor.options = .opaque
             descriptor.intersectionFunctionTableOffset = 0
-            descriptor.mask = 0xFF
+            descriptor.mask = instance.mask
             descriptor.userID = UInt32(index)
             
             // Convert Transform to Metal matrix (row-major 4x3)

@@ -52,34 +52,44 @@ public struct GPU_InstanceData {
 }
 
 public struct GPU_Light {
+    public var worldToLight: simd_float4x4
     public var color: simd_float3
     public var position: simd_float3
     public var direction: simd_float3
-    public var type: Int32 // 0: Point, 1: Distant, 2: Infinite
+    public var coneAngles: simd_float2
+    public var texIndex: Int32
+    public var type: Int32 // 0: Point, 1: Distant, 2: Infinite, 3: Spot, 4: Gonio, 5: Projection
     
-    public init(color: simd_float3, position: simd_float3, direction: simd_float3, type: Int32) {
+    public init(color: simd_float3, position: simd_float3, direction: simd_float3, type: Int32, 
+                worldToLight: simd_float4x4 = matrix_identity_float4x4, 
+                coneAngles: simd_float2 = .zero, texIndex: Int32 = -1) {
+        self.worldToLight = worldToLight
         self.color = color
         self.position = position
         self.direction = direction
+        self.coneAngles = coneAngles
+        self.texIndex = texIndex
         self.type = type
     }
 }
 
 public struct GPU_Material {
     public var albedo: simd_float3
-    public var type: Int32 // 0: Matte, 1: Mirror, 2: Glass, 3: Metal
+    public var type: Int32 // 0: Matte, 1: Mirror, 2: Glass, 3: Metal, 4: Plastic
     public var albedoTexIndex: Int32
     public var roughness: simd_float2
     public var eta: simd_float3
     public var k: simd_float3
+    public var emission: simd_float3
     
-    public init(albedo: simd_float3, type: Int32, albedoTexIndex: Int32 = -1, roughness: simd_float2 = .zero, eta: simd_float3 = .zero, k: simd_float3 = .zero) {
+    public init(albedo: simd_float3, type: Int32, albedoTexIndex: Int32 = -1, roughness: simd_float2 = .zero, eta: simd_float3 = .zero, k: simd_float3 = .zero, emission: simd_float3 = .zero) {
         self.albedo = albedo
         self.type = type
         self.albedoTexIndex = albedoTexIndex
         self.roughness = roughness
         self.eta = eta
         self.k = k
+        self.emission = emission
     }
 }
 

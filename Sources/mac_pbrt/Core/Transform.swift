@@ -135,7 +135,7 @@ public struct Transform {
             [0, 0, 0, 1]
         ])
         
-        return Transform(cameraToWorld)
+        return Transform(cameraToWorld).inverse()
     }
 
     public static func translate(_ delta: Vector3f) -> Transform {

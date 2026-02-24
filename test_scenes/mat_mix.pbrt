@@ -15,7 +15,9 @@ WorldBegin
 
   AttributeBegin
     Translate 0 1 0
-    MakeNamedMaterial "m1" "string type" [ "diffuse" ] "rgb reflectance" [ 1 0 0 ]\n    MakeNamedMaterial "m2" "string type" [ "mirror" ]\n    Material "mix" "string materials" ["m1" "m2"] "float amount" [0.5]
+    MakeNamedMaterial "m1" "string type" [ "diffuse" ] "rgb reflectance" [ 1 0 0 ]
+    MakeNamedMaterial "m2" "string type" [ "mirror" ]
+    Material "mix" "string materials" ["m1" "m2"] "float amount" [0.5]
     Shape "sphere" "float radius" [1]
   AttributeEnd
 WorldEnd
