@@ -96,3 +96,29 @@ public struct MeshPrimitive: Primitive {
         return closestHit
     }
 }
+
+public struct InstancePrimitive: Primitive {
+    public let prototype: Primitive
+    public let instanceToWorld: Transform
+    public let worldToInstance: Transform
+    
+    public init(prototype: Primitive, instanceToWorld: Transform) {
+        self.prototype = prototype
+        self.instanceToWorld = instanceToWorld
+        self.worldToInstance = instanceToWorld.inverse()
+    }
+    
+    public func bounds() -> Bounds3f {
+        return instanceToWorld.apply(bounds: prototype.bounds())
+    }
+    
+    public func intersect(ray: Ray) -> (tHit: Float, si: SurfaceInteraction)? {
+        let instanceRay: Ray = worldToInstance.apply(ray: ray)
+        
+        guard let hit = prototype.intersect(ray: instanceRay) else {
+            return nil
+        }
+        
+        return (hit.tHit, instanceToWorld.apply(si: hit.si))
+    }
+}

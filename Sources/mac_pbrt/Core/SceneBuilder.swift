@@ -10,10 +10,16 @@ public class SceneBuilder {
     public var namedMaterials: [String: Material] = [:]
     public var namedSpectrumTextures: [String: Texture<Spectrumf>] = [:]
     public var namedFloatTextures: [String: Texture<Float>] = [:]
+    public var instancedPrimitives: [String: [Primitive]] = [:]
+    public var activeInstanceName: String? = nil
     public var baseURL: URL?
     
     public init(state: ParserState) {
         self.state = state
+    }
+    
+    public func warnUnimplemented(_ message: String) {
+        print("Warning: Unimplemented pbrt-v4 feature: \(message)")
     }
     
     // MARK: - API Mapping Actions
@@ -75,11 +81,11 @@ public class SceneBuilder {
                 if matNames.count >= 2 {
                     let m1 = namedMaterials[matNames[0]]
                     let m2 = namedMaterials[matNames[1]]
-                    let amount = getFloatTexture(name: "amount", params: params, defaultVal: 0.5)
+                    _ = getFloatTexture(name: "amount", params: params, defaultVal: 0.5)
                     
                     // Super basic approximation: just return m1 for now if we can't blend them easily in the shader
                     // In a full implementation we'd create a MixMaterial and handle it in the Integrator or Kernel.
-                    if let matte1 = m1 as? MatteMaterial, let matte2 = m2 as? MatteMaterial {
+                    if let matte1 = m1 as? MatteMaterial, let _ = m2 as? MatteMaterial {
                         // We could linearly interpolate if they are constant textures, but for now just fallback to matte1
                         return matte1
                     }
@@ -94,6 +100,8 @@ public class SceneBuilder {
             if let paramsRefl = params["reflectance"] as? Spectrumf {
                 return MatteMaterial(kd: ConstantTexture(value: paramsRefl))
             }
+            
+            warnUnimplemented("Material '\(type)'")
             
             // Otherwise, deterministic color based on type/name hash, to make objects visible
             var hash: UInt32 = 5381
@@ -131,6 +139,8 @@ public class SceneBuilder {
             return tex
         } else if let val = params[name] as? Spectrumf {
             return ConstantTexture(value: val)
+        } else if let val = params[name] as? Float {
+            return ConstantTexture(value: Spectrumf(constant: val))
         }
         return ConstantTexture(value: defaultVal)
     }
@@ -163,7 +173,12 @@ public class SceneBuilder {
             if let value = params["value"] as? Spectrumf {
                 return ConstantTexture(value: value)
             }
+        } else if texClass == "scale" {
+            let tex = getSpectrumTexture(name: "tex", params: params, defaultVal: Spectrumf(constant: 1.0))
+            let scale = getSpectrumTexture(name: "scale", params: params, defaultVal: Spectrumf(constant: 1.0))
+            return ScaleTexture<Spectrumf>(tex: tex, scale: scale, multiply: { a, b in a * b })
         }
+        warnUnimplemented("Spectrum Texture '\(texClass)'")
         return ConstantTexture(value: Spectrumf(constant: 0.5))
     }
     
@@ -185,7 +200,12 @@ public class SceneBuilder {
             if let value = params["value"] as? Float {
                 return ConstantTexture(value: value)
             }
+        } else if texClass == "scale" {
+            let tex = getFloatTexture(name: "tex", params: params, defaultVal: 1.0)
+            let scale = getFloatTexture(name: "scale", params: params, defaultVal: 1.0)
+            return ScaleTexture<Float>(tex: tex, scale: scale, multiply: { a, b in a * b })
         }
+        warnUnimplemented("Float Texture '\(texClass)'")
         return ConstantTexture(value: 1.0)
     }
     
@@ -299,7 +319,12 @@ public class SceneBuilder {
                 let material = namedMaterials[matName] ?? makeMaterial(type: matName, params: [:])
                 
                 let meshPrim = MeshPrimitive(mesh: mesh, material: material, objectToWorld: currentTransform, worldToObject: currentTransform.inverse())
-                primitives.append(meshPrim)
+                
+                if let activeInstance = activeInstanceName {
+                    instancedPrimitives[activeInstance, default: []].append(meshPrim)
+                } else {
+                    primitives.append(meshPrim)
+                }
                 
                 if primitives.count % 100_000 == 0 {
                     print("[Memory Tracker] SceneBuilder holds \(primitives.count) primitives so far...")
@@ -336,7 +361,12 @@ public class SceneBuilder {
             print("Binding PLYMesh to material: \(matName) -> \(material)")
             
             let meshPrim = MeshPrimitive(mesh: mesh, material: material, objectToWorld: currentTransform, worldToObject: currentTransform.inverse())
-            primitives.append(meshPrim)
+            
+            if let activeInstance = activeInstanceName {
+                instancedPrimitives[activeInstance, default: []].append(meshPrim)
+            } else {
+                primitives.append(meshPrim)
+            }
             
             if primitives.count % 100_000 == 0 {
                 print("[Memory Tracker] SceneBuilder holds \(primitives.count) primitives so far...")
@@ -344,7 +374,7 @@ public class SceneBuilder {
             
             return
         default:
-            print("Warning: Unsupported shape type '\(type)'")
+            warnUnimplemented("Shape '\(type)'")
         }
         
         if let s = shape {
@@ -361,7 +391,11 @@ public class SceneBuilder {
             
             print("Finished Parsing shape: \(type)")
             let primitive = GeometricPrimitive(shape: s, material: material, areaLight: areaLight)
-            primitives.append(primitive)
+            if let activeInstance = activeInstanceName {
+                instancedPrimitives[activeInstance, default: []].append(primitive)
+            } else {
+                primitives.append(primitive)
+            }
         }
     }
     
@@ -383,11 +417,18 @@ public class SceneBuilder {
             lights.append(DistantLight(wLight: dir, l: L))
         case "infinite":
             let L = (params["L"] as? Spectrumf) ?? Spectrumf(constant: 1)
-            // Optional texture map support later via mapname parameter
-            let light = InfiniteAreaLight(lightToWorld: currentTransform, L: L)
+            var filename: String? = nil
+            if let texName = params["filename"] as? String {
+                if let base = self.baseURL {
+                    filename = base.deletingLastPathComponent().appendingPathComponent(texName).path
+                } else {
+                    filename = texName
+                }
+            }
+            let light = InfiniteAreaLight(lightToWorld: currentTransform, L: L, filename: filename)
             lights.append(light)
         default:
-            print("Warning: Unsupported light type '\(type)'")
+            warnUnimplemented("LightSource '\(type)'")
         }
     }
     

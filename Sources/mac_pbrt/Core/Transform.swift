@@ -239,7 +239,7 @@ public struct Transform {
                         mInv.m[0][2]*x + mInv.m[1][2]*y + mInv.m[2][2]*z)
     }
 
-    public func apply(_ si: SurfaceInteraction) -> SurfaceInteraction {
+    public func apply(si: SurfaceInteraction) -> SurfaceInteraction {
         let ret = si
         ret.base.p = apply(si.base.p)
         ret.base.n = apply(si.base.n).normalized()
@@ -248,6 +248,27 @@ public struct Transform {
         ret.dpdv = apply(si.dpdv)
         ret.dndu = apply(si.dndu)
         ret.dndv = apply(si.dndv)
+        return ret
+    }
+    
+    // Transform Ray
+    public func apply(ray r: Ray) -> Ray {
+        let origin = apply(r.o)
+        let dir = apply(r.d)
+        let ray = Ray(o: origin, d: dir, tMax: r.tMax, time: r.time)
+        return ray
+    }
+    
+    // Transform Bounds
+    public func apply(bounds b: Bounds3f) -> Bounds3f {
+        var ret = Bounds3f(apply(Point3f(b.pMin.x, b.pMin.y, b.pMin.z)))
+        ret = ret.union(apply(Point3f(b.pMax.x, b.pMin.y, b.pMin.z)))
+        ret = ret.union(apply(Point3f(b.pMin.x, b.pMax.y, b.pMin.z)))
+        ret = ret.union(apply(Point3f(b.pMin.x, b.pMin.y, b.pMax.z)))
+        ret = ret.union(apply(Point3f(b.pMin.x, b.pMax.y, b.pMax.z)))
+        ret = ret.union(apply(Point3f(b.pMax.x, b.pMax.y, b.pMin.z)))
+        ret = ret.union(apply(Point3f(b.pMax.x, b.pMin.y, b.pMax.z)))
+        ret = ret.union(apply(Point3f(b.pMax.x, b.pMax.y, b.pMax.z)))
         return ret
     }
 }

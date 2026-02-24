@@ -213,7 +213,7 @@ public class PBRTParser {
         }
         
         // Finalize Camera with correct aspect-ratio screenWindow
-        let transform = Transform.lookAt(eye: state.lookAt.eye, look: state.lookAt.look, up: state.lookAt.up)
+        let transform = state.cameraTransform
         
         let aspectRatio = Float(state.filmResolution.x) / Float(state.filmResolution.y)
         let screenWindow = Bounds3f(Point3f(-aspectRatio, -1, 0), Point3f(aspectRatio, 1, 0))
@@ -240,6 +240,7 @@ public class PBRTParser {
             let type = parseString()
             let cameraParams = parseParamList()
             state.cameraType = type
+            state.cameraTransform = state.graphicsState.currentTransform
             if let fov = cameraParams["fov"] as? Float {
                 state.fov = fov
             }
@@ -354,19 +355,78 @@ public class PBRTParser {
             } else {
                 print("Warning: Could not open include file: \(includePath)")
             }
-
-        // Gracefully skipped directives
-        case "Sampler", "Integrator", "Accelerator", "PixelFilter", "WorldEnd":
-            if let next = lexer.peekToken(), case .string = next {
-                _ = parseString()
-                _ = parseParamList()
+            
+        // Object Instancing
+        case "ObjectBegin":
+            let name = parseString()
+            builder.activeInstanceName = name
+            
+        case "ObjectEnd":
+            builder.activeInstanceName = nil
+            
+        case "ObjectInstance":
+            let name = parseString()
+            if let primitives = builder.instancedPrimitives[name] {
+                // Determine whether it's a single primitive or multiple
+                let prototype: Primitive
+                if primitives.count == 1 {
+                    prototype = primitives[0]
+                } else {
+                    prototype = BVHAccel(primitives: primitives)
+                }
+                
+                let instance = InstancePrimitive(prototype: prototype, instanceToWorld: state.graphicsState.currentTransform)
+                builder.primitives.append(instance)
+            } else {
+                print("Warning: ObjectInstance '\(name)' not found.")
             }
+
+        // Gracefully skipped directives with warnings
+        case "Option", "PixelFilter", "Accelerator", "Sampler", "Integrator", "MakeNamedMedium":
+            var name = ""
+            if let next = lexer.peekToken(), case .string = next {
+                name = parseString()
+            }
+            _ = parseParamList()
+            builder.warnUnimplemented("\(directive) '\(name)'")
+            
+        case "ColorSpace", "ActiveTransform":
+            var name = ""
+            if let next = lexer.peekToken(), case .string = next {
+                name = parseString()
+            }
+            builder.warnUnimplemented("\(directive) '\(name)'")
+            
+        case "CoordSysTransform":
+            var name = ""
+            if let next = lexer.peekToken(), case .string = next {
+                name = parseString()
+            }
+            if name == "camera" {
+                state.graphicsState.currentTransform = state.cameraTransform
+            } else {
+                builder.warnUnimplemented("\(directive) '\(name)'")
+            }
+            
+        case "MediumInterface":
+            var inside = ""
+            var outside = ""
+            if let next = lexer.peekToken(), case .string = next { inside = parseString() }
+            if let next = lexer.peekToken(), case .string = next { outside = parseString() }
+            builder.warnUnimplemented("MediumInterface '\(inside)' '\(outside)'")
+            
+        case "Identity":
+            state.graphicsState.currentTransform = Transform()
+            
+        case "ReverseOrientation", "WorldEnd":
+            builder.warnUnimplemented(directive)
 
         default:
             if let next = lexer.peekToken(), case .string = next {
                 _ = parseString()
                 _ = parseParamList()
             }
+            builder.warnUnimplemented(directive)
         }
     }
     

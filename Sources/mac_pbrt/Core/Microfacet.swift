@@ -85,7 +85,7 @@ public struct TrowbridgeReitzDistribution: MicrofacetDistribution {
     }
     
     public static func roughnessToAlpha(roughness: Float) -> Float {
-        var roughness = max(roughness, 1e-3)
+        let roughness = max(roughness, 1e-3)
         let x = log(roughness)
         // Standard PBRT roughness remapping mapping [0,1] to alpha
         return 1.62142 + 0.819955 * x + 0.1734 * x * x + 0.0171201 * x * x * x + 0.000640711 * x * x * x * x
@@ -117,8 +117,8 @@ public struct TrowbridgeReitzDistribution: MicrofacetDistribution {
     
     public func sample_wh(wo: Vector3f, u: (Float, Float)) -> Vector3f {
         // Simple uniform spherical sampling of GGX (visible area sampling can be added later for optimized variance)
-        var phi: Float = (2 * .pi) * u.1
-        var u0 = u.0
+        let phi: Float = (2 * .pi) * u.1
+        let u0 = u.0
         
         let tanTheta2 = alphax * alphax * u0 / (1.0 - u0)
         let cosTheta = 1.0 / sqrt(1.0 + tanTheta2)

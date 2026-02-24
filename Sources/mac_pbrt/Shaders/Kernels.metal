@@ -177,7 +177,7 @@ kernel void intersect_rays(
     if (result.type == raytracing::intersection_type::none) {
         hit.materialIndex = -1;
     } else {
-        hit.materialIndex = (int)result.get_user_instance_id(); // Read the userID passed via MTLAccelerationStructureUserIDInstanceDescriptor
+        hit.materialIndex = (int)result.user_instance_id; // Read the userID passed via MTLAccelerationStructureUserIDInstanceDescriptor
         hit.primitiveIndex = result.primitive_id;
         hit.barycentrics = result.triangle_barycentric_coord;
         hit.distance = result.distance;
@@ -201,7 +201,8 @@ kernel void shade_surface(
     device GPU_InstanceData *instanceData [[buffer(11)]],
     device float2 *uvs [[buffer(12)]],
     device packed_float3 *normals [[buffer(13)]],
-    array<texture2d<float>, 128> textures [[texture(0)]],
+    array<texture2d<float>, 127> textures [[texture(0)]],
+    texture2d<float> envMap [[texture(127)]],
     uint2 id [[thread_position_in_grid]]
 ) {
     if (id.x >= resolution.x || id.y >= resolution.y) return;
@@ -216,20 +217,61 @@ kernel void shade_surface(
     if (hit.materialIndex < 0) {
         float3 color = float3(0.0f);
         bool hasInfinite = false;
+        float3 L_inf = float3(1.0f);
         
         for (uint i = 0; i < lightCount; ++i) {
             GPU_Light light = lights[i];
             if (light.type == 2) {
-                color += light.color;
+                L_inf = light.color;
                 hasInfinite = true;
             }
         }
         
-        if (!hasInfinite || (color.x == 0 && color.y == 0 && color.z == 0)) {
+        if (hasInfinite && !is_null_texture(envMap)) {
+            constexpr sampler linearSampler(coord::normalized, filter::linear, address::clamp_to_edge);
+            
+            // EqualAreaSphereToSquare projection from pbrt-v4
+            // Note: In pbrt, Z is up in textures but we map direction.
+            // PBRT equal area map projects wo directly.
+            float3 d = ray.direction;
+            float px = abs(d.x), py = abs(d.y), pz = abs(d.z);
+            float r = sqrt(max(0.0f, 1.0f - pz));
+            
+            float a = max(px, py), b = min(px, py);
+            b = a == 0.0f ? 0.0f : b / a;
+            
+            const float t1 = 0.4067585662467884896f * 1e-5f;
+            const float t2 = 0.6362265452740161349f;
+            const float t3 = 0.6157201789828021349f * 1e-2f;
+            const float t4 = -0.2473337332812689441f;
+            const float t5 = 0.8817706647753162947f * 1e-1f;
+            const float t6 = 0.4190388180291657359f * 1e-1f;
+            const float t7 = -0.2513909723434835093f * 1e-1f;
+            
+            // Polynomial approximation of atan(b)*2/pi
+            float phi = b * (t1 + b * (t2 + b * (t3 + b * (t4 + b * (t5 + b * (t6 + b * t7))))));
+            if (px < py) phi = 1.0f - phi;
+            
+            float v = phi * r;
+            float u = r - v;
+            
+            if (d.z < 0.0f) {
+                float tmp = u; u = 1.0f - v; v = 1.0f - tmp;
+            }
+            
+            u = copysign(u, d.x);
+            v = copysign(v, d.y);
+            float2 uv = float2(0.5f * (u + 1.0f), 0.5f * (v + 1.0f));
+            
+            float4 texel = envMap.sample(linearSampler, uv);
+            color = texel.xyz * L_inf;
+        } else if (!hasInfinite || (L_inf.x == 0 && L_inf.y == 0 && L_inf.z == 0)) {
             // Gradient background fallback or if the infinite light is pure black
             float3 d = ray.direction;
             float t = 0.5f * (d.y + 1.0f);
             color = (1.0f - t) * float3(1.0f, 1.0f, 1.0f) + t * float3(0.5f, 0.7f, 1.0f);
+        } else {
+            color = L_inf;
         }
         
         // Background color should also be affected by throughput from previous mirror bounces

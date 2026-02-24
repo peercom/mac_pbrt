@@ -13,9 +13,13 @@ public class InfiniteAreaLight: Light {
     // Transform from light space to world space
     public let lightToWorld: Transform
     
-    public init(lightToWorld: Transform, L: Spectrumf, nSamples: Int = 1) {
+    // Optional environment map texture filename
+    public let filename: String?
+    
+    public init(lightToWorld: Transform, L: Spectrumf, nSamples: Int = 1, filename: String? = nil) {
         self.lightToWorld = lightToWorld
         self.L = L
+        self.filename = filename
     }
     
     public func unoccluded(scene: PBRTScene, p0: Interaction, p1: Interaction) -> Bool {

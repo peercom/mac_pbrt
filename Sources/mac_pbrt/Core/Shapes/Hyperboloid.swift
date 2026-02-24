@@ -22,8 +22,8 @@ public struct Hyperboloid: Shape {
         self.p2 = p2
         self.phiMax = max(0, min(360, phiMax)) * .pi / 180.0
         
-        var radA = sqrt(p1.x * p1.x + p1.y * p1.y)
-        var radB = sqrt(p2.x * p2.x + p2.y * p2.y)
+        let radA = sqrt(p1.x * p1.x + p1.y * p1.y)
+        let radB = sqrt(p2.x * p2.x + p2.y * p2.y)
         self.rMax = max(radA, radB)
         self.zMin = min(p1.z, p2.z)
         self.zMax = max(p1.z, p2.z)

@@ -42,6 +42,7 @@ public class WavefrontIntegrator: Integrator {
     private var materialBuffer: MTLBuffer?
     private var instanceDataBuffer: MTLBuffer?
     private var textures: [MTLTexture] = []
+    private var environmentMap: MTLTexture?
     
     private var memoryTrackers: [DeallocationTracker] = []
     
@@ -424,6 +425,21 @@ public class WavefrontIntegrator: Integrator {
                 } else if let dist = light as? DistantLight {
                     return GPU_Light(color: dist.l.toSIMD3(), position: simd_float3(0,0,0), direction: dist.wLight.toSIMD3(), type: 1)
                 } else if let inf = light as? InfiniteAreaLight {
+                    if let file = inf.filename {
+                        do {
+                            let url = URL(fileURLWithPath: file)
+                            // Load environment map WITHOUT mipmaps to keep it simple, or with if you want.
+                            // However, we need to make sure origin is bottomLeft for PBRT equirectangular maps usually.
+                            let options: [MTKTextureLoader.Option: Any] = [
+                                .generateMipmaps: false,
+                                .origin: MTKTextureLoader.Origin.bottomLeft
+                            ]
+                            self.environmentMap = try textureLoader.newTexture(URL: url, options: options)
+                            print("[WavefrontIntegrator] Loaded EXR Environment Map: \(file)")
+                        } catch {
+                            print("[WavefrontIntegrator] Warning: Failed to load EXR Environment Map \(file): \(error)")
+                        }
+                    }
                     return GPU_Light(color: inf.L.toSIMD3(), position: simd_float3(0,0,0), direction: simd_float3(0,1,0), type: 2)
                 }
                 return nil
@@ -547,6 +563,9 @@ public class WavefrontIntegrator: Integrator {
                     
                     if !self.textures.isEmpty {
                         shadeEncoder.setTextures(self.textures, range: 0..<self.textures.count)
+                    }
+                    if let envMap = self.environmentMap {
+                        shadeEncoder.setTexture(envMap, index: 127) // Use index 127 to follow the array of 127 procedural textures
                     }
                     
                     shadeEncoder.dispatchThreads(threadsPerGrid, threadsPerThreadgroup: threadsPerThreadgroup)

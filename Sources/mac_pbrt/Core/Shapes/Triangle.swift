@@ -175,7 +175,7 @@ public struct Triangle: Shape {
         // Add Normal mapping to Geometry
         isectObj.base.n = Normal3f(n.x, n.y, n.z)
         
-        return (t, objectToWorld.apply(isectObj))
+        return (t, objectToWorld.apply(si: isectObj))
     }
 
     public func tesselate() -> TriangleMesh {

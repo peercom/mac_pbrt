@@ -42,3 +42,20 @@ public class ConstantTexture<T>: Texture<T> {
         return value
     }
 }
+
+public class ScaleTexture<T>: Texture<T> {
+    private let tex: Texture<T>
+    private let scale: Texture<T>
+    private let multiply: (T, T) -> T
+    
+    public init(tex: Texture<T>, scale: Texture<T>, multiply: @escaping (T, T) -> T) {
+        self.tex = tex
+        self.scale = scale
+        self.multiply = multiply
+        super.init()
+    }
+    
+    public override func evaluate(si: SurfaceInteraction) -> T {
+        return multiply(tex.evaluate(si: si), scale.evaluate(si: si))
+    }
+}
