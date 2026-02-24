@@ -1,28 +1,60 @@
 import Foundation
 import CoreGraphics
+import simd
 
 public class Film {
     public let fullResolution: (x: Int, y: Int)
     public let diagonal: Float
     public let filename: String
+    public let filter: Filter?
     private var pixels: [Spectrumf]
     private var weights: [Float]
 
-    public init(resolution: (x: Int, y: Int), diagonal: Float, filename: String) {
+    public init(resolution: (x: Int, y: Int), diagonal: Float, filename: String, filter: Filter? = nil) {
         self.fullResolution = resolution
         self.diagonal = diagonal
         self.filename = filename
+        self.filter = filter
         self.pixels = Array(repeating: Spectrumf(constant: 0), count: resolution.x * resolution.y)
         self.weights = Array(repeating: 0.0, count: resolution.x * resolution.y)
     }
 
     public func addSample(pFilm: Point3f, L: Spectrumf, weight: Float = 1.0) {
-        let ix = Int(pFilm.x)
-        let iy = Int(pFilm.y)
-        if ix >= 0 && ix < fullResolution.x && iy >= 0 && iy < fullResolution.y {
-            let index = iy * fullResolution.x + ix
-            pixels[index] = pixels[index] + (L * weight)
-            weights[index] += weight
+        if let filter = filter {
+            // Distribute sample across pixel bounds
+            let rx = filter.radius.x
+            let ry = filter.radius.y
+            
+            let x0 = max(0, Int(ceil(pFilm.x - rx - 0.5)))
+            let x1 = min(fullResolution.x - 1, Int(floor(pFilm.x + rx - 0.5)))
+            let y0 = max(0, Int(ceil(pFilm.y - ry - 0.5)))
+            let y1 = min(fullResolution.y - 1, Int(floor(pFilm.y + ry - 0.5)))
+            
+            if x1 < x0 || y1 < y0 { return }
+            
+            for y in y0...y1 {
+                for x in x0...x1 {
+                    let pf = simd_float2(Float(x) + 0.5, Float(y) + 0.5)
+                    let d = simd_float2(abs(pf.x - pFilm.x), abs(pf.y - pFilm.y))
+                    let filterWeight = filter.evaluate(p: d)
+                    
+                    if filterWeight > 0 {
+                        let finalWeight = weight * filterWeight
+                        let index = y * fullResolution.x + x
+                        pixels[index] = pixels[index] + (L * finalWeight)
+                        weights[index] += finalWeight
+                    }
+                }
+            }
+        } else {
+            // Box filter fallback
+            let ix = Int(pFilm.x)
+            let iy = Int(pFilm.y)
+            if ix >= 0 && ix < fullResolution.x && iy >= 0 && iy < fullResolution.y {
+                let index = iy * fullResolution.x + ix
+                pixels[index] = pixels[index] + (L * weight)
+                weights[index] += weight
+            }
         }
     }
 

@@ -13,6 +13,10 @@ public class SceneBuilder {
     public var instancedPrimitives: [String: [Primitive]] = [:]
     public var activeInstanceName: String? = nil
     public var baseURL: URL?
+    public var sampler: Sampler?
+    public var pixelFilter: Filter?
+    public var integratorName: String = "path"
+    public var maxDepth: Int = 5
     
     public init(state: ParserState) {
         self.state = state
@@ -53,8 +57,11 @@ public class SceneBuilder {
             let index = getFloatTexture(name: "eta", params: params, defaultVal: 1.5)
             let remap = (params["remaproughness"] as? Bool) ?? true
             return GlassMaterial(kr: kr, kt: kt, uRoughness: uRoughness, vRoughness: vRoughness, index: index, remapRoughness: remap)
-        } else if type == "diffuse" {
-            let kd = getSpectrumTexture(name: "reflectance", params: params, defaultVal: Spectrumf(constant: 0.5))
+        } else if type == "diffuse" || type == "matte" {
+            var kd = getSpectrumTexture(name: "Kd", params: params, defaultVal: Spectrumf(constant: 0.5))
+            if params["Kd"] == nil && params["kd"] == nil && params["reflectance"] != nil {
+                kd = getSpectrumTexture(name: "reflectance", params: params, defaultVal: Spectrumf(constant: 0.5))
+            }
             return MatteMaterial(kd: kd)
         } else if type == "dielectric" {
             let eta = getFloatTexture(name: "eta", params: params, defaultVal: 1.5)
@@ -70,6 +77,17 @@ public class SceneBuilder {
             let vRoughness = getFloatTexture(name: "vroughness", params: params, defaultVal: 0.1)
             let remap = (params["remaproughness"] as? Bool) ?? true
             return MetalMaterial(eta: eta, k: k, uRoughness: uRoughness, vRoughness: vRoughness, remapRoughness: remap)
+        } else if type == "coatedconductor" {
+            // Map coatedconductor to MetalMaterial to handle metallic base
+            var eta = getSpectrumTexture(name: "conductor.eta", params: params, defaultVal: Spectrumf(values: [0.15, 0.15, 0.15, 1.0]))
+            if params["conductor.eta"] == nil { eta = getSpectrumTexture(name: "eta", params: params, defaultVal: Spectrumf(values: [0.15, 0.15, 0.15, 1.0])) }
+            var k = getSpectrumTexture(name: "conductor.k", params: params, defaultVal: Spectrumf(values: [3.0, 3.0, 3.0, 1.0]))
+            if params["conductor.k"] == nil { k = getSpectrumTexture(name: "k", params: params, defaultVal: Spectrumf(values: [3.0, 3.0, 3.0, 1.0])) }
+            var roughness = getFloatTexture(name: "conductor.roughness", params: params, defaultVal: 0.1)
+            if params["conductor.roughness"] == nil { roughness = getFloatTexture(name: "roughness", params: params, defaultVal: 0.1) }
+            
+            let remap = (params["remaproughness"] as? Bool) ?? true
+            return MetalMaterial(eta: eta, k: k, uRoughness: roughness, vRoughness: roughness, remapRoughness: remap)
         } else if type == "coateddiffuse" {
             let reflectance = getSpectrumTexture(name: "reflectance", params: params, defaultVal: Spectrumf(constant: 0.5))
             // The BMW scene passes roughness as a float array [ 0 ]
@@ -432,6 +450,48 @@ public class SceneBuilder {
         }
     }
     
+    public func makeSampler(name: String, params: [String: Any]) {
+        let pixelsamples = (params["pixelsamples"] as? Int) ?? 16
+        if name == "halton" {
+            // Usually pbrt has full resolution, we can fall back to 1920x1080 if not known yet.
+            // The Integrator or SceneBuilder might want to update this later if Film is parsed after Sampler.
+            let fullRes = simd_int2(1920, 1080)
+            self.sampler = HaltonSampler(samplesPerPixel: pixelsamples, fullResolution: fullRes)
+            print("Configured HaltonSampler with \(pixelsamples) samples per pixel.")
+        } else if name == "independent" {
+            self.sampler = IndependentSampler(samplesPerPixel: pixelsamples)
+            print("Configured IndependentSampler with \(pixelsamples) samples per pixel.")
+        } else {
+            warnUnimplemented("Sampler '\(name)'")
+            self.sampler = IndependentSampler(samplesPerPixel: pixelsamples)
+        }
+    }
+    
+    public func makePixelFilter(name: String, params: [String: Any]) {
+        if name == "gaussian" {
+            let xradius = (params["xradius"] as? Float) ?? 2.0
+            let yradius = (params["yradius"] as? Float) ?? 2.0
+            let alpha = (params["alpha"] as? Float) ?? 2.0
+            self.pixelFilter = GaussianFilter(radius: simd_float2(xradius, yradius), alpha: alpha)
+            print("Configured GaussianFilter with radius [\(xradius), \(yradius)] and alpha \(alpha)")
+        } else if name == "triangle" {
+            let xradius = (params["xradius"] as? Float) ?? 2.0
+            let yradius = (params["yradius"] as? Float) ?? 2.0
+            self.pixelFilter = TriangleFilter(radius: simd_float2(xradius, yradius))
+            print("Configured TriangleFilter with radius [\(xradius), \(yradius)]")
+        } else {
+            warnUnimplemented("PixelFilter '\(name)'")
+        }
+    }
+    
+    public func makeIntegrator(name: String, params: [String: Any]) {
+        self.integratorName = name
+        if let depth = params["maxdepth"] as? Int {
+            self.maxDepth = depth
+        }
+        print("Configured Integrator '\(name)' with max depth \(self.maxDepth).")
+    }
+    
     public func build() -> PBRTScene {
         let aggregate: Primitive
         if primitives.count > 1 {
@@ -439,6 +499,6 @@ public class SceneBuilder {
         } else {
             aggregate = SimpleAggregate(primitives: primitives)
         }
-        return PBRTScene(aggregate: aggregate, lights: lights)
+        return PBRTScene(aggregate: aggregate, lights: lights, sampler: sampler, pixelFilter: pixelFilter, integratorName: integratorName, maxDepth: maxDepth)
     }
 }

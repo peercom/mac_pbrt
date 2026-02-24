@@ -8,11 +8,13 @@ public class SamplerIntegrator: Integrator {
     public let camera: Camera
     private let sampler: Sampler
     private let film: Film
+    private let maxDepth: Int
 
-    public init(camera: Camera, sampler: Sampler, film: Film) {
+    public init(camera: Camera, sampler: Sampler, film: Film, maxDepth: Int) {
         self.camera = camera
         self.sampler = sampler
         self.film = film
+        self.maxDepth = maxDepth
     }
 
     public func render(scene: PBRTScene, progress: ((Double) -> Void)? = nil) {
@@ -77,7 +79,7 @@ public class SamplerIntegrator: Integrator {
                 }
                 
                 // Specular reflection (Multi-bounce)
-                if depth < 3 {
+                if depth < scene.maxDepth {
                     if let specSample = bsdf.sample_f(woW: wo, u: sampler.get2D(), type: .specular) {
                         if specSample.pdf > 0 && !specSample.f.isBlack() {
                             let wiW = specSample.wiW

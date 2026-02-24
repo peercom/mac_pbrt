@@ -381,14 +381,38 @@ public class PBRTParser {
                 print("Warning: ObjectInstance '\(name)' not found.")
             }
 
+        case "Sampler":
+            var name = ""
+            if let next = lexer.peekToken(), case .string = next {
+                name = parseString()
+            }
+            let params = parseParamList()
+            builder.makeSampler(name: name, params: params)
+            
+        case "PixelFilter":
+            var name = ""
+            if let next = lexer.peekToken(), case .string = next {
+                name = parseString()
+            }
+            let params = parseParamList()
+            builder.makePixelFilter(name: name, params: params)
+            
         // Gracefully skipped directives with warnings
-        case "Option", "PixelFilter", "Accelerator", "Sampler", "Integrator", "MakeNamedMedium":
+        case "Option", "Accelerator", "MakeNamedMedium":
             var name = ""
             if let next = lexer.peekToken(), case .string = next {
                 name = parseString()
             }
             _ = parseParamList()
             builder.warnUnimplemented("\(directive) '\(name)'")
+            
+        case "Integrator":
+            var name = ""
+            if let next = lexer.peekToken(), case .string = next {
+                name = parseString()
+            }
+            let params = parseParamList()
+            builder.makeIntegrator(name: name, params: params)
             
         case "ColorSpace", "ActiveTransform":
             var name = ""

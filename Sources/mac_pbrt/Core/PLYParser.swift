@@ -40,9 +40,38 @@ public class PLYParser {
     }
     
     public static func parse(url: URL) -> TriangleMesh? {
-        guard let data = try? Data(contentsOf: url) else {
-            print("Error: Could not read PLY file at \(url)")
-            return nil
+        let isGZipped = url.pathExtension.lowercased() == "gz"
+        
+        let data: Data
+        if isGZipped {
+            print("Decompressing GZ: \(url.lastPathComponent)")
+            let task = Process()
+            task.executableURL = URL(fileURLWithPath: "/usr/bin/gunzip")
+            task.arguments = ["-c", url.path]
+            
+            let pipe = Pipe()
+            task.standardOutput = pipe
+            
+            do {
+                try task.run()
+                let outputData = pipe.fileHandleForReading.readDataToEndOfFile()
+                task.waitUntilExit()
+                
+                guard task.terminationStatus == 0 else {
+                    print("Error: gunzip failed with status \(task.terminationStatus) on \(url)")
+                    return nil
+                }
+                data = outputData
+            } catch {
+                print("Error: Could not decompress \(url): \(error)")
+                return nil
+            }
+        } else {
+            guard let fileData = try? Data(contentsOf: url) else {
+                print("Error: Could not read PLY file at \(url)")
+                return nil
+            }
+            data = fileData
         }
         
         var format: PLYFormat = .ascii

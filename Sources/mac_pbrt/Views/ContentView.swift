@@ -312,15 +312,15 @@ struct ContentView: View {
             }
             
             // 3. Setup Film & Sampler
-            let film = Film(resolution: res, diagonal: 1.0, filename: "output.png")
-            let sampler = IndependentSampler(samplesPerPixel: samplesPerPixel)
+            let film = Film(resolution: res, diagonal: 1.0, filename: "output.png", filter: scene.pixelFilter)
+            let sampler = scene.sampler ?? IndependentSampler(samplesPerPixel: samplesPerPixel)
             
             // 4. Integrator
             let integrator: Integrator
             if isGPU {
-                integrator = WavefrontIntegrator(camera: camera, sampler: sampler, film: film)
+                integrator = WavefrontIntegrator(camera: camera, sampler: sampler, film: film, maxDepth: scene.maxDepth)
             } else {
-                integrator = SamplerIntegrator(camera: camera, sampler: sampler, film: film)
+                integrator = SamplerIntegrator(camera: camera, sampler: sampler, film: film, maxDepth: scene.maxDepth)
             }
             
             // 5. Render

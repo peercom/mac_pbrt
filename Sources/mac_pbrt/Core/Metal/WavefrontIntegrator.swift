@@ -21,6 +21,7 @@ public class WavefrontIntegrator: Integrator {
     private let camera: Camera
     private let film: Film
     private let sampler: Sampler
+    private let maxDepth: Int
     
     // Metal resources
     private let context = MetalContext.shared
@@ -46,11 +47,12 @@ public class WavefrontIntegrator: Integrator {
     
     private var memoryTrackers: [DeallocationTracker] = []
     
-    public init(camera: Camera, sampler: Sampler, film: Film) {
+    public init(camera: Camera, sampler: Sampler, film: Film, maxDepth: Int) {
         memoryTrackers.append(DeallocationTracker("WavefrontIntegrator"))
         self.camera = camera
         self.sampler = sampler
         self.film = film
+        self.maxDepth = maxDepth
         self.asBuilder = MetalAccelerationStructureBuilder(device: context.device, commandQueue: context.commandQueue)
         
         // Setup pipelines
@@ -457,7 +459,6 @@ public class WavefrontIntegrator: Integrator {
                 var resValue = simd_uint2(UInt32(res.x), UInt32(res.y))
                 var sampleIdx = UInt32(s)
                 
-                let maxDepth = 5
                 for bounce in 0..<maxDepth {
                     // Kernel A: Generate Rays (only at bounce 0)
                     if bounce == 0 {

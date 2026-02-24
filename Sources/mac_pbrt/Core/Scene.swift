@@ -6,10 +6,18 @@ public class PBRTScene {
     public let lights: [Light]
 
     public let infiniteLights: [InfiniteAreaLight]
+    public let sampler: Sampler?
+    public let pixelFilter: Filter?
+    public let integratorName: String
+    public let maxDepth: Int
 
-    public init(aggregate: Primitive, lights: [Light] = []) {
+    public init(aggregate: Primitive, lights: [Light] = [], sampler: Sampler? = nil, pixelFilter: Filter? = nil, integratorName: String = "path", maxDepth: Int = 5) {
         self.aggregate = aggregate
         self.lights = lights
+        self.sampler = sampler
+        self.pixelFilter = pixelFilter
+        self.integratorName = integratorName
+        self.maxDepth = maxDepth
         
         var infLights: [InfiniteAreaLight] = []
         for light in lights {
