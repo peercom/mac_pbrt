@@ -10,6 +10,7 @@ public class SceneBuilder {
     public var namedMaterials: [String: Material] = [:]
     public var namedSpectrumTextures: [String: Texture<Spectrumf>] = [:]
     public var namedFloatTextures: [String: Texture<Float>] = [:]
+    public var namedMedia: [String: Medium] = [:]
     public var instancedPrimitives: [String: [Primitive]] = [:]
     public var activeInstanceName: String? = nil
     public var baseURL: URL?
@@ -27,6 +28,27 @@ public class SceneBuilder {
     }
     
     // MARK: - API Mapping Actions
+    
+    public func makeNamedMedium(name: String, params: [String: Any]) {
+        let type = params["type"] as? String ?? ""
+        if type == "homogeneous" {
+            let sigma_a = (params["sigma_a"] as? Spectrumf) ?? Spectrumf(constant: 0.0011)
+            let sigma_s = (params["sigma_s"] as? Spectrumf) ?? Spectrumf(constant: 0.255)
+            let g = (params["g"] as? Float) ?? 0.0
+            
+            let medium = HomogeneousMedium(sigma_a: sigma_a, sigma_s: sigma_s, g: g)
+            namedMedia[name] = medium
+            print("Registered Medium: '\(name)' of type '\(type)'")
+        } else {
+            warnUnimplemented("Medium type '\(type)'")
+        }
+    }
+    
+    public func makeMediumInterface(inside: String, outside: String) {
+        state.graphicsState.currentInsideMedium = inside
+        state.graphicsState.currentOutsideMedium = outside
+        print("Set MediumInterface: inside '\(inside)', outside '\(outside)'")
+    }
     
     public func makeMaterial(type: String, params: [String: Any]) -> Material {
         print("makeMaterial called for type: '\(type)'")
@@ -408,7 +430,7 @@ public class SceneBuilder {
             let material = namedMaterials[matName] ?? makeMaterial(type: matName, params: [:])
             print("Binding PLYMesh to material: \(matName) -> \(material)")
             
-            let meshPrim = MeshPrimitive(mesh: mesh, material: material, objectToWorld: currentTransform, worldToObject: currentTransform.inverse())
+            let meshPrim = MeshPrimitive(mesh: mesh, material: material, objectToWorld: currentTransform, worldToObject: currentTransform.inverse(), insideMedium: state.graphicsState.currentInsideMedium, outsideMedium: state.graphicsState.currentOutsideMedium)
             
             if let activeInstance = activeInstanceName {
                 instancedPrimitives[activeInstance, default: []].append(meshPrim)
@@ -438,7 +460,7 @@ public class SceneBuilder {
             }
             
             print("Finished Parsing shape: \(type)")
-            let primitive = GeometricPrimitive(shape: s, material: material, areaLight: areaLight)
+            let primitive = GeometricPrimitive(shape: s, material: material, areaLight: areaLight, insideMedium: state.graphicsState.currentInsideMedium, outsideMedium: state.graphicsState.currentOutsideMedium)
             if let activeInstance = activeInstanceName {
                 instancedPrimitives[activeInstance, default: []].append(primitive)
             } else {

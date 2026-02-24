@@ -5,17 +5,23 @@ public class GraphicsState {
     public var currentTransform: Transform
     public var currentMaterial: String
     public var currentAreaLight: [String: Any]?
+    public var currentInsideMedium: String
+    public var currentOutsideMedium: String
     
     public init() {
         self.currentTransform = Transform()
         self.currentMaterial = "matte" // Default
         self.currentAreaLight = nil
+        self.currentInsideMedium = ""
+        self.currentOutsideMedium = ""
     }
     
     public init(copy: GraphicsState) {
         self.currentTransform = copy.currentTransform
         self.currentMaterial = copy.currentMaterial
         self.currentAreaLight = copy.currentAreaLight
+        self.currentInsideMedium = copy.currentInsideMedium
+        self.currentOutsideMedium = copy.currentOutsideMedium
     }
 }
 

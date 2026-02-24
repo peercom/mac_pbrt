@@ -10,11 +10,15 @@ public struct GeometricPrimitive: Primitive {
     public let shape: Shape
     public let material: Material?
     public let areaLight: AreaLight?
+    public let insideMedium: String
+    public let outsideMedium: String
 
-    public init(shape: Shape, material: Material? = nil, areaLight: AreaLight? = nil) {
+    public init(shape: Shape, material: Material? = nil, areaLight: AreaLight? = nil, insideMedium: String = "", outsideMedium: String = "") {
         self.shape = shape
         self.material = material
         self.areaLight = areaLight
+        self.insideMedium = insideMedium
+        self.outsideMedium = outsideMedium
     }
 
     public func bounds() -> Bounds3f {
@@ -63,12 +67,16 @@ public struct MeshPrimitive: Primitive {
     public let material: Material?
     public let objectToWorld: Transform
     public let worldToObject: Transform
+    public let insideMedium: String
+    public let outsideMedium: String
     
-    public init(mesh: TriangleMesh, material: Material?, objectToWorld: Transform, worldToObject: Transform) {
+    public init(mesh: TriangleMesh, material: Material?, objectToWorld: Transform, worldToObject: Transform, insideMedium: String = "", outsideMedium: String = "") {
         self.mesh = mesh
         self.material = material
         self.objectToWorld = objectToWorld
         self.worldToObject = worldToObject
+        self.insideMedium = insideMedium
+        self.outsideMedium = outsideMedium
     }
     
     public func bounds() -> Bounds3f {

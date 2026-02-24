@@ -397,8 +397,23 @@ public class PBRTParser {
             let params = parseParamList()
             builder.makePixelFilter(name: name, params: params)
             
+        case "MakeNamedMedium":
+            var name = ""
+            if let next = lexer.peekToken(), case .string = next {
+                name = parseString()
+            }
+            let params = parseParamList()
+            builder.makeNamedMedium(name: name, params: params)
+            
+        case "MediumInterface":
+            var inside = ""
+            var outside = ""
+            if let next = lexer.peekToken(), case .string = next { inside = parseString() }
+            if let next = lexer.peekToken(), case .string = next { outside = parseString() }
+            builder.makeMediumInterface(inside: inside, outside: outside)
+            
         // Gracefully skipped directives with warnings
-        case "Option", "Accelerator", "MakeNamedMedium":
+        case "Option", "Accelerator":
             var name = ""
             if let next = lexer.peekToken(), case .string = next {
                 name = parseString()
@@ -431,13 +446,6 @@ public class PBRTParser {
             } else {
                 builder.warnUnimplemented("\(directive) '\(name)'")
             }
-            
-        case "MediumInterface":
-            var inside = ""
-            var outside = ""
-            if let next = lexer.peekToken(), case .string = next { inside = parseString() }
-            if let next = lexer.peekToken(), case .string = next { outside = parseString() }
-            builder.warnUnimplemented("MediumInterface '\(inside)' '\(outside)'")
             
         case "Identity":
             state.graphicsState.currentTransform = Transform()
