@@ -26,7 +26,34 @@ public class PBRTLexer {
     }
     
     public init(contentsOf url: URL) throws {
-        self.text = try String(contentsOf: url, encoding: .utf8)
+        let isGZipped = url.pathExtension.lowercased() == "gz"
+        let data: Data
+        
+        if isGZipped {
+            let task = Process()
+            task.executableURL = URL(fileURLWithPath: "/usr/bin/gunzip")
+            task.arguments = ["-c", url.path]
+            
+            let pipe = Pipe()
+            task.standardOutput = pipe
+            
+            try task.run()
+            let outputData = pipe.fileHandleForReading.readDataToEndOfFile()
+            task.waitUntilExit()
+            
+            guard task.terminationStatus == 0 else {
+                throw NSError(domain: "PBRTLexer", code: 1, userInfo: [NSLocalizedDescriptionKey: "gunzip failed on \(url)"])
+            }
+            data = outputData
+        } else {
+            data = try Data(contentsOf: url)
+        }
+        
+        guard let string = String(data: data, encoding: .utf8) else {
+            throw NSError(domain: "PBRTLexer", code: 2, userInfo: [NSLocalizedDescriptionKey: "Could not decode text as UTF8 from \(url)"])
+        }
+        
+        self.text = string
         self.currentIndex = text.startIndex
         self.baseURL = url
     }
