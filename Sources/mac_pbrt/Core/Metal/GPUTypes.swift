@@ -59,10 +59,12 @@ public struct GPU_Light {
     public var coneAngles: simd_float2
     public var texIndex: Int32
     public var type: Int32 // 0: Point, 1: Distant, 2: Infinite, 3: Spot, 4: Gonio, 5: Projection
+    public var envMapSizeIntegral: simd_float3 // x: width, y: height, z: integral
     
     public init(color: simd_float3, position: simd_float3, direction: simd_float3, type: Int32, 
                 worldToLight: simd_float4x4 = matrix_identity_float4x4, 
-                coneAngles: simd_float2 = .zero, texIndex: Int32 = -1) {
+                coneAngles: simd_float2 = .zero, texIndex: Int32 = -1,
+                envMapSizeIntegral: simd_float3 = .zero) {
         self.worldToLight = worldToLight
         self.color = color
         self.position = position
@@ -70,6 +72,7 @@ public struct GPU_Light {
         self.coneAngles = coneAngles
         self.texIndex = texIndex
         self.type = type
+        self.envMapSizeIntegral = envMapSizeIntegral
     }
 }
 

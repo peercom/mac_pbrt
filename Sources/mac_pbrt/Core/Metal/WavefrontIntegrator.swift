@@ -44,6 +44,8 @@ public class WavefrontIntegrator: Integrator {
     private var instanceDataBuffer: MTLBuffer?
     private var textures: [MTLTexture] = []
     private var environmentMap: MTLTexture?
+    private var envMapMarginalCDF: MTLBuffer?
+    private var envMapConditionalCDF: MTLBuffer?
     
     struct MaterialCacheKey: Hashable {
         let matId: ObjectIdentifier
@@ -477,13 +479,29 @@ public class WavefrontIntegrator: Integrator {
                 } else if let dist = light as? DistantLight {
                     return GPU_Light(color: dist.l.toSIMD3(), position: simd_float3(0,0,0), direction: dist.wLight.toSIMD3(), type: 1)
                 } else if let envLight = light as? EnvironmentLight {
-                    var mapFilename: String? = nil
                     if let imageLight = envLight as? ImageInfiniteLight {
-                        mapFilename = imageLight.filename
+                        let res = imageLight.resolution
+                        let texDesc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba32Float, width: Int(res.x), height: Int(res.y), mipmapped: false)
+                        texDesc.usage = [.shaderRead]
+                        texDesc.storageMode = .managed
+                        
+                        if let tex = context.device.makeTexture(descriptor: texDesc) {
+                            var float4Pixels = [simd_float4]()
+                            float4Pixels.reserveCapacity(imageLight.imagePixels.count)
+                            var maxLum: Float = 0.0
+                            for p in imageLight.imagePixels {
+                                let lum = max(p.x, max(p.y, p.z))
+                                if lum > maxLum { maxLum = lum }
+                                float4Pixels.append(simd_float4(p.x, p.y, p.z, 1.0))
+                            }
+                            let bytesPerRow = Int(res.x) * MemoryLayout<simd_float4>.stride
+                            tex.replace(region: MTLRegionMake2D(0, 0, Int(res.x), Int(res.y)), mipmapLevel: 0, withBytes: float4Pixels, bytesPerRow: bytesPerRow)
+                            
+                            self.environmentMap = tex
+                            print("[WavefrontIntegrator] Loaded HDR Environment Map from CPU cache. Size: \(res.x)x\(res.y), Max Lum: \(maxLum)")
+                        }
                     } else if let infLight = envLight as? InfiniteAreaLight {
-                        mapFilename = infLight.filename
-                    }
-                    if let file = mapFilename {
+                        let file = infLight.filename ?? ""
                         do {
                             let url = URL(fileURLWithPath: file)
                             let options: [MTKTextureLoader.Option: Any] = [
@@ -491,21 +509,32 @@ public class WavefrontIntegrator: Integrator {
                                 .origin: MTKTextureLoader.Origin.bottomLeft
                             ]
                             self.environmentMap = try textureLoader.newTexture(URL: url, options: options)
-                            print("[WavefrontIntegrator] Loaded EXR Environment Map: \(file)")
+                            print("[WavefrontIntegrator] Loaded EXR Environment Map fallback: \(file)")
                         } catch {
                             print("[WavefrontIntegrator] Warning: Failed to load EXR Environment Map \(file): \(error)")
                         }
                     }
                     
                     var lightL = simd_float3(1, 1, 1)
+                    var envMapData = simd_float3(0, 0, 0)
+                    
                     if let imageLight = envLight as? ImageInfiniteLight {
-                        // ImageInfiniteLight stores its L value scaled internally or on creation.
-                        // Assuming L is available or extracting it via reflection approximations if encapsulated:
-                        lightL = imageLight.L.toSIMD3() // wait, L might be inaccessible? Let's check ImageInfiniteLight definitions.
+                        lightL = imageLight.L.toSIMD3()
+                        
+                        let dist = imageLight.distribution
+                        let marginalBytes = dist.pMarginal.cdf.count * MemoryLayout<Float>.stride
+                        self.envMapMarginalCDF = context.device.makeBuffer(bytes: dist.pMarginal.cdf, length: marginalBytes, options: .storageModeManaged)
+                        
+                        let condBytes = dist.flatConditionalCDF.count * MemoryLayout<Float>.stride
+                        self.envMapConditionalCDF = context.device.makeBuffer(bytes: dist.flatConditionalCDF, length: condBytes, options: .storageModeManaged)
+                        
+                        envMapData = simd_float3(Float(dist.pConditionalV[0].count), Float(dist.pMarginal.count), dist.integral)
                     } else if let infLight = envLight as? InfiniteAreaLight {
                         lightL = infLight.L.toSIMD3()
                     }
-                    return GPU_Light(color: lightL, position: simd_float3(0,0,0), direction: simd_float3(0,1,0), type: 2)
+                    
+                    let w2l = envLight.worldToLight.m.toSIMD4x4()
+                    return GPU_Light(color: lightL, position: simd_float3(0,0,0), direction: simd_float3(0,1,0), type: 2, worldToLight: w2l, envMapSizeIntegral: envMapData)
                 } else if let spot = light as? SpotLight {
                     let totalWidth = spot.cosTotalWidth
                     let falloffStart = spot.cosFalloffStart
@@ -683,9 +712,9 @@ public class WavefrontIntegrator: Integrator {
                     if !self.textures.isEmpty {
                         shadeEncoder.setTextures(self.textures, range: 0..<self.textures.count)
                     }
-                    if let envMap = self.environmentMap {
-                        shadeEncoder.setTexture(envMap, index: 127) // Use index 127 to follow the array of 127 procedural textures
-                    }
+                    shadeEncoder.setTexture(self.environmentMap, index: 127) // Use index 127 to follow the array of 127 procedural textures
+                    shadeEncoder.setBuffer(self.envMapMarginalCDF ?? lightBuffer!, offset: 0, index: 14)
+                    shadeEncoder.setBuffer(self.envMapConditionalCDF ?? lightBuffer!, offset: 0, index: 15)
                     
                     shadeEncoder.dispatchThreads(threadsPerGrid, threadsPerThreadgroup: threadsPerThreadgroup)
                     shadeEncoder.endEncoding()

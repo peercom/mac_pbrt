@@ -3,6 +3,7 @@ import Foundation
 public protocol EnvironmentLight: Light, AnyObject {
     var worldCenter: Point3f { get set }
     var worldRadius: Float { get set }
+    var worldToLight: Transform { get }
     func le(ray: Ray) -> Spectrumf
 }
 

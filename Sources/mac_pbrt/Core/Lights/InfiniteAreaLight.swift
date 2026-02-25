@@ -12,6 +12,7 @@ public class InfiniteAreaLight: EnvironmentLight {
     
     // Transform from light space to world space
     public let lightToWorld: Transform
+    public var worldToLight: Transform { return lightToWorld.inverse() }
     
     // Optional environment map texture filename
     public let filename: String?

@@ -77,6 +77,9 @@ public struct PiecewiseConstant2D {
     public let domainMin: simd_float2
     public let domainMax: simd_float2
     
+    // Flat 1D buffer of all conditional CDFs for GPU uploading
+    public let flatConditionalCDF: [Float]
+    
     public init(data: [Float], nx: Int, ny: Int, domainMin: simd_float2 = simd_float2(0, 0), domainMax: simd_float2 = simd_float2(1, 1)) {
         self.domainMin = domainMin
         self.domainMax = domainMax
@@ -90,6 +93,13 @@ public struct PiecewiseConstant2D {
             pCond.append(rowP)
         }
         self.pConditionalV = pCond
+        
+        var flatCond = [Float]()
+        flatCond.reserveCapacity(ny * (nx + 1))
+        for p in pCond {
+            flatCond.append(contentsOf: p.cdf)
+        }
+        self.flatConditionalCDF = flatCond
         
         let marginalFunc = pCond.map { $0.integral }
         self.pMarginal = PiecewiseConstant1D(funcValues: marginalFunc, minVal: domainMin.y, maxVal: domainMax.y)

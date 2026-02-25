@@ -14,11 +14,11 @@ public class ImageInfiniteLight: EnvironmentLight {
     public var worldRadius: Float = 1.0
     
     public let lightToWorld: Transform
-    private let worldToLight: Transform
+    public let worldToLight: Transform
     
-    private let distribution: PiecewiseConstant2D
-    private let resolution: simd_int2
-    private var imagePixels: [simd_float3] = []
+    public let distribution: PiecewiseConstant2D
+    public let resolution: simd_int2
+    public var imagePixels: [simd_float3] = []
     
     public init(lightToWorld: Transform, L: Spectrumf, filename: String) {
         self.lightToWorld = lightToWorld
@@ -116,17 +116,17 @@ public class ImageInfiniteLight: EnvironmentLight {
         
         let theta = uv.y * Float.pi
         let phi = uv.x * 2.0 * Float.pi
-        let cosTheta = cos(theta)
-        let sinTheta = sin(theta)
-        let sinPhi = sin(phi)
-        let cosPhi = cos(phi)
+        let cos_theta = cos(theta)
+        let sin_theta = sin(theta)
+        let sin_phi = sin(phi)
+        let cos_phi = cos(phi)
         
         // Spherical coordinate to direction, mapped to PBRT standard matching CGImage layout
-        let wLight = Vector3f(sinTheta * cosPhi, cosTheta, sinTheta * sinPhi)
+        let wLight = Vector3f(sin_theta * cos_phi, cos_theta, sin_theta * sin_phi)
         let wi = lightToWorld.apply(wLight).normalized()
         
-        var pdf = mapPdf / (2.0 * Float.pi * Float.pi * sinTheta)
-        if sinTheta == 0 || pdf.isNaN || pdf.isInfinite {
+        var pdf = mapPdf / (2.0 * Float.pi * Float.pi * sin_theta)
+        if sin_theta == 0 || pdf.isNaN || pdf.isInfinite {
             pdf = 0
             return (Spectrumf(constant: 0), Vector3f(0, 1, 0), 0, VisibilityTester(p0: si, p1: si))
         }

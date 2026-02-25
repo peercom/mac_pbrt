@@ -85,13 +85,14 @@ inline float fresnel_dielectric(float cosThetaI, float etaI, float etaT) {
     }
     float sinThetaI = sqrt(max(0.0f, 1.0f - cosThetaI * cosThetaI));
     float sinThetaT = etaI / etaT * sinThetaI;
-    if (sinThetaT >= 1.0f) return 1.0f;
+    if (sinThetaT >= 1.0f) return 1.0f; // Total Internal Reflection
     
     float cosThetaT = sqrt(max(0.0f, 1.0f - sinThetaT * sinThetaT));
     float rParl = ((etaT * cosThetaI) - (etaI * cosThetaT)) / ((etaT * cosThetaI) + (etaI * cosThetaT));
     float rPerp = ((etaI * cosThetaI) - (etaT * cosThetaT)) / ((etaI * cosThetaI) + (etaT * cosThetaT));
     return (rParl * rParl + rPerp * rPerp) / 2.0f;
 }
+
 
 inline float trowbridge_reitz_D(float3 wh, float alphax, float alphay) {
     float tan2T = tan2Theta(wh);
@@ -150,51 +151,149 @@ kernel void generate_rays(
     rays[index].active = true;
 }
 
-inline void sample_infinite_light(thread RNG* rng, float3 n, GPU_Light light, texture2d<float> envMap, thread float3& L, thread float3& Li, thread float& dist) {
-    float r1 = rand_float(rng);
-    float r2 = rand_float(rng);
-    float z = r1; // uniform hemisphere: cosTheta is uniform
-    float r = sqrt(max(0.0f, 1.0f - z*z));
-    float phi = 2.0f * M_PI_F * r2;
-    
-    // tangent space to world space:
-    float3 L_local = float3(r * cos(phi), r * sin(phi), z);
-    float3 ss = (abs(n.x) > 0.1f) ? normalize(cross(n, float3(0, 1, 0))) : normalize(cross(n, float3(1, 0, 0)));
-    float3 ts = cross(n, ss);
-    L = normalize(L_local.x * ss + L_local.y * ts + L_local.z * n);
-    
-    // Note: PDF for uniform hemisphere is 1 / (2PI). So weight = 2PI.
-    Li = light.color * 2.0f * M_PI_F; 
-    
-    if (!is_null_texture(envMap)) {
-        float3 d = L;
-        float px = abs(d.x), py = abs(d.y), pz = abs(d.z);
-        float r_tex = sqrt(max(0.0f, 1.0f - pz));
-        float a = max(px, py), b = min(px, py);
-        b = a == 0.0f ? 0.0f : b / a;
-        
-        const float t1 = 0.4067585662467884896f * 1e-5f;
-        const float t2 = 0.6362265452740161349f;
-        const float t3 = 0.6157201789828021349f * 1e-2f;
-        const float t4 = -0.2473337332812689441f;
-        const float t5 = 0.8817706647753162947f * 1e-1f;
-        const float t6 = 0.4190388180291657359f * 1e-1f;
-        const float t7 = -0.2513909723434835093f * 1e-1f;
-        
-        float phi_tex = b * (t1 + b * (t2 + b * (t3 + b * (t4 + b * (t5 + b * (t6 + b * t7))))));
-        if (px < py) phi_tex = 1.0f - phi_tex;
-        
-        float v = phi_tex * r_tex;
-        float u = r_tex - v;
-        if (d.z < 0.0f) { float tmp = u; u = 1.0f - v; v = 1.0f - tmp; }
-        u = copysign(u, d.x);
-        v = copysign(v, d.y);
-        float2 uv = float2(0.5f * (u + 1.0f), 0.5f * (v + 1.0f));
-        constexpr sampler linearSampler(coord::normalized, filter::linear, address::clamp_to_edge);
-        float4 texel = envMap.sample(linearSampler, uv);
-        Li = texel.xyz * light.color * 2.0f * M_PI_F;
+struct Sample1DResult {
+    float value;
+    float pdf;
+    int offset;
+};
+
+inline Sample1DResult samplePiecewiseConstant1D(device float *cdf, int count, float funcInt, float u) {
+    int first = 0;
+    int len = count + 1;
+    while (len > 0) {
+        int halfLen = len >> 1;
+        int middle = first + halfLen;
+        if (cdf[middle] <= u) {
+            first = middle + 1;
+            len -= halfLen + 1;
+        } else {
+            len = halfLen;
+        }
     }
     
+    int o = max(0, first - 1);
+    o = min(o, count - 1);
+    
+    float du = u - cdf[o];
+    if (cdf[o + 1] - cdf[o] > 0.0f) {
+        du /= (cdf[o + 1] - cdf[o]);
+    }
+    
+    float pdf = (cdf[o + 1] - cdf[o]) * (float)count;
+    
+    float t = ((float)o + du) / (float)count;
+    Sample1DResult res;
+    res.value = t;
+    res.pdf = pdf;
+    res.offset = o;
+    return res;
+}
+
+struct Sample2DResult {
+    float2 value;
+    float pdf;
+};
+
+inline Sample2DResult samplePiecewiseConstant2D(
+    device float *marginalCDF, int marginalCount,
+    device float *conditionalCDF, int conditionalCount,
+    float2 u) 
+{
+    Sample1DResult d1 = samplePiecewiseConstant1D(marginalCDF, marginalCount, 1.0f, u.y);
+    int condOffset = d1.offset * (conditionalCount + 1);
+    Sample1DResult d0 = samplePiecewiseConstant1D(conditionalCDF + condOffset, conditionalCount, 1.0f, u.x);
+    
+    Sample2DResult res;
+    res.value = float2(d0.value, d1.value);
+    res.pdf = d0.pdf * d1.pdf;
+    return res;
+}
+
+inline void sample_infinite_light(thread RNG* rng, float3 n, GPU_Light light, texture2d<float> envMap, device float *envMapMarginalCDF, device float *envMapConditionalCDF, thread float3& L, thread float3& Li, thread float& dist, thread float& p_light) {
+    
+    if (light.envMapSizeIntegral.z > 0.0f && envMapMarginalCDF && envMapConditionalCDF) {
+        // Alias Table Importance Sampling
+        float2 u = float2(rand_float(rng), rand_float(rng));
+        int nx = (int)light.envMapSizeIntegral.x;
+        int ny = (int)light.envMapSizeIntegral.y;
+        float integral = light.envMapSizeIntegral.z;
+        
+        Sample2DResult sample2D = samplePiecewiseConstant2D(envMapMarginalCDF, ny, envMapConditionalCDF, nx, u);
+        
+        float mapPdf = sample2D.pdf / integral;
+        float v = sample2D.value.y;
+        float u_coord = sample2D.value.x;
+        
+        float theta = v * M_PI_F;
+        float phi = u_coord * 2.0f * M_PI_F;
+        float cosTheta = cos(theta);
+        float sinTheta = sin(theta);
+        float sinPhi = sin(phi);
+        float cosPhi = cos(phi);
+        
+        float3 wLight = float3(sinTheta * cosPhi, cosTheta, sinTheta * sinPhi);
+        L = normalize((light.worldToLight * float4(wLight, 0.0f)).xyz);
+        
+        if (sinTheta == 0.0f) {
+            p_light = 0.0f;
+        } else {
+            p_light = mapPdf / (2.0f * M_PI_F * M_PI_F * sinTheta);
+        }
+        
+        if (p_light == 0.0f || isinf(p_light) || isnan(p_light)) {
+            Li = float3(0.0f);
+            return;
+        }
+        
+        constexpr sampler linearSampler(coord::normalized, filter::linear, address::clamp_to_edge);
+        float2 uv = float2(u_coord, v);
+        float4 texel = envMap.sample(linearSampler, uv);
+        Li = texel.xyz * light.color / p_light;
+    } else {
+        // Fallback Uniform Hemisphere
+        float r1 = rand_float(rng);
+        float r2 = rand_float(rng);
+        float z = r1; 
+        float r = sqrt(max(0.0f, 1.0f - z*z));
+        float phi = 2.0f * M_PI_F * r2;
+        
+        float3 L_local = float3(r * cos(phi), r * sin(phi), z);
+        float3 ss = (abs(n.x) > 0.1f) ? normalize(cross(n, float3(0, 1, 0))) : normalize(cross(n, float3(1, 0, 0)));
+        float3 ts = cross(n, ss);
+        L = normalize(L_local.x * ss + L_local.y * ts + L_local.z * n);
+        
+        p_light = 1.0f / (2.0f * M_PI_F);
+        Li = light.color / p_light;
+        
+        if (!is_null_texture(envMap)) {
+            float3 d = (light.worldToLight * float4(L, 0.0f)).xyz;
+            float px = abs(d.x), py = abs(d.y), pz = abs(d.z);
+            float r_tex = sqrt(max(0.0f, 1.0f - pz));
+            float a = max(px, py), b = min(px, py);
+            b = a == 0.0f ? 0.0f : b / a;
+            
+            const float t1 = 0.4067585662467884896f * 1e-5f;
+            const float t2 = 0.6362265452740161349f;
+            const float t3 = 0.6157201789828021349f * 1e-2f;
+            const float t4 = -0.2473337332812689441f;
+            const float t5 = 0.8817706647753162947f * 1e-1f;
+            const float t6 = 0.4190388180291657359f * 1e-1f;
+            const float t7 = -0.2513909723434835093f * 1e-1f;
+            
+            float phi_tex = b * (t1 + b * (t2 + b * (t3 + b * (t4 + b * (t5 + b * (t6 + b * t7))))));
+            if (px < py) phi_tex = 1.0f - phi_tex;
+            
+            float v = phi_tex * r_tex;
+            float u = r_tex - v;
+            if (d.z < 0.0f) { float tmp = u; u = 1.0f - v; v = 1.0f - tmp; }
+            u = copysign(u, d.x);
+            v = copysign(v, d.y);
+            float2 uv = float2(0.5f * (u + 1.0f), 0.5f * (v + 1.0f));
+            constexpr sampler linearSampler(coord::normalized, filter::linear, address::clamp_to_edge);
+            float4 texel = envMap.sample(linearSampler, uv);
+            Li = texel.xyz * light.color / p_light;
+        }
+    }
     dist = 1000.0f;
 }
 
@@ -259,6 +358,8 @@ kernel void shade_surface(
     device packed_float3 *normals [[buffer(13)]],
     array<texture2d<float>, 127> textures [[texture(0)]],
     texture2d<float> envMap [[texture(127)]],
+    device float *envMapMarginalCDF [[buffer(14)]],
+    device float *envMapConditionalCDF [[buffer(15)]],
     uint2 id [[thread_position_in_grid]]
 ) {
     if (id.x >= resolution.x || id.y >= resolution.y) return;
@@ -275,9 +376,11 @@ kernel void shade_surface(
         bool hasInfinite = false;
         float3 L_inf = float3(1.0f);
         
+        GPU_Light infinite_light;
         for (uint i = 0; i < lightCount; ++i) {
             GPU_Light light = lights[i];
             if (light.type == 2) {
+                infinite_light = light;
                 L_inf = light.color;
                 hasInfinite = true;
             }
@@ -289,7 +392,7 @@ kernel void shade_surface(
             // EqualAreaSphereToSquare projection from pbrt-v4
             // Note: In pbrt, Z is up in textures but we map direction.
             // PBRT equal area map projects wo directly.
-            float3 d = ray.direction;
+            float3 d = (infinite_light.worldToLight * float4(ray.direction, 0.0f)).xyz;
             float px = abs(d.x), py = abs(d.y), pz = abs(d.z);
             float r = sqrt(max(0.0f, 1.0f - pz));
             
@@ -421,8 +524,8 @@ kernel void shade_surface(
         RNG rng;
         init_rng(&rng, index, sampleIndex * 3812497ULL + as_type<uint>(ray.direction.x) + as_type<uint>(ray.direction.y));
         float rnd = rand_float(&rng);
-        
-        if (sin2ThetaT >= 1.0f || rnd < F) {
+
+        if (rnd < F) {
             float3 wi = reflect(-wo, n_face);
             rays[index].origin = hit.p + n_face * 0.005f;
             rays[index].direction = wi;
@@ -438,8 +541,6 @@ kernel void shade_surface(
             rays[index].origin = hit.p - n_face * 0.005f;
             rays[index].direction = wi;
             rays[index].tMax = 1e30f;
-            // For transmission, we must multiply by the albedo (Kt).
-            // In CPU we also divided by abs(wi.z) because of solid angle compression, but here we keep it simple.
             rays[index].throughput *= albedo; 
             if (isnan(rays[index].throughput.x) || isinf(rays[index].throughput.x)) rays[index].active = false;
         }
@@ -458,6 +559,7 @@ kernel void shade_surface(
         float3 radiance = float3(0, 0, 0);
         RNG rng_dl;
         init_rng(&rng_dl, index, sampleIndex * 3812497ULL + 12345ULL);
+        float p_light_infinite = 1.0f;
         for (uint i = 0; i < lightCount; ++i) {
             GPU_Light light = lights[i];
             float3 L;
@@ -465,7 +567,7 @@ kernel void shade_surface(
             float dist;
             
             if (light.type == 2) {
-                sample_infinite_light(&rng_dl, n, light, envMap, L, Li, dist);
+                sample_infinite_light(&rng_dl, n, light, envMap, envMapMarginalCDF, envMapConditionalCDF, L, Li, dist, p_light_infinite);
             } else if (light.type == 0) {
                 float3 toLight = light.position - hit.p;
                 dist = length(toLight);
@@ -548,7 +650,6 @@ kernel void shade_surface(
             if (result.type == raytracing::intersection_type::none) {
                 float3 wi = L;
                 float3 wi_l = float3(dot(wi, ss), dot(wi, ts), dot(wi, n));
-                if (wo_l.z * wi_l.z > 0.0f) {
                         float3 wh_l = wo_l + wi_l;
                         if (wh_l.x != 0.0f || wh_l.y != 0.0f || wh_l.z != 0.0f) {
                             wh_l = normalize(wh_l);
@@ -561,14 +662,18 @@ kernel void shade_surface(
                                 float G_light = trowbridge_reitz_G(wo_l, wi_l, alphax, alphay);
                                 float3 f_light = F_light * D_light * G_light / denom;
                                 
+                                // MIS Weight for Direct Light Sample
+                                float p_light = lights[i].type == 2 ? p_light_infinite : 1.0f / (2.0f * M_PI_F);
+                                float p_spec = D_light * abs(wh_l.z) / (4.0f * abs(dot(wo_l, wh_l)));
+                                float w_light = (p_light * p_light) / (p_light * p_light + p_spec * p_spec + 1e-5f);
+                                
                                 float cosTheta = max(0.0f, dot(n, wi));
-                                radiance += Li * f_light * cosTheta;
+                                radiance += Li * f_light * w_light * cosTheta;
                             }
                         }
-                    }
             }
         }
-        float3 addedLight = clamp_firefly(radiance * throughput, 10.0f);
+        float3 addedLight = radiance * throughput;
         if (!isnan(addedLight.x) && !isnan(addedLight.y) && !isnan(addedLight.z) &&
             !isinf(addedLight.x) && !isinf(addedLight.y) && !isinf(addedLight.z)) {
             pixels[index].color += float4(addedLight, 1.0f);
@@ -645,9 +750,10 @@ kernel void shade_surface(
             float3 L;
             float3 Li;
             float dist;
+            float p_light_infinite = 1.0f;
             
             if (light.type == 2) {
-                sample_infinite_light(&rng_dl, n, light, envMap, L, Li, dist);
+                sample_infinite_light(&rng_dl, n, light, envMap, envMapMarginalCDF, envMapConditionalCDF, L, Li, dist, p_light_infinite);
             } else if (light.type == 0) {
                 float3 toLight = light.position - hit.p;
                 dist = length(toLight);
@@ -731,10 +837,19 @@ kernel void shade_surface(
                 float3 wi = L;
                 float3 wi_l = float3(dot(wi, ss), dot(wi, ts), dot(wi, n));
                 if (wo_l.z * wi_l.z > 0.0f) {
+                    float coatProbDL = fresnel_dielectric(abs(wo_l.z), 1.0f, mat.eta.x);
+                    float branchProb = clamp(coatProbDL, 0.25f, 0.75f);
+                    float p_light = lights[i].type == 2 ? p_light_infinite : 1.0f / (2.0f * M_PI_F);
+                    
                     // Diffuse Lobe
                     float F_i = fresnel_dielectric(abs(wi_l.z), 1.0f, mat.eta.x); 
                     float F_o = fresnel_dielectric(abs(wo_l.z), 1.0f, mat.eta.x);
                     float3 f_diffuse = albedo * (1.0f - F_i) * (1.0f - F_o) * (1.0f / M_PI_F);
+                    
+                    // MIS Weight Diffuse
+                    float p_diffuse = (1.0f - branchProb) * abs(wi_l.z) / M_PI_F;
+                    float w_diffuse = (p_light * p_light) / (p_light * p_light + p_diffuse * p_diffuse + 1e-5f);
+                    f_diffuse *= w_diffuse;
                     
                     // Specular Lobe
                     float3 f_specular = float3(0.0f);
@@ -749,6 +864,11 @@ kernel void shade_surface(
                             float D_spec = trowbridge_reitz_D(wh_l, alphax, alphay);
                             float G_spec = trowbridge_reitz_G(wo_l, wi_l, alphax, alphay);
                             f_specular = mat.k * F_spec * D_spec * G_spec / denom; // mat.k holds Ks
+                            
+                            // MIS Weight Specular
+                            float p_spec = branchProb * D_spec * abs(wh_l.z) / (4.0f * abs(dot(wo_l, wh_l)));
+                            float w_spec = (p_light * p_light) / (p_light * p_light + p_spec * p_spec + 1e-5f);
+                            f_specular *= w_spec;
                         }
                     }
                     float cosTheta = max(0.0f, dot(n, L));
@@ -757,7 +877,7 @@ kernel void shade_surface(
             }
         }
         
-        float3 addedLight = clamp_firefly(radiance * ray.throughput, 10000.0f);
+        float3 addedLight = radiance * ray.throughput;
         if (!isnan(addedLight.x) && !isnan(addedLight.y) && !isnan(addedLight.z) &&
             !isinf(addedLight.x) && !isinf(addedLight.y) && !isinf(addedLight.z)) {
             pixels[index].color += float4(addedLight, 1.0f);
@@ -771,15 +891,14 @@ kernel void shade_surface(
         float rnd2 = rand_float(&rng);
         
         float coatProb = fresnel_dielectric(abs(wo_l.z), 1.0f, mat.eta.x);
-        // Do not clamp the probability; physically, grazing angles can be 100% specular
-
+        float branchProb = clamp(coatProb, 0.25f, 0.75f);
         
         float3 wi;
         float3 wi_l;
         float3 f_bounce = float3(0.0f);
         float pdf = 0.0f;
         
-        if (rnd0 < coatProb) { // Sample Specular Coat
+        if (rnd0 < branchProb) { // Sample Specular Coat
             float phi = 2.0f * M_PI_F * rnd2;
             float tanTheta2 = alphax * alphax * rnd1 / (1.0f - rnd1);
             float ct = 1.0f / sqrt(1.0f + tanTheta2);
@@ -795,14 +914,16 @@ kernel void shade_surface(
             float D_spec = trowbridge_reitz_D(wh_l, alphax, alphay);
             float G_spec = trowbridge_reitz_G(wo_l, wi_l, alphax, alphay);
             
-            float specPdf = D_spec * abs(wh_l.z) / (4.0f * dot(wo_l, wh_l));
-            if (specPdf <= 1e-6f) { rays[index].active = false; return; }
+            float specPdf = D_spec * abs(wh_l.z) / (4.0f * abs(dot(wo_l, wh_l)));
+            if (specPdf <= 1e-6f || isnan(specPdf) || isinf(specPdf)) { rays[index].active = false; return; }
             
-            pdf = specPdf * coatProb;
             float denom = 4.0f * abs(wi_l.z) * abs(wo_l.z);
             if (denom > 1e-6f) {
+                // f_bounce for a dielectric is simply:
+                // F * D * G / (4 * cosThetaI * cosThetaO)
                 f_bounce = mat.k * F_spec * D_spec * G_spec / denom;
             }
+            pdf = branchProb * specPdf;
         } else { // Sample Diffuse Base
             float r_diff = sqrt(rnd1);
             float theta_diff = 2.0f * M_PI_F * rnd2;
@@ -816,7 +937,7 @@ kernel void shade_surface(
             float diffPdf = abs(wi_l.z) * (1.0f / M_PI_F);
             if (diffPdf <= 1e-6f) { rays[index].active = false; return; }
             
-            pdf = diffPdf * (1.0f - coatProb);
+            pdf = diffPdf * (1.0f - branchProb);
             float F_i = fresnel_dielectric(abs(wi_l.z), 1.0f, mat.eta.x);
             float F_o = fresnel_dielectric(abs(wo_l.z), 1.0f, mat.eta.x);
             f_bounce = albedo * (1.0f - F_i) * (1.0f - F_o) * (1.0f / M_PI_F);
@@ -826,7 +947,7 @@ kernel void shade_surface(
         rays[index].direction = wi;
         rays[index].tMax = 1e30f;
         
-        float3 updatedThroughput = rays[index].throughput * f_bounce * absCosTheta(wi_l) / pdf;
+        float3 updatedThroughput = rays[index].throughput * f_bounce * abs(wi_l.z) / pdf;
         if (isnan(updatedThroughput.x) || isnan(updatedThroughput.y) || isnan(updatedThroughput.z) || 
             isinf(updatedThroughput.x) || isinf(updatedThroughput.y) || isinf(updatedThroughput.z)) {
             rays[index].active = false;
@@ -845,9 +966,10 @@ kernel void shade_surface(
             float3 L;
             float3 Li;
             float dist;
+            float p_light_infinite = 1.0f;
             
             if (light.type == 2) { // Infinite / Ambient Approximation
-                sample_infinite_light(&rng_dl, n, light, envMap, L, Li, dist);
+                sample_infinite_light(&rng_dl, n, light, envMap, envMapMarginalCDF, envMapConditionalCDF, L, Li, dist, p_light_infinite);
             } else if (light.type == 0) { // Point
                 float3 toLight = light.position - hit.p;
                 dist = length(toLight);

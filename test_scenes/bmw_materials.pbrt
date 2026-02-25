@@ -1,0 +1,67 @@
+Transform [ -0.7071068 0 -0.7071068 0 -0.3535534 0.8660254 0.3535534 0 0.6123725 0.5 0.6123725 0 0 0 8 1 ]
+Camera "perspective"
+    "float fov" [ 30 ]
+
+Sampler "halton"
+    "integer pixelsamples" [ 64 ]
+
+Integrator "volpath"
+    "integer maxdepth" [ 8 ]
+
+Film "rgb"
+    "string filename" [ "test_bmw_materials.png" ]
+    "integer yresolution" [ 400 ]
+    "integer xresolution" [ 600 ]
+
+WorldBegin
+
+LightSource "infinite"
+    "string filename" [ "fallback.exr" ]
+    "float scale" [ 1 ]
+
+# Floor material: We'll make it CoatedDiffuse as discussed (very dark, glossy)
+MakeNamedMaterial "FloorCoated"
+    "string type" [ "coateddiffuse" ]
+    "rgb reflectance" [ 0.044 0.044 0.044 ]
+    "float roughness" [ 0.01 ]
+
+# CarPaint material: Smooth coated diffuse
+MakeNamedMaterial "CarPaint"
+    "string type" [ "coateddiffuse" ]
+    "rgb reflectance" [ 0.7 0.7 0.7 ]
+    "float roughness" [ 0.001 ]
+
+# Alternative Floor material: Pure Matte Diffuse 
+MakeNamedMaterial "FloorDiffuse"
+    "string type" [ "diffuse" ]
+    "rgb reflectance" [ 0.044 0.044 0.044 ]
+
+AttributeBegin
+    NamedMaterial "FloorCoated"
+    Shape "disk" "float radius" [ 100.0 ] "float height" [ 0.0 ]
+AttributeEnd
+
+# Sphere 1: Car Paint Sphere
+AttributeBegin
+    Translate -1.2 0.5 0
+    NamedMaterial "CarPaint"
+    Shape "sphere" "float radius" [ 0.5 ]
+AttributeEnd
+
+# Sphere 2: Rougher CoatedDiffuse
+AttributeBegin
+    Translate 0.0 0.5 0
+    Material "coateddiffuse" 
+        "rgb reflectance" [ 0.2 0.5 0.2 ]
+        "float roughness" [ 0.1 ]
+    Shape "sphere" "float radius" [ 0.5 ]
+AttributeEnd
+
+# Sphere 3: Diffuse check
+AttributeBegin
+    Translate 1.2 0.5 0
+    NamedMaterial "FloorDiffuse"
+    Shape "sphere" "float radius" [ 0.5 ]
+AttributeEnd
+
+WorldEnd
