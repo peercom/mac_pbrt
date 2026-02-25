@@ -42,12 +42,17 @@ typedef struct {
 
 typedef struct {
   simd_float3 albedo;
-  int type;           // 0: Matte, 1: Mirror, 2: Glass, 3: Metal, 4: Plastic
+  int type; // 0: Matte, 1: Mirror, 2: Glass, 3: Metal, 4: Plastic, 6: Hair
   int albedoTexIndex; // -1 if unused
   simd_float2 roughness;
   simd_float3 eta;
   simd_float3 k;
   simd_float3 emission;
+  simd_float3 sigmaA;
+  float betaM;
+  float betaN;
+  float hairEta;
+  float alpha;
 } GPU_Material;
 
 typedef struct {

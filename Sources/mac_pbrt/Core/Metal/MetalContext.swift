@@ -17,9 +17,21 @@ public final class MetalContext: Sendable {
         
         // Try to load the default library
         #if SWIFT_PACKAGE
-        self.library = try? device.makeDefaultLibrary(bundle: Bundle.module)
+        if let lib = try? device.makeDefaultLibrary(bundle: Bundle.module) {
+            self.library = lib
+        } else if let lib = try? device.makeLibrary(filepath: "default.metallib") {
+            self.library = lib
+        } else {
+            self.library = device.makeDefaultLibrary()
+        }
         #else
-        self.library = device.makeDefaultLibrary()
+        if let lib = device.makeDefaultLibrary() {
+            self.library = lib
+        } else if let lib = try? device.makeLibrary(filepath: "default.metallib") {
+            self.library = lib
+        } else {
+            self.library = nil
+        }
         #endif
     }
     

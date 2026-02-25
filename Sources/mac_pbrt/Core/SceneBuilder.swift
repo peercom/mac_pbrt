@@ -135,6 +135,30 @@ public class SceneBuilder {
             let remap = (params["remaproughness"] as? Bool) ?? true
             
             return CoatedDiffuseMaterial(reflectance: reflectance, uRoughness: ur, vRoughness: vr, thickness: thickness, eta: eta, albedo: albedo, g: g, maxDepth: maxDepth, nSamples: nSamples, remapRoughness: remap)
+        } else if type == "hair" {
+            var sigmaA: Texture<Spectrumf>? = nil
+            if params["sigma_a"] != nil {
+                sigmaA = getSpectrumTexture(name: "sigma_a", params: params, defaultVal: Spectrumf(constant: 0.0))
+            }
+            var color: Texture<Spectrumf>? = nil
+            if params["color"] != nil {
+                color = getSpectrumTexture(name: "color", params: params, defaultVal: Spectrumf(constant: 0.0))
+            }
+            var eumelanin: Texture<Float>? = nil
+            if params["eumelanin"] != nil {
+                eumelanin = getFloatTexture(name: "eumelanin", params: params, defaultVal: 0.0)
+            }
+            var pheomelanin: Texture<Float>? = nil
+            if params["pheomelanin"] != nil {
+                pheomelanin = getFloatTexture(name: "pheomelanin", params: params, defaultVal: 0.0)
+            }
+            
+            let eta = getFloatTexture(name: "eta", params: params, defaultVal: 1.55)
+            let betaM = getFloatTexture(name: "beta_m", params: params, defaultVal: 0.3)
+            let betaN = getFloatTexture(name: "beta_n", params: params, defaultVal: 0.3)
+            let alpha = getFloatTexture(name: "alpha", params: params, defaultVal: 2.0)
+            
+            return HairMaterial(sigmaA: sigmaA, color: color, eumelanin: eumelanin, pheomelanin: pheomelanin, eta: eta, betaM: betaM, betaN: betaN, alpha: alpha)
         } else if type == "mix" {
             let amount = getFloatTexture(name: "amount", params: params, defaultVal: 0.5)
             

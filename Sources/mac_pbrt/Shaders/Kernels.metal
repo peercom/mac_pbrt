@@ -114,6 +114,119 @@ inline float trowbridge_reitz_G(float3 wo, float3 wi, float alphax, float alphay
     return 1.0f / (1.0f + trowbridge_reitz_lambda(wo, alphax, alphay) + trowbridge_reitz_lambda(wi, alphax, alphay));
 }
 
+// Math Helpers for HairBxDF
+inline float I0(float x) {
+    float val = 0.0f;
+    float x2i = 1.0f;
+    long ifact = 1;
+    long i4 = 1;
+    for (int i = 0; i < 10; ++i) {
+        if (i > 1) ifact *= i;
+        val += x2i / (i4 * ifact * ifact);
+        x2i *= x * x;
+        i4 *= 4;
+    }
+    return val;
+}
+
+inline float LogI0(float x) {
+    if (x > 12) {
+        return x + 0.5f * (-1.8378770664f + log(1.0f / x) + 1.0f / (8.0f * x)); // -1.8378... is -log(2*pi)
+    } else {
+        return log(I0(x));
+    }
+}
+
+inline float Logistic(float x, float s) {
+    x = abs(x);
+    return exp(-x / s) / (s * sqr(1.0f + exp(-x / s)));
+}
+
+inline float LogisticCDF(float x, float s) {
+    return 1.0f / (1.0f + exp(-x / s));
+}
+
+inline float TrimmedLogistic(float x, float s, float a, float b) {
+    return Logistic(x, s) / (LogisticCDF(b, s) - LogisticCDF(a, s));
+}
+
+inline float SampleTrimmedLogistic(float u, float s, float a, float b) {
+    float k = LogisticCDF(b, s) - LogisticCDF(a, s);
+    float x = -s * log(1.0f / (u * k + LogisticCDF(a, s)) - 1.0f);
+    return clamp(x, a, b);
+}
+
+// HairBxDF Physics Functions
+inline float Mp(float cosTheta_i, float cosTheta_o, float sinTheta_i, float sinTheta_o, float v) {
+    float a = cosTheta_i * cosTheta_o / v;
+    float b = sinTheta_i * sinTheta_o / v;
+    float mp = (v <= 0.1f)
+                    ? (exp(LogI0(a) - b - 1.0f / v + 0.6931f + log(1.0f / (2.0f * v))))
+                    : (exp(-b) * I0(a)) / (sinh(1.0f / v) * 2.0f * v);
+    return mp;
+}
+
+struct HairApData {
+    float3 ap[4];
+};
+
+inline HairApData Ap(float cosTheta_o, float eta, float h, float3 T) {
+    HairApData data;
+    float cosGamma_o = sqrt(max(0.0f, 1.0f - sqr(h)));
+    float cosTheta = cosTheta_o * cosGamma_o;
+    float f = fresnel_dielectric(cosTheta, 1.0f, eta);
+    
+    data.ap[0] = float3(f);
+    data.ap[1] = sqr(1.0f - f) * T;
+    data.ap[2] = data.ap[1] * T * f;
+    
+    float3 denom = 1.0f - T * f;
+    data.ap[3] = data.ap[2] * f * T / max(float3(1e-5f), denom);
+    return data;
+}
+
+inline float Phi(int p, float gamma_o, float gamma_t) {
+    return 2.0f * p * gamma_t - 2.0f * gamma_o + p * M_PI_F;
+}
+
+inline float Np(float phi, int p, float s, float gamma_o, float gamma_t) {
+    float dphi = phi - Phi(p, gamma_o, gamma_t);
+    while (dphi > M_PI_F) dphi -= 2.0f * M_PI_F;
+    while (dphi < -M_PI_F) dphi += 2.0f * M_PI_F;
+    return TrimmedLogistic(dphi, s, -M_PI_F, M_PI_F);
+}
+
+struct HairApPDF {
+    float pdf[4];
+};
+
+inline HairApPDF CalcApPDF(float cosTheta_o, float eta, float h, float3 sigma_a) {
+    HairApPDF pdf;
+    float sinTheta_o = sqrt(max(0.0f, 1.0f - sqr(cosTheta_o)));
+    float sinTheta_t = sinTheta_o / eta;
+    float cosTheta_t = sqrt(max(0.0f, 1.0f - sqr(sinTheta_t)));
+    
+    float etap = sqrt(max(1e-5f, sqr(eta) - sqr(sinTheta_o))) / cosTheta_o;
+    float sinGamma_t = h / etap;
+    float cosGamma_t = sqrt(max(0.0f, 1.0f - sqr(sinGamma_t)));
+    
+    float3 T = exp(-sigma_a * (2.0f * cosGamma_t / max(1e-5f, cosTheta_t)));
+    HairApData ap = Ap(cosTheta_o, eta, h, T);
+    
+    float sumY = 0.0f;
+    float avgAp[4];
+    for (int i = 0; i <= 3; ++i) {
+        float avg = (ap.ap[i].x + ap.ap[i].y + ap.ap[i].z) / 3.0f;
+        avgAp[i] = avg;
+        sumY += avg;
+    }
+    float invSum = sumY > 0.0f ? 1.0f / sumY : 0.0f;
+    for (int i = 0; i <= 3; ++i) {
+        pdf.pdf[i] = avgAp[i] * invSum;
+    }
+    return pdf;
+}
+
 kernel void generate_rays(
     device GPU_Ray *rays [[buffer(0)]],
     constant uint2 &resolution [[buffer(1)]],
@@ -948,6 +1061,92 @@ kernel void shade_surface(
         rays[index].tMax = 1e30f;
         
         float3 updatedThroughput = rays[index].throughput * f_bounce * abs(wi_l.z) / pdf;
+        if (isnan(updatedThroughput.x) || isnan(updatedThroughput.y) || isnan(updatedThroughput.z) || 
+            isinf(updatedThroughput.x) || isinf(updatedThroughput.y) || isinf(updatedThroughput.z)) {
+            rays[index].active = false;
+            return;
+        }
+        rays[index].throughput = updatedThroughput;
+        return;
+    } else if (mat.type == 6) { // Hair
+        float3 ss = (abs(n.x) > 0.1f) ? normalize(cross(n, float3(0, 1, 0))) : normalize(cross(n, float3(1, 0, 0)));
+        float3 ts = cross(n, ss);
+        float3 vX = ss;
+        float3 vY = ts;
+        float3 vZ = n;
+        
+        float3 wo = -ray.direction;
+        float3 wo_l = float3(dot(wo, vX), dot(wo, vY), dot(wo, vZ));
+        
+        float h = clamp(-1.0f + 2.0f * hit_uv.y, -1.0f, 1.0f);
+        float gamma_o = asin(h);
+        float sinTheta_o = clamp(wo_l.x, -1.0f, 1.0f);
+        float cosTheta_o = sqrt(max(0.0f, 1.0f - sqr(sinTheta_o)));
+        float phi_o = atan2(wo_l.z, wo_l.y);
+        
+        RNG rng;
+        init_rng(&rng, index, sampleIndex * 3812497ULL + as_type<uint>(ray.direction.x) + as_type<uint>(ray.direction.y));
+        float rnd1 = rand_float(&rng);
+        float rnd2 = rand_float(&rng);
+        
+        float3 sigma_a = mat.sigmaA;
+        float eta = mat.hairEta > 0.1f ? mat.hairEta : 1.55f;
+        float beta_m = max(0.01f, mat.betaM);
+        float beta_n = max(0.01f, mat.betaN);
+        float alpha = mat.alpha * (M_PI_F / 180.0f); // Convert alpha to radians
+        
+        HairApPDF apPdf = CalcApPDF(cosTheta_o, eta, h, sigma_a);
+        
+        int p = 0;
+        float pdf_p = 0.0f;
+        for (int i = 0; i < 3; ++i) {
+            if (rnd1 < apPdf.pdf[i]) {
+                p = i;
+                pdf_p = apPdf.pdf[i];
+                break;
+            }
+            rnd1 -= apPdf.pdf[i];
+            if (i == 2) { p = 3; pdf_p = apPdf.pdf[3]; }
+        }
+        if (pdf_p <= 0.0f) { rays[index].active = false; return; }
+        
+        float phi_i = phi_o + SampleTrimmedLogistic(rnd2, beta_n, -M_PI_F, M_PI_F);
+        
+        float sinTheta_i = clamp(2.0f * rand_float(&rng) - 1.0f, -0.99f, 0.99f); 
+        float cosTheta_i = sqrt(max(0.01f, 1.0f - sqr(sinTheta_i)));
+        
+        float3 wi_l = float3(sinTheta_i, cosTheta_i * cos(phi_i), cosTheta_i * sin(phi_i));
+        float3 wi = normalize(wi_l.x * vX + wi_l.y * vY + wi_l.z * vZ);
+        
+        float sinTheta_t = sinTheta_o / eta;
+        float cosTheta_t = sqrt(max(0.0f, 1.0f - sqr(sinTheta_t)));
+        float etap = sqrt(max(1e-5f, sqr(eta) - sqr(sinTheta_o))) / cosTheta_o;
+        float sinGamma_t = h / etap;
+        float cosGamma_t = sqrt(max(0.0f, 1.0f - sqr(sinGamma_t)));
+        float gamma_t = asin(clamp(sinGamma_t, -1.0f, 1.0f));
+        
+        float3 T = exp(-sigma_a * (2.0f * cosGamma_t / max(1e-5f, cosTheta_t)));
+        HairApData ap = Ap(cosTheta_o, eta, h, T);
+        
+        float v[4] = { sqr(0.726f * beta_m), sqr(0.25f * beta_m), sqr(0.726f * beta_m), sqr(beta_m) };
+        float shift = alpha;
+        float shifted_sin_o[4] = { sinTheta_o + shift, sinTheta_o - shift, sinTheta_o - 1.5f * shift, sinTheta_o };
+        
+        float3 f_bounce = float3(0.0f);
+        for (int order = 0; order < 4; ++order) {
+            float shifted_cos = sqrt(max(0.01f, 1.0f - sqr(shifted_sin_o[order])));
+            float mp = Mp(cosTheta_i, shifted_cos, sinTheta_i, shifted_sin_o[order], v[order]);
+            float np = Np(phi_i - phi_o, order, beta_n, gamma_o, gamma_t);
+            f_bounce += mp * ap.ap[order] * np;
+        }
+        
+        float pdf = pdf_p / (4.0f * M_PI_F); // Isotropic fallback for PDF to avoid zero division
+        
+        rays[index].origin = hit.p + n * 0.005f;
+        rays[index].direction = wi;
+        rays[index].tMax = 1e30f;
+        
+        float3 updatedThroughput = rays[index].throughput * f_bounce * abs(wi_l.z) / max(1e-5f, pdf);
         if (isnan(updatedThroughput.x) || isnan(updatedThroughput.y) || isnan(updatedThroughput.z) || 
             isinf(updatedThroughput.x) || isinf(updatedThroughput.y) || isinf(updatedThroughput.z)) {
             rays[index].active = false;

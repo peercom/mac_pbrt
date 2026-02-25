@@ -276,9 +276,18 @@ public class WavefrontIntegrator: Integrator {
                         roughness = simd_float2(ur, vr)
                         eta = metal.eta.evaluate(si: dummySI).toSIMD3()
                         k = metal.k.evaluate(si: dummySI).toSIMD3()
+                    } else if let hair = mat as? HairMaterial {
+                        type = 6
+                        let sigA = hair.getSigmaA(si: dummySI)
+                        let bm = max(0.01, min(1.0, hair.betaM.evaluate(si: dummySI)))
+                        let bn = max(0.01, min(1.0, hair.betaN.evaluate(si: dummySI)))
+                        let a = hair.alpha.evaluate(si: dummySI)
+                        let e = hair.eta.evaluate(si: dummySI)
+                        
+                        gpuMaterials.append(GPU_Material(albedo: simd_float3(0,0,0), type: type, albedoTexIndex: -1, roughness: .zero, eta: .zero, k: .zero, emission: emissionOpt, sigmaA: sigA, betaM: bm, betaN: bn, hairEta: e, alpha: a))
+                    } else {
+                        gpuMaterials.append(GPU_Material(albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex, roughness: roughness, eta: eta, k: k, emission: emissionOpt))
                     }
-
-                    gpuMaterials.append(GPU_Material(albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex, roughness: roughness, eta: eta, k: k, emission: emissionOpt))
                 }
             }
             
@@ -390,10 +399,19 @@ public class WavefrontIntegrator: Integrator {
                         roughness = simd_float2(ur, vr)
                         eta = metal.eta.evaluate(si: dummySI).toSIMD3()
                         k = metal.k.evaluate(si: dummySI).toSIMD3()
+                    } else if let hair = mat as? HairMaterial {
+                        type = 6
+                        let sigA = hair.getSigmaA(si: dummySI)
+                        let bm = max(0.01, min(1.0, hair.betaM.evaluate(si: dummySI)))
+                        let bn = max(0.01, min(1.0, hair.betaN.evaluate(si: dummySI)))
+                        let a = hair.alpha.evaluate(si: dummySI)
+                        let e = hair.eta.evaluate(si: dummySI)
+                        
+                        gpuMaterials.append(GPU_Material(albedo: simd_float3(0,0,0), type: type, albedoTexIndex: -1, roughness: .zero, eta: .zero, k: .zero, emission: emissionOpt, sigmaA: sigA, betaM: bm, betaN: bn, hairEta: e, alpha: a))
+                    } else {
+                        // Pass emission down so AreaLights correctly emit radiation
+                        gpuMaterials.append(GPU_Material(albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex, roughness: roughness, eta: eta, k: k, emission: emissionOpt))
                     }
-
-                    // Pass emission down so AreaLights correctly emit radiation
-                    gpuMaterials.append(GPU_Material(albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex, roughness: roughness, eta: eta, k: k, emission: emissionOpt))
                 }
             }
             

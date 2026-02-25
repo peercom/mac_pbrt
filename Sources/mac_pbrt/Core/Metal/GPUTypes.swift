@@ -78,14 +78,19 @@ public struct GPU_Light {
 
 public struct GPU_Material {
     public var albedo: simd_float3
-    public var type: Int32 // 0: Matte, 1: Mirror, 2: Glass, 3: Metal, 4: Plastic
+    public var type: Int32 // 0: Matte, 1: Mirror, 2: Glass, 3: Metal, 4: Plastic, 6: Hair
     public var albedoTexIndex: Int32
     public var roughness: simd_float2
     public var eta: simd_float3
     public var k: simd_float3
     public var emission: simd_float3
+    public var sigmaA: simd_float3
+    public var betaM: Float
+    public var betaN: Float
+    public var hairEta: Float
+    public var alpha: Float
     
-    public init(albedo: simd_float3, type: Int32, albedoTexIndex: Int32 = -1, roughness: simd_float2 = .zero, eta: simd_float3 = .zero, k: simd_float3 = .zero, emission: simd_float3 = .zero) {
+    public init(albedo: simd_float3, type: Int32, albedoTexIndex: Int32 = -1, roughness: simd_float2 = .zero, eta: simd_float3 = .zero, k: simd_float3 = .zero, emission: simd_float3 = .zero, sigmaA: simd_float3 = .zero, betaM: Float = 0.0, betaN: Float = 0.0, hairEta: Float = 0.0, alpha: Float = 0.0) {
         self.albedo = albedo
         self.type = type
         self.albedoTexIndex = albedoTexIndex
@@ -93,6 +98,11 @@ public struct GPU_Material {
         self.eta = eta
         self.k = k
         self.emission = emission
+        self.sigmaA = sigmaA
+        self.betaM = betaM
+        self.betaN = betaN
+        self.hairEta = hairEta
+        self.alpha = alpha
     }
 }
 

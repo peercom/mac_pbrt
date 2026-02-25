@@ -1,4 +1,5 @@
 import Foundation
+import simd
 
 /// PBRT Metal Material evaluating physical conductor reflectance using a GGX Microfacet Distribution
 public class MetalMaterial: Material {
@@ -151,6 +152,77 @@ public class CoatedDiffuseMaterial: Material {
         let layered = LayeredBxDF(top: top, bottom: bottom, thickness: t, albedo: a, g: g, maxDepth: maxDepth, nSamples: nSamples)
         
         bsdf.add(layered)
+        si.bsdf = bsdf
+    }
+}
+
+// MARK: - HairMaterial
+
+public class HairMaterial: Material {
+    public let sigmaA: Texture<Spectrumf>?
+    public let color: Texture<Spectrumf>?
+    public let eumelanin: Texture<Float>?
+    public let pheomelanin: Texture<Float>?
+    public let eta: Texture<Float>
+    public let betaM: Texture<Float>
+    public let betaN: Texture<Float>
+    public let alpha: Texture<Float>
+
+    public init(sigmaA: Texture<Spectrumf>?, color: Texture<Spectrumf>?, eumelanin: Texture<Float>?, pheomelanin: Texture<Float>?, eta: Texture<Float>, betaM: Texture<Float>, betaN: Texture<Float>, alpha: Texture<Float>) {
+        self.sigmaA = sigmaA
+        self.color = color
+        self.eumelanin = eumelanin
+        self.pheomelanin = pheomelanin
+        self.eta = eta
+        self.betaM = betaM
+        self.betaN = betaN
+        self.alpha = alpha
+    }
+
+    public static func sigmaAFromConcentration(ce: Float, cp: Float) -> Spectrumf {
+        let eumelaninSigmaA = Spectrumf(values: [0.419, 0.697, 1.37, 1.0])
+        let pheomelaninSigmaA = Spectrumf(values: [0.187, 0.4, 1.05, 1.0])
+        return (eumelaninSigmaA * ce) + (pheomelaninSigmaA * cp)
+    }
+
+    public static func sigmaAFromReflectance(c: Spectrumf, betaN: Float) -> Spectrumf {
+        let cPow = Spectrumf(values: [
+            pow(max(c.values[0], 0.0), 1.0 / 5.29),
+            pow(max(c.values[1], 0.0), 1.0 / 5.29),
+            pow(max(c.values[2], 0.0), 1.0 / 5.29),
+            1.0
+        ])
+        let scale = 5.969 - 0.215 * betaN + 2.432 * betaN * betaN
+        let num = Spectrumf(values: [log(max(cPow.values[0], 1e-5)), log(max(cPow.values[1], 1e-5)), log(max(cPow.values[2], 1e-5)), 1.0])
+        return ((num * -1.0) * scale)
+    }
+    
+    public func getSigmaA(si: SurfaceInteraction) -> simd_float3 {
+        // Defaults fallbacks handling based on pbrt-v4
+        let bn = max(1e-2, min(1.0, betaN.evaluate(si: si)))
+        
+        if let sA = sigmaA {
+            let val = sA.evaluate(si: si)
+            return simd_float3(max(0, val.values[0]), max(0, val.values[1]), max(0, val.values[2]))
+        } else if let c = color {
+            var col = c.evaluate(si: si)
+            col.values[0] = max(0, min(1, col.values[0]))
+            col.values[1] = max(0, min(1, col.values[1]))
+            col.values[2] = max(0, min(1, col.values[2]))
+            let sigA = HairMaterial.sigmaAFromReflectance(c: col, betaN: bn)
+            return sigA.toSIMD3()
+        } else {
+            let ce = max(0, eumelanin?.evaluate(si: si) ?? 0.0)
+            let cp = max(0, pheomelanin?.evaluate(si: si) ?? 0.0)
+            let sigA = HairMaterial.sigmaAFromConcentration(ce: ce, cp: cp)
+            return sigA.toSIMD3()
+        }
+    }
+
+    public func computeBSDF(si: inout SurfaceInteraction) {
+        let e = eta.evaluate(si: si)
+        let bsdf = BSDF(si: si, eta: e)
+        
         si.bsdf = bsdf
     }
 }

@@ -120,6 +120,7 @@
 		56B34D1BC6319BEBDB159792 /* Parser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Parser.swift; sourceTree = "<group>"; };
 		58BEEA91B5BB14D1CE0F0021 /* Microfacet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Microfacet.swift; sourceTree = "<group>"; };
 		58F96BECC7B4365D9C1AAE44 /* BSDF.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BSDF.swift; sourceTree = "<group>"; };
+		5ABB6F02DB7E02E8B1C94C4A /* hair_test.pbrt */ = {isa = PBXFileReference; includeInIndex = 1; name = hair_test.pbrt; path = test_scenes/hair_test.pbrt; sourceTree = "<group>"; };
 		5EC0522C8F825822C1DFBE13 /* SpotLight.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SpotLight.swift; sourceTree = "<group>"; };
 		5F01F4E8F8B000A20336D7FB /* Camera.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Camera.swift; sourceTree = "<group>"; };
 		60A1D023D188D903F03F40D2 /* ProjectionLight.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ProjectionLight.swift; sourceTree = "<group>"; };
@@ -193,6 +194,7 @@
 				D5B82550F9C9A92C69CDE696 /* mac_pbrtTests */,
 				B8D5C7D2902CEC42657176C5 /* Products */,
 				BC0CD98B16303AB476B6A559 /* Sources */,
+				5ABB6F02DB7E02E8B1C94C4A /* hair_test.pbrt */,
 			);
 			sourceTree = "<group>";
 		};
