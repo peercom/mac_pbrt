@@ -702,13 +702,25 @@ inline float3 clamp_firefly(float3 L, float maxLuminance) {
     return L;
 }
 
-inline bool apply_russian_roulette(thread RNG* rng, uint pathDepth, device float3* throughput) {
+inline bool apply_russian_roulette(thread RNG* rng,
+                                   uint pathDepth,
+                                   device float3* throughput,
+                                   device float4* throughputLambda,
+                                   float4 lambdaPDF) {
     if (pathDepth < 3u) return true;
     float3 t = *throughput;
-    float m = max(t.x, max(t.y, t.z));
+    float mRgb = max(t.x, max(t.y, t.z));
+    float4 tl = *throughputLambda;
+    float l0 = tl.x / max(lambdaPDF.x, 1e-8f);
+    float l1 = tl.y / max(lambdaPDF.y, 1e-8f);
+    float l2 = tl.z / max(lambdaPDF.z, 1e-8f);
+    float l3 = tl.w / max(lambdaPDF.w, 1e-8f);
+    float mLambda = max(max(l0, l1), max(l2, l3));
+    float m = max(mRgb, mLambda);
     float pSurvive = clamp(m, 0.05f, 0.95f);
     if (rand_float(rng) > pSurvive) return false;
     *throughput = t / pSurvive;
+    *throughputLambda = tl / pSurvive;
     return true;
 }
 
@@ -1248,7 +1260,7 @@ kernel void shade_surface(
         rays[index].prevRL = 0.0f;
         RNG rng_rr;
         init_rng(&rng_rr, index, sampleIndex * 3812497ULL + 9187ULL + uint64_t(pathDepth) * 2971ULL);
-        if (!apply_russian_roulette(&rng_rr, pathDepth, &rays[index].throughput)) {
+        if (!apply_russian_roulette(&rng_rr, pathDepth, &rays[index].throughput, &rays[index].throughputLambda, rays[index].lambdaPDF)) {
             rays[index].active = false;
         }
         // Ray stays active
@@ -1668,7 +1680,7 @@ kernel void shade_surface(
             rays[index].mediumIndex = ray.mediumIndex;
         }
 
-        if (!apply_russian_roulette(&rng, pathDepth, &rays[index].throughput)) {
+        if (!apply_russian_roulette(&rng, pathDepth, &rays[index].throughput, &rays[index].throughputLambda, rays[index].lambdaPDF)) {
             rays[index].active = false;
         }
         return;
@@ -1993,7 +2005,7 @@ kernel void shade_surface(
         }
         rays[index].throughput = updatedThroughput;
         rays[index].throughputLambda = updatedThroughputLambda;
-        if (!apply_russian_roulette(&rng, pathDepth, &rays[index].throughput)) {
+        if (!apply_russian_roulette(&rng, pathDepth, &rays[index].throughput, &rays[index].throughputLambda, rays[index].lambdaPDF)) {
             rays[index].active = false;
             return;
         }
@@ -2373,7 +2385,7 @@ kernel void shade_surface(
         }
         rays[index].throughput = updatedThroughput;
         rays[index].throughputLambda = updatedThroughputLambda;
-        if (!apply_russian_roulette(&rng, pathDepth, &rays[index].throughput)) {
+        if (!apply_russian_roulette(&rng, pathDepth, &rays[index].throughput, &rays[index].throughputLambda, rays[index].lambdaPDF)) {
             rays[index].active = false;
             return;
         }
@@ -2474,7 +2486,7 @@ kernel void shade_surface(
         }
         rays[index].throughput = updatedThroughput;
         rays[index].throughputLambda = updatedThroughputLambda;
-        if (!apply_russian_roulette(&rng, pathDepth, &rays[index].throughput)) {
+        if (!apply_russian_roulette(&rng, pathDepth, &rays[index].throughput, &rays[index].throughputLambda, rays[index].lambdaPDF)) {
             rays[index].active = false;
             return;
         }
@@ -2767,7 +2779,7 @@ kernel void shade_surface(
             return;
         }
         rays[index].throughput = updatedThroughput;
-        if (!apply_russian_roulette(&rng, pathDepth, &rays[index].throughput)) {
+        if (!apply_russian_roulette(&rng, pathDepth, &rays[index].throughput, &rays[index].throughputLambda, rays[index].lambdaPDF)) {
             rays[index].active = false;
             return;
         }
