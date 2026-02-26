@@ -838,6 +838,8 @@ public class WavefrontIntegrator: Integrator {
                     shadeEncoder.setBuffer(emissiveCDFBuf, offset: 0, index: 18)
                     var emissiveSamples = self.emissiveNEESamples
                     shadeEncoder.setBytes(&emissiveSamples, length: MemoryLayout<UInt32>.size, index: 19)
+                    var pathDepth = UInt32(bounce)
+                    shadeEncoder.setBytes(&pathDepth, length: MemoryLayout<UInt32>.size, index: 20)
                     
                     shadeEncoder.dispatchThreads(threadsPerGrid, threadsPerThreadgroup: threadsPerThreadgroup)
                     shadeEncoder.endEncoding()

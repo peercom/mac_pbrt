@@ -568,6 +568,16 @@ inline float3 clamp_firefly(float3 L, float maxLuminance) {
     return L;
 }
 
+inline bool apply_russian_roulette(thread RNG* rng, uint pathDepth, device float3* throughput) {
+    if (pathDepth < 3u) return true;
+    float3 t = *throughput;
+    float m = max(t.x, max(t.y, t.z));
+    float pSurvive = clamp(m, 0.05f, 0.95f);
+    if (rand_float(rng) > pSurvive) return false;
+    *throughput = t / pSurvive;
+    return true;
+}
+
 kernel void intersect_rays(
     device GPU_Ray *rays [[buffer(0)]],
     device GPU_Intersection *hits [[buffer(1)]],
@@ -627,6 +637,7 @@ kernel void shade_surface(
     constant uint &emissiveTriangleCount [[buffer(17)]],
     device float *emissiveTriangleCDF [[buffer(18)]],
     constant uint &emissiveNEESamples [[buffer(19)]],
+    constant uint &pathDepth [[buffer(20)]],
     uint2 id [[thread_position_in_grid]]
 ) {
     if (id.x >= resolution.x || id.y >= resolution.y) return;
@@ -780,6 +791,11 @@ kernel void shade_surface(
         rays[index].tMax = 1e30f;
         rays[index].throughput *= albedo;
         rays[index].lastSpecularBounce = 1;
+        RNG rng_rr;
+        init_rng(&rng_rr, index, sampleIndex * 3812497ULL + 9187ULL + uint64_t(pathDepth) * 2971ULL);
+        if (!apply_russian_roulette(&rng_rr, pathDepth, &rays[index].throughput)) {
+            rays[index].active = false;
+        }
         // Ray stays active
     } else if (mat.type == 2) { // Glass
         float3 wo = -ray.direction;
@@ -819,6 +835,9 @@ kernel void shade_surface(
             rays[index].throughput *= albedo; 
             rays[index].lastSpecularBounce = 1;
             if (isnan(rays[index].throughput.x) || isinf(rays[index].throughput.x)) rays[index].active = false;
+        }
+        if (rays[index].active && !apply_russian_roulette(&rng, pathDepth, &rays[index].throughput)) {
+            rays[index].active = false;
         }
         return;
     } else if (mat.type == 3) { // Metal
@@ -1061,6 +1080,10 @@ kernel void shade_surface(
             return;
         }
         rays[index].throughput = updatedThroughput;
+        if (!apply_russian_roulette(&rng, pathDepth, &rays[index].throughput)) {
+            rays[index].active = false;
+            return;
+        }
         return;
     } else if (mat.type == 4) { // Plastic (Coated Diffuse)
         float3 ss = (abs(n.x) > 0.1f) ? normalize(cross(n, float3(0, 1, 0))) : normalize(cross(n, float3(1, 0, 0)));
@@ -1358,6 +1381,10 @@ kernel void shade_surface(
             return;
         }
         rays[index].throughput = updatedThroughput;
+        if (!apply_russian_roulette(&rng, pathDepth, &rays[index].throughput)) {
+            rays[index].active = false;
+            return;
+        }
         return;
     } else if (mat.type == 6) { // Hair
         float3 ss = (abs(n.x) > 0.1f) ? normalize(cross(n, float3(0, 1, 0))) : normalize(cross(n, float3(1, 0, 0)));
@@ -1445,6 +1472,10 @@ kernel void shade_surface(
             return;
         }
         rays[index].throughput = updatedThroughput;
+        if (!apply_russian_roulette(&rng, pathDepth, &rays[index].throughput)) {
+            rays[index].active = false;
+            return;
+        }
         return;
     } else { // Matte (Diffuse)
         float3 radiance = float3(0, 0, 0);
@@ -1653,5 +1684,9 @@ kernel void shade_surface(
             return;
         }
         rays[index].throughput = updatedThroughput;
+        if (!apply_russian_roulette(&rng, pathDepth, &rays[index].throughput)) {
+            rays[index].active = false;
+            return;
+        }
     }
 }
