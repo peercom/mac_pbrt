@@ -40,6 +40,7 @@ public class WavefrontIntegrator: Integrator {
     private var indexBuffer: MTLBuffer?
     private var uvBuffer: MTLBuffer?
     private var lightBuffer: MTLBuffer?
+    private var gpuLightCount: UInt32 = 0
     private var materialBuffer: MTLBuffer?
     private var instanceDataBuffer: MTLBuffer?
     private var textures: [MTLTexture] = []
@@ -223,6 +224,7 @@ public class WavefrontIntegrator: Integrator {
                     
                     let dummySI = SurfaceInteraction(p: Point3f(0,0,0), n: Normal3f(0,1,0), wo: Vector3f(0,1,0), uv: (0,0), dpdu: Vector3f(0,0,1), dpdv: Vector3f(1,0,0), dndu: Normal3f(0,0,0), dndv: Normal3f(0,0,0), time: 0)
                     
+                    var appendedMaterial = false
                     if let matte = mat as? MatteMaterial {
                         type = 0
                         albedoColor = matte.kd.evaluate(si: dummySI).toSIMD3()
@@ -285,7 +287,13 @@ public class WavefrontIntegrator: Integrator {
                         let e = hair.eta.evaluate(si: dummySI)
                         
                         gpuMaterials.append(GPU_Material(albedo: simd_float3(0,0,0), type: type, albedoTexIndex: -1, roughness: .zero, eta: .zero, k: .zero, emission: emissionOpt, sigmaA: sigA, betaM: bm, betaN: bn, hairEta: e, alpha: a))
+                        appendedMaterial = true
                     } else {
+                        gpuMaterials.append(GPU_Material(albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex, roughness: roughness, eta: eta, k: k, emission: emissionOpt))
+                        appendedMaterial = true
+                    }
+                    
+                    if !appendedMaterial {
                         gpuMaterials.append(GPU_Material(albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex, roughness: roughness, eta: eta, k: k, emission: emissionOpt))
                     }
                 }
@@ -348,6 +356,7 @@ public class WavefrontIntegrator: Integrator {
                     
                     let dummySI = SurfaceInteraction(p: Point3f(0,0,0), n: Normal3f(0,1,0), wo: Vector3f(0,1,0), uv: (0,0), dpdu: Vector3f(0,0,1), dpdv: Vector3f(1,0,0), dndu: Normal3f(0,0,0), dndv: Normal3f(0,0,0), time: 0)
                     
+                    var appendedMaterial = false
                     if let matte = mat as? MatteMaterial {
                         type = 0
                         albedoColor = matte.kd.evaluate(si: dummySI).toSIMD3()
@@ -408,8 +417,14 @@ public class WavefrontIntegrator: Integrator {
                         let e = hair.eta.evaluate(si: dummySI)
                         
                         gpuMaterials.append(GPU_Material(albedo: simd_float3(0,0,0), type: type, albedoTexIndex: -1, roughness: .zero, eta: .zero, k: .zero, emission: emissionOpt, sigmaA: sigA, betaM: bm, betaN: bn, hairEta: e, alpha: a))
+                        appendedMaterial = true
                     } else {
                         // Pass emission down so AreaLights correctly emit radiation
+                        gpuMaterials.append(GPU_Material(albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex, roughness: roughness, eta: eta, k: k, emission: emissionOpt))
+                        appendedMaterial = true
+                    }
+                    
+                    if !appendedMaterial {
                         gpuMaterials.append(GPU_Material(albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex, roughness: roughness, eta: eta, k: k, emission: emissionOpt))
                     }
                 }
@@ -615,8 +630,10 @@ public class WavefrontIntegrator: Integrator {
                 // Create a dummy light buffer to satisfy Metal function signatures
                 var dummyLight = GPU_Light(color: .zero, position: .zero, direction: .zero, type: 0)
                 self.lightBuffer = context.device.makeBuffer(bytes: &dummyLight, length: MemoryLayout<GPU_Light>.stride, options: .storageModeShared)
+                self.gpuLightCount = 0
             } else {
                 self.lightBuffer = context.device.makeBuffer(bytes: gpuLights, length: gpuLights.count * MemoryLayout<GPU_Light>.stride, options: .storageModeShared)
+                self.gpuLightCount = UInt32(gpuLights.count)
             }
         }
         
@@ -708,7 +725,7 @@ public class WavefrontIntegrator: Integrator {
                     shadeEncoder.setBuffer(nBuf, offset: 0, index: 13)
                     shadeEncoder.setBytes(&sampleIdx, length: MemoryLayout<UInt32>.size, index: 6)
                     shadeEncoder.setBuffer(lightBuffer!, offset: 0, index: 7)
-                    var lCount = UInt32(scene.lights.count)
+                    var lCount = self.gpuLightCount
                     shadeEncoder.setBytes(&lCount, length: MemoryLayout<UInt32>.size, index: 8)
                     shadeEncoder.setBuffer(matBuf, offset: 0, index: 9)
                     shadeEncoder.setAccelerationStructure(accel, bufferIndex: 10)

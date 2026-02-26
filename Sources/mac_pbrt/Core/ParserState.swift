@@ -7,6 +7,7 @@ public class GraphicsState {
     public var currentAreaLight: [String: Any]?
     public var currentInsideMedium: String
     public var currentOutsideMedium: String
+    public var reverseOrientation: Bool
     
     public init() {
         self.currentTransform = Transform()
@@ -14,6 +15,7 @@ public class GraphicsState {
         self.currentAreaLight = nil
         self.currentInsideMedium = ""
         self.currentOutsideMedium = ""
+        self.reverseOrientation = false
     }
     
     public init(copy: GraphicsState) {
@@ -22,6 +24,7 @@ public class GraphicsState {
         self.currentAreaLight = copy.currentAreaLight
         self.currentInsideMedium = copy.currentInsideMedium
         self.currentOutsideMedium = copy.currentOutsideMedium
+        self.reverseOrientation = copy.reverseOrientation
     }
 }
 

@@ -320,7 +320,7 @@ public class SceneBuilder {
             shape = Sphere(
                 objectToWorld: currentTransform,
                 worldToObject: currentTransform.inverse(),
-                reverseOrientation: false,
+                reverseOrientation: state.graphicsState.reverseOrientation,
                 radius: radius,
                 zMin: -radius,
                 zMax: radius,
@@ -334,7 +334,7 @@ public class SceneBuilder {
             shape = Cylinder(
                 objectToWorld: currentTransform,
                 worldToObject: currentTransform.inverse(),
-                reverseOrientation: false,
+                reverseOrientation: state.graphicsState.reverseOrientation,
                 radius: radius,
                 zMin: zMin,
                 zMax: zMax,
@@ -348,7 +348,7 @@ public class SceneBuilder {
             shape = Disk(
                 objectToWorld: currentTransform,
                 worldToObject: currentTransform.inverse(),
-                reverseOrientation: false,
+                reverseOrientation: state.graphicsState.reverseOrientation,
                 height: height,
                 radius: radius,
                 innerRadius: innerRadius,
@@ -361,7 +361,7 @@ public class SceneBuilder {
             shape = Cone(
                 objectToWorld: currentTransform,
                 worldToObject: currentTransform.inverse(),
-                reverseOrientation: false,
+                reverseOrientation: state.graphicsState.reverseOrientation,
                 radius: radius,
                 height: height,
                 phiMax: phiMax
@@ -374,7 +374,7 @@ public class SceneBuilder {
             shape = Paraboloid(
                 objectToWorld: currentTransform,
                 worldToObject: currentTransform.inverse(),
-                reverseOrientation: false,
+                reverseOrientation: state.graphicsState.reverseOrientation,
                 radius: radius,
                 zMin: zMin,
                 zMax: zMax,
@@ -387,7 +387,7 @@ public class SceneBuilder {
             shape = Hyperboloid(
                 objectToWorld: currentTransform,
                 worldToObject: currentTransform.inverse(),
-                reverseOrientation: false,
+                reverseOrientation: state.graphicsState.reverseOrientation,
                 p1: p1,
                 p2: p2,
                 phiMax: phiMax
@@ -451,7 +451,8 @@ public class SceneBuilder {
                 vertexIndices: triIndices,
                 p: points,
                 n: params["N"] as? [Normal3f],
-                uv: triUVs
+                uv: triUVs,
+                reverseOrientation: state.graphicsState.reverseOrientation
             )
             
             let matName = state.graphicsState.currentMaterial
@@ -466,6 +467,35 @@ public class SceneBuilder {
             }
             
             return
+        case "curve":
+            print("Parsing curve")
+            let curveType = (params["type"] as? String) ?? "flat"
+            let basis = (params["basis"] as? String) ?? "bezier"
+            guard let P = params["P"] as? [Point3f] else {
+                print("Warning: Missing 'P' array in curve")
+                return
+            }
+            
+            var widthArray: [Float] = []
+            if let w = params["width"] as? [Float] {
+                widthArray = w
+            } else if let w0 = params["width0"] as? Float, let w1 = params["width1"] as? Float {
+                widthArray = [w0, w1]
+            } else if let w = params["width"] as? Float {
+                widthArray = [w]
+            } else {
+                widthArray = [1.0] // fallback
+            }
+            
+            shape = Curve(
+                objectToWorld: currentTransform,
+                worldToObject: currentTransform.inverse(),
+                reverseOrientation: state.graphicsState.reverseOrientation,
+                type: curveType,
+                basis: basis,
+                p: P,
+                width: widthArray
+            )
         case "trianglemesh":
             print("Parsing trianglemesh")
             // 1. Extract raw arrays
@@ -485,7 +515,8 @@ public class SceneBuilder {
                     vertexIndices: indices,
                     p: points,
                     n: params["N"] as? [Normal3f],
-                    uv: params["uv"] as? [(u: Float, v: Float)]
+                    uv: params["uv"] as? [(u: Float, v: Float)],
+                    reverseOrientation: state.graphicsState.reverseOrientation
                 )
                 
                 let matName = state.graphicsState.currentMaterial
@@ -524,7 +555,7 @@ public class SceneBuilder {
                 url = URL(fileURLWithPath: filename)
             }
             
-            guard let mesh = PLYParser.parse(url: url) else {
+            guard let mesh = PLYParser.parse(url: url, reverseOrientation: state.graphicsState.reverseOrientation) else {
                 print("Warning: Failed to parse PLY mesh at \(url)")
                 return
             }

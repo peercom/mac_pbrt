@@ -491,7 +491,10 @@ public class PBRTParser {
         case "Identity":
             state.graphicsState.currentTransform = Transform()
             
-        case "ReverseOrientation", "WorldEnd":
+        case "ReverseOrientation":
+            state.graphicsState.reverseOrientation.toggle()
+            
+        case "WorldEnd":
             builder.warnUnimplemented(directive)
 
         default:

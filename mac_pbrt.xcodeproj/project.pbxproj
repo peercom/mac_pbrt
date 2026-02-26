@@ -53,6 +53,7 @@
 		8952275433B3ACD2E33F873B /* MIPMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0616577BE46038DBAA1084E0 /* MIPMap.swift */; };
 		899CCCE85D3E7D32572531FC /* Transform.swift in Sources */ = {isa = PBXBuildFile; fileRef = 899772DB50BD882CF520B421 /* Transform.swift */; };
 		8D96196727BDA181DFF00630 /* RenderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F82142B88A12ADB2424EE80 /* RenderTests.swift */; };
+		8FE2137F3CC8F79B70FCEBC4 /* Curve.swift in Sources */ = {isa = PBXBuildFile; fileRef = C291BA2E0C89C86CD0A5E891 /* Curve.swift */; };
 		91DC9777F2315A77B253F0B8 /* BSDF.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58F96BECC7B4365D9C1AAE44 /* BSDF.swift */; };
 		9413E0B00CE56E8D1A1E2C98 /* Microfacet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58BEEA91B5BB14D1CE0F0021 /* Microfacet.swift */; };
 		9442C0450161B4E5E83C39D3 /* PointLight.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66E08A1BBB921CB353920B44 /* PointLight.swift */; };
@@ -118,6 +119,7 @@
 		5018693FF42B29F58AA78FBC /* Cone.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Cone.swift; sourceTree = "<group>"; };
 		5395876C23289DEA51768883 /* Sampler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sampler.swift; sourceTree = "<group>"; };
 		56B34D1BC6319BEBDB159792 /* Parser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Parser.swift; sourceTree = "<group>"; };
+		58B1B055A448F7C79CC76BE5 /* reverse_test.pbrt */ = {isa = PBXFileReference; includeInIndex = 1; name = reverse_test.pbrt; path = test_scenes/reverse_test.pbrt; sourceTree = "<group>"; };
 		58BEEA91B5BB14D1CE0F0021 /* Microfacet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Microfacet.swift; sourceTree = "<group>"; };
 		58F96BECC7B4365D9C1AAE44 /* BSDF.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BSDF.swift; sourceTree = "<group>"; };
 		5ABB6F02DB7E02E8B1C94C4A /* hair_test.pbrt */ = {isa = PBXFileReference; includeInIndex = 1; name = hair_test.pbrt; path = test_scenes/hair_test.pbrt; sourceTree = "<group>"; };
@@ -148,6 +150,7 @@
 		BE213D3804D90CF775FE9193 /* Hyperboloid.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Hyperboloid.swift; sourceTree = "<group>"; };
 		C012797A6801958888AEF5BE /* Film.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Film.swift; sourceTree = "<group>"; };
 		C0EB4DC0A40D760C523340D2 /* SceneBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneBuilder.swift; sourceTree = "<group>"; };
+		C291BA2E0C89C86CD0A5E891 /* Curve.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Curve.swift; path = Sources/mac_pbrt/Core/Shapes/Curve.swift; sourceTree = "<group>"; };
 		C2DE596004231C723833035F /* Sphere.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sphere.swift; sourceTree = "<group>"; };
 		C30520A7201B0249A575DA7B /* MetalContext.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetalContext.swift; sourceTree = "<group>"; };
 		CFB4982F559869830EDC1149 /* AdvancedMaterials.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdvancedMaterials.swift; sourceTree = "<group>"; };
@@ -166,6 +169,7 @@
 		EB660A1A98617CAC175B36D4 /* QuadricBoundsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuadricBoundsTests.swift; sourceTree = "<group>"; };
 		EC63DB7F8607C0711312BFCA /* Shape.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shape.swift; sourceTree = "<group>"; };
 		F00105DEF984677846BD3037 /* ImageInfiniteLight.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ImageInfiniteLight.swift; sourceTree = "<group>"; };
+		F246927F61AE9E6D7C678C25 /* curve_test.pbrt */ = {isa = PBXFileReference; includeInIndex = 1; name = curve_test.pbrt; path = test_scenes/curve_test.pbrt; sourceTree = "<group>"; };
 		FA3A8896A75ED0E938518D3A /* mac_pbrtApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = mac_pbrtApp.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -195,6 +199,9 @@
 				B8D5C7D2902CEC42657176C5 /* Products */,
 				BC0CD98B16303AB476B6A559 /* Sources */,
 				5ABB6F02DB7E02E8B1C94C4A /* hair_test.pbrt */,
+				F246927F61AE9E6D7C678C25 /* curve_test.pbrt */,
+				C291BA2E0C89C86CD0A5E891 /* Curve.swift */,
+				58B1B055A448F7C79CC76BE5 /* reverse_test.pbrt */,
 			);
 			sourceTree = "<group>";
 		};
@@ -507,6 +514,7 @@
 				400C1F9FFA45262BE1B5160B /* Medium.swift in Sources */,
 				1694EEDC21E06CD135432772 /* Sampling.swift in Sources */,
 				816FEB08C098931AA893FED6 /* Spectra.swift in Sources */,
+				8FE2137F3CC8F79B70FCEBC4 /* Curve.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

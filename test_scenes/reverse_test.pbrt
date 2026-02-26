@@ -1,0 +1,38 @@
+Integrator "path"
+    "integer maxdepth" [ 4 ]
+Sampler "halton"
+    "integer pixelsamples" [ 16 ]
+Film "rgb"
+    "integer xresolution" [ 512 ]
+    "integer yresolution" [ 256 ]
+    "string filename" [ "reverse_test.png" ]
+
+LookAt 0.0 0.0 4.0
+       0.0 0.0 0.0
+       0.0 1.0 0.0
+Camera "perspective"
+    "float fov" [ 45 ]
+
+WorldBegin
+
+LightSource "distant"
+    "point3 from" [ 0 0 5 ]
+    "point3 to" [ 0 0 0 ]
+    "rgb L" [ 3 3 3 ]
+
+# Normal Sphere
+AttributeBegin
+Translate -1 0 0
+Material "diffuse" "rgb reflectance" [ 0.8 0.2 0.2 ]
+Shape "sphere" "float radius" [ 0.8 ]
+AttributeEnd
+
+# Reversed Normal Sphere
+AttributeBegin
+Translate 1 0 0
+ReverseOrientation
+Material "diffuse" "rgb reflectance" [ 0.2 0.8 0.2 ]
+Shape "sphere" "float radius" [ 0.8 ]
+AttributeEnd
+
+WorldEnd

@@ -1,0 +1,173 @@
+import Foundation
+import simd
+
+public struct Curve: Shape {
+    public let objectToWorld: Transform
+    public let worldToObject: Transform
+    public let reverseOrientation: Bool
+    public let transformSwapsHandedness: Bool
+    
+    public let type: String
+    public let basis: String
+    public let p: [Point3f]
+    public let width: [Float]
+    
+    public init(objectToWorld: Transform, worldToObject: Transform, reverseOrientation: Bool, type: String, basis: String, p: [Point3f], width: [Float]) {
+        self.objectToWorld = objectToWorld
+        self.worldToObject = worldToObject
+        self.reverseOrientation = reverseOrientation
+        self.transformSwapsHandedness = objectToWorld.swapsHandedness
+        self.type = type
+        self.basis = basis
+        self.p = p
+        self.width = width
+    }
+    
+    public func area() -> Float {
+        return 0
+    }
+    
+    public func bounds() -> Bounds3f {
+        var b = Bounds3f()
+        for point in p {
+            b = b.union(objectToWorld.apply(point))
+        }
+        let maxW = width.max() ?? 0.05
+        b.pMin = b.pMin - Vector3f(maxW, maxW, maxW)
+        b.pMax = b.pMax + Vector3f(maxW, maxW, maxW)
+        return b
+    }
+    
+    public func intersect(ray: Ray) -> (tHit: Float, si: SurfaceInteraction)? { return nil }
+    public func sample(u: (x: Float, y: Float)) -> (Interaction, Float) { return (Interaction(p: Point3f(0,0,0), time: 0), 0) }
+    public func pdf(interaction: Interaction) -> Float { return 0 }
+    
+    // Evaluate Bezier curve
+    private func evaluateBezier(p0: Point3f, p1: Point3f, p2: Point3f, p3: Point3f, t: Float) -> Point3f {
+        let u = 1.0 - t
+        let w0 = u * u * u
+        let w1 = 3 * u * u * t
+        let w2 = 3 * u * t * t
+        let w3 = t * t * t
+        let part0 = p0.toVector() * w0
+        let part1 = p1.toVector() * w1
+        let part2 = p2.toVector() * w2
+        let part3 = p3.toVector() * w3
+        let sum = part0 + part1 + part2 + part3
+        return Point3f(sum.x, sum.y, sum.z)
+    }
+    
+    private func evaluateBezierDerivative(p0: Point3f, p1: Point3f, p2: Point3f, p3: Point3f, t: Float) -> Vector3f {
+        let u = 1.0 - t
+        let w0 = -3 * u * u
+        let w1 = 3 * u * (1 - 3 * t)
+        let w2 = 3 * t * (2 - 3 * t)
+        let w3 = 3 * t * t
+        return (p0.toVector() * w0) + (p1.toVector() * w1) + (p2.toVector() * w2) + (p3.toVector() * w3)
+    }
+    
+    public func tesselate() -> TriangleMesh {
+        let segmentsPerCurve = 8
+        let radialSegments = 4 // 4-sided prism to represent a cylinder efficiently
+        
+        let curveCount = max(0, (p.count - 1) / 3)
+        if curveCount == 0 {
+            return TriangleMesh(nTriangles: 0, nVertices: 0, vertexIndices: [], p: [], reverseOrientation: reverseOrientation)
+        }
+        
+        var outP = [Point3f]()
+        var outN = [Normal3f]()
+        var outUV = [(u: Float, v: Float)]()
+        var indices = [Int]()
+        
+        let w0 = width.first ?? 0.05
+        let w1 = width.count > 1 ? width.last! : w0
+        
+        for c in 0..<curveCount {
+            let p0 = p[c * 3]
+            let p1 = p[c * 3 + 1]
+            let p2 = p[c * 3 + 2]
+            let p3 = p[c * 3 + 3]
+            
+            // Build framing
+            var frameN = Normal3f(0, 1, 0)
+            let T0 = evaluateBezierDerivative(p0: p0, p1: p1, p2: p2, p3: p3, t: 0.0).normalized()
+            if abs(T0.y) > 0.99 {
+                frameN = Normal3f(1, 0, 0)
+            }
+            let c0 = T0.cross(frameN.toVector()).normalized()
+            frameN = Normal3f(c0.x, c0.y, c0.z)
+            
+            let startV = outP.count
+            
+            for i in 0...segmentsPerCurve {
+                let t = Float(i) / Float(segmentsPerCurve)
+                let pt = evaluateBezier(p0: p0, p1: p1, p2: p2, p3: p3, t: t)
+                var deriv = evaluateBezierDerivative(p0: p0, p1: p1, p2: p2, p3: p3, t: t)
+                if deriv.lengthSquared == 0 {
+                    deriv = Vector3f(0, 1, 0)
+                }
+                let T = deriv.normalized()
+                
+                // Parallel transport frame
+                let B = T.cross(frameN.toVector()).normalized()
+                let cB = B.cross(T).normalized()
+                frameN = Normal3f(cB.x, cB.y, cB.z)
+                
+                // Interpolate width
+                let overall_t = (Float(c) + t) / Float(curveCount)
+                let r = (w0 * (1.0 - overall_t) + w1 * overall_t) * 0.5
+                
+                for j in 0..<radialSegments {
+                    let angle = Float(j) / Float(radialSegments) * 2.0 * Float.pi
+                    let cosA = cos(angle)
+                    let sinA = sin(angle)
+                    
+                    let offset = frameN.toVector() * (r * cosA) + B * (r * sinA)
+                    let surfacePt = objectToWorld.apply(pt + offset)
+                    let offsetN = offset.normalized()
+                    let surfaceNorm = objectToWorld.apply(Normal3f(offsetN.x, offsetN.y, offsetN.z)) // Transform point, transform normal
+                    
+                    outP.append(surfacePt)
+                    outN.append(surfaceNorm)
+                    
+                    // Specific UV layout: u around the cylinder (0..1), v along the length (0..1)
+                    // The v coordinate handles the h intercept requirement for the Marschner hair bxdf!
+                    outUV.append((u: Float(j) / Float(radialSegments), v: angle / (2.0 * Float.pi)))
+                }
+            }
+            
+            // Generate triangles
+            for i in 0..<segmentsPerCurve {
+                for j in 0..<radialSegments {
+                    let next_j = (j + 1) % radialSegments
+                    
+                    let v00 = startV + i * radialSegments + j
+                    let v10 = startV + (i + 1) * radialSegments + j
+                    let v01 = startV + i * radialSegments + next_j
+                    let v11 = startV + (i + 1) * radialSegments + next_j
+                    
+                    // Triangle 1
+                    indices.append(v00)
+                    indices.append(v10)
+                    indices.append(v11)
+                    
+                    // Triangle 2
+                    indices.append(v00)
+                    indices.append(v11)
+                    indices.append(v01)
+                }
+            }
+        }
+        
+        return TriangleMesh(
+            nTriangles: indices.count / 3,
+            nVertices: outP.count,
+            vertexIndices: indices,
+            p: outP,
+            n: outN,
+            uv: outUV,
+            reverseOrientation: reverseOrientation
+        )
+    }
+}

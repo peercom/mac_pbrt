@@ -407,7 +407,7 @@ inline void sample_infinite_light(thread RNG* rng, float3 n, GPU_Light light, te
             Li = texel.xyz * light.color / p_light;
         }
     }
-    dist = 1000.0f;
+    dist = 1e30f;
 }
 
 inline float3 clamp_firefly(float3 L, float maxLuminance) {
@@ -689,7 +689,7 @@ kernel void shade_surface(
             } else if (light.type == 1) { // Distant
                 L = normalize(light.direction);
                 Li = light.color;
-                dist = 1000.0f;
+                dist = 1e30f;
             } else if (light.type == 3) { // Spot
                 float3 toLight = light.position - hit.p;
                 dist = length(toLight);
@@ -747,7 +747,7 @@ kernel void shade_surface(
             } else {
                 L = normalize(light.direction);
                 Li = light.color;
-                dist = 1000.0f;
+                dist = 1e30f;
             }
             
             raytracing::ray shadowRay;
@@ -776,9 +776,12 @@ kernel void shade_surface(
                                 float3 f_light = F_light * D_light * G_light / denom;
                                 
                                 // MIS Weight for Direct Light Sample
-                                float p_light = lights[i].type == 2 ? p_light_infinite : 1.0f / (2.0f * M_PI_F);
+                                bool isInfiniteLight = (lights[i].type == 2);
+                                float p_light = isInfiniteLight ? p_light_infinite : 1.0f;
                                 float p_spec = D_light * abs(wh_l.z) / (4.0f * abs(dot(wo_l, wh_l)));
-                                float w_light = (p_light * p_light) / (p_light * p_light + p_spec * p_spec + 1e-5f);
+                                float w_light = isInfiniteLight
+                                    ? (p_light * p_light) / (p_light * p_light + p_spec * p_spec + 1e-5f)
+                                    : 1.0f;
                                 
                                 float cosTheta = max(0.0f, dot(n, wi));
                                 radiance += Li * f_light * w_light * cosTheta;
@@ -875,7 +878,7 @@ kernel void shade_surface(
             } else if (light.type == 1) { // Distant
                 L = normalize(light.direction);
                 Li = light.color;
-                dist = 1000.0f;
+                dist = 1e30f;
             } else if (light.type == 3) { // Spot
                 float3 toLight = light.position - hit.p;
                 dist = length(toLight);
@@ -933,7 +936,7 @@ kernel void shade_surface(
             } else {
                 L = normalize(light.direction);
                 Li = light.color;
-                dist = 1000.0f;
+                dist = 1e30f;
             }
             
             raytracing::ray shadowRay;
@@ -952,7 +955,8 @@ kernel void shade_surface(
                 if (wo_l.z * wi_l.z > 0.0f) {
                     float coatProbDL = fresnel_dielectric(abs(wo_l.z), 1.0f, mat.eta.x);
                     float branchProb = clamp(coatProbDL, 0.25f, 0.75f);
-                    float p_light = lights[i].type == 2 ? p_light_infinite : 1.0f / (2.0f * M_PI_F);
+                    bool isInfiniteLight = (lights[i].type == 2);
+                    float p_light = isInfiniteLight ? p_light_infinite : 1.0f;
                     
                     // Diffuse Lobe
                     float F_i = fresnel_dielectric(abs(wi_l.z), 1.0f, mat.eta.x); 
@@ -961,7 +965,9 @@ kernel void shade_surface(
                     
                     // MIS Weight Diffuse
                     float p_diffuse = (1.0f - branchProb) * abs(wi_l.z) / M_PI_F;
-                    float w_diffuse = (p_light * p_light) / (p_light * p_light + p_diffuse * p_diffuse + 1e-5f);
+                    float w_diffuse = isInfiniteLight
+                        ? (p_light * p_light) / (p_light * p_light + p_diffuse * p_diffuse + 1e-5f)
+                        : 1.0f;
                     f_diffuse *= w_diffuse;
                     
                     // Specular Lobe
@@ -980,7 +986,9 @@ kernel void shade_surface(
                             
                             // MIS Weight Specular
                             float p_spec = branchProb * D_spec * abs(wh_l.z) / (4.0f * abs(dot(wo_l, wh_l)));
-                            float w_spec = (p_light * p_light) / (p_light * p_light + p_spec * p_spec + 1e-5f);
+                            float w_spec = isInfiniteLight
+                                ? (p_light * p_light) / (p_light * p_light + p_spec * p_spec + 1e-5f)
+                                : 1.0f;
                             f_specular *= w_spec;
                         }
                     }
@@ -1177,7 +1185,7 @@ kernel void shade_surface(
             } else if (light.type == 1) { // Distant
                 L = normalize(light.direction);
                 Li = light.color;
-                dist = 1000.0f;
+                dist = 1e30f;
             } else if (light.type == 3) { // Spot
                 float3 toLight = light.position - hit.p;
                 dist = length(toLight);
@@ -1247,7 +1255,7 @@ kernel void shade_surface(
             } else {
                 L = normalize(light.direction);
                 Li = light.color;
-                dist = 1000.0f;
+                dist = 1e30f;
             }
             
             // Shadow Ray

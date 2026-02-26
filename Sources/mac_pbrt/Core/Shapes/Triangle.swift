@@ -9,12 +9,27 @@ public class TriangleMesh {
     public let uv: [(u: Float, v: Float)]?
 
     public init(nTriangles: Int, nVertices: Int, vertexIndices: [Int], 
-                p: [Point3f], n: [Normal3f]? = nil, uv: [(u: Float, v: Float)]? = nil) {
+                p: [Point3f], n: [Normal3f]? = nil, uv: [(u: Float, v: Float)]? = nil, reverseOrientation: Bool = false) {
         self.nTriangles = nTriangles
         self.nVertices = nVertices
-        self.vertexIndices = vertexIndices
+        
+        var finalIndices = vertexIndices
+        var finalNormals = n
+        
+        if reverseOrientation {
+            if !finalIndices.isEmpty {
+                for i in stride(from: 0, to: finalIndices.count, by: 3) {
+                    finalIndices.swapAt(i + 1, i + 2)
+                }
+            }
+            if let normals = n {
+                finalNormals = normals.map { -$0 }
+            }
+        }
+        
+        self.vertexIndices = finalIndices
         self.p = p
-        self.n = n
+        self.n = finalNormals
         self.uv = uv
     }
 }
@@ -195,6 +210,7 @@ public struct Triangle: Shape {
                             vertexIndices: [0, 1, 2], 
                             p: [p0, p1, p2], 
                             n: (n0 != nil) ? [n0!, n1!, n2!] : nil,
-                            uv: (uv0 != nil) ? [uv0!, uv1!, uv2!] : nil)
+                            uv: (uv0 != nil) ? [uv0!, uv1!, uv2!] : nil,
+                            reverseOrientation: reverseOrientation)
     }
 }

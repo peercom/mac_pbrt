@@ -39,7 +39,7 @@ public class PLYParser {
         var properties: [Property] = []
     }
     
-    public static func parse(url: URL) -> TriangleMesh? {
+    public static func parse(url: URL, reverseOrientation: Bool = false) -> TriangleMesh? {
         let isGZipped = url.pathExtension.lowercased() == "gz"
         
         let data: Data
@@ -84,7 +84,7 @@ public class PLYParser {
         }
         
         // 2. Parse data
-        return parseData(data: data, format: format, elements: elements, startOffset: headerEndOffset)
+        return parseData(data: data, format: format, elements: elements, startOffset: headerEndOffset, reverseOrientation: reverseOrientation)
     }
     
     private static func parseHeader(data: Data, format: inout PLYFormat, elements: inout [Element], endOffset: inout Int) -> Bool {
@@ -164,7 +164,7 @@ public class PLYParser {
         return false
     }
     
-    private static func parseData(data: Data, format: PLYFormat, elements: [Element], startOffset: Int) -> TriangleMesh? {
+    private static func parseData(data: Data, format: PLYFormat, elements: [Element], startOffset: Int, reverseOrientation: Bool) -> TriangleMesh? {
         var vertices: [Point3f] = []
         var normals: [Normal3f]? = nil
         var uvs: [(u: Float, v: Float)]? = nil
