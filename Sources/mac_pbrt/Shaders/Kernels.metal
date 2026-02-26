@@ -460,6 +460,73 @@ inline void sample_area_light(thread RNG* rng, float3 hitP, GPU_Light light, thr
     }
 }
 
+inline void sample_emissive_triangle(thread RNG* rng, float3 hitP, device GPU_EmissiveTriangle *emissiveTriangles, device float *emissiveTriangleCDF, uint emissiveTriangleCount, thread float3& L, thread float3& Li, thread float& dist, thread float& p_light) {
+    if (emissiveTriangleCount == 0) {
+        L = float3(0.0f, 1.0f, 0.0f);
+        Li = float3(0.0f);
+        dist = 1e30f;
+        p_light = 0.0f;
+        return;
+    }
+    
+    float uPick = rand_float(rng);
+    uint first = 0;
+    uint len = emissiveTriangleCount;
+    while (len > 0) {
+        uint halfLen = len >> 1;
+        uint middle = first + halfLen;
+        if (emissiveTriangleCDF[middle] < uPick) {
+            first = middle + 1;
+            len -= halfLen + 1;
+        } else {
+            len = halfLen;
+        }
+    }
+    uint triIndex = min(first, emissiveTriangleCount - 1);
+    GPU_EmissiveTriangle tri = emissiveTriangles[triIndex];
+    if (tri.area <= 1e-8f) {
+        L = float3(0.0f, 1.0f, 0.0f);
+        Li = float3(0.0f);
+        dist = 1e30f;
+        p_light = 0.0f;
+        return;
+    }
+    
+    float u1 = rand_float(rng);
+    float u2 = rand_float(rng);
+    float su1 = sqrt(u1);
+    float b0 = 1.0f - su1;
+    float b1 = su1 * (1.0f - u2);
+    float b2 = su1 * u2;
+    
+    float3 pLight = tri.p0 * b0 + tri.p1 * b1 + tri.p2 * b2;
+    float3 toLight = pLight - hitP;
+    dist = length(toLight);
+    if (dist <= 1e-6f) {
+        L = float3(0.0f, 1.0f, 0.0f);
+        Li = float3(0.0f);
+        dist = 1e30f;
+        p_light = 0.0f;
+        return;
+    }
+    L = toLight / dist;
+    
+    float3 nLight = normalize(cross(tri.p1 - tri.p0, tri.p2 - tri.p0));
+    float cosThetaLight = max(0.0f, dot(nLight, -L));
+    if (cosThetaLight <= 0.0f) {
+        Li = float3(0.0f);
+        p_light = 0.0f;
+        return;
+    }
+    
+    float cdfHi = emissiveTriangleCDF[triIndex];
+    float cdfLo = (triIndex > 0) ? emissiveTriangleCDF[triIndex - 1] : 0.0f;
+    float triPMF = max(0.0f, cdfHi - cdfLo);
+    float pA = triPMF * (1.0f / tri.area);
+    p_light = max(0.0f, pA * dist * dist / max(cosThetaLight, 1e-8f));
+    Li = tri.emission * (cosThetaLight / max(dist * dist, 1e-6f)) / max(pA, 1e-8f);
+}
+
 inline float3 clamp_firefly(float3 L, float maxLuminance) {
     float lum = 0.2126f * L.x + 0.7152f * L.y + 0.0722f * L.z;
     if (lum > maxLuminance) {
@@ -523,6 +590,9 @@ kernel void shade_surface(
     texture2d<float> envMap [[texture(127)]],
     device float *envMapMarginalCDF [[buffer(14)]],
     device float *envMapConditionalCDF [[buffer(15)]],
+    device GPU_EmissiveTriangle *emissiveTriangles [[buffer(16)]],
+    constant uint &emissiveTriangleCount [[buffer(17)]],
+    device float *emissiveTriangleCDF [[buffer(18)]],
     uint2 id [[thread_position_in_grid]]
 ) {
     if (id.x >= resolution.x || id.y >= resolution.y) return;
@@ -738,7 +808,14 @@ kernel void shade_surface(
                 L = toLight / dist;
                 Li = light.color / (dist * dist);
             } else if (light.type == 6) { // Diffuse area (approximate center+normal model)
-                sample_area_light(&rng_dl, hit.p, light, L, Li, dist, p_light_area);
+                if (emissiveTriangleCount > 0) {
+                    L = float3(0.0f, 1.0f, 0.0f);
+                    Li = float3(0.0f);
+                    dist = 1e30f;
+                    p_light_area = 0.0f;
+                } else {
+                    sample_area_light(&rng_dl, hit.p, light, L, Li, dist, p_light_area);
+                }
             } else if (light.type == 1) { // Distant
                 L = normalize(light.direction);
                 Li = light.color;
@@ -842,6 +919,47 @@ kernel void shade_surface(
                         }
             }
         }
+
+        // One sampled emissive triangle with MIS against the metal BSDF PDF.
+        if (emissiveTriangleCount > 0) {
+            float3 L_emit;
+            float3 Li_emit;
+            float dist_emit;
+            float p_light_emit;
+            sample_emissive_triangle(&rng_dl, hit.p, emissiveTriangles, emissiveTriangleCDF, emissiveTriangleCount, L_emit, Li_emit, dist_emit, p_light_emit);
+            if (p_light_emit > 0.0f && (Li_emit.x > 0.0f || Li_emit.y > 0.0f || Li_emit.z > 0.0f)) {
+                raytracing::ray shadowRay;
+                shadowRay.origin = hit.p + n * 0.005f;
+                shadowRay.direction = L_emit;
+                shadowRay.min_distance = 0.0f;
+                shadowRay.max_distance = dist_emit - 0.002f;
+                
+                raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
+                typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
+                result = inter.intersect(shadowRay, accel, 0xFE);
+                
+                if (result.type == raytracing::intersection_type::none) {
+                    float3 wi = L_emit;
+                    float3 wi_l = float3(dot(wi, ss), dot(wi, ts), dot(wi, n));
+                    float3 wh_l = wo_l + wi_l;
+                    if (wh_l.x != 0.0f || wh_l.y != 0.0f || wh_l.z != 0.0f) {
+                        wh_l = normalize(wh_l);
+                        if (wh_l.z < 0.0f) wh_l = -wh_l;
+                        float denom = 4.0f * abs(wi_l.z) * abs(wo_l.z);
+                        if (denom > 1e-6f) {
+                            float3 F_light = fresnel_conductor(abs(dot(wi_l, wh_l)), float3(1.0f), mat.eta, mat.k);
+                            float D_light = trowbridge_reitz_D(wh_l, alphax, alphay);
+                            float G_light = trowbridge_reitz_G(wo_l, wi_l, alphax, alphay);
+                            float3 f_light = F_light * D_light * G_light / denom;
+                            float p_spec = D_light * abs(wh_l.z) / (4.0f * abs(dot(wo_l, wh_l)));
+                            float w_light = (p_light_emit * p_light_emit) / (p_light_emit * p_light_emit + p_spec * p_spec + 1e-5f);
+                            float cosTheta = max(0.0f, dot(n, wi));
+                            radiance += Li_emit * f_light * w_light * cosTheta;
+                        }
+                    }
+                }
+            }
+        }
         float3 addedLight = radiance * throughput;
         if (!isnan(addedLight.x) && !isnan(addedLight.y) && !isnan(addedLight.z) &&
             !isinf(addedLight.x) && !isinf(addedLight.y) && !isinf(addedLight.z)) {
@@ -930,7 +1048,14 @@ kernel void shade_surface(
                 L = toLight / dist;
                 Li = light.color / (dist * dist);
             } else if (light.type == 6) { // Diffuse area (approximate center+normal model)
-                sample_area_light(&rng_dl, hit.p, light, L, Li, dist, p_light_area);
+                if (emissiveTriangleCount > 0) {
+                    L = float3(0.0f, 1.0f, 0.0f);
+                    Li = float3(0.0f);
+                    dist = 1e30f;
+                    p_light_area = 0.0f;
+                } else {
+                    sample_area_light(&rng_dl, hit.p, light, L, Li, dist, p_light_area);
+                }
             } else if (light.type == 1) { // Distant
                 L = normalize(light.direction);
                 Li = light.color;
@@ -1050,6 +1175,62 @@ kernel void shade_surface(
                     }
                     float cosTheta = max(0.0f, dot(n, L));
                     radiance += Li * (f_diffuse + f_specular) * cosTheta;
+                }
+            }
+        }
+
+        // One sampled emissive triangle with MIS against coated diffuse/spec PDFs.
+        if (emissiveTriangleCount > 0) {
+            float3 L_emit;
+            float3 Li_emit;
+            float dist_emit;
+            float p_light_emit;
+            sample_emissive_triangle(&rng_dl, hit.p, emissiveTriangles, emissiveTriangleCDF, emissiveTriangleCount, L_emit, Li_emit, dist_emit, p_light_emit);
+            if (p_light_emit > 0.0f && (Li_emit.x > 0.0f || Li_emit.y > 0.0f || Li_emit.z > 0.0f)) {
+                raytracing::ray shadowRay;
+                shadowRay.origin = hit.p + n * 0.005f;
+                shadowRay.direction = L_emit;
+                shadowRay.min_distance = 0.0f;
+                shadowRay.max_distance = dist_emit - 0.002f;
+                
+                raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
+                typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
+                result = inter.intersect(shadowRay, accel, 0xFE);
+                
+                if (result.type == raytracing::intersection_type::none) {
+                    float3 wi = L_emit;
+                    float3 wi_l = float3(dot(wi, ss), dot(wi, ts), dot(wi, n));
+                    if (wo_l.z * wi_l.z > 0.0f) {
+                        float coatProbDL = fresnel_dielectric(abs(wo_l.z), 1.0f, mat.eta.x);
+                        float branchProb = clamp(coatProbDL, 0.25f, 0.75f);
+                        float p_light = p_light_emit;
+                        
+                        float F_i = fresnel_dielectric(abs(wi_l.z), 1.0f, mat.eta.x);
+                        float F_o = fresnel_dielectric(abs(wo_l.z), 1.0f, mat.eta.x);
+                        float3 f_diffuse = albedo * (1.0f - F_i) * (1.0f - F_o) * (1.0f / M_PI_F);
+                        float p_diffuse = (1.0f - branchProb) * abs(wi_l.z) / M_PI_F;
+                        float w_diffuse = (p_light * p_light) / (p_light * p_light + p_diffuse * p_diffuse + 1e-5f);
+                        f_diffuse *= w_diffuse;
+                        
+                        float3 f_specular = float3(0.0f);
+                        float3 wh_l = wo_l + wi_l;
+                        if (wh_l.x != 0.0f || wh_l.y != 0.0f || wh_l.z != 0.0f) {
+                            wh_l = normalize(wh_l);
+                            if (wh_l.z < 0.0f) wh_l = -wh_l;
+                            float denom = 4.0f * abs(wi_l.z) * abs(wo_l.z);
+                            if (denom > 1e-6f) {
+                                float F_spec = fresnel_dielectric(abs(dot(wi_l, wh_l)), 1.0f, mat.eta.x);
+                                float D_spec = trowbridge_reitz_D(wh_l, alphax, alphay);
+                                float G_spec = trowbridge_reitz_G(wo_l, wi_l, alphax, alphay);
+                                f_specular = mat.k * F_spec * D_spec * G_spec / denom;
+                                float p_spec = branchProb * D_spec * abs(wh_l.z) / (4.0f * abs(dot(wo_l, wh_l)));
+                                float w_spec = (p_light * p_light) / (p_light * p_light + p_spec * p_spec + 1e-5f);
+                                f_specular *= w_spec;
+                            }
+                        }
+                        float cosTheta = max(0.0f, dot(n, wi));
+                        radiance += Li_emit * (f_diffuse + f_specular) * cosTheta;
+                    }
                 }
             }
         }
@@ -1240,7 +1421,14 @@ kernel void shade_surface(
                 L = toLight / dist;
                 Li = light.color / (dist * dist);
             } else if (light.type == 6) { // Diffuse area (approximate center+normal model)
-                sample_area_light(&rng_dl, hit.p, light, L, Li, dist, p_light_area);
+                if (emissiveTriangleCount > 0) {
+                    L = float3(0.0f, 1.0f, 0.0f);
+                    Li = float3(0.0f);
+                    dist = 1e30f;
+                    p_light_area = 0.0f;
+                } else {
+                    sample_area_light(&rng_dl, hit.p, light, L, Li, dist, p_light_area);
+                }
             } else if (light.type == 1) { // Distant
                 L = normalize(light.direction);
                 Li = light.color;
@@ -1331,6 +1519,32 @@ kernel void shade_surface(
             if (result.type == raytracing::intersection_type::none) {
                 float cosTheta = max(0.0f, dot(n, L));
                 radiance += albedo * Li * cosTheta * (1.0f / M_PI_F);
+            }
+        }
+        
+        // One sampled emissive triangle for direct lighting from actual emissive geometry.
+        if (emissiveTriangleCount > 0) {
+            float3 L_emit;
+            float3 Li_emit;
+            float dist_emit;
+            float p_light_emit_unused;
+            sample_emissive_triangle(&rng_dl, hit.p, emissiveTriangles, emissiveTriangleCDF, emissiveTriangleCount, L_emit, Li_emit, dist_emit, p_light_emit_unused);
+            
+            if (Li_emit.x > 0.0f || Li_emit.y > 0.0f || Li_emit.z > 0.0f) {
+                raytracing::ray shadowRay;
+                shadowRay.origin = hit.p + n * 0.005f;
+                shadowRay.direction = L_emit;
+                shadowRay.min_distance = 0.0f;
+                shadowRay.max_distance = dist_emit - 0.002f;
+                
+                raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
+                typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
+                result = inter.intersect(shadowRay, accel, 0xFE);
+                
+                if (result.type == raytracing::intersection_type::none) {
+                    float cosTheta = max(0.0f, dot(n, L_emit));
+                    radiance += albedo * Li_emit * cosTheta * (1.0f / M_PI_F);
+                }
             }
         }
         

@@ -76,6 +76,24 @@ public struct GPU_Light {
     }
 }
 
+public struct GPU_EmissiveTriangle {
+    public var p0: simd_float3
+    public var p1: simd_float3
+    public var p2: simd_float3
+    public var emission: simd_float3
+    public var area: Float
+    public var padding: simd_float3
+    
+    public init(p0: simd_float3, p1: simd_float3, p2: simd_float3, emission: simd_float3, area: Float) {
+        self.p0 = p0
+        self.p1 = p1
+        self.p2 = p2
+        self.emission = emission
+        self.area = area
+        self.padding = simd_float3.zero
+    }
+}
+
 public struct GPU_Material {
     public var albedo: simd_float3
     public var type: Int32 // 0: Matte, 1: Mirror, 2: Glass, 3: Metal, 4: Plastic, 6: Hair

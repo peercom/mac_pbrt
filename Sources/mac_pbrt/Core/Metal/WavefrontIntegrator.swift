@@ -41,6 +41,9 @@ public class WavefrontIntegrator: Integrator {
     private var uvBuffer: MTLBuffer?
     private var lightBuffer: MTLBuffer?
     private var gpuLightCount: UInt32 = 0
+    private var emissiveTriangleBuffer: MTLBuffer?
+    private var emissiveTriangleCount: UInt32 = 0
+    private var emissiveTriangleCDFBuffer: MTLBuffer?
     private var materialBuffer: MTLBuffer?
     private var instanceDataBuffer: MTLBuffer?
     private var textures: [MTLTexture] = []
@@ -492,6 +495,76 @@ public class WavefrontIntegrator: Integrator {
             }
             self.instanceDataBuffer = context.device.makeBuffer(bytes: gpuInstanceData, length: gpuInstanceData.count * MemoryLayout<GPU_InstanceData>.stride, options: .storageModeShared)
             
+            // Build emissive triangle sampling buffer from actual transformed geometry.
+            var gpuEmissiveTriangles: [GPU_EmissiveTriangle] = []
+            gpuEmissiveTriangles.reserveCapacity(1024)
+            for (instIndex, inst) in gatheredInstances.enumerated() {
+                let matIdx = Int(inst.materialIndex)
+                if matIdx < 0 || matIdx >= gpuMaterials.count { continue }
+                let emission = gpuMaterials[matIdx].emission
+                if length(emission) <= 0 { continue }
+                
+                let start = Int(inst.indexOffset)
+                let end: Int
+                if instIndex + 1 < gatheredInstances.count {
+                    end = Int(gatheredInstances[instIndex + 1].indexOffset)
+                } else {
+                    end = allIndices.count
+                }
+                if end <= start { continue }
+                
+                let vOffset = Int(inst.vertexOffset)
+                var triBase = start
+                while triBase + 2 < end {
+                    let i0 = Int(allIndices[triBase + 0])
+                    let i1 = Int(allIndices[triBase + 1])
+                    let i2 = Int(allIndices[triBase + 2])
+                    
+                    let p0 = inst.transform.apply(allVertices[vOffset + i0]).toSIMD3()
+                    let p1 = inst.transform.apply(allVertices[vOffset + i1]).toSIMD3()
+                    let p2 = inst.transform.apply(allVertices[vOffset + i2]).toSIMD3()
+                    
+                    let e1 = p1 - p0
+                    let e2 = p2 - p0
+                    let area = 0.5 * length(cross(e1, e2))
+                    if area > 1e-8 {
+                        gpuEmissiveTriangles.append(GPU_EmissiveTriangle(p0: p0, p1: p1, p2: p2, emission: emission, area: area))
+                    }
+                    triBase += 3
+                }
+            }
+            if gpuEmissiveTriangles.isEmpty {
+                let dummyTri = GPU_EmissiveTriangle(
+                    p0: simd_float3.zero,
+                    p1: simd_float3(1, 0, 0),
+                    p2: simd_float3(0, 1, 0),
+                    emission: simd_float3.zero,
+                    area: 0
+                )
+                self.emissiveTriangleBuffer = context.device.makeBuffer(bytes: [dummyTri], length: MemoryLayout<GPU_EmissiveTriangle>.stride, options: .storageModeShared)
+                self.emissiveTriangleCount = 0
+                var dummyCDF: Float = 1.0
+                self.emissiveTriangleCDFBuffer = context.device.makeBuffer(bytes: &dummyCDF, length: MemoryLayout<Float>.stride, options: .storageModeShared)
+            } else {
+                self.emissiveTriangleBuffer = context.device.makeBuffer(bytes: gpuEmissiveTriangles, length: gpuEmissiveTriangles.count * MemoryLayout<GPU_EmissiveTriangle>.stride, options: .storageModeShared)
+                self.emissiveTriangleCount = UInt32(gpuEmissiveTriangles.count)
+                
+                // Power CDF for emissive triangle importance sampling.
+                var cdf = [Float]()
+                cdf.reserveCapacity(gpuEmissiveTriangles.count)
+                var cumulative: Float = 0
+                for tri in gpuEmissiveTriangles {
+                    let power = max(0, tri.area) * max(tri.emission.x, max(tri.emission.y, tri.emission.z))
+                    cumulative += max(1e-8, power)
+                    cdf.append(cumulative)
+                }
+                if cumulative > 0 {
+                    let inv = 1.0 / cumulative
+                    for i in cdf.indices { cdf[i] *= inv }
+                }
+                self.emissiveTriangleCDFBuffer = context.device.makeBuffer(bytes: cdf, length: cdf.count * MemoryLayout<Float>.stride, options: .storageModeShared)
+            }
+            
             self.primitiveAccelerationStructures = gatheredInstances.map { $0.accel }
             if let buildResult = asBuilder.buildInstanceAccelerationStructure(instances: gatheredInstances.map { inst in
                 let matIdx = Int(inst.materialIndex)
@@ -645,7 +718,7 @@ public class WavefrontIntegrator: Integrator {
             }
         }
         
-        guard let accel = ias, let vBuf = vertexBuffer, let nBuf = normalBuffer, let iBuf = indexBuffer, let uvBuf = uvBuffer, let matBuf = materialBuffer, let instBuf = instanceDataBuffer else { return }
+        guard let accel = ias, let vBuf = vertexBuffer, let nBuf = normalBuffer, let iBuf = indexBuffer, let uvBuf = uvBuffer, let matBuf = materialBuffer, let instBuf = instanceDataBuffer, let emissiveTriBuf = emissiveTriangleBuffer, let emissiveCDFBuf = emissiveTriangleCDFBuffer else { return }
 
         // 2. Allocate buffers
         let rayBufferSize = nPixels * MemoryLayout<GPU_Ray>.stride
@@ -758,6 +831,10 @@ public class WavefrontIntegrator: Integrator {
                     shadeEncoder.setTexture(self.environmentMap, index: 127) // Use index 127 to follow the array of 127 procedural textures
                     shadeEncoder.setBuffer(self.envMapMarginalCDF ?? lightBuffer!, offset: 0, index: 14)
                     shadeEncoder.setBuffer(self.envMapConditionalCDF ?? lightBuffer!, offset: 0, index: 15)
+                    shadeEncoder.setBuffer(emissiveTriBuf, offset: 0, index: 16)
+                    var emissiveCount = self.emissiveTriangleCount
+                    shadeEncoder.setBytes(&emissiveCount, length: MemoryLayout<UInt32>.size, index: 17)
+                    shadeEncoder.setBuffer(emissiveCDFBuf, offset: 0, index: 18)
                     
                     shadeEncoder.dispatchThreads(threadsPerGrid, threadsPerThreadgroup: threadsPerThreadgroup)
                     shadeEncoder.endEncoding()

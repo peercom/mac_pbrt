@@ -41,6 +41,15 @@ typedef struct {
 } GPU_Light;
 
 typedef struct {
+  simd_float3 p0;
+  simd_float3 p1;
+  simd_float3 p2;
+  simd_float3 emission;
+  float area;
+  simd_float3 padding;
+} GPU_EmissiveTriangle;
+
+typedef struct {
   simd_float3 albedo;
   int type; // 0: Matte, 1: Mirror, 2: Glass, 3: Metal, 4: Plastic, 6: Hair
   int albedoTexIndex; // -1 if unused
