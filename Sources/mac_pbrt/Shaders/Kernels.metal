@@ -686,6 +686,14 @@ kernel void shade_surface(
                 dist = length(toLight);
                 L = toLight / dist;
                 Li = light.color / (dist * dist);
+            } else if (light.type == 6) { // Diffuse area (approximate center+normal model)
+                float3 toLight = light.position - hit.p;
+                dist = length(toLight);
+                L = toLight / max(dist, 1e-6f);
+                float3 nLight = normalize(light.direction);
+                float cosThetaLight = max(0.0f, dot(nLight, -L));
+                float area = max(0.0f, light.coneAngles.x);
+                Li = (cosThetaLight > 0.0f && area > 0.0f) ? light.color * (area * cosThetaLight) / max(dist * dist, 1e-6f) : float3(0.0f);
             } else if (light.type == 1) { // Distant
                 L = normalize(light.direction);
                 Li = light.color;
@@ -875,6 +883,14 @@ kernel void shade_surface(
                 dist = length(toLight);
                 L = toLight / dist;
                 Li = light.color / (dist * dist);
+            } else if (light.type == 6) { // Diffuse area (approximate center+normal model)
+                float3 toLight = light.position - hit.p;
+                dist = length(toLight);
+                L = toLight / max(dist, 1e-6f);
+                float3 nLight = normalize(light.direction);
+                float cosThetaLight = max(0.0f, dot(nLight, -L));
+                float area = max(0.0f, light.coneAngles.x);
+                Li = (cosThetaLight > 0.0f && area > 0.0f) ? light.color * (area * cosThetaLight) / max(dist * dist, 1e-6f) : float3(0.0f);
             } else if (light.type == 1) { // Distant
                 L = normalize(light.direction);
                 Li = light.color;
@@ -1182,6 +1198,14 @@ kernel void shade_surface(
                 dist = length(toLight);
                 L = toLight / dist;
                 Li = light.color / (dist * dist);
+            } else if (light.type == 6) { // Diffuse area (approximate center+normal model)
+                float3 toLight = light.position - hit.p;
+                dist = length(toLight);
+                L = toLight / max(dist, 1e-6f);
+                float3 nLight = normalize(light.direction);
+                float cosThetaLight = max(0.0f, dot(nLight, -L));
+                float area = max(0.0f, light.coneAngles.x);
+                Li = (cosThetaLight > 0.0f && area > 0.0f) ? light.color * (area * cosThetaLight) / max(dist * dist, 1e-6f) : float3(0.0f);
             } else if (light.type == 1) { // Distant
                 L = normalize(light.direction);
                 Li = light.color;

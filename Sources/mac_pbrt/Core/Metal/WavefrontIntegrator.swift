@@ -620,9 +620,17 @@ public class WavefrontIntegrator: Integrator {
                     let cy = (bounds.pMin.y + bounds.pMax.y) * 0.5
                     let cz = (bounds.pMin.z + bounds.pMax.z) * 0.5
                     let center = simd_float3(cx, cy, cz)
-                    // Approximate flux: Intensity = L * Area / 4
-                    let approxIntensity = area.Lemit * (area.shape.area() * 0.25)
-                    return GPU_Light(color: approxIntensity.toSIMD3(), position: center, direction: simd_float3(0,0,0), type: 0)
+                    let (sampleIt, _) = area.shape.sample(u: (0.5, 0.5))
+                    let normal = sampleIt.n.toVector().toSIMD3()
+                    let areaValue = max(0.0, area.shape.area())
+                    // Dedicated area-light path: color stores emitted radiance Le, coneAngles.x stores area.
+                    return GPU_Light(
+                        color: area.Lemit.toSIMD3(),
+                        position: center,
+                        direction: normal,
+                        type: 6,
+                        coneAngles: simd_float2(areaValue, 0)
+                    )
                 }
                 return nil
             }

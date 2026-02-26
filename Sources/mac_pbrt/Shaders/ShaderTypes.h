@@ -36,7 +36,7 @@ typedef struct {
   simd_float2 coneAngles; // cosTotalWidth, cosFalloffStart
   int texIndex;
   int type; // 0: Point, 1: Distant, 2: Infinite, 3: Spot, 4: Gonio, 5:
-            // Projection
+            // Projection, 6: Area
   simd_float3 envMapSizeIntegral; // x: width, y: height, z: integral
 } GPU_Light;
 
