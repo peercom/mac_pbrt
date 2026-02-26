@@ -38,6 +38,113 @@ inline float sample_rgb_spectrum(float3 rgb, float lambda) {
     return max(0.0f, dot(rgb, basis / m));
 }
 
+inline float rgb2spec_coeff_at(device const float *coeff, int maxc, int z, int y, int x, int i) {
+    constexpr int res = 64;
+    int idx = (((((maxc * res + z) * res + y) * res + x) * 3) + i);
+    return coeff[idx];
+}
+
+inline int rgb2spec_find_z_interval(float z, device const float *scale) {
+    constexpr int res = 64;
+    int lo = 0;
+    int hi = res - 1;
+    while (hi - lo > 1) {
+        int mid = (lo + hi) >> 1;
+        if (scale[mid] < z) lo = mid;
+        else hi = mid;
+    }
+    return clamp(lo, 0, res - 2);
+}
+
+inline float sigmoid_spectrum_runtime(float x) {
+    if (isinf(x)) return x > 0.0f ? 1.0f : 0.0f;
+    return 0.5f + x / (2.0f * sqrt(1.0f + x * x));
+}
+
+inline float sample_rgb_sigmoid_polynomial_runtime(float3 rgb01,
+                                                   float lambda,
+                                                   device const float *rgb2specData) {
+    device const float *rgb2specScale = rgb2specData;
+    device const float *rgb2specCoeff = rgb2specData + 64;
+    if (max(rgb01.x, max(rgb01.y, rgb01.z)) <= 0.0f) return 0.0f;
+
+    float c0, c1, c2;
+    if (abs(rgb01.x - rgb01.y) < 1e-6f && abs(rgb01.y - rgb01.z) < 1e-6f) {
+        float v = clamp(rgb01.x, 0.0f, 1.0f);
+        float denom = sqrt(max(0.0f, v * (1.0f - v)));
+        c0 = 0.0f;
+        c1 = 0.0f;
+        c2 = (denom > 0.0f) ? ((v - 0.5f) / denom) : ((v >= 0.5f) ? INFINITY : -INFINITY);
+    } else {
+        constexpr int res = 64;
+        int maxc = (rgb01.x > rgb01.y) ? ((rgb01.x > rgb01.z) ? 0 : 2) : ((rgb01.y > rgb01.z) ? 1 : 2);
+        float z = rgb01[maxc];
+        float x = rgb01[(maxc + 1) % 3] * float(res - 1) / max(z, 1e-8f);
+        float y = rgb01[(maxc + 2) % 3] * float(res - 1) / max(z, 1e-8f);
+
+        int xi = min(int(x), res - 2);
+        int yi = min(int(y), res - 2);
+        int zi = rgb2spec_find_z_interval(z, rgb2specScale);
+        float dx = x - float(xi);
+        float dy = y - float(yi);
+        float z0 = rgb2specScale[zi];
+        float z1 = rgb2specScale[zi + 1];
+        float dz = (z - z0) / max(1e-8f, z1 - z0);
+
+        float cc[3];
+        for (int i = 0; i < 3; ++i) {
+            float c000 = rgb2spec_coeff_at(rgb2specCoeff, maxc, zi + 0, yi + 0, xi + 0, i);
+            float c100 = rgb2spec_coeff_at(rgb2specCoeff, maxc, zi + 0, yi + 0, xi + 1, i);
+            float c010 = rgb2spec_coeff_at(rgb2specCoeff, maxc, zi + 0, yi + 1, xi + 0, i);
+            float c110 = rgb2spec_coeff_at(rgb2specCoeff, maxc, zi + 0, yi + 1, xi + 1, i);
+            float c001 = rgb2spec_coeff_at(rgb2specCoeff, maxc, zi + 1, yi + 0, xi + 0, i);
+            float c101 = rgb2spec_coeff_at(rgb2specCoeff, maxc, zi + 1, yi + 0, xi + 1, i);
+            float c011 = rgb2spec_coeff_at(rgb2specCoeff, maxc, zi + 1, yi + 1, xi + 0, i);
+            float c111 = rgb2spec_coeff_at(rgb2specCoeff, maxc, zi + 1, yi + 1, xi + 1, i);
+
+            float c00 = mix(c000, c100, dx);
+            float c10 = mix(c010, c110, dx);
+            float c01 = mix(c001, c101, dx);
+            float c11 = mix(c011, c111, dx);
+            float c0i = mix(c00, c10, dy);
+            float c1i = mix(c01, c11, dy);
+            cc[i] = mix(c0i, c1i, dz);
+        }
+        c0 = cc[0];
+        c1 = cc[1];
+        c2 = cc[2];
+    }
+
+    float poly = fma(c0, lambda * lambda, fma(c1, lambda, c2));
+    return max(0.0f, sigmoid_spectrum_runtime(poly));
+}
+
+inline float sample_rgb_albedo_spectrum_runtime(float3 rgbIn,
+                                                float lambda,
+                                                device const float *rgb2specData) {
+    float3 rgb01 = clamp(max(rgbIn, float3(0.0f)), 0.0f, 1.0f);
+    return sample_rgb_sigmoid_polynomial_runtime(rgb01, lambda, rgb2specData);
+}
+
+inline float sample_rgb_unbounded_spectrum_runtime(float3 rgbIn,
+                                                   float lambda,
+                                                   device const float *rgb2specData) {
+    float3 rgbPos = max(rgbIn, float3(0.0f));
+    float m = max(rgbPos.x, max(rgbPos.y, rgbPos.z));
+    if (m <= 0.0f) return 0.0f;
+    float scale = 2.0f * m; // PBRT RGBUnboundedSpectrum
+    float3 rgb01 = rgbPos / max(1e-8f, scale);
+    float s = sample_rgb_sigmoid_polynomial_runtime(rgb01, lambda, rgb2specData);
+    return scale * s;
+}
+
+inline float sample_rgb_spectrum_runtime(float3 rgbIn,
+                                         float lambda,
+                                         device const float *rgb2specData) {
+    // Default behavior remains PBRT-like albedo semantics.
+    return sample_rgb_albedo_spectrum_runtime(rgbIn, lambda, rgb2specData);
+}
+
 inline float cie_x_approx(float lambda) {
     float t1 = (lambda - 442.0f) * ((lambda < 442.0f) ? 0.0624f : 0.0374f);
     float t2 = (lambda - 599.8f) * ((lambda < 599.8f) ? 0.0264f : 0.0323f);
@@ -97,10 +204,10 @@ inline float3 spectral_packet_to_rgb(float4 L, float4 lambda, float4 lambdaPDF) 
     rgb.x =  3.2406f * X - 1.5372f * Y - 0.4986f * Z;
     rgb.y = -0.9689f * X + 1.8758f * Y + 0.0415f * Z;
     rgb.z =  0.0557f * X - 0.2040f * Y + 1.0570f * Z;
-    // Calibration so current pseudo-spectral transport stays numerically stable
-    // while moving toward film/sensor-style conversion.
-    constexpr float sensorScale = 0.0059f;
-    return rgb * (0.25f * sensorScale);
+    // PBRT SampledSpectrum::ToXYZ() normalization:
+    // average over wavelength samples, then divide by CIE_Y_integral.
+    constexpr float cieYIntegral = 106.856895f;
+    return rgb * (0.25f / cieYIntegral);
 }
 
 inline float3 spectral_direct_estimate(float4 throughputLambda,
@@ -108,11 +215,27 @@ inline float3 spectral_direct_estimate(float4 throughputLambda,
                                        float4 lambdaPDF,
                                        float3 Li,
                                        float3 fCosWeighted) {
+    float3 LiF = Li * fCosWeighted;
     float4 L;
-    L.x = throughputLambda.x * sample_rgb_spectrum(Li, lambda.x) * sample_rgb_spectrum(fCosWeighted, lambda.x);
-    L.y = throughputLambda.y * sample_rgb_spectrum(Li, lambda.y) * sample_rgb_spectrum(fCosWeighted, lambda.y);
-    L.z = throughputLambda.z * sample_rgb_spectrum(Li, lambda.z) * sample_rgb_spectrum(fCosWeighted, lambda.z);
-    L.w = throughputLambda.w * sample_rgb_spectrum(Li, lambda.w) * sample_rgb_spectrum(fCosWeighted, lambda.w);
+    L.x = throughputLambda.x * sample_rgb_spectrum(LiF, lambda.x);
+    L.y = throughputLambda.y * sample_rgb_spectrum(LiF, lambda.y);
+    L.z = throughputLambda.z * sample_rgb_spectrum(LiF, lambda.z);
+    L.w = throughputLambda.w * sample_rgb_spectrum(LiF, lambda.w);
+    return spectral_packet_to_rgb(L, lambda, lambdaPDF);
+}
+
+inline float3 spectral_direct_estimate_runtime(float4 throughputLambda,
+                                               float4 lambda,
+                                               float4 lambdaPDF,
+                                               float3 Li,
+                                               float3 fCosWeighted,
+                                               device const float *rgb2specData) {
+    float3 LiF = Li * fCosWeighted;
+    float4 L;
+    L.x = throughputLambda.x * sample_rgb_unbounded_spectrum_runtime(LiF, lambda.x, rgb2specData);
+    L.y = throughputLambda.y * sample_rgb_unbounded_spectrum_runtime(LiF, lambda.y, rgb2specData);
+    L.z = throughputLambda.z * sample_rgb_unbounded_spectrum_runtime(LiF, lambda.z, rgb2specData);
+    L.w = throughputLambda.w * sample_rgb_unbounded_spectrum_runtime(LiF, lambda.w, rgb2specData);
     return spectral_packet_to_rgb(L, lambda, lambdaPDF);
 }
 
@@ -942,6 +1065,7 @@ kernel void handle_escaped_rays_queued(
     constant uint &activeRayQueueCapacity [[buffer(7)]],
     device float *envMapMarginalCDF [[buffer(8)]],
     device float *envMapConditionalCDF [[buffer(9)]],
+    device const float *rgb2specData [[buffer(10)]],
     texture2d<float> envMap [[texture(0)]],
     uint tid [[thread_position_in_grid]]
 ) {
@@ -985,10 +1109,10 @@ kernel void handle_escaped_rays_queued(
             Le /= denom;
         }
         missRadiance += Le;
-        missRadianceLambda.x += ray.throughputLambda.x * sample_rgb_spectrum(Le, ray.lambda.x);
-        missRadianceLambda.y += ray.throughputLambda.y * sample_rgb_spectrum(Le, ray.lambda.y);
-        missRadianceLambda.z += ray.throughputLambda.z * sample_rgb_spectrum(Le, ray.lambda.z);
-        missRadianceLambda.w += ray.throughputLambda.w * sample_rgb_spectrum(Le, ray.lambda.w);
+        missRadianceLambda.x += ray.throughputLambda.x * sample_rgb_unbounded_spectrum_runtime(Le, ray.lambda.x, rgb2specData);
+        missRadianceLambda.y += ray.throughputLambda.y * sample_rgb_unbounded_spectrum_runtime(Le, ray.lambda.y, rgb2specData);
+        missRadianceLambda.z += ray.throughputLambda.z * sample_rgb_unbounded_spectrum_runtime(Le, ray.lambda.z, rgb2specData);
+        missRadianceLambda.w += ray.throughputLambda.w * sample_rgb_unbounded_spectrum_runtime(Le, ray.lambda.w, rgb2specData);
     }
 
     // PBRT-parity behavior: no infinite light -> black.
@@ -996,10 +1120,7 @@ kernel void handle_escaped_rays_queued(
         missRadiance = float3(0.0f);
     }
 
-    float3 addedLight = clamp_firefly(spectral_packet_to_rgb(missRadianceLambda, ray.lambda, ray.lambdaPDF), 10000.0f);
-    if (all(addedLight == float3(0.0f)) && any(missRadiance != float3(0.0f))) {
-        addedLight = clamp_firefly(missRadiance * ray.throughput, 10000.0f);
-    }
+    float3 addedLight = spectral_packet_to_rgb(missRadianceLambda, ray.lambda, ray.lambdaPDF);
     if (!isnan(addedLight.x) && !isnan(addedLight.y) && !isnan(addedLight.z) &&
         !isinf(addedLight.x) && !isinf(addedLight.y) && !isinf(addedLight.z)) {
         pixels[index].color += float4(addedLight, 1.0f);
@@ -1022,6 +1143,7 @@ kernel void handle_emissive_hits_queued(
     device float *emissiveTriangleCDF [[buffer(10)]],
     device int *emissivePrimitiveToLightIndex [[buffer(11)]],
     constant uint &emissivePrimitiveCount [[buffer(12)]],
+    device const float *rgb2specData [[buffer(13)]],
     uint tid [[thread_position_in_grid]]
 ) {
     uint count = atomic_load_explicit(&activeRayCount[0], memory_order_relaxed);
@@ -1064,16 +1186,13 @@ kernel void handle_emissive_hits_queued(
         }
 
         float4 emitLambda = float4(
-            sample_rgb_spectrum(mat.emission, ray.lambda.x),
-            sample_rgb_spectrum(mat.emission, ray.lambda.y),
-            sample_rgb_spectrum(mat.emission, ray.lambda.z),
-            sample_rgb_spectrum(mat.emission, ray.lambda.w)
+            sample_rgb_unbounded_spectrum_runtime(mat.emission, ray.lambda.x, rgb2specData),
+            sample_rgb_unbounded_spectrum_runtime(mat.emission, ray.lambda.y, rgb2specData),
+            sample_rgb_unbounded_spectrum_runtime(mat.emission, ray.lambda.z, rgb2specData),
+            sample_rgb_unbounded_spectrum_runtime(mat.emission, ray.lambda.w, rgb2specData)
         );
         float4 contribLambda = ray.throughputLambda * emitLambda * weight;
         float3 addedLight = spectral_packet_to_rgb(contribLambda, ray.lambda, ray.lambdaPDF);
-        if (all(addedLight == float3(0.0f))) {
-            addedLight = mat.emission * ray.throughput * weight;
-        }
         if (!isnan(addedLight.x) && !isinf(addedLight.x) &&
             !isnan(addedLight.y) && !isinf(addedLight.y) &&
             !isnan(addedLight.z) && !isinf(addedLight.z)) {
@@ -1130,6 +1249,7 @@ kernel void process_medium_rays_queued(
     device float3 *mediumSigmaT [[buffer(5)]],
     constant uint &mediumSlotCount [[buffer(6)]],
     device atomic_uint *mediumDebugCounters [[buffer(7)]],
+    device const float *rgb2specData [[buffer(8)]],
     uint tid [[thread_position_in_grid]]
 ) {
     uint count = atomic_load_explicit(&mediumRayCount[0], memory_order_relaxed);
@@ -1151,10 +1271,10 @@ kernel void process_medium_rays_queued(
     float3 sigmaT = max(mediumSigmaT[ray.mediumIndex], float3(0.0f));
     float3 Tr = exp(-sigmaT * distance);
     ray.throughput *= Tr;
-    ray.throughputLambda.x *= sample_rgb_spectrum(Tr, ray.lambda.x);
-    ray.throughputLambda.y *= sample_rgb_spectrum(Tr, ray.lambda.y);
-    ray.throughputLambda.z *= sample_rgb_spectrum(Tr, ray.lambda.z);
-    ray.throughputLambda.w *= sample_rgb_spectrum(Tr, ray.lambda.w);
+    ray.throughputLambda.x *= sample_rgb_spectrum_runtime(Tr, ray.lambda.x, rgb2specData);
+    ray.throughputLambda.y *= sample_rgb_spectrum_runtime(Tr, ray.lambda.y, rgb2specData);
+    ray.throughputLambda.z *= sample_rgb_spectrum_runtime(Tr, ray.lambda.z, rgb2specData);
+    ray.throughputLambda.w *= sample_rgb_spectrum_runtime(Tr, ray.lambda.w, rgb2specData);
     atomic_fetch_add_explicit(&mediumDebugCounters[6], 1u, memory_order_relaxed);
 
     if (isnan(ray.throughput.x) || isnan(ray.throughput.y) || isnan(ray.throughput.z) ||
@@ -1239,6 +1359,7 @@ kernel void shade_surface(
     constant uint &shadowQueueCapacity [[buffer(27)]],
     device atomic_uint *shadowQueueOverflowCount [[buffer(28)]],
     device atomic_uint *mediumDebugCounters [[buffer(29)]],
+    device const float *rgb2specData [[buffer(30)]],
     uint3 tid [[thread_position_in_grid]]
 ) {
     uint hitCount = atomic_load_explicit(&surfaceHitCount[0], memory_order_relaxed);
@@ -1310,10 +1431,10 @@ kernel void shade_surface(
         rays[index].tMax = 1e30f;
         rays[index].throughput *= albedo;
         float4 tpL = ray.throughputLambda;
-        tpL.x *= sample_rgb_spectrum(albedo, ray.lambda.x);
-        tpL.y *= sample_rgb_spectrum(albedo, ray.lambda.y);
-        tpL.z *= sample_rgb_spectrum(albedo, ray.lambda.z);
-        tpL.w *= sample_rgb_spectrum(albedo, ray.lambda.w);
+        tpL.x *= sample_rgb_spectrum_runtime(albedo, ray.lambda.x, rgb2specData);
+        tpL.y *= sample_rgb_spectrum_runtime(albedo, ray.lambda.y, rgb2specData);
+        tpL.z *= sample_rgb_spectrum_runtime(albedo, ray.lambda.z, rgb2specData);
+        tpL.w *= sample_rgb_spectrum_runtime(albedo, ray.lambda.w, rgb2specData);
         rays[index].throughputLambda = tpL;
         rays[index].lastSpecularBounce = 1;
         rays[index].prevRU = ray.prevRU;
@@ -1466,7 +1587,7 @@ kernel void shade_surface(
                     : 1.0f;
 
                 float3 fCosWeighted = f_dl * absCosTheta(wi_l_dl) * w_light;
-                float3 unoccluded = spectral_direct_estimate(ray.throughputLambda, ray.lambda, ray.lambdaPDF, Li, fCosWeighted);
+                float3 unoccluded = spectral_direct_estimate_runtime(ray.throughputLambda, ray.lambda, ray.lambdaPDF, Li, fCosWeighted, rgb2specData);
                 bool useQueuedShadow = (enableQueuedShadowRays != 0u);
                 if (useQueuedShadow) {
                     uint out = atomic_fetch_add_explicit(&shadowRayCount[0], 1u, memory_order_relaxed);
@@ -1532,7 +1653,7 @@ kernel void shade_surface(
 
                     float w_light = p_light_emit / max(1e-8f, p_light_emit + p_bsdf_emit);
                     float3 fCosWeightedEmit = f_emit * absCosTheta(wi_l_emit) * w_light;
-                    float3 unoccludedEmit = spectral_direct_estimate(ray.throughputLambda, ray.lambda, ray.lambdaPDF, Li_emit, fCosWeightedEmit) * invEmissiveSamples;
+                    float3 unoccludedEmit = spectral_direct_estimate_runtime(ray.throughputLambda, ray.lambda, ray.lambdaPDF, Li_emit, fCosWeightedEmit, rgb2specData) * invEmissiveSamples;
                     bool useQueuedShadow = (enableQueuedShadowRays != 0u);
                     if (useQueuedShadow) {
                         uint out = atomic_fetch_add_explicit(&shadowRayCount[0], 1u, memory_order_relaxed);
@@ -1699,10 +1820,10 @@ kernel void shade_surface(
         float3 updatedThroughput = rays[index].throughput * f_bounce * abs(wi_l.z) / pdf;
         float bounceScale = abs(wi_l.z) / max(pdf, 1e-8f);
         float4 updatedThroughputLambda = ray.throughputLambda;
-        updatedThroughputLambda.x *= sample_rgb_spectrum(f_bounce, ray.lambda.x) * bounceScale;
-        updatedThroughputLambda.y *= sample_rgb_spectrum(f_bounce, ray.lambda.y) * bounceScale;
-        updatedThroughputLambda.z *= sample_rgb_spectrum(f_bounce, ray.lambda.z) * bounceScale;
-        updatedThroughputLambda.w *= sample_rgb_spectrum(f_bounce, ray.lambda.w) * bounceScale;
+        updatedThroughputLambda.x *= sample_rgb_unbounded_spectrum_runtime(f_bounce, ray.lambda.x, rgb2specData) * bounceScale;
+        updatedThroughputLambda.y *= sample_rgb_unbounded_spectrum_runtime(f_bounce, ray.lambda.y, rgb2specData) * bounceScale;
+        updatedThroughputLambda.z *= sample_rgb_unbounded_spectrum_runtime(f_bounce, ray.lambda.z, rgb2specData) * bounceScale;
+        updatedThroughputLambda.w *= sample_rgb_unbounded_spectrum_runtime(f_bounce, ray.lambda.w, rgb2specData) * bounceScale;
         if (isnan(updatedThroughput.x) || isnan(updatedThroughput.y) || isnan(updatedThroughput.z) ||
             isinf(updatedThroughput.x) || isinf(updatedThroughput.y) || isinf(updatedThroughput.z)) {
             rays[index].active = false;
@@ -1875,7 +1996,7 @@ kernel void shade_surface(
                     
                     float cosTheta = max(0.0f, dot(n, wi));
                     float3 fCosWeighted = f_light * w_light * cosTheta;
-                    float3 unoccluded = spectral_direct_estimate(ray.throughputLambda, ray.lambda, ray.lambdaPDF, Li, fCosWeighted);
+                    float3 unoccluded = spectral_direct_estimate_runtime(ray.throughputLambda, ray.lambda, ray.lambdaPDF, Li, fCosWeighted, rgb2specData);
 
                     bool useQueuedShadow = (enableQueuedShadowRays != 0u);
                     if (useQueuedShadow) {
@@ -1951,7 +2072,7 @@ kernel void shade_surface(
                             float w_light = p_light_emit / max(1e-8f, p_light_emit + p_spec);
                             float cosTheta = max(0.0f, dot(n, wi));
                             float3 fCosWeightedEmit = f_light * w_light * cosTheta;
-                            float3 unoccludedEmit = spectral_direct_estimate(ray.throughputLambda, ray.lambda, ray.lambdaPDF, Li_emit, fCosWeightedEmit) * invEmissiveSamples;
+                            float3 unoccludedEmit = spectral_direct_estimate_runtime(ray.throughputLambda, ray.lambda, ray.lambdaPDF, Li_emit, fCosWeightedEmit, rgb2specData) * invEmissiveSamples;
 
                             bool useQueuedShadow = (enableQueuedShadowRays != 0u);
                             if (useQueuedShadow) {
@@ -2054,10 +2175,10 @@ kernel void shade_surface(
         float3 updatedThroughput = rays[index].throughput * f_bounce * absCosTheta(wi_l) / pdf;
         float bounceScale = absCosTheta(wi_l) / max(pdf, 1e-8f);
         float4 updatedThroughputLambda = ray.throughputLambda;
-        updatedThroughputLambda.x *= sample_rgb_spectrum(f_bounce, ray.lambda.x) * bounceScale;
-        updatedThroughputLambda.y *= sample_rgb_spectrum(f_bounce, ray.lambda.y) * bounceScale;
-        updatedThroughputLambda.z *= sample_rgb_spectrum(f_bounce, ray.lambda.z) * bounceScale;
-        updatedThroughputLambda.w *= sample_rgb_spectrum(f_bounce, ray.lambda.w) * bounceScale;
+        updatedThroughputLambda.x *= sample_rgb_unbounded_spectrum_runtime(f_bounce, ray.lambda.x, rgb2specData) * bounceScale;
+        updatedThroughputLambda.y *= sample_rgb_unbounded_spectrum_runtime(f_bounce, ray.lambda.y, rgb2specData) * bounceScale;
+        updatedThroughputLambda.z *= sample_rgb_unbounded_spectrum_runtime(f_bounce, ray.lambda.z, rgb2specData) * bounceScale;
+        updatedThroughputLambda.w *= sample_rgb_unbounded_spectrum_runtime(f_bounce, ray.lambda.w, rgb2specData) * bounceScale;
         if (isnan(updatedThroughput.x) || isnan(updatedThroughput.y) || isnan(updatedThroughput.z) || 
             isinf(updatedThroughput.x) || isinf(updatedThroughput.y) || isinf(updatedThroughput.z)) {
             rays[index].active = false;
@@ -2219,7 +2340,7 @@ kernel void shade_surface(
                 }
                 float cosTheta = max(0.0f, dot(n, L));
                 float3 fCosWeighted = (f_diffuse + f_specular) * cosTheta;
-                float3 unoccluded = spectral_direct_estimate(ray.throughputLambda, ray.lambda, ray.lambdaPDF, Li, fCosWeighted);
+                float3 unoccluded = spectral_direct_estimate_runtime(ray.throughputLambda, ray.lambda, ray.lambdaPDF, Li, fCosWeighted, rgb2specData);
 
                 bool useQueuedShadow = (enableQueuedShadowRays != 0u);
                 if (useQueuedShadow) {
@@ -2310,7 +2431,7 @@ kernel void shade_surface(
                         }
                         float cosTheta = max(0.0f, dot(n, wi));
                         float3 fCosWeightedEmit = (f_diffuse + f_specular) * cosTheta;
-                        float3 unoccludedEmit = spectral_direct_estimate(ray.throughputLambda, ray.lambda, ray.lambdaPDF, Li_emit, fCosWeightedEmit) * invEmissiveSamples;
+                        float3 unoccludedEmit = spectral_direct_estimate_runtime(ray.throughputLambda, ray.lambda, ray.lambdaPDF, Li_emit, fCosWeightedEmit, rgb2specData) * invEmissiveSamples;
 
                         bool useQueuedShadow = (enableQueuedShadowRays != 0u);
                         if (useQueuedShadow) {
@@ -2434,10 +2555,10 @@ kernel void shade_surface(
         float3 updatedThroughput = rays[index].throughput * f_bounce * abs(wi_l.z) / pdf;
         float bounceScale = abs(wi_l.z) / max(pdf, 1e-8f);
         float4 updatedThroughputLambda = ray.throughputLambda;
-        updatedThroughputLambda.x *= sample_rgb_spectrum(f_bounce, ray.lambda.x) * bounceScale;
-        updatedThroughputLambda.y *= sample_rgb_spectrum(f_bounce, ray.lambda.y) * bounceScale;
-        updatedThroughputLambda.z *= sample_rgb_spectrum(f_bounce, ray.lambda.z) * bounceScale;
-        updatedThroughputLambda.w *= sample_rgb_spectrum(f_bounce, ray.lambda.w) * bounceScale;
+        updatedThroughputLambda.x *= sample_rgb_unbounded_spectrum_runtime(f_bounce, ray.lambda.x, rgb2specData) * bounceScale;
+        updatedThroughputLambda.y *= sample_rgb_unbounded_spectrum_runtime(f_bounce, ray.lambda.y, rgb2specData) * bounceScale;
+        updatedThroughputLambda.z *= sample_rgb_unbounded_spectrum_runtime(f_bounce, ray.lambda.z, rgb2specData) * bounceScale;
+        updatedThroughputLambda.w *= sample_rgb_unbounded_spectrum_runtime(f_bounce, ray.lambda.w, rgb2specData) * bounceScale;
         if (isnan(updatedThroughput.x) || isnan(updatedThroughput.y) || isnan(updatedThroughput.z) || 
             isinf(updatedThroughput.x) || isinf(updatedThroughput.y) || isinf(updatedThroughput.z)) {
             rays[index].active = false;
@@ -2535,10 +2656,10 @@ kernel void shade_surface(
         float3 updatedThroughput = rays[index].throughput * f_bounce * abs(wi_l.z) / max(1e-5f, pdf);
         float bounceScale = abs(wi_l.z) / max(1e-5f, pdf);
         float4 updatedThroughputLambda = ray.throughputLambda;
-        updatedThroughputLambda.x *= sample_rgb_spectrum(f_bounce, ray.lambda.x) * bounceScale;
-        updatedThroughputLambda.y *= sample_rgb_spectrum(f_bounce, ray.lambda.y) * bounceScale;
-        updatedThroughputLambda.z *= sample_rgb_spectrum(f_bounce, ray.lambda.z) * bounceScale;
-        updatedThroughputLambda.w *= sample_rgb_spectrum(f_bounce, ray.lambda.w) * bounceScale;
+        updatedThroughputLambda.x *= sample_rgb_unbounded_spectrum_runtime(f_bounce, ray.lambda.x, rgb2specData) * bounceScale;
+        updatedThroughputLambda.y *= sample_rgb_unbounded_spectrum_runtime(f_bounce, ray.lambda.y, rgb2specData) * bounceScale;
+        updatedThroughputLambda.z *= sample_rgb_unbounded_spectrum_runtime(f_bounce, ray.lambda.z, rgb2specData) * bounceScale;
+        updatedThroughputLambda.w *= sample_rgb_unbounded_spectrum_runtime(f_bounce, ray.lambda.w, rgb2specData) * bounceScale;
         if (isnan(updatedThroughput.x) || isnan(updatedThroughput.y) || isnan(updatedThroughput.z) || 
             isinf(updatedThroughput.x) || isinf(updatedThroughput.y) || isinf(updatedThroughput.z)) {
             rays[index].active = false;
@@ -2675,7 +2796,7 @@ kernel void shade_surface(
                 ? (p_light / max(1e-8f, p_light + p_bsdf))
                 : 1.0f;
             float3 fCosWeighted = albedo * cosTheta * (1.0f / M_PI_F) * w_light;
-            float3 unoccluded = spectral_direct_estimate(ray.throughputLambda, ray.lambda, ray.lambdaPDF, Li, fCosWeighted);
+            float3 unoccluded = spectral_direct_estimate_runtime(ray.throughputLambda, ray.lambda, ray.lambdaPDF, Li, fCosWeighted, rgb2specData);
 
             bool useQueuedShadow = (enableQueuedShadowRays != 0u);
             if (useQueuedShadow) {
@@ -2740,7 +2861,7 @@ kernel void shade_surface(
                     float p_bsdf = cosTheta * (1.0f / M_PI_F);
                     float w_light = p_light_emit / max(1e-8f, p_light_emit + p_bsdf);
                     float3 fCosWeightedEmit = albedo * cosTheta * (1.0f / M_PI_F) * w_light;
-                    float3 unoccludedEmit = spectral_direct_estimate(ray.throughputLambda, ray.lambda, ray.lambdaPDF, Li_emit, fCosWeightedEmit) * invEmissiveSamples;
+                    float3 unoccludedEmit = spectral_direct_estimate_runtime(ray.throughputLambda, ray.lambda, ray.lambdaPDF, Li_emit, fCosWeightedEmit, rgb2specData) * invEmissiveSamples;
 
                     bool useQueuedShadow = (enableQueuedShadowRays != 0u);
                     if (useQueuedShadow) {
@@ -2832,10 +2953,10 @@ kernel void shade_surface(
         float3 f_bounce = albedo / M_PI_F;
         float3 updatedThroughput = rays[index].throughput * f_bounce * abs(z_diff) / pdf;
         float4 updatedThroughputLambda = ray.throughputLambda;
-        updatedThroughputLambda.x *= sample_rgb_spectrum(f_bounce, ray.lambda.x) * abs(z_diff) / pdf;
-        updatedThroughputLambda.y *= sample_rgb_spectrum(f_bounce, ray.lambda.y) * abs(z_diff) / pdf;
-        updatedThroughputLambda.z *= sample_rgb_spectrum(f_bounce, ray.lambda.z) * abs(z_diff) / pdf;
-        updatedThroughputLambda.w *= sample_rgb_spectrum(f_bounce, ray.lambda.w) * abs(z_diff) / pdf;
+        updatedThroughputLambda.x *= sample_rgb_unbounded_spectrum_runtime(f_bounce, ray.lambda.x, rgb2specData) * abs(z_diff) / pdf;
+        updatedThroughputLambda.y *= sample_rgb_unbounded_spectrum_runtime(f_bounce, ray.lambda.y, rgb2specData) * abs(z_diff) / pdf;
+        updatedThroughputLambda.z *= sample_rgb_unbounded_spectrum_runtime(f_bounce, ray.lambda.z, rgb2specData) * abs(z_diff) / pdf;
+        updatedThroughputLambda.w *= sample_rgb_unbounded_spectrum_runtime(f_bounce, ray.lambda.w, rgb2specData) * abs(z_diff) / pdf;
         rays[index].throughputLambda = updatedThroughputLambda;
         
         if (isnan(updatedThroughput.x) || isnan(updatedThroughput.y) || isnan(updatedThroughput.z) || 
