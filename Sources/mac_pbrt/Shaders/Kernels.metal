@@ -1079,10 +1079,15 @@ kernel void process_medium_rays_queued(
     float3 sigmaT = max(mediumSigmaT[ray.mediumIndex], float3(0.0f));
     float3 Tr = exp(-sigmaT * distance);
     ray.throughput *= Tr;
+    ray.throughputLambda.x *= sample_rgb_spectrum(Tr, ray.lambda.x);
+    ray.throughputLambda.y *= sample_rgb_spectrum(Tr, ray.lambda.y);
+    ray.throughputLambda.z *= sample_rgb_spectrum(Tr, ray.lambda.z);
+    ray.throughputLambda.w *= sample_rgb_spectrum(Tr, ray.lambda.w);
     atomic_fetch_add_explicit(&mediumDebugCounters[6], 1u, memory_order_relaxed);
 
     if (isnan(ray.throughput.x) || isnan(ray.throughput.y) || isnan(ray.throughput.z) ||
-        isinf(ray.throughput.x) || isinf(ray.throughput.y) || isinf(ray.throughput.z)) {
+        isinf(ray.throughput.x) || isinf(ray.throughput.y) || isinf(ray.throughput.z) ||
+        any(isnan(ray.throughputLambda)) || any(isinf(ray.throughputLambda))) {
         ray.active = false;
     }
     rays[index] = ray;
