@@ -871,6 +871,7 @@ kernel void handle_escaped_rays_queued(
     if (hit.materialIndex >= 0) return;
 
     float3 missRadiance = float3(0.0f);
+    float4 missRadianceLambda = float4(0.0f);
     bool hasInfinite = false;
     constexpr sampler linearSampler(coord::normalized, filter::linear, address::clamp_to_edge);
     float r_u = max(ray.prevRU, 1e-8f);
@@ -899,6 +900,10 @@ kernel void handle_escaped_rays_queued(
             Le /= denom;
         }
         missRadiance += Le;
+        missRadianceLambda.x += ray.throughputLambda.x * sample_rgb_spectrum(Le, ray.lambda.x);
+        missRadianceLambda.y += ray.throughputLambda.y * sample_rgb_spectrum(Le, ray.lambda.y);
+        missRadianceLambda.z += ray.throughputLambda.z * sample_rgb_spectrum(Le, ray.lambda.z);
+        missRadianceLambda.w += ray.throughputLambda.w * sample_rgb_spectrum(Le, ray.lambda.w);
     }
 
     // PBRT-parity behavior: no infinite light -> black.
@@ -906,7 +911,10 @@ kernel void handle_escaped_rays_queued(
         missRadiance = float3(0.0f);
     }
 
-    float3 addedLight = clamp_firefly(missRadiance * ray.throughput, 10000.0f);
+    float3 addedLight = clamp_firefly(spectral_packet_to_rgb(missRadianceLambda, ray.lambda, ray.lambdaPDF), 10000.0f);
+    if (all(addedLight == float3(0.0f)) && any(missRadiance != float3(0.0f))) {
+        addedLight = clamp_firefly(missRadiance * ray.throughput, 10000.0f);
+    }
     if (!isnan(addedLight.x) && !isnan(addedLight.y) && !isnan(addedLight.z) &&
         !isinf(addedLight.x) && !isinf(addedLight.y) && !isinf(addedLight.z)) {
         pixels[index].color += float4(addedLight, 1.0f);
@@ -970,7 +978,17 @@ kernel void handle_emissive_hits_queued(
             weight = 1.0f / denom;
         }
 
-        float3 addedLight = mat.emission * ray.throughput * weight;
+        float4 emitLambda = float4(
+            sample_rgb_spectrum(mat.emission, ray.lambda.x),
+            sample_rgb_spectrum(mat.emission, ray.lambda.y),
+            sample_rgb_spectrum(mat.emission, ray.lambda.z),
+            sample_rgb_spectrum(mat.emission, ray.lambda.w)
+        );
+        float4 contribLambda = ray.throughputLambda * emitLambda * weight;
+        float3 addedLight = spectral_packet_to_rgb(contribLambda, ray.lambda, ray.lambdaPDF);
+        if (all(addedLight == float3(0.0f))) {
+            addedLight = mat.emission * ray.throughput * weight;
+        }
         if (!isnan(addedLight.x) && !isinf(addedLight.x) &&
             !isnan(addedLight.y) && !isinf(addedLight.y) &&
             !isnan(addedLight.z) && !isinf(addedLight.z)) {
