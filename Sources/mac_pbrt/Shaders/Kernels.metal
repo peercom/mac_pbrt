@@ -47,6 +47,19 @@ inline float3 spectral_packet_to_rgb(float4 L, float4 lambda, float4 lambdaPDF) 
     return 0.25f * c;
 }
 
+inline float3 spectral_direct_estimate(float4 throughputLambda,
+                                       float4 lambda,
+                                       float4 lambdaPDF,
+                                       float3 Li,
+                                       float3 fCosWeighted) {
+    float4 L;
+    L.x = throughputLambda.x * sample_rgb_spectrum(Li, lambda.x) * sample_rgb_spectrum(fCosWeighted, lambda.x);
+    L.y = throughputLambda.y * sample_rgb_spectrum(Li, lambda.y) * sample_rgb_spectrum(fCosWeighted, lambda.y);
+    L.z = throughputLambda.z * sample_rgb_spectrum(Li, lambda.z) * sample_rgb_spectrum(fCosWeighted, lambda.z);
+    L.w = throughputLambda.w * sample_rgb_spectrum(Li, lambda.w) * sample_rgb_spectrum(fCosWeighted, lambda.w);
+    return spectral_packet_to_rgb(L, lambda, lambdaPDF);
+}
+
 // Standard PCG32 Generator State
 struct RNG {
     uint64_t state;
@@ -1202,7 +1215,6 @@ kernel void shade_surface(
     
     // Shading
     GPU_Material mat = materials[inst.materialIndex];
-    float3 throughput = ray.throughput;
     uint emissiveSampleCount = max(emissiveNEESamples, 1u);
     
     float3 albedo = mat.albedo;
@@ -1376,7 +1388,8 @@ kernel void shade_surface(
                     ? (p_light / max(1e-8f, p_light + p_bsdf_dl))
                     : 1.0f;
 
-                float3 unoccluded = Li * f_dl * absCosTheta(wi_l_dl) * w_light;
+                float3 fCosWeighted = f_dl * absCosTheta(wi_l_dl) * w_light;
+                float3 unoccluded = spectral_direct_estimate(ray.throughputLambda, ray.lambda, ray.lambdaPDF, Li, fCosWeighted);
                 bool useQueuedShadow = (enableQueuedShadowRays != 0u);
                 if (useQueuedShadow) {
                     uint out = atomic_fetch_add_explicit(&shadowRayCount[0], 1u, memory_order_relaxed);
@@ -1386,7 +1399,7 @@ kernel void shade_surface(
                         s.direction = L;
                         s.maxDistance = dist - 0.002f;
                         s.pixelIndex = index;
-                        s.contribution = unoccluded * throughput;
+                        s.contribution = unoccluded;
                         s.pad0 = 0.0f;
                         shadowRays[out] = s;
                     } else {
@@ -1441,7 +1454,8 @@ kernel void shade_surface(
                     }
 
                     float w_light = p_light_emit / max(1e-8f, p_light_emit + p_bsdf_emit);
-                    float3 unoccludedEmit = (Li_emit * f_emit * absCosTheta(wi_l_emit) * w_light) * invEmissiveSamples;
+                    float3 fCosWeightedEmit = f_emit * absCosTheta(wi_l_emit) * w_light;
+                    float3 unoccludedEmit = spectral_direct_estimate(ray.throughputLambda, ray.lambda, ray.lambdaPDF, Li_emit, fCosWeightedEmit) * invEmissiveSamples;
                     bool useQueuedShadow = (enableQueuedShadowRays != 0u);
                     if (useQueuedShadow) {
                         uint out = atomic_fetch_add_explicit(&shadowRayCount[0], 1u, memory_order_relaxed);
@@ -1451,7 +1465,7 @@ kernel void shade_surface(
                             s.direction = L_emit;
                             s.maxDistance = dist_emit - 0.002f;
                             s.pixelIndex = index;
-                            s.contribution = unoccludedEmit * throughput;
+                            s.contribution = unoccludedEmit;
                             s.pad0 = 0.0f;
                             shadowRays[out] = s;
                         } else {
@@ -1486,7 +1500,7 @@ kernel void shade_surface(
                 }
             }
 
-            float3 addedLight = radiance * throughput;
+            float3 addedLight = radiance;
             if (!isnan(addedLight.x) && !isnan(addedLight.y) && !isnan(addedLight.z) &&
                 !isinf(addedLight.x) && !isinf(addedLight.y) && !isinf(addedLight.z)) {
                 pixels[index].color += float4(addedLight, 1.0f);
@@ -1606,6 +1620,12 @@ kernel void shade_surface(
 
         if (pdf <= 1e-8f || isnan(pdf) || isinf(pdf)) { rays[index].active = false; return; }
         float3 updatedThroughput = rays[index].throughput * f_bounce * abs(wi_l.z) / pdf;
+        float bounceScale = abs(wi_l.z) / max(pdf, 1e-8f);
+        float4 updatedThroughputLambda = ray.throughputLambda;
+        updatedThroughputLambda.x *= sample_rgb_spectrum(f_bounce, ray.lambda.x) * bounceScale;
+        updatedThroughputLambda.y *= sample_rgb_spectrum(f_bounce, ray.lambda.y) * bounceScale;
+        updatedThroughputLambda.z *= sample_rgb_spectrum(f_bounce, ray.lambda.z) * bounceScale;
+        updatedThroughputLambda.w *= sample_rgb_spectrum(f_bounce, ray.lambda.w) * bounceScale;
         if (isnan(updatedThroughput.x) || isnan(updatedThroughput.y) || isnan(updatedThroughput.z) ||
             isinf(updatedThroughput.x) || isinf(updatedThroughput.y) || isinf(updatedThroughput.z)) {
             rays[index].active = false;
@@ -1617,7 +1637,7 @@ kernel void shade_surface(
         rays[index].direction = wi;
         rays[index].tMax = 1e30f;
         rays[index].throughput = updatedThroughput;
-        rays[index].throughputLambda = ray.throughputLambda;
+        rays[index].throughputLambda = updatedThroughputLambda;
         rays[index].lastSpecularBounce = lastSpecularBounce;
         rays[index].prevRU = ray.prevRU;
         rays[index].prevRL = (lastSpecularBounce != 0u) ? 0.0f : (ray.prevRU / max(pdf, 1e-8f));
@@ -1777,7 +1797,8 @@ kernel void shade_surface(
                         : 1.0f;
                     
                     float cosTheta = max(0.0f, dot(n, wi));
-                    float3 unoccluded = Li * f_light * w_light * cosTheta;
+                    float3 fCosWeighted = f_light * w_light * cosTheta;
+                    float3 unoccluded = spectral_direct_estimate(ray.throughputLambda, ray.lambda, ray.lambdaPDF, Li, fCosWeighted);
 
                     bool useQueuedShadow = (enableQueuedShadowRays != 0u);
                     if (useQueuedShadow) {
@@ -1788,7 +1809,7 @@ kernel void shade_surface(
                             s.direction = L;
                             s.maxDistance = dist - 0.002f;
                             s.pixelIndex = index;
-                            s.contribution = unoccluded * throughput;
+                            s.contribution = unoccluded;
                             s.pad0 = 0.0f;
                             shadowRays[out] = s;
                         } else {
@@ -1852,7 +1873,8 @@ kernel void shade_surface(
                             float p_spec = trowbridge_reitz_visible_wm_pdf(wo_l, wh_l, alphax, alphay) / (4.0f * max(abs(dot(wo_l, wh_l)), 1e-6f));
                             float w_light = p_light_emit / max(1e-8f, p_light_emit + p_spec);
                             float cosTheta = max(0.0f, dot(n, wi));
-                            float3 unoccludedEmit = (Li_emit * f_light * w_light * cosTheta) * invEmissiveSamples;
+                            float3 fCosWeightedEmit = f_light * w_light * cosTheta;
+                            float3 unoccludedEmit = spectral_direct_estimate(ray.throughputLambda, ray.lambda, ray.lambdaPDF, Li_emit, fCosWeightedEmit) * invEmissiveSamples;
 
                             bool useQueuedShadow = (enableQueuedShadowRays != 0u);
                             if (useQueuedShadow) {
@@ -1863,7 +1885,7 @@ kernel void shade_surface(
                                     s.direction = L_emit;
                                     s.maxDistance = dist_emit - 0.002f;
                                     s.pixelIndex = index;
-                                    s.contribution = unoccludedEmit * throughput;
+                                    s.contribution = unoccludedEmit;
                                     s.pad0 = 0.0f;
                                     shadowRays[out] = s;
                                 } else {
@@ -1902,7 +1924,7 @@ kernel void shade_surface(
                 }
             }
         }
-        float3 addedLight = radiance * throughput;
+        float3 addedLight = radiance;
         if (!isnan(addedLight.x) && !isnan(addedLight.y) && !isnan(addedLight.z) &&
             !isinf(addedLight.x) && !isinf(addedLight.y) && !isinf(addedLight.z)) {
             pixels[index].color += float4(addedLight, 1.0f);
@@ -1953,12 +1975,19 @@ kernel void shade_surface(
         rays[index].prevRL = ray.prevRU / max(pdf, 1e-8f);
         
         float3 updatedThroughput = rays[index].throughput * f_bounce * absCosTheta(wi_l) / pdf;
+        float bounceScale = absCosTheta(wi_l) / max(pdf, 1e-8f);
+        float4 updatedThroughputLambda = ray.throughputLambda;
+        updatedThroughputLambda.x *= sample_rgb_spectrum(f_bounce, ray.lambda.x) * bounceScale;
+        updatedThroughputLambda.y *= sample_rgb_spectrum(f_bounce, ray.lambda.y) * bounceScale;
+        updatedThroughputLambda.z *= sample_rgb_spectrum(f_bounce, ray.lambda.z) * bounceScale;
+        updatedThroughputLambda.w *= sample_rgb_spectrum(f_bounce, ray.lambda.w) * bounceScale;
         if (isnan(updatedThroughput.x) || isnan(updatedThroughput.y) || isnan(updatedThroughput.z) || 
             isinf(updatedThroughput.x) || isinf(updatedThroughput.y) || isinf(updatedThroughput.z)) {
             rays[index].active = false;
             return;
         }
         rays[index].throughput = updatedThroughput;
+        rays[index].throughputLambda = updatedThroughputLambda;
         if (!apply_russian_roulette(&rng, pathDepth, &rays[index].throughput)) {
             rays[index].active = false;
             return;
@@ -2112,7 +2141,8 @@ kernel void shade_surface(
                     }
                 }
                 float cosTheta = max(0.0f, dot(n, L));
-                float3 unoccluded = Li * (f_diffuse + f_specular) * cosTheta;
+                float3 fCosWeighted = (f_diffuse + f_specular) * cosTheta;
+                float3 unoccluded = spectral_direct_estimate(ray.throughputLambda, ray.lambda, ray.lambdaPDF, Li, fCosWeighted);
 
                 bool useQueuedShadow = (enableQueuedShadowRays != 0u);
                 if (useQueuedShadow) {
@@ -2123,7 +2153,7 @@ kernel void shade_surface(
                                 s.direction = L;
                         s.maxDistance = dist - 0.002f;
                         s.pixelIndex = index;
-                                s.contribution = unoccluded * ray.throughput;
+                                s.contribution = unoccluded;
                                 s.pad0 = 0.0f;
                                 shadowRays[out] = s;
                             } else {
@@ -2202,7 +2232,8 @@ kernel void shade_surface(
                             }
                         }
                         float cosTheta = max(0.0f, dot(n, wi));
-                        float3 unoccludedEmit = (Li_emit * (f_diffuse + f_specular) * cosTheta) * invEmissiveSamples;
+                        float3 fCosWeightedEmit = (f_diffuse + f_specular) * cosTheta;
+                        float3 unoccludedEmit = spectral_direct_estimate(ray.throughputLambda, ray.lambda, ray.lambdaPDF, Li_emit, fCosWeightedEmit) * invEmissiveSamples;
 
                         bool useQueuedShadow = (enableQueuedShadowRays != 0u);
                         if (useQueuedShadow) {
@@ -2213,7 +2244,7 @@ kernel void shade_surface(
                                 s.direction = L_emit;
                                 s.maxDistance = dist_emit - 0.002f;
                                 s.pixelIndex = index;
-                                s.contribution = unoccludedEmit * ray.throughput;
+                                s.contribution = unoccludedEmit;
                                 s.pad0 = 0.0f;
                                 shadowRays[out] = s;
                             } else {
@@ -2252,7 +2283,7 @@ kernel void shade_surface(
             }
         }
         
-        float3 addedLight = radiance * ray.throughput;
+        float3 addedLight = radiance;
         if (!isnan(addedLight.x) && !isnan(addedLight.y) && !isnan(addedLight.z) &&
             !isinf(addedLight.x) && !isinf(addedLight.y) && !isinf(addedLight.z)) {
             pixels[index].color += float4(addedLight, 1.0f);
@@ -2324,12 +2355,19 @@ kernel void shade_surface(
         rays[index].prevRL = ray.prevRU / max(pdf, 1e-8f);
         
         float3 updatedThroughput = rays[index].throughput * f_bounce * abs(wi_l.z) / pdf;
+        float bounceScale = abs(wi_l.z) / max(pdf, 1e-8f);
+        float4 updatedThroughputLambda = ray.throughputLambda;
+        updatedThroughputLambda.x *= sample_rgb_spectrum(f_bounce, ray.lambda.x) * bounceScale;
+        updatedThroughputLambda.y *= sample_rgb_spectrum(f_bounce, ray.lambda.y) * bounceScale;
+        updatedThroughputLambda.z *= sample_rgb_spectrum(f_bounce, ray.lambda.z) * bounceScale;
+        updatedThroughputLambda.w *= sample_rgb_spectrum(f_bounce, ray.lambda.w) * bounceScale;
         if (isnan(updatedThroughput.x) || isnan(updatedThroughput.y) || isnan(updatedThroughput.z) || 
             isinf(updatedThroughput.x) || isinf(updatedThroughput.y) || isinf(updatedThroughput.z)) {
             rays[index].active = false;
             return;
         }
         rays[index].throughput = updatedThroughput;
+        rays[index].throughputLambda = updatedThroughputLambda;
         if (!apply_russian_roulette(&rng, pathDepth, &rays[index].throughput)) {
             rays[index].active = false;
             return;
@@ -2418,12 +2456,19 @@ kernel void shade_surface(
         rays[index].prevRL = ray.prevRU / max(pdf, 1e-8f);
         
         float3 updatedThroughput = rays[index].throughput * f_bounce * abs(wi_l.z) / max(1e-5f, pdf);
+        float bounceScale = abs(wi_l.z) / max(1e-5f, pdf);
+        float4 updatedThroughputLambda = ray.throughputLambda;
+        updatedThroughputLambda.x *= sample_rgb_spectrum(f_bounce, ray.lambda.x) * bounceScale;
+        updatedThroughputLambda.y *= sample_rgb_spectrum(f_bounce, ray.lambda.y) * bounceScale;
+        updatedThroughputLambda.z *= sample_rgb_spectrum(f_bounce, ray.lambda.z) * bounceScale;
+        updatedThroughputLambda.w *= sample_rgb_spectrum(f_bounce, ray.lambda.w) * bounceScale;
         if (isnan(updatedThroughput.x) || isnan(updatedThroughput.y) || isnan(updatedThroughput.z) || 
             isinf(updatedThroughput.x) || isinf(updatedThroughput.y) || isinf(updatedThroughput.z)) {
             rays[index].active = false;
             return;
         }
         rays[index].throughput = updatedThroughput;
+        rays[index].throughputLambda = updatedThroughputLambda;
         if (!apply_russian_roulette(&rng, pathDepth, &rays[index].throughput)) {
             rays[index].active = false;
             return;
@@ -2545,7 +2590,8 @@ kernel void shade_surface(
             float w_light = useMIS
                 ? (p_light / max(1e-8f, p_light + p_bsdf))
                 : 1.0f;
-            float3 unoccluded = albedo * Li * cosTheta * (1.0f / M_PI_F) * w_light;
+            float3 fCosWeighted = albedo * cosTheta * (1.0f / M_PI_F) * w_light;
+            float3 unoccluded = spectral_direct_estimate(ray.throughputLambda, ray.lambda, ray.lambdaPDF, Li, fCosWeighted);
 
             bool useQueuedShadow = (enableQueuedShadowRays != 0u);
             if (useQueuedShadow) {
@@ -2556,7 +2602,7 @@ kernel void shade_surface(
                         s.direction = L;
                     s.maxDistance = dist - 0.002f;
                     s.pixelIndex = index;
-                        s.contribution = unoccluded * throughput;
+                        s.contribution = unoccluded;
                         s.pad0 = 0.0f;
                         shadowRays[out] = s;
                     } else {
@@ -2609,7 +2655,8 @@ kernel void shade_surface(
                     float cosTheta = max(0.0f, dot(n, L_emit));
                     float p_bsdf = cosTheta * (1.0f / M_PI_F);
                     float w_light = p_light_emit / max(1e-8f, p_light_emit + p_bsdf);
-                    float3 unoccludedEmit = (albedo * Li_emit * cosTheta * (1.0f / M_PI_F) * w_light) * invEmissiveSamples;
+                    float3 fCosWeightedEmit = albedo * cosTheta * (1.0f / M_PI_F) * w_light;
+                    float3 unoccludedEmit = spectral_direct_estimate(ray.throughputLambda, ray.lambda, ray.lambdaPDF, Li_emit, fCosWeightedEmit) * invEmissiveSamples;
 
                     bool useQueuedShadow = (enableQueuedShadowRays != 0u);
                     if (useQueuedShadow) {
@@ -2620,7 +2667,7 @@ kernel void shade_surface(
                             sray.direction = L_emit;
                             sray.maxDistance = dist_emit - 0.002f;
                             sray.pixelIndex = index;
-                            sray.contribution = unoccludedEmit * throughput;
+                            sray.contribution = unoccludedEmit;
                             sray.pad0 = 0.0f;
                             shadowRays[out] = sray;
                         } else {
@@ -2659,7 +2706,7 @@ kernel void shade_surface(
         }
         
         
-        float3 addedLight = radiance * throughput;
+        float3 addedLight = radiance;
         
         if (!isnan(addedLight.x) && !isnan(addedLight.y) && !isnan(addedLight.z) &&
             !isinf(addedLight.x) && !isinf(addedLight.y) && !isinf(addedLight.z)) {
