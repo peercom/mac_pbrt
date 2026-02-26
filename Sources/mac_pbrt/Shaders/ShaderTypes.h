@@ -9,6 +9,7 @@ typedef struct {
   simd_float3 throughput;
   float tMax;
   bool active;
+  unsigned int lastSpecularBounce;
 } GPU_Ray;
 
 typedef struct {

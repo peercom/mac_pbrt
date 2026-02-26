@@ -294,6 +294,7 @@ kernel void generate_rays(
     rays[index].throughput = float3(1.0f, 1.0f, 1.0f);
     rays[index].tMax = 1e30f;
     rays[index].active = true;
+    rays[index].lastSpecularBounce = 1;
 }
 
 struct Sample1DResult {
@@ -700,7 +701,11 @@ kernel void shade_surface(
         }
         
         // Background color should also be affected by throughput from previous mirror bounces
-        float3 addedLight = clamp_firefly(color * ray.throughput, 10000.0f);
+        float3 missColor = color;
+        if (hasInfinite && ray.lastSpecularBounce == 0) {
+            missColor = float3(0.0f);
+        }
+        float3 addedLight = clamp_firefly(missColor * ray.throughput, 10000.0f);
         if (!isnan(addedLight.x) && !isnan(addedLight.y) && !isnan(addedLight.z) &&
             !isinf(addedLight.x) && !isinf(addedLight.y) && !isinf(addedLight.z)) {
             pixels[index].color += float4(addedLight, 1.0f);
@@ -751,7 +756,8 @@ kernel void shade_surface(
     float3 throughput = ray.throughput;
     uint emissiveSampleCount = max(emissiveNEESamples, 1u);
     
-    if (length(mat.emission) > 0.0f) {
+    bool allowEmissiveHit = (emissiveTriangleCount == 0) || (ray.lastSpecularBounce != 0);
+    if (length(mat.emission) > 0.0f && allowEmissiveHit) {
         float3 addedLight = clamp_firefly(mat.emission * throughput, 10.0f);
         if (!isnan(addedLight.x) && !isinf(addedLight.x)) {
             pixels[index].color += float4(addedLight, 1.0f);
@@ -773,6 +779,7 @@ kernel void shade_surface(
         rays[index].direction = wi;
         rays[index].tMax = 1e30f;
         rays[index].throughput *= albedo;
+        rays[index].lastSpecularBounce = 1;
         // Ray stays active
     } else if (mat.type == 2) { // Glass
         float3 wo = -ray.direction;
@@ -797,6 +804,7 @@ kernel void shade_surface(
             rays[index].origin = hit.p + n_face * 0.005f;
             rays[index].direction = wi;
             rays[index].tMax = 1e30f;
+            rays[index].lastSpecularBounce = 1;
             // CPU Mirror reflection doesn't tint with Kt, uses Kr (currently Kr is stored in albedo if it's a mirror, but here glass Kt is stored in albedo). 
             // In a full PBRT implementation Glass has Kt and Kr. Here we approximate by leaving throughput unmodified for reflection (or you could multiply by a Kr if passed).
             // Actually, we must multiply by F to conserve energy if we were splitting rays, but since we roulette, the expected value already accounts for it if we divide by the PDF.
@@ -809,6 +817,7 @@ kernel void shade_surface(
             rays[index].direction = wi;
             rays[index].tMax = 1e30f;
             rays[index].throughput *= albedo; 
+            rays[index].lastSpecularBounce = 1;
             if (isnan(rays[index].throughput.x) || isinf(rays[index].throughput.x)) rays[index].active = false;
         }
         return;
@@ -1043,6 +1052,7 @@ kernel void shade_surface(
         rays[index].origin = hit.p + n * 0.005f;
         rays[index].direction = wi;
         rays[index].tMax = 1e30f;
+        rays[index].lastSpecularBounce = 0;
         
         float3 updatedThroughput = rays[index].throughput * f_bounce * absCosTheta(wi_l) / pdf;
         if (isnan(updatedThroughput.x) || isnan(updatedThroughput.y) || isnan(updatedThroughput.z) || 
@@ -1339,6 +1349,7 @@ kernel void shade_surface(
         rays[index].origin = hit.p + n * 0.005f;
         rays[index].direction = wi;
         rays[index].tMax = 1e30f;
+        rays[index].lastSpecularBounce = 0;
         
         float3 updatedThroughput = rays[index].throughput * f_bounce * abs(wi_l.z) / pdf;
         if (isnan(updatedThroughput.x) || isnan(updatedThroughput.y) || isnan(updatedThroughput.z) || 
@@ -1425,6 +1436,7 @@ kernel void shade_surface(
         rays[index].origin = hit.p + n * 0.005f;
         rays[index].direction = wi;
         rays[index].tMax = 1e30f;
+        rays[index].lastSpecularBounce = 0;
         
         float3 updatedThroughput = rays[index].throughput * f_bounce * abs(wi_l.z) / max(1e-5f, pdf);
         if (isnan(updatedThroughput.x) || isnan(updatedThroughput.y) || isnan(updatedThroughput.z) || 
@@ -1624,6 +1636,7 @@ kernel void shade_surface(
         rays[index].origin = hit.p + n * 0.005f;
         rays[index].direction = wi;
         rays[index].tMax = 1e30f;
+        rays[index].lastSpecularBounce = 0;
         
         float pdf = z_diff / M_PI_F; // cos(theta) / pi
         if (pdf <= 1e-6f) {
