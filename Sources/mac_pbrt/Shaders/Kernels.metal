@@ -146,6 +146,66 @@ inline float3 sample_trowbridge_reitz_visible_normal(float3 wo, float alphax, fl
     return normalize(float3(alphax * nh.x, alphay * nh.y, max(1e-6f, nh.z)));
 }
 
+inline bool eval_rough_dielectric_f_pdf(
+    float3 wo,
+    float3 wi,
+    float etaMaterial,
+    float alphax,
+    float alphay,
+    float3 albedo,
+    thread float3 &f,
+    thread float &pdf
+) {
+    f = float3(0.0f);
+    pdf = 0.0f;
+    if (etaMaterial == 1.0f) return false;
+    if (wo.z == 0.0f || wi.z == 0.0f) return false;
+
+    bool reflect = (wi.z * wo.z) > 0.0f;
+    float etap = 1.0f;
+    if (!reflect)
+        etap = (wo.z > 0.0f) ? etaMaterial : (1.0f / etaMaterial);
+
+    float3 wm = wi * etap + wo;
+    if (wm.x == 0.0f && wm.y == 0.0f && wm.z == 0.0f) return false;
+    wm = normalize(wm);
+    if (wm.z < 0.0f) wm = -wm;
+
+    if (dot(wm, wi) * wi.z < 0.0f || dot(wm, wo) * wo.z < 0.0f) return false;
+
+    float R = fresnel_dielectric(dot(wo, wm), 1.0f, etaMaterial);
+    float T = 1.0f - R;
+    float pr = R, pt = T;
+    float sum = pr + pt;
+    if (sum <= 1e-7f) return false;
+
+    float D = trowbridge_reitz_D(wm, alphax, alphay);
+    float G = trowbridge_reitz_G(wo, wi, alphax, alphay);
+    float pWm = trowbridge_reitz_visible_wm_pdf(wo, wm, alphax, alphay);
+
+    if (reflect) {
+        float denom = max(1e-8f, abs(4.0f * wi.z * wo.z));
+        f = float3(D * G * R / denom);
+        pdf = pWm / (4.0f * max(abs(dot(wo, wm)), 1e-6f)) * (pr / sum);
+    } else {
+        float dotWiWm = dot(wi, wm);
+        float dotWoWm = dot(wo, wm);
+        float denomTerm = dotWiWm + dotWoWm / etap;
+        float denom = max(1e-8f, denomTerm * denomTerm);
+        float dwm_dwi = abs(dotWiWm) / denom;
+        pdf = pWm * dwm_dwi * (pt / sum);
+
+        float cosProd = max(1e-8f, abs(wi.z * wo.z));
+        float ft = D * T * G * abs((dotWiWm * dotWoWm) / (cosProd * denom));
+        ft /= max(1e-8f, etap * etap); // Radiance transport mode
+        f = albedo * float3(ft);
+    }
+
+    if (pdf <= 0.0f || isnan(pdf) || isinf(pdf)) return false;
+    if ((f.x <= 0.0f && f.y <= 0.0f && f.z <= 0.0f) || any(isnan(f)) || any(isinf(f))) return false;
+    return true;
+}
+
 // Math Helpers for HairBxDF
 inline float I0(float x) {
     float val = 0.0f;
@@ -265,6 +325,7 @@ kernel void generate_rays(
     constant uint &sampleIndex [[buffer(2)]],
     constant float4x4 &cameraToWorld [[buffer(3)]],
     constant float4x4 &invProjection [[buffer(4)]],
+    constant int &initialMediumIndex [[buffer(5)]],
     uint2 id [[thread_position_in_grid]]
 ) {
     if (id.x >= resolution.x || id.y >= resolution.y) return;
@@ -295,6 +356,9 @@ kernel void generate_rays(
     rays[index].tMax = 1e30f;
     rays[index].active = true;
     rays[index].lastSpecularBounce = 1;
+    rays[index].mediumIndex = initialMediumIndex;
+    rays[index].prevRU = 1.0f;
+    rays[index].prevRL = 1.0f;
 }
 
 struct Sample1DResult {
@@ -340,6 +404,60 @@ struct Sample2DResult {
     float pdf;
 };
 
+inline float3 equal_area_square_to_sphere(float2 p) {
+    float u = 2.0f * p.x - 1.0f;
+    float v = 2.0f * p.y - 1.0f;
+    float up = abs(u), vp = abs(v);
+
+    float signedDistance = 1.0f - (up + vp);
+    float d = abs(signedDistance);
+    float r = 1.0f - d;
+
+    float phi = ((r == 0.0f ? 1.0f : ((vp - up) / r + 1.0f)) * 0.25f * M_PI_F);
+    float z = copysign(1.0f - r * r, signedDistance);
+    float xyScale = r * sqrt(max(0.0f, 2.0f - r * r));
+
+    float cosPhi = copysign(cos(phi), u);
+    float sinPhi = copysign(sin(phi), v);
+    return float3(cosPhi * xyScale, sinPhi * xyScale, z);
+}
+
+inline float2 equal_area_sphere_to_square(float3 dIn) {
+    float3 d = normalize(dIn);
+    float x = abs(d.x), y = abs(d.y), z = abs(d.z);
+
+    float r = sqrt(max(0.0f, 1.0f - z));
+    float a = max(x, y), b = min(x, y);
+    b = (a == 0.0f) ? 0.0f : (b / a);
+
+    const float t1 = 0.4067585662467884896f * 1e-5f;
+    const float t2 = 0.6362265452740161349f;
+    const float t3 = 0.6157201789828021349f * 1e-2f;
+    const float t4 = -0.2473337332812689441f;
+    const float t5 = 0.8817706647753162947f * 1e-1f;
+    const float t6 = 0.4190388180291657359f * 1e-1f;
+    const float t7 = -0.2513909723434835093f * 1e-1f;
+    float phi = b * (t1 + b * (t2 + b * (t3 + b * (t4 + b * (t5 + b * (t6 + b * t7))))));
+    if (x < y) phi = 1.0f - phi;
+
+    float v = phi * r;
+    float u = r - v;
+    if (d.z < 0.0f) {
+        float tmp = u;
+        u = 1.0f - v;
+        v = 1.0f - tmp;
+    }
+
+    u = copysign(u, d.x);
+    v = copysign(v, d.y);
+    return float2(0.5f * (u + 1.0f), 0.5f * (v + 1.0f));
+}
+
+inline float3 light_to_world_dir(GPU_Light light, float3 wLight) {
+    float3x3 w2l = float3x3(light.worldToLight[0].xyz, light.worldToLight[1].xyz, light.worldToLight[2].xyz);
+    return transpose(w2l) * wLight;
+}
+
 inline Sample2DResult samplePiecewiseConstant2D(
     device float *marginalCDF, int marginalCount,
     device float *conditionalCDF, int conditionalCount,
@@ -362,29 +480,12 @@ inline void sample_infinite_light(thread RNG* rng, float3 n, GPU_Light light, te
         float2 u = float2(rand_float(rng), rand_float(rng));
         int nx = (int)light.envMapSizeIntegral.x;
         int ny = (int)light.envMapSizeIntegral.y;
-        float integral = light.envMapSizeIntegral.z;
-        
         Sample2DResult sample2D = samplePiecewiseConstant2D(envMapMarginalCDF, ny, envMapConditionalCDF, nx, u);
-        
-        float mapPdf = sample2D.pdf / integral;
-        float v = sample2D.value.y;
-        float u_coord = sample2D.value.x;
-        
-        float theta = v * M_PI_F;
-        float phi = u_coord * 2.0f * M_PI_F;
-        float cosTheta = cos(theta);
-        float sinTheta = sin(theta);
-        float sinPhi = sin(phi);
-        float cosPhi = cos(phi);
-        
-        float3 wLight = float3(sinTheta * cosPhi, cosTheta, sinTheta * sinPhi);
-        L = normalize((light.worldToLight * float4(wLight, 0.0f)).xyz);
-        
-        if (sinTheta == 0.0f) {
-            p_light = 0.0f;
-        } else {
-            p_light = mapPdf / (2.0f * M_PI_F * M_PI_F * sinTheta);
-        }
+
+        float2 uv = sample2D.value;
+        float3 wLight = equal_area_square_to_sphere(uv);
+        L = normalize(light_to_world_dir(light, wLight));
+        p_light = sample2D.pdf / (4.0f * M_PI_F);
         
         if (p_light == 0.0f || isinf(p_light) || isnan(p_light)) {
             Li = float3(0.0f);
@@ -392,7 +493,6 @@ inline void sample_infinite_light(thread RNG* rng, float3 n, GPU_Light light, te
         }
         
         constexpr sampler linearSampler(coord::normalized, filter::linear, address::clamp_to_edge);
-        float2 uv = float2(u_coord, v);
         float4 texel = envMap.sample(linearSampler, uv);
         Li = texel.xyz * light.color / p_light;
     } else {
@@ -413,28 +513,7 @@ inline void sample_infinite_light(thread RNG* rng, float3 n, GPU_Light light, te
         
         if (!is_null_texture(envMap)) {
             float3 d = (light.worldToLight * float4(L, 0.0f)).xyz;
-            float px = abs(d.x), py = abs(d.y), pz = abs(d.z);
-            float r_tex = sqrt(max(0.0f, 1.0f - pz));
-            float a = max(px, py), b = min(px, py);
-            b = a == 0.0f ? 0.0f : b / a;
-            
-            const float t1 = 0.4067585662467884896f * 1e-5f;
-            const float t2 = 0.6362265452740161349f;
-            const float t3 = 0.6157201789828021349f * 1e-2f;
-            const float t4 = -0.2473337332812689441f;
-            const float t5 = 0.8817706647753162947f * 1e-1f;
-            const float t6 = 0.4190388180291657359f * 1e-1f;
-            const float t7 = -0.2513909723434835093f * 1e-1f;
-            
-            float phi_tex = b * (t1 + b * (t2 + b * (t3 + b * (t4 + b * (t5 + b * (t6 + b * t7))))));
-            if (px < py) phi_tex = 1.0f - phi_tex;
-            
-            float v = phi_tex * r_tex;
-            float u = r_tex - v;
-            if (d.z < 0.0f) { float tmp = u; u = 1.0f - v; v = 1.0f - tmp; }
-            u = copysign(u, d.x);
-            v = copysign(v, d.y);
-            float2 uv = float2(0.5f * (u + 1.0f), 0.5f * (v + 1.0f));
+            float2 uv = equal_area_sphere_to_square(d);
             constexpr sampler linearSampler(coord::normalized, filter::linear, address::clamp_to_edge);
             float4 texel = envMap.sample(linearSampler, uv);
             Li = texel.xyz * light.color / p_light;
@@ -578,6 +657,60 @@ inline bool apply_russian_roulette(thread RNG* rng, uint pathDepth, device float
     return true;
 }
 
+inline float power_heuristic(float pA, float pB) {
+    float a2 = pA * pA;
+    float b2 = pB * pB;
+    float denom = a2 + b2;
+    return (denom > 0.0f) ? (a2 / denom) : 1.0f;
+}
+
+inline float infinite_light_direction_pdf(float3 wWorld,
+                                          GPU_Light light,
+                                          texture2d<float> envMap,
+                                          device float *envMapMarginalCDF,
+                                          device float *envMapConditionalCDF) {
+    if (light.type != 2) return 0.0f;
+    if (is_null_texture(envMap)) return 0.0f;
+    if (!envMapMarginalCDF || !envMapConditionalCDF) return 0.0f;
+    if (light.envMapSizeIntegral.z <= 0.0f) return 0.0f;
+
+    int nx = (int)light.envMapSizeIntegral.x;
+    int ny = (int)light.envMapSizeIntegral.y;
+    if (nx <= 0 || ny <= 0) return 0.0f;
+
+    float3 wl = normalize((light.worldToLight * float4(wWorld, 0.0f)).xyz);
+    float2 uv = equal_area_sphere_to_square(wl);
+    float u = uv.x;
+    float v = uv.y;
+
+    int iy = min(max((int)floor(v * ny), 0), ny - 1);
+    int ix = min(max((int)floor(u * nx), 0), nx - 1);
+
+    float c0y = envMapMarginalCDF[iy];
+    float c1y = envMapMarginalCDF[iy + 1];
+    float pdfY = max(0.0f, (c1y - c0y) * ny);
+
+    int rowOffset = iy * (nx + 1);
+    float c0x = envMapConditionalCDF[rowOffset + ix];
+    float c1x = envMapConditionalCDF[rowOffset + ix + 1];
+    float pdfX = max(0.0f, (c1x - c0x) * nx);
+
+    float mapPdf = pdfX * pdfY;
+    return mapPdf / (4.0f * M_PI_F);
+}
+
+inline int resolve_transmitted_medium(bool entering, int currentMediumIndex, int insideMediumIndex, int outsideMediumIndex) {
+    int target = entering ? insideMediumIndex : outsideMediumIndex;
+    if (target >= 0) return target;
+
+    int otherSide = entering ? outsideMediumIndex : insideMediumIndex;
+    if (otherSide >= 0) {
+        return (currentMediumIndex == otherSide) ? -1 : otherSide;
+    }
+
+    return currentMediumIndex;
+}
+
 kernel void intersect_rays(
     device GPU_Ray *rays [[buffer(0)]],
     device GPU_Intersection *hits [[buffer(1)]],
@@ -593,7 +726,8 @@ kernel void intersect_rays(
     raytracing::ray ray;
     ray.origin = r.origin;
     ray.direction = r.direction;
-    ray.min_distance = 0.001f;
+    // Keep traversal epsilon small to preserve near-surface specular paths.
+    ray.min_distance = 1e-4f;
     ray.max_distance = r.tMax;
     
     raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
@@ -612,6 +746,314 @@ kernel void intersect_rays(
         hit.p = ray.origin + ray.direction * result.distance;
     }
     hits[index] = hit;
+}
+
+kernel void compact_active_rays(
+    device GPU_Ray *rays [[buffer(0)]],
+    constant uint2 &resolution [[buffer(1)]],
+    device uint *activeRayIndices [[buffer(2)]],
+    device atomic_uint *activeRayCount [[buffer(3)]],
+    uint2 id [[thread_position_in_grid]]
+) {
+    if (id.x >= resolution.x || id.y >= resolution.y) return;
+    uint index = id.y * resolution.x + id.x;
+    if (rays[index].active) {
+        uint outIndex = atomic_fetch_add_explicit(&activeRayCount[0], 1u, memory_order_relaxed);
+        activeRayIndices[outIndex] = index;
+    }
+}
+
+kernel void intersect_rays_queued(
+    device GPU_Ray *rays [[buffer(0)]],
+    device GPU_Intersection *hits [[buffer(1)]],
+    device uint *activeRayIndices [[buffer(2)]],
+    device atomic_uint *activeRayCount [[buffer(3)]],
+    constant uint &activeRayQueueCapacity [[buffer(4)]],
+    raytracing::instance_acceleration_structure accel [[buffer(5)]],
+    uint tid [[thread_position_in_grid]]
+) {
+    uint count = atomic_load_explicit(&activeRayCount[0], memory_order_relaxed);
+    if (tid >= activeRayQueueCapacity) return;
+    if (tid >= count) return;
+    uint index = activeRayIndices[tid];
+
+    GPU_Ray r = rays[index];
+
+    raytracing::ray ray;
+    ray.origin = r.origin;
+    ray.direction = r.direction;
+    // Keep traversal epsilon small to preserve near-surface specular paths.
+    ray.min_distance = 1e-4f;
+    ray.max_distance = r.tMax;
+
+    raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
+    typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
+
+    result = inter.intersect(ray, accel);
+
+    GPU_Intersection hit;
+    if (result.type == raytracing::intersection_type::none) {
+        hit.materialIndex = -1;
+    } else {
+        hit.materialIndex = (int)result.user_instance_id;
+        hit.primitiveIndex = result.primitive_id;
+        hit.barycentrics = result.triangle_barycentric_coord;
+        hit.distance = result.distance;
+        hit.p = ray.origin + ray.direction * result.distance;
+    }
+    hits[index] = hit;
+}
+
+kernel void handle_escaped_rays_queued(
+    device GPU_Ray *rays [[buffer(0)]],
+    device GPU_Intersection *hits [[buffer(1)]],
+    device GPU_FilmPixel *pixels [[buffer(2)]],
+    device uint *activeRayIndices [[buffer(3)]],
+    device atomic_uint *activeRayCount [[buffer(4)]],
+    device GPU_Light *lights [[buffer(5)]],
+    constant uint &lightCount [[buffer(6)]],
+    constant uint &activeRayQueueCapacity [[buffer(7)]],
+    device float *envMapMarginalCDF [[buffer(8)]],
+    device float *envMapConditionalCDF [[buffer(9)]],
+    texture2d<float> envMap [[texture(0)]],
+    uint tid [[thread_position_in_grid]]
+) {
+    uint count = atomic_load_explicit(&activeRayCount[0], memory_order_relaxed);
+    if (tid >= activeRayQueueCapacity) return;
+    if (tid >= count) return;
+    uint index = activeRayIndices[tid];
+    GPU_Ray ray = rays[index];
+    if (!ray.active) return;
+
+    GPU_Intersection hit = hits[index];
+    if (hit.materialIndex >= 0) return;
+
+    float3 missRadiance = float3(0.0f);
+    bool hasInfinite = false;
+    constexpr sampler linearSampler(coord::normalized, filter::linear, address::clamp_to_edge);
+    float r_u = max(ray.prevRU, 1e-8f);
+    float r_l = max(ray.prevRL, 0.0f);
+
+    for (uint i = 0; i < lightCount; ++i) {
+        GPU_Light light = lights[i];
+        if (light.type != 2) continue;
+        hasInfinite = true;
+
+        float3 Le = float3(0.0f);
+        if (!is_null_texture(envMap)) {
+            float3 d = (light.worldToLight * float4(ray.direction, 0.0f)).xyz;
+            float2 uv = equal_area_sphere_to_square(d);
+            float4 texel = envMap.sample(linearSampler, uv);
+            Le = texel.xyz * light.color;
+        } else {
+            Le = light.color;
+        }
+
+        if (ray.lastSpecularBounce != 0u) {
+            Le /= r_u;
+        } else {
+            float p_l = infinite_light_direction_pdf(ray.direction, light, envMap, envMapMarginalCDF, envMapConditionalCDF);
+            float denom = max(1e-8f, r_u + r_l * p_l);
+            Le /= denom;
+        }
+        missRadiance += Le;
+    }
+
+    // PBRT-parity behavior: no infinite light -> black.
+    if (!hasInfinite) {
+        missRadiance = float3(0.0f);
+    }
+
+    float3 addedLight = clamp_firefly(missRadiance * ray.throughput, 10000.0f);
+    if (!isnan(addedLight.x) && !isnan(addedLight.y) && !isnan(addedLight.z) &&
+        !isinf(addedLight.x) && !isinf(addedLight.y) && !isinf(addedLight.z)) {
+        pixels[index].color += float4(addedLight, 1.0f);
+    }
+
+    rays[index].active = false;
+}
+
+kernel void handle_emissive_hits_queued(
+    device GPU_Ray *rays [[buffer(0)]],
+    device GPU_Intersection *hits [[buffer(1)]],
+    device GPU_FilmPixel *pixels [[buffer(2)]],
+    device uint *activeRayIndices [[buffer(3)]],
+    device atomic_uint *activeRayCount [[buffer(4)]],
+    device GPU_Material *materials [[buffer(5)]],
+    device GPU_InstanceData *instanceData [[buffer(6)]],
+    constant uint &emissiveTriangleCount [[buffer(7)]],
+    constant uint &activeRayQueueCapacity [[buffer(8)]],
+    device GPU_EmissiveTriangle *emissiveTriangles [[buffer(9)]],
+    device float *emissiveTriangleCDF [[buffer(10)]],
+    device int *emissivePrimitiveToLightIndex [[buffer(11)]],
+    constant uint &emissivePrimitiveCount [[buffer(12)]],
+    uint tid [[thread_position_in_grid]]
+) {
+    uint count = atomic_load_explicit(&activeRayCount[0], memory_order_relaxed);
+    if (tid >= activeRayQueueCapacity) return;
+    if (tid >= count) return;
+    uint index = activeRayIndices[tid];
+    GPU_Ray ray = rays[index];
+    if (!ray.active) return;
+
+    GPU_Intersection hit = hits[index];
+    if (hit.materialIndex < 0) return;
+
+    GPU_InstanceData inst = instanceData[hit.materialIndex];
+    GPU_Material mat = materials[inst.materialIndex];
+
+    if (length(mat.emission) > 0.0f) {
+        float weight = 1.0f / max(1e-8f, ray.prevRU);
+        if (ray.lastSpecularBounce == 0 && emissiveTriangleCount > 0) {
+            uint primGlobal = (inst.indexOffset / 3u) + hit.primitiveIndex;
+            if (primGlobal >= emissivePrimitiveCount) return;
+            int emissiveIndex = emissivePrimitiveToLightIndex[primGlobal];
+            if (emissiveIndex < 0 || uint(emissiveIndex) >= emissiveTriangleCount) return;
+
+            GPU_EmissiveTriangle tri = emissiveTriangles[emissiveIndex];
+            float3 toLight = hit.p - ray.origin;
+            float dist = length(toLight);
+            if (dist <= 1e-6f || tri.area <= 1e-8f) return;
+            float3 wi = toLight / dist;
+            float3 nLight = normalize(cross(tri.p1 - tri.p0, tri.p2 - tri.p0));
+            float cosThetaLight = max(0.0f, dot(nLight, -wi));
+            if (cosThetaLight <= 0.0f) return;
+
+            float cdfHi = emissiveTriangleCDF[emissiveIndex];
+            float cdfLo = (emissiveIndex > 0) ? emissiveTriangleCDF[emissiveIndex - 1] : 0.0f;
+            float triPMF = max(0.0f, cdfHi - cdfLo);
+            float pA = triPMF / max(tri.area, 1e-8f);
+            float p_l = max(0.0f, pA * dist * dist / max(cosThetaLight, 1e-8f));
+            float denom = max(1e-8f, max(ray.prevRU, 1e-8f) + max(ray.prevRL, 0.0f) * p_l);
+            weight = 1.0f / denom;
+        }
+
+        float3 addedLight = mat.emission * ray.throughput * weight;
+        if (!isnan(addedLight.x) && !isinf(addedLight.x) &&
+            !isnan(addedLight.y) && !isinf(addedLight.y) &&
+            !isnan(addedLight.z) && !isinf(addedLight.z)) {
+            pixels[index].color += float4(addedLight, 1.0f);
+        }
+    }
+}
+
+kernel void compact_surface_hits(
+    device GPU_Ray *rays [[buffer(0)]],
+    device GPU_Intersection *hits [[buffer(1)]],
+    device uint *activeRayIndices [[buffer(2)]],
+    device atomic_uint *activeRayCount [[buffer(3)]],
+    device uint *surfaceHitIndices [[buffer(4)]],
+    device atomic_uint *surfaceHitCount [[buffer(5)]],
+    constant uint &activeRayQueueCapacity [[buffer(6)]],
+    uint tid [[thread_position_in_grid]]
+) {
+    uint count = atomic_load_explicit(&activeRayCount[0], memory_order_relaxed);
+    if (tid >= activeRayQueueCapacity) return;
+    if (tid >= count) return;
+    uint index = activeRayIndices[tid];
+    if (!rays[index].active) return;
+    if (hits[index].materialIndex < 0) return;
+    uint outIndex = atomic_fetch_add_explicit(&surfaceHitCount[0], 1u, memory_order_relaxed);
+    surfaceHitIndices[outIndex] = index;
+}
+
+kernel void compact_medium_rays(
+    device GPU_Ray *rays [[buffer(0)]],
+    device uint *activeRayIndices [[buffer(1)]],
+    device atomic_uint *activeRayCount [[buffer(2)]],
+    device uint *mediumRayIndices [[buffer(3)]],
+    device atomic_uint *mediumRayCount [[buffer(4)]],
+    constant uint &activeRayQueueCapacity [[buffer(5)]],
+    uint tid [[thread_position_in_grid]]
+) {
+    uint count = atomic_load_explicit(&activeRayCount[0], memory_order_relaxed);
+    if (tid >= activeRayQueueCapacity) return;
+    if (tid >= count) return;
+    uint index = activeRayIndices[tid];
+    GPU_Ray ray = rays[index];
+    if (!ray.active || ray.mediumIndex < 0) return;
+    uint outIndex = atomic_fetch_add_explicit(&mediumRayCount[0], 1u, memory_order_relaxed);
+    mediumRayIndices[outIndex] = index;
+}
+
+kernel void process_medium_rays_queued(
+    device GPU_Ray *rays [[buffer(0)]],
+    device GPU_Intersection *hits [[buffer(1)]],
+    device uint *mediumRayIndices [[buffer(2)]],
+    device atomic_uint *mediumRayCount [[buffer(3)]],
+    constant uint &mediumQueueCapacity [[buffer(4)]],
+    device float3 *mediumSigmaT [[buffer(5)]],
+    constant uint &mediumSlotCount [[buffer(6)]],
+    device atomic_uint *mediumDebugCounters [[buffer(7)]],
+    uint tid [[thread_position_in_grid]]
+) {
+    uint count = atomic_load_explicit(&mediumRayCount[0], memory_order_relaxed);
+    if (tid >= mediumQueueCapacity) return;
+    if (tid >= count) return;
+    uint index = mediumRayIndices[tid];
+    GPU_Ray ray = rays[index];
+    if (!ray.active || ray.mediumIndex < 0) return;
+
+    GPU_Intersection hit = hits[index];
+    if (hit.materialIndex < 0) return;
+    float distance = max(0.0f, hit.distance);
+    if (distance <= 0.0f) return;
+
+    if (ray.mediumIndex < 0 || uint(ray.mediumIndex) >= mediumSlotCount) {
+        atomic_fetch_add_explicit(&mediumDebugCounters[7], 1u, memory_order_relaxed);
+        return;
+    }
+    float3 sigmaT = max(mediumSigmaT[ray.mediumIndex], float3(0.0f));
+    float3 Tr = exp(-sigmaT * distance);
+    ray.throughput *= Tr;
+    atomic_fetch_add_explicit(&mediumDebugCounters[6], 1u, memory_order_relaxed);
+
+    if (isnan(ray.throughput.x) || isnan(ray.throughput.y) || isnan(ray.throughput.z) ||
+        isinf(ray.throughput.x) || isinf(ray.throughput.y) || isinf(ray.throughput.z)) {
+        ray.active = false;
+    }
+    rays[index] = ray;
+}
+
+kernel void trace_shadow_rays_queued(
+    device GPU_ShadowRay *shadowRays [[buffer(0)]],
+    device uint *shadowVisibility [[buffer(1)]],
+    device atomic_uint *shadowRayCount [[buffer(2)]],
+    constant uint &shadowQueueCapacity [[buffer(3)]],
+    raytracing::instance_acceleration_structure accel [[buffer(4)]],
+    uint tid [[thread_position_in_grid]]
+) {
+    uint count = atomic_load_explicit(&shadowRayCount[0], memory_order_relaxed);
+    if (tid >= shadowQueueCapacity) return;
+    if (tid >= count) return;
+    GPU_ShadowRay s = shadowRays[tid];
+
+    raytracing::ray shadowRay;
+    shadowRay.origin = s.origin;
+    shadowRay.direction = s.direction;
+    shadowRay.min_distance = 0.0f;
+    shadowRay.max_distance = max(0.0f, s.maxDistance);
+
+    raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
+    typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
+    result = inter.intersect(shadowRay, accel, 0xFE);
+    shadowVisibility[tid] = (result.type == raytracing::intersection_type::none) ? 1u : 0u;
+}
+
+kernel void accumulate_shadow_contributions_queued(
+    device GPU_ShadowRay *shadowRays [[buffer(0)]],
+    device uint *shadowVisibility [[buffer(1)]],
+    device atomic_uint *shadowRayCount [[buffer(2)]],
+    constant uint &shadowQueueCapacity [[buffer(3)]],
+    device GPU_FilmPixel *pixels [[buffer(4)]],
+    uint tid [[thread_position_in_grid]]
+) {
+    uint count = atomic_load_explicit(&shadowRayCount[0], memory_order_relaxed);
+    if (tid >= shadowQueueCapacity) return;
+    if (tid >= count) return;
+    if (shadowVisibility[tid] == 0u) return;
+    GPU_ShadowRay s = shadowRays[tid];
+    pixels[s.pixelIndex].color += float4(s.contribution, 1.0f);
 }
 
 kernel void shade_surface(
@@ -638,10 +1080,21 @@ kernel void shade_surface(
     device float *emissiveTriangleCDF [[buffer(18)]],
     constant uint &emissiveNEESamples [[buffer(19)]],
     constant uint &pathDepth [[buffer(20)]],
-    uint2 id [[thread_position_in_grid]]
+    device uint *surfaceHitIndices [[buffer(21)]],
+    device atomic_uint *surfaceHitCount [[buffer(22)]],
+    constant uint &surfaceHitQueueCapacity [[buffer(23)]],
+    device GPU_ShadowRay *shadowRays [[buffer(24)]],
+    device atomic_uint *shadowRayCount [[buffer(25)]],
+    constant uint &enableQueuedShadowRays [[buffer(26)]],
+    constant uint &shadowQueueCapacity [[buffer(27)]],
+    device atomic_uint *shadowQueueOverflowCount [[buffer(28)]],
+    device atomic_uint *mediumDebugCounters [[buffer(29)]],
+    uint3 tid [[thread_position_in_grid]]
 ) {
-    if (id.x >= resolution.x || id.y >= resolution.y) return;
-    uint index = id.y * resolution.x + id.x;
+    uint hitCount = atomic_load_explicit(&surfaceHitCount[0], memory_order_relaxed);
+    if (tid.x >= surfaceHitQueueCapacity) return;
+    if (tid.x >= hitCount) return;
+    uint index = surfaceHitIndices[tid.x];
     
     GPU_Ray ray = rays[index];
     
@@ -649,82 +1102,7 @@ kernel void shade_surface(
     
     GPU_Intersection hit = hits[index];
     
-    if (hit.materialIndex < 0) {
-        float3 color = float3(0.0f);
-        bool hasInfinite = false;
-        float3 L_inf = float3(1.0f);
-        
-        GPU_Light infinite_light;
-        for (uint i = 0; i < lightCount; ++i) {
-            GPU_Light light = lights[i];
-            if (light.type == 2) {
-                infinite_light = light;
-                L_inf = light.color;
-                hasInfinite = true;
-            }
-        }
-        
-        if (hasInfinite && !is_null_texture(envMap)) {
-            constexpr sampler linearSampler(coord::normalized, filter::linear, address::clamp_to_edge);
-            
-            // EqualAreaSphereToSquare projection from pbrt-v4
-            // Note: In pbrt, Z is up in textures but we map direction.
-            // PBRT equal area map projects wo directly.
-            float3 d = (infinite_light.worldToLight * float4(ray.direction, 0.0f)).xyz;
-            float px = abs(d.x), py = abs(d.y), pz = abs(d.z);
-            float r = sqrt(max(0.0f, 1.0f - pz));
-            
-            float a = max(px, py), b = min(px, py);
-            b = a == 0.0f ? 0.0f : b / a;
-            
-            const float t1 = 0.4067585662467884896f * 1e-5f;
-            const float t2 = 0.6362265452740161349f;
-            const float t3 = 0.6157201789828021349f * 1e-2f;
-            const float t4 = -0.2473337332812689441f;
-            const float t5 = 0.8817706647753162947f * 1e-1f;
-            const float t6 = 0.4190388180291657359f * 1e-1f;
-            const float t7 = -0.2513909723434835093f * 1e-1f;
-            
-            // Polynomial approximation of atan(b)*2/pi
-            float phi = b * (t1 + b * (t2 + b * (t3 + b * (t4 + b * (t5 + b * (t6 + b * t7))))));
-            if (px < py) phi = 1.0f - phi;
-            
-            float v = phi * r;
-            float u = r - v;
-            
-            if (d.z < 0.0f) {
-                float tmp = u; u = 1.0f - v; v = 1.0f - tmp;
-            }
-            
-            u = copysign(u, d.x);
-            v = copysign(v, d.y);
-            float2 uv = float2(0.5f * (u + 1.0f), 0.5f * (v + 1.0f));
-            
-            float4 texel = envMap.sample(linearSampler, uv);
-            color = texel.xyz * L_inf;
-        } else if (!hasInfinite || (L_inf.x == 0 && L_inf.y == 0 && L_inf.z == 0)) {
-            // Gradient background fallback or if the infinite light is pure black
-            float3 d = ray.direction;
-            float t = 0.5f * (d.y + 1.0f);
-            color = (1.0f - t) * float3(1.0f, 1.0f, 1.0f) + t * float3(0.5f, 0.7f, 1.0f);
-        } else {
-            color = L_inf;
-        }
-        
-        // Background color should also be affected by throughput from previous mirror bounces
-        float3 missColor = color;
-        if (hasInfinite && ray.lastSpecularBounce == 0) {
-            missColor = float3(0.0f);
-        }
-        float3 addedLight = clamp_firefly(missColor * ray.throughput, 10000.0f);
-        if (!isnan(addedLight.x) && !isnan(addedLight.y) && !isnan(addedLight.z) &&
-            !isinf(addedLight.x) && !isinf(addedLight.y) && !isinf(addedLight.z)) {
-            pixels[index].color += float4(addedLight, 1.0f);
-        }
-        
-        rays[index].active = false;
-        return;
-    }
+    if (hit.materialIndex < 0) return;
     
     // Link back to geometry and material via instanceData
     GPU_InstanceData inst = instanceData[hit.materialIndex];
@@ -767,14 +1145,6 @@ kernel void shade_surface(
     float3 throughput = ray.throughput;
     uint emissiveSampleCount = max(emissiveNEESamples, 1u);
     
-    bool allowEmissiveHit = (emissiveTriangleCount == 0) || (ray.lastSpecularBounce != 0);
-    if (length(mat.emission) > 0.0f && allowEmissiveHit) {
-        float3 addedLight = clamp_firefly(mat.emission * throughput, 10.0f);
-        if (!isnan(addedLight.x) && !isinf(addedLight.x)) {
-            pixels[index].color += float4(addedLight, 1.0f);
-        }
-    }
-    
     float3 albedo = mat.albedo;
     if (mat.albedoTexIndex >= 0) {
         constexpr sampler textureSampler(mag_filter::linear, min_filter::linear, mip_filter::linear, address::repeat);
@@ -791,52 +1161,422 @@ kernel void shade_surface(
         rays[index].tMax = 1e30f;
         rays[index].throughput *= albedo;
         rays[index].lastSpecularBounce = 1;
+        rays[index].prevRU = ray.prevRU;
+        rays[index].prevRL = 0.0f;
         RNG rng_rr;
         init_rng(&rng_rr, index, sampleIndex * 3812497ULL + 9187ULL + uint64_t(pathDepth) * 2971ULL);
         if (!apply_russian_roulette(&rng_rr, pathDepth, &rays[index].throughput)) {
             rays[index].active = false;
         }
         // Ray stays active
-    } else if (mat.type == 2) { // Glass
+    } else if (mat.type == 2) { // Glass / Dielectric (PBRT-like smooth + rough sampling)
+        constexpr float glassRayEpsilon = 1e-4f;
         float3 wo = -ray.direction;
-        bool entering = dot(wo, n) > 0.0f;
-        float etaI = entering ? 1.0f : mat.eta.x;
-        float etaT = entering ? mat.eta.x : 1.0f;
-        float3 n_face = entering ? n : -n;
-        
-        float cosThetaIVal = dot(wo, n_face);
-        float sin2ThetaI = max(0.0f, 1.0f - cosThetaIVal * cosThetaIVal);
-        float eta = etaI / etaT;
-        float sin2ThetaT = eta * eta * sin2ThetaI;
-        
-        float F = fresnel_dielectric(cosThetaIVal, 1.0f, mat.eta.x);
-        
+        float etaMaterial = max(1e-4f, mat.eta.x);
+        float cosThetaIWorld = dot(wo, n);
+        bool entering = cosThetaIWorld > 0.0f;
+
+        float3 ss = (abs(n.x) > 0.1f) ? normalize(cross(n, float3(0, 1, 0))) : normalize(cross(n, float3(1, 0, 0)));
+        float3 ts = cross(n, ss);
+        float3 wo_l = float3(dot(wo, ss), dot(wo, ts), dot(wo, n));
+
+        float maxAlpha = max(mat.roughness.x, mat.roughness.y);
+        bool effectivelySmooth = (etaMaterial == 1.0f) || (maxAlpha < 1e-3f);
+        float alphax = max(0.001f, mat.roughness.x);
+        float alphay = max(0.001f, mat.roughness.y);
+
         RNG rng;
         init_rng(&rng, index, sampleIndex * 3812497ULL + as_type<uint>(ray.direction.x) + as_type<uint>(ray.direction.y));
-        float rnd = rand_float(&rng);
+        float uc = rand_float(&rng);
+        float u1 = rand_float(&rng);
+        float u2 = rand_float(&rng);
 
-        if (rnd < F) {
-            float3 wi = reflect(-wo, n_face);
-            rays[index].origin = hit.p + n_face * 0.005f;
-            rays[index].direction = wi;
-            rays[index].tMax = 1e30f;
-            rays[index].lastSpecularBounce = 1;
-            // CPU Mirror reflection doesn't tint with Kt, uses Kr (currently Kr is stored in albedo if it's a mirror, but here glass Kt is stored in albedo). 
-            // In a full PBRT implementation Glass has Kt and Kr. Here we approximate by leaving throughput unmodified for reflection (or you could multiply by a Kr if passed).
-            // Actually, we must multiply by F to conserve energy if we were splitting rays, but since we roulette, the expected value already accounts for it if we divide by the PDF.
-            // Since our PDF is exactly F for reflection and 1-F for transmission, the F's cancel out! 
-            // So we just keep throughput as is for reflection.
-        } else {
-            float cosThetaT = sqrt(1.0f - sin2ThetaT);
-            float3 wi = eta * -wo + (eta * cosThetaIVal - cosThetaT) * n_face;
-            rays[index].origin = hit.p - n_face * 0.005f;
-            rays[index].direction = wi;
-            rays[index].tMax = 1e30f;
-            rays[index].throughput *= albedo; 
-            rays[index].lastSpecularBounce = 1;
-            if (isnan(rays[index].throughput.x) || isinf(rays[index].throughput.x)) rays[index].active = false;
+        float3 wi_l = float3(0.0f);
+        float3 wi = float3(0.0f);
+        float3 f_bounce = float3(0.0f);
+        float pdf = 0.0f;
+        bool isTransmission = false;
+        float etap = 1.0f;
+        uint lastSpecularBounce = 0u;
+
+        // PBRT-like direct lighting for rough dielectric (non-delta only), with MIS.
+        if (!effectivelySmooth) {
+            float3 radiance = float3(0.0f);
+            RNG rng_dl;
+            init_rng(&rng_dl, index, sampleIndex * 3812497ULL + 12345ULL);
+
+            for (uint i = 0; i < lightCount; ++i) {
+                GPU_Light light = lights[i];
+                float3 L;
+                float3 Li;
+                float dist;
+                float p_light_infinite = 1.0f;
+                float p_light_area = 0.0f;
+
+                if (light.type == 2) {
+                    if (is_null_texture(envMap)) {
+                        continue;
+                    }
+                    sample_infinite_light(&rng_dl, n, light, envMap, envMapMarginalCDF, envMapConditionalCDF, L, Li, dist, p_light_infinite);
+                } else if (light.type == 0) {
+                    float3 toLight = light.position - hit.p;
+                    dist = length(toLight);
+                    L = toLight / dist;
+                    Li = light.color / (dist * dist);
+                } else if (light.type == 6) {
+                    if (emissiveTriangleCount > 0) {
+                        L = float3(0.0f, 1.0f, 0.0f);
+                        Li = float3(0.0f);
+                        dist = 1e30f;
+                        p_light_area = 0.0f;
+                    } else {
+                        sample_area_light(&rng_dl, hit.p, light, L, Li, dist, p_light_area);
+                    }
+                } else if (light.type == 1) {
+                    L = normalize(light.direction);
+                    Li = light.color;
+                    dist = 1e30f;
+                } else if (light.type == 3) {
+                    float3 toLight = light.position - hit.p;
+                    dist = length(toLight);
+                    L = toLight / dist;
+                    float3 wLight = normalize((light.worldToLight * float4(0, 0, 1, 0)).xyz);
+                    float cosThetaLight = dot(wLight, -L);
+                    float falloff = 0.0f;
+                    float cosTotalWidth = light.coneAngles.x;
+                    float cosFalloffStart = light.coneAngles.y;
+                    if (cosThetaLight >= cosFalloffStart) {
+                        falloff = 1.0f;
+                    } else if (cosThetaLight > cosTotalWidth && cosTotalWidth != cosFalloffStart) {
+                        float d = (cosThetaLight - cosTotalWidth) / (cosFalloffStart - cosTotalWidth);
+                        falloff = (d * d) * (d * d);
+                    }
+                    Li = (light.color * falloff) / (dist * dist);
+                } else if (light.type == 4) {
+                    float3 toLight = light.position - hit.p;
+                    dist = length(toLight);
+                    L = toLight / dist;
+                    float3 localDir = normalize((light.worldToLight * float4(-L, 0)).xyz);
+                    float theta = acos(clamp(localDir.z, -1.0f, 1.0f));
+                    float phi = atan2(localDir.y, localDir.x);
+                    if (phi < 0) phi += 2.0f * M_PI_F;
+                    float2 uv = float2(phi * (1.0f / (2.0f * M_PI_F)), theta * (1.0f / M_PI_F));
+                    float4 texColor = float4(1.0f);
+                    if (light.texIndex >= 0 && light.texIndex < 128) {
+                        constexpr sampler bilinearSampler(coord::normalized, address::clamp_to_edge, filter::linear);
+                        texColor = textures[light.texIndex].sample(bilinearSampler, uv);
+                    }
+                    Li = (light.color * texColor.xyz) / (dist * dist);
+                } else if (light.type == 5) {
+                    float3 toLight = light.position - hit.p;
+                    dist = length(toLight);
+                    L = toLight / dist;
+                    float3 localDir = normalize((light.worldToLight * float4(-L, 0)).xyz);
+                    if (localDir.z < 0.0f) {
+                        Li = float3(0.0f);
+                    } else {
+                        float x = localDir.x / localDir.z;
+                        float y = localDir.y / localDir.z;
+                        float tanHalfFov = light.coneAngles.x;
+                        if (abs(x) > tanHalfFov || abs(y) > tanHalfFov) {
+                            Li = float3(0.0f);
+                        } else {
+                            float2 uv = float2(x / (2.0f * tanHalfFov) + 0.5f, y / (2.0f * tanHalfFov) + 0.5f);
+                            float4 texColor = float4(1.0f);
+                            if (light.texIndex >= 0 && light.texIndex < 128) {
+                                constexpr sampler bilinearSampler(coord::normalized, address::clamp_to_edge, filter::linear);
+                                texColor = textures[light.texIndex].sample(bilinearSampler, uv);
+                            }
+                            Li = (light.color * texColor.xyz) / (dist * dist);
+                        }
+                    }
+                } else {
+                    L = normalize(light.direction);
+                    Li = light.color;
+                    dist = 1e30f;
+                }
+
+                float3 wi_dl = L;
+                float3 wi_l_dl = float3(dot(wi_dl, ss), dot(wi_dl, ts), dot(wi_dl, n));
+                float3 f_dl;
+                float p_bsdf_dl;
+                if (!eval_rough_dielectric_f_pdf(wo_l, wi_l_dl, etaMaterial, alphax, alphay, albedo, f_dl, p_bsdf_dl)) {
+                    continue;
+                }
+
+                bool useMIS = (lights[i].type == 2 || lights[i].type == 6);
+                float p_light = (lights[i].type == 2) ? p_light_infinite : p_light_area;
+                float w_light = useMIS
+                    ? (p_light / max(1e-8f, p_light + p_bsdf_dl))
+                    : 1.0f;
+
+                float3 unoccluded = Li * f_dl * absCosTheta(wi_l_dl) * w_light;
+                bool useQueuedShadow = (enableQueuedShadowRays != 0u);
+                if (useQueuedShadow) {
+                    uint out = atomic_fetch_add_explicit(&shadowRayCount[0], 1u, memory_order_relaxed);
+                    if (out < shadowQueueCapacity) {
+                        GPU_ShadowRay s;
+                        s.origin = hit.p + n * 0.005f;
+                        s.direction = L;
+                        s.maxDistance = dist - 0.002f;
+                        s.pixelIndex = index;
+                        s.contribution = unoccluded * throughput;
+                        s.pad0 = 0.0f;
+                        shadowRays[out] = s;
+                    } else {
+                        atomic_fetch_add_explicit(&shadowQueueOverflowCount[0], 1u, memory_order_relaxed);
+                        raytracing::ray shadowRay;
+                        shadowRay.origin = hit.p + n * 0.005f;
+                        shadowRay.direction = L;
+                        shadowRay.min_distance = 0.0f;
+                        shadowRay.max_distance = dist - 0.002f;
+
+                        raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
+                        typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
+                        result = inter.intersect(shadowRay, accel, 0xFE);
+                        if (result.type == raytracing::intersection_type::none) {
+                            radiance += unoccluded;
+                        }
+                    }
+                } else {
+                    raytracing::ray shadowRay;
+                    shadowRay.origin = hit.p + n * 0.005f;
+                    shadowRay.direction = L;
+                    shadowRay.min_distance = 0.0f;
+                    shadowRay.max_distance = dist - 0.002f;
+
+                    raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
+                    typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
+                    result = inter.intersect(shadowRay, accel, 0xFE);
+                    if (result.type == raytracing::intersection_type::none) {
+                        radiance += unoccluded;
+                    }
+                }
+            }
+
+            if (emissiveTriangleCount > 0) {
+                float invEmissiveSamples = 1.0f / float(emissiveSampleCount);
+                for (uint s = 0; s < emissiveSampleCount; ++s) {
+                    float uPick = (float(s) + rand_float(&rng_dl)) * invEmissiveSamples;
+                    float3 L_emit;
+                    float3 Li_emit;
+                    float dist_emit;
+                    float p_light_emit;
+                    sample_emissive_triangle(&rng_dl, hit.p, emissiveTriangles, emissiveTriangleCDF, emissiveTriangleCount, uPick, L_emit, Li_emit, dist_emit, p_light_emit);
+                    if (p_light_emit <= 0.0f || (Li_emit.x <= 0.0f && Li_emit.y <= 0.0f && Li_emit.z <= 0.0f)) {
+                        continue;
+                    }
+
+                    float3 wi_l_emit = float3(dot(L_emit, ss), dot(L_emit, ts), dot(L_emit, n));
+                    float3 f_emit;
+                    float p_bsdf_emit;
+                    if (!eval_rough_dielectric_f_pdf(wo_l, wi_l_emit, etaMaterial, alphax, alphay, albedo, f_emit, p_bsdf_emit)) {
+                        continue;
+                    }
+
+                    float w_light = p_light_emit / max(1e-8f, p_light_emit + p_bsdf_emit);
+                    float3 unoccludedEmit = (Li_emit * f_emit * absCosTheta(wi_l_emit) * w_light) * invEmissiveSamples;
+                    bool useQueuedShadow = (enableQueuedShadowRays != 0u);
+                    if (useQueuedShadow) {
+                        uint out = atomic_fetch_add_explicit(&shadowRayCount[0], 1u, memory_order_relaxed);
+                        if (out < shadowQueueCapacity) {
+                            GPU_ShadowRay s;
+                            s.origin = hit.p + n * 0.005f;
+                            s.direction = L_emit;
+                            s.maxDistance = dist_emit - 0.002f;
+                            s.pixelIndex = index;
+                            s.contribution = unoccludedEmit * throughput;
+                            s.pad0 = 0.0f;
+                            shadowRays[out] = s;
+                        } else {
+                            atomic_fetch_add_explicit(&shadowQueueOverflowCount[0], 1u, memory_order_relaxed);
+                            raytracing::ray shadowRay;
+                            shadowRay.origin = hit.p + n * 0.005f;
+                            shadowRay.direction = L_emit;
+                            shadowRay.min_distance = 0.0f;
+                            shadowRay.max_distance = dist_emit - 0.002f;
+
+                            raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
+                            typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
+                            result = inter.intersect(shadowRay, accel, 0xFE);
+                            if (result.type == raytracing::intersection_type::none) {
+                                radiance += unoccludedEmit;
+                            }
+                        }
+                    } else {
+                        raytracing::ray shadowRay;
+                        shadowRay.origin = hit.p + n * 0.005f;
+                        shadowRay.direction = L_emit;
+                        shadowRay.min_distance = 0.0f;
+                        shadowRay.max_distance = dist_emit - 0.002f;
+
+                        raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
+                        typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
+                        result = inter.intersect(shadowRay, accel, 0xFE);
+                        if (result.type == raytracing::intersection_type::none) {
+                            radiance += unoccludedEmit;
+                        }
+                    }
+                }
+            }
+
+            float3 addedLight = radiance * throughput;
+            if (!isnan(addedLight.x) && !isnan(addedLight.y) && !isnan(addedLight.z) &&
+                !isinf(addedLight.x) && !isinf(addedLight.y) && !isinf(addedLight.z)) {
+                pixels[index].color += float4(addedLight, 1.0f);
+            }
         }
-        if (rays[index].active && !apply_russian_roulette(&rng, pathDepth, &rays[index].throughput)) {
+
+        if (effectivelySmooth) {
+            float R = fresnel_dielectric(wo_l.z, 1.0f, etaMaterial);
+            float T = 1.0f - R;
+            float pr = R;
+            float pt = T;
+            float sum = pr + pt;
+            if (sum <= 1e-7f) { rays[index].active = false; return; }
+
+            if (uc < (pr / sum)) {
+                wi_l = float3(-wo_l.x, -wo_l.y, wo_l.z);
+                wi = normalize(wi_l.x * ss + wi_l.y * ts + wi_l.z * n);
+                pdf = pr / sum;
+                f_bounce = float3(R / max(abs(wi_l.z), 1e-6f));
+                lastSpecularBounce = 1u;
+            } else {
+                float etaRefract = etaMaterial;
+                float3 nRefract = float3(0.0f, 0.0f, 1.0f);
+                float cosThetaI = dot(nRefract, wo_l);
+                if (cosThetaI < 0.0f) {
+                    etaRefract = 1.0f / etaRefract;
+                    cosThetaI = -cosThetaI;
+                    nRefract = -nRefract;
+                }
+                float sin2ThetaI = max(0.0f, 1.0f - cosThetaI * cosThetaI);
+                float sin2ThetaT = sin2ThetaI / max(1e-8f, etaRefract * etaRefract);
+                if (sin2ThetaT >= 1.0f) { rays[index].active = false; return; }
+
+                float cosThetaT = sqrt(max(0.0f, 1.0f - sin2ThetaT));
+                wi_l = -wo_l / etaRefract + (cosThetaI / etaRefract - cosThetaT) * nRefract;
+                if (wi_l.x == 0.0f && wi_l.y == 0.0f && wi_l.z == 0.0f) { rays[index].active = false; return; }
+                wi_l = normalize(wi_l);
+                wi = normalize(wi_l.x * ss + wi_l.y * ts + wi_l.z * n);
+
+                etap = etaRefract;
+                pdf = pt / sum;
+                float3 ft = albedo * (T / max(abs(wi_l.z), 1e-6f));
+                ft /= max(1e-8f, etap * etap); // TransportMode::Radiance scale
+                f_bounce = ft;
+                isTransmission = true;
+                lastSpecularBounce = 1u;
+            }
+        } else {
+            float3 wm = sample_trowbridge_reitz_visible_normal(wo_l, alphax, alphay, u1, u2);
+            float R = fresnel_dielectric(dot(wo_l, wm), 1.0f, etaMaterial);
+            float T = 1.0f - R;
+            float pr = R;
+            float pt = T;
+            float sum = pr + pt;
+            if (sum <= 1e-7f) { rays[index].active = false; return; }
+
+            if (uc < (pr / sum)) {
+                wi_l = -wo_l + 2.0f * dot(wo_l, wm) * wm;
+                if (wo_l.z * wi_l.z <= 0.0f) { rays[index].active = false; return; }
+                if (dot(wm, wi_l) * wi_l.z < 0.0f || dot(wm, wo_l) * wo_l.z < 0.0f) {
+                    rays[index].active = false;
+                    return;
+                }
+                wi = normalize(wi_l.x * ss + wi_l.y * ts + wi_l.z * n);
+
+                float pWm = trowbridge_reitz_visible_wm_pdf(wo_l, wm, alphax, alphay);
+                pdf = pWm / (4.0f * max(abs(dot(wo_l, wm)), 1e-6f)) * (pr / sum);
+                float denom = 4.0f * max(abs(wi_l.z), 1e-6f) * max(abs(wo_l.z), 1e-6f);
+                float D = trowbridge_reitz_D(wm, alphax, alphay);
+                float G = trowbridge_reitz_G(wo_l, wi_l, alphax, alphay);
+                f_bounce = float3((D * G * R) / denom);
+                lastSpecularBounce = 0u;
+            } else {
+                float etaRefract = etaMaterial;
+                float3 nRefract = wm;
+                float cosThetaI = dot(nRefract, wo_l);
+                if (cosThetaI < 0.0f) {
+                    etaRefract = 1.0f / etaRefract;
+                    cosThetaI = -cosThetaI;
+                    nRefract = -nRefract;
+                }
+                float sin2ThetaI = max(0.0f, 1.0f - cosThetaI * cosThetaI);
+                float sin2ThetaT = sin2ThetaI / max(1e-8f, etaRefract * etaRefract);
+                if (sin2ThetaT >= 1.0f) { rays[index].active = false; return; }
+
+                float cosThetaT = sqrt(max(0.0f, 1.0f - sin2ThetaT));
+                wi_l = -wo_l / etaRefract + (cosThetaI / etaRefract - cosThetaT) * nRefract;
+                if (wi_l.x == 0.0f && wi_l.y == 0.0f && wi_l.z == 0.0f) { rays[index].active = false; return; }
+                wi_l = normalize(wi_l);
+                if (wo_l.z * wi_l.z > 0.0f || wi_l.z == 0.0f) { rays[index].active = false; return; }
+                if (dot(wm, wi_l) * wi_l.z < 0.0f || dot(wm, wo_l) * wo_l.z < 0.0f) {
+                    rays[index].active = false;
+                    return;
+                }
+                wi = normalize(wi_l.x * ss + wi_l.y * ts + wi_l.z * n);
+
+                etap = etaRefract;
+                float dotWiWm = dot(wi_l, wm);
+                float dotWoWm = dot(wo_l, wm);
+                float denomTerm = dotWiWm + dotWoWm / etap;
+                float denom = max(1e-8f, denomTerm * denomTerm);
+                float dwm_dwi = abs(dotWiWm) / denom;
+                float pWm = trowbridge_reitz_visible_wm_pdf(wo_l, wm, alphax, alphay);
+                pdf = pWm * dwm_dwi * (pt / sum);
+
+                float D = trowbridge_reitz_D(wm, alphax, alphay);
+                float G = trowbridge_reitz_G(wo_l, wi_l, alphax, alphay);
+                float cosProd = max(1e-8f, abs(wi_l.z) * abs(wo_l.z));
+                float ftScalar = T * D * G * abs((dotWiWm * dotWoWm) / (cosProd * denom));
+                float3 ft = albedo * float3(ftScalar);
+                ft /= max(1e-8f, etap * etap); // TransportMode::Radiance scale
+                f_bounce = ft;
+                isTransmission = true;
+                lastSpecularBounce = 0u;
+            }
+        }
+
+        if (pdf <= 1e-8f || isnan(pdf) || isinf(pdf)) { rays[index].active = false; return; }
+        float3 updatedThroughput = rays[index].throughput * f_bounce * abs(wi_l.z) / pdf;
+        if (isnan(updatedThroughput.x) || isnan(updatedThroughput.y) || isnan(updatedThroughput.z) ||
+            isinf(updatedThroughput.x) || isinf(updatedThroughput.y) || isinf(updatedThroughput.z)) {
+            rays[index].active = false;
+            return;
+        }
+
+        float side = (dot(wi, n) >= 0.0f) ? 1.0f : -1.0f;
+        rays[index].origin = hit.p + n * (glassRayEpsilon * side);
+        rays[index].direction = wi;
+        rays[index].tMax = 1e30f;
+        rays[index].throughput = updatedThroughput;
+        rays[index].lastSpecularBounce = lastSpecularBounce;
+        rays[index].prevRU = ray.prevRU;
+        rays[index].prevRL = (lastSpecularBounce != 0u) ? 0.0f : (ray.prevRU / max(pdf, 1e-8f));
+
+        if (isTransmission) {
+            int resolvedMedium = resolve_transmitted_medium(entering, ray.mediumIndex, inst.insideMediumIndex, inst.outsideMediumIndex);
+            rays[index].mediumIndex = resolvedMedium;
+            atomic_fetch_add_explicit(&mediumDebugCounters[0], 1u, memory_order_relaxed);
+            int targetMedium = entering ? inst.insideMediumIndex : inst.outsideMediumIndex;
+            int otherSideMedium = entering ? inst.outsideMediumIndex : inst.insideMediumIndex;
+            if (targetMedium >= 0) {
+                if (entering) atomic_fetch_add_explicit(&mediumDebugCounters[1], 1u, memory_order_relaxed);
+                else atomic_fetch_add_explicit(&mediumDebugCounters[2], 1u, memory_order_relaxed);
+            } else if (otherSideMedium >= 0) {
+                atomic_fetch_add_explicit(&mediumDebugCounters[3], 1u, memory_order_relaxed);
+            } else {
+                atomic_fetch_add_explicit(&mediumDebugCounters[4], 1u, memory_order_relaxed);
+            }
+            if (resolvedMedium == ray.mediumIndex) {
+                atomic_fetch_add_explicit(&mediumDebugCounters[5], 1u, memory_order_relaxed);
+            }
+        } else {
+            rays[index].mediumIndex = ray.mediumIndex;
+        }
+
+        if (!apply_russian_roulette(&rng, pathDepth, &rays[index].throughput)) {
             rays[index].active = false;
         }
         return;
@@ -863,6 +1603,11 @@ kernel void shade_surface(
             float p_light_area = 0.0f;
             
             if (light.type == 2) {
+                // Align with PBRT volpath's allowIncompletePDF behavior for uniform infinite lights.
+                // If no environment map is present, escaped-ray contribution handles this path.
+                if (is_null_texture(envMap)) {
+                    continue;
+                }
                 sample_infinite_light(&rng_dl, n, light, envMap, envMapMarginalCDF, envMapConditionalCDF, L, Li, dist, p_light_infinite);
             } else if (light.type == 0) {
                 float3 toLight = light.position - hit.p;
@@ -942,43 +1687,75 @@ kernel void shade_surface(
                 dist = 1e30f;
             }
             
-            raytracing::ray shadowRay;
-            shadowRay.origin = hit.p + n * 0.005f;
-            shadowRay.direction = L;
-            shadowRay.min_distance = 0.0f;
-            shadowRay.max_distance = dist - 0.002f;
-            
-            raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
-            typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-            result = inter.intersect(shadowRay, accel, 0xFE);
-            
-            if (result.type == raytracing::intersection_type::none) {
-                float3 wi = L;
-                float3 wi_l = float3(dot(wi, ss), dot(wi, ts), dot(wi, n));
-                        float3 wh_l = wo_l + wi_l;
-                        if (wh_l.x != 0.0f || wh_l.y != 0.0f || wh_l.z != 0.0f) {
-                            wh_l = normalize(wh_l);
-                            if (wh_l.z < 0.0f) wh_l = -wh_l;
+            float3 wi = L;
+            float3 wi_l = float3(dot(wi, ss), dot(wi, ts), dot(wi, n));
+            float3 wh_l = wo_l + wi_l;
+            if (wh_l.x != 0.0f || wh_l.y != 0.0f || wh_l.z != 0.0f) {
+                wh_l = normalize(wh_l);
+                if (wh_l.z < 0.0f) wh_l = -wh_l;
+                
+                float denom = 4.0f * abs(wi_l.z) * abs(wo_l.z);
+                if (denom > 1e-6f) {
+                    float3 F_light = fresnel_conductor(abs(dot(wi_l, wh_l)), float3(1.0f), mat.eta, mat.k);
+                    float D_light = trowbridge_reitz_D(wh_l, alphax, alphay);
+                    float G_light = trowbridge_reitz_G(wo_l, wi_l, alphax, alphay);
+                    float3 f_light = F_light * D_light * G_light / denom;
+                    
+                    // MIS Weight for Direct Light Sample
+                    bool useMIS = (lights[i].type == 2 || lights[i].type == 6);
+                    float p_light = (lights[i].type == 2) ? p_light_infinite : p_light_area;
+                    float p_spec = trowbridge_reitz_visible_wm_pdf(wo_l, wh_l, alphax, alphay) / (4.0f * max(abs(dot(wo_l, wh_l)), 1e-6f));
+                    float w_light = useMIS
+                        ? (p_light / max(1e-8f, p_light + p_spec))
+                        : 1.0f;
+                    
+                    float cosTheta = max(0.0f, dot(n, wi));
+                    float3 unoccluded = Li * f_light * w_light * cosTheta;
+
+                    bool useQueuedShadow = (enableQueuedShadowRays != 0u);
+                    if (useQueuedShadow) {
+                        uint out = atomic_fetch_add_explicit(&shadowRayCount[0], 1u, memory_order_relaxed);
+                        if (out < shadowQueueCapacity) {
+                            GPU_ShadowRay s;
+                            s.origin = hit.p + n * 0.005f;
+                            s.direction = L;
+                            s.maxDistance = dist - 0.002f;
+                            s.pixelIndex = index;
+                            s.contribution = unoccluded * throughput;
+                            s.pad0 = 0.0f;
+                            shadowRays[out] = s;
+                        } else {
+                            atomic_fetch_add_explicit(&shadowQueueOverflowCount[0], 1u, memory_order_relaxed);
+                            raytracing::ray shadowRay;
+                            shadowRay.origin = hit.p + n * 0.005f;
+                            shadowRay.direction = L;
+                            shadowRay.min_distance = 0.0f;
+                            shadowRay.max_distance = dist - 0.002f;
                             
-                            float denom = 4.0f * abs(wi_l.z) * abs(wo_l.z);
-                            if (denom > 1e-6f) {
-                                float3 F_light = fresnel_conductor(abs(dot(wi_l, wh_l)), float3(1.0f), mat.eta, mat.k);
-                                float D_light = trowbridge_reitz_D(wh_l, alphax, alphay);
-                                float G_light = trowbridge_reitz_G(wo_l, wi_l, alphax, alphay);
-                                float3 f_light = F_light * D_light * G_light / denom;
-                                
-                                // MIS Weight for Direct Light Sample
-                                bool useMIS = (lights[i].type == 2 || lights[i].type == 6);
-                                float p_light = (lights[i].type == 2) ? p_light_infinite : p_light_area;
-                                float p_spec = trowbridge_reitz_visible_wm_pdf(wo_l, wh_l, alphax, alphay) / (4.0f * max(abs(dot(wo_l, wh_l)), 1e-6f));
-                                float w_light = useMIS
-                                    ? (p_light * p_light) / (p_light * p_light + p_spec * p_spec + 1e-5f)
-                                    : 1.0f;
-                                
-                                float cosTheta = max(0.0f, dot(n, wi));
-                                radiance += Li * f_light * w_light * cosTheta;
+                            raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
+                            typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
+                            result = inter.intersect(shadowRay, accel, 0xFE);
+                            
+                            if (result.type == raytracing::intersection_type::none) {
+                                radiance += unoccluded;
                             }
                         }
+                    } else {
+                        raytracing::ray shadowRay;
+                        shadowRay.origin = hit.p + n * 0.005f;
+                        shadowRay.direction = L;
+                        shadowRay.min_distance = 0.0f;
+                        shadowRay.max_distance = dist - 0.002f;
+                        
+                        raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
+                        typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
+                        result = inter.intersect(shadowRay, accel, 0xFE);
+                        
+                        if (result.type == raytracing::intersection_type::none) {
+                            radiance += unoccluded;
+                        }
+                    }
+                }
             }
         }
 
@@ -993,33 +1770,65 @@ kernel void shade_surface(
                 float p_light_emit;
                 sample_emissive_triangle(&rng_dl, hit.p, emissiveTriangles, emissiveTriangleCDF, emissiveTriangleCount, uPick, L_emit, Li_emit, dist_emit, p_light_emit);
                 if (p_light_emit > 0.0f && (Li_emit.x > 0.0f || Li_emit.y > 0.0f || Li_emit.z > 0.0f)) {
-                    raytracing::ray shadowRay;
-                    shadowRay.origin = hit.p + n * 0.005f;
-                    shadowRay.direction = L_emit;
-                    shadowRay.min_distance = 0.0f;
-                    shadowRay.max_distance = dist_emit - 0.002f;
-                    
-                    raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
-                    typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-                    result = inter.intersect(shadowRay, accel, 0xFE);
-                    
-                    if (result.type == raytracing::intersection_type::none) {
-                        float3 wi = L_emit;
-                        float3 wi_l = float3(dot(wi, ss), dot(wi, ts), dot(wi, n));
-                        float3 wh_l = wo_l + wi_l;
-                        if (wh_l.x != 0.0f || wh_l.y != 0.0f || wh_l.z != 0.0f) {
-                            wh_l = normalize(wh_l);
-                            if (wh_l.z < 0.0f) wh_l = -wh_l;
-                            float denom = 4.0f * abs(wi_l.z) * abs(wo_l.z);
-                            if (denom > 1e-6f) {
-                                float3 F_light = fresnel_conductor(abs(dot(wi_l, wh_l)), float3(1.0f), mat.eta, mat.k);
-                                float D_light = trowbridge_reitz_D(wh_l, alphax, alphay);
-                                float G_light = trowbridge_reitz_G(wo_l, wi_l, alphax, alphay);
-                                float3 f_light = F_light * D_light * G_light / denom;
-                                float p_spec = trowbridge_reitz_visible_wm_pdf(wo_l, wh_l, alphax, alphay) / (4.0f * max(abs(dot(wo_l, wh_l)), 1e-6f));
-                                float w_light = (p_light_emit * p_light_emit) / (p_light_emit * p_light_emit + p_spec * p_spec + 1e-5f);
-                                float cosTheta = max(0.0f, dot(n, wi));
-                                radiance += (Li_emit * f_light * w_light * cosTheta) * invEmissiveSamples;
+                    float3 wi = L_emit;
+                    float3 wi_l = float3(dot(wi, ss), dot(wi, ts), dot(wi, n));
+                    float3 wh_l = wo_l + wi_l;
+                    if (wh_l.x != 0.0f || wh_l.y != 0.0f || wh_l.z != 0.0f) {
+                        wh_l = normalize(wh_l);
+                        if (wh_l.z < 0.0f) wh_l = -wh_l;
+                        float denom = 4.0f * abs(wi_l.z) * abs(wo_l.z);
+                        if (denom > 1e-6f) {
+                            float3 F_light = fresnel_conductor(abs(dot(wi_l, wh_l)), float3(1.0f), mat.eta, mat.k);
+                            float D_light = trowbridge_reitz_D(wh_l, alphax, alphay);
+                            float G_light = trowbridge_reitz_G(wo_l, wi_l, alphax, alphay);
+                            float3 f_light = F_light * D_light * G_light / denom;
+                            float p_spec = trowbridge_reitz_visible_wm_pdf(wo_l, wh_l, alphax, alphay) / (4.0f * max(abs(dot(wo_l, wh_l)), 1e-6f));
+                            float w_light = p_light_emit / max(1e-8f, p_light_emit + p_spec);
+                            float cosTheta = max(0.0f, dot(n, wi));
+                            float3 unoccludedEmit = (Li_emit * f_light * w_light * cosTheta) * invEmissiveSamples;
+
+                            bool useQueuedShadow = (enableQueuedShadowRays != 0u);
+                            if (useQueuedShadow) {
+                                uint out = atomic_fetch_add_explicit(&shadowRayCount[0], 1u, memory_order_relaxed);
+                                if (out < shadowQueueCapacity) {
+                                    GPU_ShadowRay s;
+                                    s.origin = hit.p + n * 0.005f;
+                                    s.direction = L_emit;
+                                    s.maxDistance = dist_emit - 0.002f;
+                                    s.pixelIndex = index;
+                                    s.contribution = unoccludedEmit * throughput;
+                                    s.pad0 = 0.0f;
+                                    shadowRays[out] = s;
+                                } else {
+                                    atomic_fetch_add_explicit(&shadowQueueOverflowCount[0], 1u, memory_order_relaxed);
+                                    raytracing::ray shadowRay;
+                                    shadowRay.origin = hit.p + n * 0.005f;
+                                    shadowRay.direction = L_emit;
+                                    shadowRay.min_distance = 0.0f;
+                                    shadowRay.max_distance = dist_emit - 0.002f;
+                                    
+                                    raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
+                                    typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
+                                    result = inter.intersect(shadowRay, accel, 0xFE);
+                                    
+                                    if (result.type == raytracing::intersection_type::none) {
+                                        radiance += unoccludedEmit;
+                                    }
+                                }
+                            } else {
+                                raytracing::ray shadowRay;
+                                shadowRay.origin = hit.p + n * 0.005f;
+                                shadowRay.direction = L_emit;
+                                shadowRay.min_distance = 0.0f;
+                                shadowRay.max_distance = dist_emit - 0.002f;
+                                
+                                raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
+                                typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
+                                result = inter.intersect(shadowRay, accel, 0xFE);
+                                
+                                if (result.type == raytracing::intersection_type::none) {
+                                    radiance += unoccludedEmit;
+                                }
                             }
                         }
                     }
@@ -1072,6 +1881,8 @@ kernel void shade_surface(
         rays[index].direction = wi;
         rays[index].tMax = 1e30f;
         rays[index].lastSpecularBounce = 0;
+        rays[index].prevRU = ray.prevRU;
+        rays[index].prevRL = ray.prevRU / max(pdf, 1e-8f);
         
         float3 updatedThroughput = rays[index].throughput * f_bounce * absCosTheta(wi_l) / pdf;
         if (isnan(updatedThroughput.x) || isnan(updatedThroughput.y) || isnan(updatedThroughput.z) || 
@@ -1108,6 +1919,9 @@ kernel void shade_surface(
             float p_light_area = 0.0f;
             
             if (light.type == 2) {
+                if (is_null_texture(envMap)) {
+                    continue;
+                }
                 sample_infinite_light(&rng_dl, n, light, envMap, envMapMarginalCDF, envMapConditionalCDF, L, Li, dist, p_light_infinite);
             } else if (light.type == 0) {
                 float3 toLight = light.position - hit.p;
@@ -1187,61 +2001,93 @@ kernel void shade_surface(
                 dist = 1e30f;
             }
             
-            raytracing::ray shadowRay;
-            shadowRay.origin = hit.p + n * 0.005f;
-            shadowRay.direction = L;
-            shadowRay.min_distance = 0.0f;
-            shadowRay.max_distance = dist - 0.002f;
-            
-            raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
-            typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-            result = inter.intersect(shadowRay, accel, 0xFE);
-            
-            if (result.type == raytracing::intersection_type::none) {
-                float3 wi = L;
-                float3 wi_l = float3(dot(wi, ss), dot(wi, ts), dot(wi, n));
-                if (wo_l.z * wi_l.z > 0.0f) {
-                    float coatProbDL = fresnel_dielectric(abs(wo_l.z), 1.0f, mat.eta.x);
-                    float branchProb = clamp(coatProbDL, 0.25f, 0.75f);
-                    bool useMIS = (lights[i].type == 2 || lights[i].type == 6);
-                    float p_light = (lights[i].type == 2) ? p_light_infinite : p_light_area;
+            float3 wi = L;
+            float3 wi_l = float3(dot(wi, ss), dot(wi, ts), dot(wi, n));
+            if (wo_l.z * wi_l.z > 0.0f) {
+                float coatProbDL = fresnel_dielectric(abs(wo_l.z), 1.0f, mat.eta.x);
+                float branchProb = clamp(coatProbDL, 0.25f, 0.75f);
+                bool useMIS = (lights[i].type == 2 || lights[i].type == 6);
+                float p_light = (lights[i].type == 2) ? p_light_infinite : p_light_area;
+                
+                // Diffuse Lobe
+                float F_i = fresnel_dielectric(abs(wi_l.z), 1.0f, mat.eta.x);
+                float F_o = fresnel_dielectric(abs(wo_l.z), 1.0f, mat.eta.x);
+                float3 f_diffuse = albedo * (1.0f - F_i) * (1.0f - F_o) * (1.0f / M_PI_F);
+                
+                // MIS Weight Diffuse
+                float p_diffuse = (1.0f - branchProb) * abs(wi_l.z) / M_PI_F;
+                float w_diffuse = useMIS
+                    ? (p_light / max(1e-8f, p_light + p_diffuse))
+                    : 1.0f;
+                f_diffuse *= w_diffuse;
+                
+                // Specular Lobe
+                float3 f_specular = float3(0.0f);
+                float3 wh_l = wo_l + wi_l;
+                if (wh_l.x != 0.0f || wh_l.y != 0.0f || wh_l.z != 0.0f) {
+                    wh_l = normalize(wh_l);
+                    if (wh_l.z < 0.0f) wh_l = -wh_l;
                     
-                    // Diffuse Lobe
-                    float F_i = fresnel_dielectric(abs(wi_l.z), 1.0f, mat.eta.x); 
-                    float F_o = fresnel_dielectric(abs(wo_l.z), 1.0f, mat.eta.x);
-                    float3 f_diffuse = albedo * (1.0f - F_i) * (1.0f - F_o) * (1.0f / M_PI_F);
-                    
-                    // MIS Weight Diffuse
-                    float p_diffuse = (1.0f - branchProb) * abs(wi_l.z) / M_PI_F;
-                    float w_diffuse = useMIS
-                        ? (p_light * p_light) / (p_light * p_light + p_diffuse * p_diffuse + 1e-5f)
-                        : 1.0f;
-                    f_diffuse *= w_diffuse;
-                    
-                    // Specular Lobe
-                    float3 f_specular = float3(0.0f);
-                    float3 wh_l = wo_l + wi_l;
-                    if (wh_l.x != 0.0f || wh_l.y != 0.0f || wh_l.z != 0.0f) {
-                        wh_l = normalize(wh_l);
-                        if (wh_l.z < 0.0f) wh_l = -wh_l;
+                    float denom = 4.0f * abs(wi_l.z) * abs(wo_l.z);
+                    if (denom > 1e-6f) {
+                        float F_spec = fresnel_dielectric(abs(dot(wi_l, wh_l)), 1.0f, mat.eta.x);
+                        float D_spec = trowbridge_reitz_D(wh_l, alphax, alphay);
+                        float G_spec = trowbridge_reitz_G(wo_l, wi_l, alphax, alphay);
+                        f_specular = mat.k * F_spec * D_spec * G_spec / denom; // mat.k holds Ks
                         
-                        float denom = 4.0f * abs(wi_l.z) * abs(wo_l.z);
-                        if (denom > 1e-6f) {
-                            float F_spec = fresnel_dielectric(abs(dot(wi_l, wh_l)), 1.0f, mat.eta.x);
-                            float D_spec = trowbridge_reitz_D(wh_l, alphax, alphay);
-                            float G_spec = trowbridge_reitz_G(wo_l, wi_l, alphax, alphay);
-                            f_specular = mat.k * F_spec * D_spec * G_spec / denom; // mat.k holds Ks
-                            
-                            // MIS Weight Specular
-                            float p_spec = branchProb * trowbridge_reitz_visible_wm_pdf(wo_l, wh_l, alphax, alphay) / (4.0f * max(abs(dot(wo_l, wh_l)), 1e-6f));
-                            float w_spec = useMIS
-                                ? (p_light * p_light) / (p_light * p_light + p_spec * p_spec + 1e-5f)
-                                : 1.0f;
-                            f_specular *= w_spec;
+                        // MIS Weight Specular
+                        float p_spec = branchProb * trowbridge_reitz_visible_wm_pdf(wo_l, wh_l, alphax, alphay) / (4.0f * max(abs(dot(wo_l, wh_l)), 1e-6f));
+                        float w_spec = useMIS
+                            ? (p_light / max(1e-8f, p_light + p_spec))
+                            : 1.0f;
+                        f_specular *= w_spec;
+                    }
+                }
+                float cosTheta = max(0.0f, dot(n, L));
+                float3 unoccluded = Li * (f_diffuse + f_specular) * cosTheta;
+
+                bool useQueuedShadow = (enableQueuedShadowRays != 0u);
+                if (useQueuedShadow) {
+                    uint out = atomic_fetch_add_explicit(&shadowRayCount[0], 1u, memory_order_relaxed);
+                            if (out < shadowQueueCapacity) {
+                                GPU_ShadowRay s;
+                                s.origin = hit.p + n * 0.005f;
+                                s.direction = L;
+                        s.maxDistance = dist - 0.002f;
+                        s.pixelIndex = index;
+                                s.contribution = unoccluded * ray.throughput;
+                                s.pad0 = 0.0f;
+                                shadowRays[out] = s;
+                            } else {
+                                atomic_fetch_add_explicit(&shadowQueueOverflowCount[0], 1u, memory_order_relaxed);
+                                raytracing::ray shadowRay;
+                        shadowRay.origin = hit.p + n * 0.005f;
+                        shadowRay.direction = L;
+                        shadowRay.min_distance = 0.0f;
+                        shadowRay.max_distance = dist - 0.002f;
+                        
+                        raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
+                        typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
+                        result = inter.intersect(shadowRay, accel, 0xFE);
+                        
+                        if (result.type == raytracing::intersection_type::none) {
+                            radiance += unoccluded;
                         }
                     }
-                    float cosTheta = max(0.0f, dot(n, L));
-                    radiance += Li * (f_diffuse + f_specular) * cosTheta;
+                } else {
+                    raytracing::ray shadowRay;
+                    shadowRay.origin = hit.p + n * 0.005f;
+                    shadowRay.direction = L;
+                    shadowRay.min_distance = 0.0f;
+                    shadowRay.max_distance = dist - 0.002f;
+                    
+                    raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
+                    typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
+                    result = inter.intersect(shadowRay, accel, 0xFE);
+                    
+                    if (result.type == raytracing::intersection_type::none) {
+                        radiance += unoccluded;
+                    }
                 }
             }
         }
@@ -1257,49 +2103,81 @@ kernel void shade_surface(
                 float p_light_emit;
                 sample_emissive_triangle(&rng_dl, hit.p, emissiveTriangles, emissiveTriangleCDF, emissiveTriangleCount, uPick, L_emit, Li_emit, dist_emit, p_light_emit);
                 if (p_light_emit > 0.0f && (Li_emit.x > 0.0f || Li_emit.y > 0.0f || Li_emit.z > 0.0f)) {
-                    raytracing::ray shadowRay;
-                    shadowRay.origin = hit.p + n * 0.005f;
-                    shadowRay.direction = L_emit;
-                    shadowRay.min_distance = 0.0f;
-                    shadowRay.max_distance = dist_emit - 0.002f;
-                    
-                    raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
-                    typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-                    result = inter.intersect(shadowRay, accel, 0xFE);
-                    
-                    if (result.type == raytracing::intersection_type::none) {
-                        float3 wi = L_emit;
-                        float3 wi_l = float3(dot(wi, ss), dot(wi, ts), dot(wi, n));
-                        if (wo_l.z * wi_l.z > 0.0f) {
-                            float coatProbDL = fresnel_dielectric(abs(wo_l.z), 1.0f, mat.eta.x);
-                            float branchProb = clamp(coatProbDL, 0.25f, 0.75f);
-                            float p_light = p_light_emit;
-                            
-                            float F_i = fresnel_dielectric(abs(wi_l.z), 1.0f, mat.eta.x);
-                            float F_o = fresnel_dielectric(abs(wo_l.z), 1.0f, mat.eta.x);
-                            float3 f_diffuse = albedo * (1.0f - F_i) * (1.0f - F_o) * (1.0f / M_PI_F);
-                            float p_diffuse = (1.0f - branchProb) * abs(wi_l.z) / M_PI_F;
-                            float w_diffuse = (p_light * p_light) / (p_light * p_light + p_diffuse * p_diffuse + 1e-5f);
-                            f_diffuse *= w_diffuse;
-                            
-                            float3 f_specular = float3(0.0f);
-                            float3 wh_l = wo_l + wi_l;
-                            if (wh_l.x != 0.0f || wh_l.y != 0.0f || wh_l.z != 0.0f) {
-                                wh_l = normalize(wh_l);
-                                if (wh_l.z < 0.0f) wh_l = -wh_l;
-                                float denom = 4.0f * abs(wi_l.z) * abs(wo_l.z);
-                                if (denom > 1e-6f) {
-                                    float F_spec = fresnel_dielectric(abs(dot(wi_l, wh_l)), 1.0f, mat.eta.x);
-                                    float D_spec = trowbridge_reitz_D(wh_l, alphax, alphay);
-                                    float G_spec = trowbridge_reitz_G(wo_l, wi_l, alphax, alphay);
-                                    f_specular = mat.k * F_spec * D_spec * G_spec / denom;
-                                    float p_spec = branchProb * trowbridge_reitz_visible_wm_pdf(wo_l, wh_l, alphax, alphay) / (4.0f * max(abs(dot(wo_l, wh_l)), 1e-6f));
-                                    float w_spec = (p_light * p_light) / (p_light * p_light + p_spec * p_spec + 1e-5f);
-                                    f_specular *= w_spec;
+                    float3 wi = L_emit;
+                    float3 wi_l = float3(dot(wi, ss), dot(wi, ts), dot(wi, n));
+                    if (wo_l.z * wi_l.z > 0.0f) {
+                        float coatProbDL = fresnel_dielectric(abs(wo_l.z), 1.0f, mat.eta.x);
+                        float branchProb = clamp(coatProbDL, 0.25f, 0.75f);
+                        float p_light = p_light_emit;
+                        
+                        float F_i = fresnel_dielectric(abs(wi_l.z), 1.0f, mat.eta.x);
+                        float F_o = fresnel_dielectric(abs(wo_l.z), 1.0f, mat.eta.x);
+                        float3 f_diffuse = albedo * (1.0f - F_i) * (1.0f - F_o) * (1.0f / M_PI_F);
+                        float p_diffuse = (1.0f - branchProb) * abs(wi_l.z) / M_PI_F;
+                        float w_diffuse = p_light / max(1e-8f, p_light + p_diffuse);
+                        f_diffuse *= w_diffuse;
+                        
+                        float3 f_specular = float3(0.0f);
+                        float3 wh_l = wo_l + wi_l;
+                        if (wh_l.x != 0.0f || wh_l.y != 0.0f || wh_l.z != 0.0f) {
+                            wh_l = normalize(wh_l);
+                            if (wh_l.z < 0.0f) wh_l = -wh_l;
+                            float denom = 4.0f * abs(wi_l.z) * abs(wo_l.z);
+                            if (denom > 1e-6f) {
+                                float F_spec = fresnel_dielectric(abs(dot(wi_l, wh_l)), 1.0f, mat.eta.x);
+                                float D_spec = trowbridge_reitz_D(wh_l, alphax, alphay);
+                                float G_spec = trowbridge_reitz_G(wo_l, wi_l, alphax, alphay);
+                                f_specular = mat.k * F_spec * D_spec * G_spec / denom;
+                                float p_spec = branchProb * trowbridge_reitz_visible_wm_pdf(wo_l, wh_l, alphax, alphay) / (4.0f * max(abs(dot(wo_l, wh_l)), 1e-6f));
+                                float w_spec = p_light / max(1e-8f, p_light + p_spec);
+                                f_specular *= w_spec;
+                            }
+                        }
+                        float cosTheta = max(0.0f, dot(n, wi));
+                        float3 unoccludedEmit = (Li_emit * (f_diffuse + f_specular) * cosTheta) * invEmissiveSamples;
+
+                        bool useQueuedShadow = (enableQueuedShadowRays != 0u);
+                        if (useQueuedShadow) {
+                            uint out = atomic_fetch_add_explicit(&shadowRayCount[0], 1u, memory_order_relaxed);
+                            if (out < shadowQueueCapacity) {
+                                GPU_ShadowRay s;
+                                s.origin = hit.p + n * 0.005f;
+                                s.direction = L_emit;
+                                s.maxDistance = dist_emit - 0.002f;
+                                s.pixelIndex = index;
+                                s.contribution = unoccludedEmit * ray.throughput;
+                                s.pad0 = 0.0f;
+                                shadowRays[out] = s;
+                            } else {
+                                atomic_fetch_add_explicit(&shadowQueueOverflowCount[0], 1u, memory_order_relaxed);
+                                raytracing::ray shadowRay;
+                                shadowRay.origin = hit.p + n * 0.005f;
+                                shadowRay.direction = L_emit;
+                                shadowRay.min_distance = 0.0f;
+                                shadowRay.max_distance = dist_emit - 0.002f;
+                                
+                                raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
+                                typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
+                                result = inter.intersect(shadowRay, accel, 0xFE);
+                                
+                                if (result.type == raytracing::intersection_type::none) {
+                                    radiance += unoccludedEmit;
                                 }
                             }
-                            float cosTheta = max(0.0f, dot(n, wi));
-                            radiance += (Li_emit * (f_diffuse + f_specular) * cosTheta) * invEmissiveSamples;
+                        } else {
+                            raytracing::ray shadowRay;
+                            shadowRay.origin = hit.p + n * 0.005f;
+                            shadowRay.direction = L_emit;
+                            shadowRay.min_distance = 0.0f;
+                            shadowRay.max_distance = dist_emit - 0.002f;
+                            
+                            raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
+                            typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
+                            result = inter.intersect(shadowRay, accel, 0xFE);
+                            
+                            if (result.type == raytracing::intersection_type::none) {
+                                radiance += unoccludedEmit;
+                            }
                         }
                     }
                 }
@@ -1373,6 +2251,8 @@ kernel void shade_surface(
         rays[index].direction = wi;
         rays[index].tMax = 1e30f;
         rays[index].lastSpecularBounce = 0;
+        rays[index].prevRU = ray.prevRU;
+        rays[index].prevRL = ray.prevRU / max(pdf, 1e-8f);
         
         float3 updatedThroughput = rays[index].throughput * f_bounce * abs(wi_l.z) / pdf;
         if (isnan(updatedThroughput.x) || isnan(updatedThroughput.y) || isnan(updatedThroughput.z) || 
@@ -1464,6 +2344,8 @@ kernel void shade_surface(
         rays[index].direction = wi;
         rays[index].tMax = 1e30f;
         rays[index].lastSpecularBounce = 0;
+        rays[index].prevRU = ray.prevRU;
+        rays[index].prevRL = ray.prevRU / max(pdf, 1e-8f);
         
         float3 updatedThroughput = rays[index].throughput * f_bounce * abs(wi_l.z) / max(1e-5f, pdf);
         if (isnan(updatedThroughput.x) || isnan(updatedThroughput.y) || isnan(updatedThroughput.z) || 
@@ -1492,6 +2374,9 @@ kernel void shade_surface(
             float p_light_area = 0.0f;
             
             if (light.type == 2) { // Infinite / Ambient Approximation
+                if (is_null_texture(envMap)) {
+                    continue;
+                }
                 sample_infinite_light(&rng_dl, n, light, envMap, envMapMarginalCDF, envMapConditionalCDF, L, Li, dist, p_light_infinite);
             } else if (light.type == 0) { // Point
                 float3 toLight = light.position - hit.p;
@@ -1583,26 +2468,59 @@ kernel void shade_surface(
                 dist = 1e30f;
             }
             
-            // Shadow Ray
-            raytracing::ray shadowRay;
-            shadowRay.origin = hit.p + n * 0.005f;
-            shadowRay.direction = L;
-            shadowRay.min_distance = 0.0f;
-            shadowRay.max_distance = dist - 0.002f;
-            
-            raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
-            typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-            result = inter.intersect(shadowRay, accel, 0xFE);
-            
-            if (result.type == raytracing::intersection_type::none) {
-                float cosTheta = max(0.0f, dot(n, L));
-                bool useMIS = (lights[i].type == 2 || lights[i].type == 6);
-                float p_light = (lights[i].type == 2) ? p_light_infinite : p_light_area;
-                float p_bsdf = cosTheta * (1.0f / M_PI_F);
-                float w_light = useMIS
-                    ? (p_light * p_light) / (p_light * p_light + p_bsdf * p_bsdf + 1e-5f)
-                    : 1.0f;
-                radiance += albedo * Li * cosTheta * (1.0f / M_PI_F) * w_light;
+            float cosTheta = max(0.0f, dot(n, L));
+            bool useMIS = (lights[i].type == 2 || lights[i].type == 6);
+            float p_light = (lights[i].type == 2) ? p_light_infinite : p_light_area;
+            float p_bsdf = cosTheta * (1.0f / M_PI_F);
+            float w_light = useMIS
+                ? (p_light / max(1e-8f, p_light + p_bsdf))
+                : 1.0f;
+            float3 unoccluded = albedo * Li * cosTheta * (1.0f / M_PI_F) * w_light;
+
+            bool useQueuedShadow = (enableQueuedShadowRays != 0u);
+            if (useQueuedShadow) {
+                uint out = atomic_fetch_add_explicit(&shadowRayCount[0], 1u, memory_order_relaxed);
+                    if (out < shadowQueueCapacity) {
+                        GPU_ShadowRay s;
+                        s.origin = hit.p + n * 0.005f;
+                        s.direction = L;
+                    s.maxDistance = dist - 0.002f;
+                    s.pixelIndex = index;
+                        s.contribution = unoccluded * throughput;
+                        s.pad0 = 0.0f;
+                        shadowRays[out] = s;
+                    } else {
+                        atomic_fetch_add_explicit(&shadowQueueOverflowCount[0], 1u, memory_order_relaxed);
+                        // Queue overflow fallback to inline shadow test to avoid silently dropping direct lighting.
+                    raytracing::ray shadowRay;
+                    shadowRay.origin = hit.p + n * 0.005f;
+                    shadowRay.direction = L;
+                    shadowRay.min_distance = 0.0f;
+                    shadowRay.max_distance = dist - 0.002f;
+                    
+                    raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
+                    typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
+                    result = inter.intersect(shadowRay, accel, 0xFE);
+                    
+                    if (result.type == raytracing::intersection_type::none) {
+                        radiance += unoccluded;
+                    }
+                }
+            } else {
+                // Shadow Ray
+                raytracing::ray shadowRay;
+                shadowRay.origin = hit.p + n * 0.005f;
+                shadowRay.direction = L;
+                shadowRay.min_distance = 0.0f;
+                shadowRay.max_distance = dist - 0.002f;
+                
+                raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
+                typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
+                result = inter.intersect(shadowRay, accel, 0xFE);
+                
+                if (result.type == raytracing::intersection_type::none) {
+                    radiance += unoccluded;
+                }
             }
         }
         
@@ -1618,28 +2536,60 @@ kernel void shade_surface(
                 sample_emissive_triangle(&rng_dl, hit.p, emissiveTriangles, emissiveTriangleCDF, emissiveTriangleCount, uPick, L_emit, Li_emit, dist_emit, p_light_emit);
                 
                 if (p_light_emit > 0.0f && (Li_emit.x > 0.0f || Li_emit.y > 0.0f || Li_emit.z > 0.0f)) {
-                    raytracing::ray shadowRay;
-                    shadowRay.origin = hit.p + n * 0.005f;
-                    shadowRay.direction = L_emit;
-                    shadowRay.min_distance = 0.0f;
-                    shadowRay.max_distance = dist_emit - 0.002f;
-                    
-                    raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
-                    typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-                    result = inter.intersect(shadowRay, accel, 0xFE);
-                    
-                    if (result.type == raytracing::intersection_type::none) {
-                        float cosTheta = max(0.0f, dot(n, L_emit));
-                        float p_bsdf = cosTheta * (1.0f / M_PI_F);
-                        float w_light = (p_light_emit * p_light_emit) / (p_light_emit * p_light_emit + p_bsdf * p_bsdf + 1e-5f);
-                        radiance += (albedo * Li_emit * cosTheta * (1.0f / M_PI_F) * w_light) * invEmissiveSamples;
+                    float cosTheta = max(0.0f, dot(n, L_emit));
+                    float p_bsdf = cosTheta * (1.0f / M_PI_F);
+                    float w_light = p_light_emit / max(1e-8f, p_light_emit + p_bsdf);
+                    float3 unoccludedEmit = (albedo * Li_emit * cosTheta * (1.0f / M_PI_F) * w_light) * invEmissiveSamples;
+
+                    bool useQueuedShadow = (enableQueuedShadowRays != 0u);
+                    if (useQueuedShadow) {
+                        uint out = atomic_fetch_add_explicit(&shadowRayCount[0], 1u, memory_order_relaxed);
+                        if (out < shadowQueueCapacity) {
+                            GPU_ShadowRay sray;
+                            sray.origin = hit.p + n * 0.005f;
+                            sray.direction = L_emit;
+                            sray.maxDistance = dist_emit - 0.002f;
+                            sray.pixelIndex = index;
+                            sray.contribution = unoccludedEmit * throughput;
+                            sray.pad0 = 0.0f;
+                            shadowRays[out] = sray;
+                        } else {
+                            atomic_fetch_add_explicit(&shadowQueueOverflowCount[0], 1u, memory_order_relaxed);
+                            raytracing::ray shadowRay;
+                            shadowRay.origin = hit.p + n * 0.005f;
+                            shadowRay.direction = L_emit;
+                            shadowRay.min_distance = 0.0f;
+                            shadowRay.max_distance = dist_emit - 0.002f;
+                            
+                            raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
+                            typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
+                            result = inter.intersect(shadowRay, accel, 0xFE);
+                            
+                            if (result.type == raytracing::intersection_type::none) {
+                                radiance += unoccludedEmit;
+                            }
+                        }
+                    } else {
+                        raytracing::ray shadowRay;
+                        shadowRay.origin = hit.p + n * 0.005f;
+                        shadowRay.direction = L_emit;
+                        shadowRay.min_distance = 0.0f;
+                        shadowRay.max_distance = dist_emit - 0.002f;
+                        
+                        raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
+                        typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
+                        result = inter.intersect(shadowRay, accel, 0xFE);
+                        
+                        if (result.type == raytracing::intersection_type::none) {
+                            radiance += unoccludedEmit;
+                        }
                     }
                 }
             }
         }
         
         
-        float3 addedLight = clamp_firefly(radiance * throughput, 10.0f);
+        float3 addedLight = radiance * throughput;
         
         if (!isnan(addedLight.x) && !isnan(addedLight.y) && !isnan(addedLight.z) &&
             !isinf(addedLight.x) && !isinf(addedLight.y) && !isinf(addedLight.z)) {
@@ -1674,6 +2624,8 @@ kernel void shade_surface(
             rays[index].active = false;
             return;
         }
+        rays[index].prevRU = ray.prevRU;
+        rays[index].prevRL = ray.prevRU / max(pdf, 1e-8f);
         
         float3 f_bounce = albedo / M_PI_F;
         float3 updatedThroughput = rays[index].throughput * f_bounce * abs(z_diff) / pdf;

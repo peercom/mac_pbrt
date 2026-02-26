@@ -2,6 +2,7 @@ import Foundation
 
 public struct PerspectiveCamera: ProjectiveCamera {
     public let cameraToWorld: Transform
+    public let mediumName: String
     public let cameraToScreen: Transform
     public let rasterToScreen: Transform
     public let screenToRaster: Transform
@@ -15,11 +16,12 @@ public struct PerspectiveCamera: ProjectiveCamera {
     public let dx, dy: Vector3f
     public let fullResolution: (x: Int, y: Int)
 
-    public init(cameraToWorld: Transform, screenWindow: Bounds3f, 
+    public init(cameraToWorld: Transform, screenWindow: Bounds3f,
                 shutterOpen: Float, shutterClose: Float,
                 lensRadius: Float, focalDistance: Float,
-                fov: Float, fullResolution: (x: Int, y: Int)) {
+                fov: Float, fullResolution: (x: Int, y: Int), mediumName: String = "") {
         self.cameraToWorld = cameraToWorld
+        self.mediumName = mediumName
         self.lensRadius = lensRadius
         self.focalDistance = focalDistance
         self.fullResolution = fullResolution

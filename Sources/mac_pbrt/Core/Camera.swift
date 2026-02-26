@@ -4,9 +4,14 @@ public protocol Camera {
     var cameraToWorld: Transform { get }
     var shutterOpen: Float { get }
     var shutterClose: Float { get }
+    var mediumName: String { get }
     // film, medium...
 
     func generateRay(sample: CameraSample) -> (ray: Ray, weight: Float)
+}
+
+public extension Camera {
+    var mediumName: String { "" }
 }
 
 public struct CameraSample {

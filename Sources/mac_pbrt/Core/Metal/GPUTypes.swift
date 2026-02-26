@@ -8,14 +8,20 @@ public struct GPU_Ray {
     public var tMax: Float
     public var active: Bool
     public var lastSpecularBounce: UInt32
+    public var mediumIndex: Int32
+    public var prevRU: Float
+    public var prevRL: Float
     
-    public init(origin: simd_float3, direction: simd_float3, throughput: simd_float3, tMax: Float, active: Bool, lastSpecularBounce: UInt32 = 1) {
+    public init(origin: simd_float3, direction: simd_float3, throughput: simd_float3, tMax: Float, active: Bool, lastSpecularBounce: UInt32 = 1, mediumIndex: Int32 = -1, prevRU: Float = 1.0, prevRL: Float = 1.0) {
         self.origin = origin
         self.direction = direction
         self.throughput = throughput
         self.tMax = tMax
         self.active = active
         self.lastSpecularBounce = lastSpecularBounce
+        self.mediumIndex = mediumIndex
+        self.prevRU = prevRU
+        self.prevRL = prevRL
     }
 }
 
@@ -43,12 +49,16 @@ public struct GPU_InstanceData {
     public var vertexOffset: UInt32
     public var indexOffset: UInt32
     public var materialIndex: Int32
+    public var insideMediumIndex: Int32
+    public var outsideMediumIndex: Int32
     public var objectToWorld: simd_float4x3
     
-    public init(vertexOffset: UInt32, indexOffset: UInt32, materialIndex: Int32, objectToWorld: simd_float4x3) {
+    public init(vertexOffset: UInt32, indexOffset: UInt32, materialIndex: Int32, insideMediumIndex: Int32 = -1, outsideMediumIndex: Int32 = -1, objectToWorld: simd_float4x3) {
         self.vertexOffset = vertexOffset
         self.indexOffset = indexOffset
         self.materialIndex = materialIndex
+        self.insideMediumIndex = insideMediumIndex
+        self.outsideMediumIndex = outsideMediumIndex
         self.objectToWorld = objectToWorld
     }
 }
