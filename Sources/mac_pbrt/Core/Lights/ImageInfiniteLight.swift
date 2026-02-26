@@ -176,7 +176,12 @@ public class ImageInfiniteLight: EnvironmentLight {
     }
     
     public func sampleLi(si: Interaction, u: (x: Float, y: Float)) -> (lightIntensity: Spectrumf, wi: Vector3f, pdf: Float, visibility: VisibilityTester) {
-        let (uv, mapPdf, _) = distribution.sample(u: simd_float2(u.x, u.y))
+        return sampleLi(si: si, u: u, allowIncompletePDF: false)
+    }
+
+    public func sampleLi(si: Interaction, u: (x: Float, y: Float), allowIncompletePDF: Bool) -> (lightIntensity: Spectrumf, wi: Vector3f, pdf: Float, visibility: VisibilityTester) {
+        let dist = allowIncompletePDF ? compensatedDistribution : distribution
+        let (uv, mapPdf, _) = dist.sample(u: simd_float2(u.x, u.y))
         if mapPdf == 0 {
             return (Spectrumf(constant: 0), Vector3f(0, 1, 0), 0, VisibilityTester(p0: si, p1: si))
         }
@@ -200,6 +205,13 @@ public class ImageInfiniteLight: EnvironmentLight {
         
         let rad = L * Spectrumf(values: [pixel.x, pixel.y, pixel.z, 1.0])
         return (rad, wi, pdf, vis)
+    }
+
+    public func pdfLi(wi: Vector3f, allowIncompletePDF: Bool) -> Float {
+        let wLight = worldToLight.apply(wi).normalized()
+        let uv = equalAreaSphereToSquare(simd_float3(wLight.x, wLight.y, wLight.z))
+        let mapPdf = (allowIncompletePDF ? compensatedDistribution : distribution).pdf(p: uv)
+        return mapPdf / (4.0 * Float.pi)
     }
     
     public func le(ray: Ray) -> Spectrumf {

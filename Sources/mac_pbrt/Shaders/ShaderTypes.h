@@ -11,7 +11,8 @@ typedef struct {
   bool active;
   unsigned int lastSpecularBounce;
   int mediumIndex; // -1: vacuum/none, >=0: medium slot
-  float prevBSDFPdf;
+  float prevRU;
+  float prevRL;
 } GPU_Ray;
 
 typedef struct {
