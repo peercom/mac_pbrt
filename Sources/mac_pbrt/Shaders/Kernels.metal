@@ -410,6 +410,56 @@ inline void sample_infinite_light(thread RNG* rng, float3 n, GPU_Light light, te
     dist = 1e30f;
 }
 
+inline void sample_area_light(thread RNG* rng, float3 hitP, GPU_Light light, thread float3& L, thread float3& Li, thread float& dist, thread float& p_light) {
+    float area = max(0.0f, light.coneAngles.x);
+    if (area <= 0.0f) {
+        L = float3(0.0f, 1.0f, 0.0f);
+        Li = float3(0.0f);
+        dist = 1e30f;
+        p_light = 0.0f;
+        return;
+    }
+    
+    float3 nLight = normalize(light.direction);
+    if (length(nLight) < 1e-6f || isnan(nLight.x) || isnan(nLight.y) || isnan(nLight.z)) {
+        nLight = float3(0.0f, 1.0f, 0.0f);
+    }
+    
+    float3 t1 = (abs(nLight.x) > 0.1f) ? normalize(cross(float3(0, 1, 0), nLight)) : normalize(cross(float3(1, 0, 0), nLight));
+    float3 t2 = cross(nLight, t1);
+    
+    // Approximate emitter as a disk with matching area.
+    float radius = sqrt(area / M_PI_F);
+    float u1 = rand_float(rng);
+    float u2 = rand_float(rng);
+    float r = sqrt(u1) * radius;
+    float phi = 2.0f * M_PI_F * u2;
+    float2 d = float2(r * cos(phi), r * sin(phi));
+    
+    float3 pLight = light.position + d.x * t1 + d.y * t2;
+    float3 toLight = pLight - hitP;
+    dist = length(toLight);
+    if (dist <= 1e-6f) {
+        L = nLight;
+        Li = float3(0.0f);
+        dist = 1e30f;
+        p_light = 0.0f;
+        return;
+    }
+    
+    L = toLight / dist;
+    float cosThetaLight = max(0.0f, dot(nLight, -L));
+    
+    // Uniform area sampling: pA = 1/area, convert through geometry term.
+    if (cosThetaLight > 0.0f) {
+        Li = light.color * (area * cosThetaLight) / max(dist * dist, 1e-6f);
+        p_light = max(0.0f, (dist * dist) / max(cosThetaLight * area, 1e-8f));
+    } else {
+        Li = float3(0.0f);
+        p_light = 0.0f;
+    }
+}
+
 inline float3 clamp_firefly(float3 L, float maxLuminance) {
     float lum = 0.2126f * L.x + 0.7152f * L.y + 0.0722f * L.z;
     if (lum > maxLuminance) {
@@ -678,6 +728,7 @@ kernel void shade_surface(
             float3 L;
             float3 Li;
             float dist;
+            float p_light_area = 0.0f;
             
             if (light.type == 2) {
                 sample_infinite_light(&rng_dl, n, light, envMap, envMapMarginalCDF, envMapConditionalCDF, L, Li, dist, p_light_infinite);
@@ -687,13 +738,7 @@ kernel void shade_surface(
                 L = toLight / dist;
                 Li = light.color / (dist * dist);
             } else if (light.type == 6) { // Diffuse area (approximate center+normal model)
-                float3 toLight = light.position - hit.p;
-                dist = length(toLight);
-                L = toLight / max(dist, 1e-6f);
-                float3 nLight = normalize(light.direction);
-                float cosThetaLight = max(0.0f, dot(nLight, -L));
-                float area = max(0.0f, light.coneAngles.x);
-                Li = (cosThetaLight > 0.0f && area > 0.0f) ? light.color * (area * cosThetaLight) / max(dist * dist, 1e-6f) : float3(0.0f);
+                sample_area_light(&rng_dl, hit.p, light, L, Li, dist, p_light_area);
             } else if (light.type == 1) { // Distant
                 L = normalize(light.direction);
                 Li = light.color;
@@ -784,10 +829,10 @@ kernel void shade_surface(
                                 float3 f_light = F_light * D_light * G_light / denom;
                                 
                                 // MIS Weight for Direct Light Sample
-                                bool isInfiniteLight = (lights[i].type == 2);
-                                float p_light = isInfiniteLight ? p_light_infinite : 1.0f;
+                                bool useMIS = (lights[i].type == 2 || lights[i].type == 6);
+                                float p_light = (lights[i].type == 2) ? p_light_infinite : p_light_area;
                                 float p_spec = D_light * abs(wh_l.z) / (4.0f * abs(dot(wo_l, wh_l)));
-                                float w_light = isInfiniteLight
+                                float w_light = useMIS
                                     ? (p_light * p_light) / (p_light * p_light + p_spec * p_spec + 1e-5f)
                                     : 1.0f;
                                 
@@ -875,6 +920,7 @@ kernel void shade_surface(
             float3 Li;
             float dist;
             float p_light_infinite = 1.0f;
+            float p_light_area = 0.0f;
             
             if (light.type == 2) {
                 sample_infinite_light(&rng_dl, n, light, envMap, envMapMarginalCDF, envMapConditionalCDF, L, Li, dist, p_light_infinite);
@@ -884,13 +930,7 @@ kernel void shade_surface(
                 L = toLight / dist;
                 Li = light.color / (dist * dist);
             } else if (light.type == 6) { // Diffuse area (approximate center+normal model)
-                float3 toLight = light.position - hit.p;
-                dist = length(toLight);
-                L = toLight / max(dist, 1e-6f);
-                float3 nLight = normalize(light.direction);
-                float cosThetaLight = max(0.0f, dot(nLight, -L));
-                float area = max(0.0f, light.coneAngles.x);
-                Li = (cosThetaLight > 0.0f && area > 0.0f) ? light.color * (area * cosThetaLight) / max(dist * dist, 1e-6f) : float3(0.0f);
+                sample_area_light(&rng_dl, hit.p, light, L, Li, dist, p_light_area);
             } else if (light.type == 1) { // Distant
                 L = normalize(light.direction);
                 Li = light.color;
@@ -971,8 +1011,8 @@ kernel void shade_surface(
                 if (wo_l.z * wi_l.z > 0.0f) {
                     float coatProbDL = fresnel_dielectric(abs(wo_l.z), 1.0f, mat.eta.x);
                     float branchProb = clamp(coatProbDL, 0.25f, 0.75f);
-                    bool isInfiniteLight = (lights[i].type == 2);
-                    float p_light = isInfiniteLight ? p_light_infinite : 1.0f;
+                    bool useMIS = (lights[i].type == 2 || lights[i].type == 6);
+                    float p_light = (lights[i].type == 2) ? p_light_infinite : p_light_area;
                     
                     // Diffuse Lobe
                     float F_i = fresnel_dielectric(abs(wi_l.z), 1.0f, mat.eta.x); 
@@ -981,7 +1021,7 @@ kernel void shade_surface(
                     
                     // MIS Weight Diffuse
                     float p_diffuse = (1.0f - branchProb) * abs(wi_l.z) / M_PI_F;
-                    float w_diffuse = isInfiniteLight
+                    float w_diffuse = useMIS
                         ? (p_light * p_light) / (p_light * p_light + p_diffuse * p_diffuse + 1e-5f)
                         : 1.0f;
                     f_diffuse *= w_diffuse;
@@ -1002,7 +1042,7 @@ kernel void shade_surface(
                             
                             // MIS Weight Specular
                             float p_spec = branchProb * D_spec * abs(wh_l.z) / (4.0f * abs(dot(wo_l, wh_l)));
-                            float w_spec = isInfiniteLight
+                            float w_spec = useMIS
                                 ? (p_light * p_light) / (p_light * p_light + p_spec * p_spec + 1e-5f)
                                 : 1.0f;
                             f_specular *= w_spec;
@@ -1190,6 +1230,7 @@ kernel void shade_surface(
             float3 Li;
             float dist;
             float p_light_infinite = 1.0f;
+            float p_light_area = 0.0f;
             
             if (light.type == 2) { // Infinite / Ambient Approximation
                 sample_infinite_light(&rng_dl, n, light, envMap, envMapMarginalCDF, envMapConditionalCDF, L, Li, dist, p_light_infinite);
@@ -1199,13 +1240,7 @@ kernel void shade_surface(
                 L = toLight / dist;
                 Li = light.color / (dist * dist);
             } else if (light.type == 6) { // Diffuse area (approximate center+normal model)
-                float3 toLight = light.position - hit.p;
-                dist = length(toLight);
-                L = toLight / max(dist, 1e-6f);
-                float3 nLight = normalize(light.direction);
-                float cosThetaLight = max(0.0f, dot(nLight, -L));
-                float area = max(0.0f, light.coneAngles.x);
-                Li = (cosThetaLight > 0.0f && area > 0.0f) ? light.color * (area * cosThetaLight) / max(dist * dist, 1e-6f) : float3(0.0f);
+                sample_area_light(&rng_dl, hit.p, light, L, Li, dist, p_light_area);
             } else if (light.type == 1) { // Distant
                 L = normalize(light.direction);
                 Li = light.color;
