@@ -44,6 +44,7 @@ public class WavefrontIntegrator: Integrator {
     private var emissiveTriangleBuffer: MTLBuffer?
     private var emissiveTriangleCount: UInt32 = 0
     private var emissiveTriangleCDFBuffer: MTLBuffer?
+    private var emissiveNEESamples: UInt32 = 2
     private var materialBuffer: MTLBuffer?
     private var instanceDataBuffer: MTLBuffer?
     private var textures: [MTLTexture] = []
@@ -835,6 +836,8 @@ public class WavefrontIntegrator: Integrator {
                     var emissiveCount = self.emissiveTriangleCount
                     shadeEncoder.setBytes(&emissiveCount, length: MemoryLayout<UInt32>.size, index: 17)
                     shadeEncoder.setBuffer(emissiveCDFBuf, offset: 0, index: 18)
+                    var emissiveSamples = self.emissiveNEESamples
+                    shadeEncoder.setBytes(&emissiveSamples, length: MemoryLayout<UInt32>.size, index: 19)
                     
                     shadeEncoder.dispatchThreads(threadsPerGrid, threadsPerThreadgroup: threadsPerThreadgroup)
                     shadeEncoder.endEncoding()
