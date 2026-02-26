@@ -765,6 +765,12 @@ public class WavefrontIntegrator: Integrator {
                     let boundsScale = simd_float2(tan(fov * Float.pi / 180.0 * 0.5), 0)
                     return GPU_Light(color: proj.I.toSIMD3(), position: proj.pLight.toSIMD3(), direction: simd_float3(0,0,0), type: 5, worldToLight: T, coneAngles: boundsScale, texIndex: mapIndex)
                 } else if let area = light as? DiffuseAreaLight {
+                    // When emissive triangles are available, they provide the
+                    // geometric area-light sampling path. Skip the legacy
+                    // analytic area-light approximation to avoid mixed estimators.
+                    if self.emissiveTriangleCount > 0 {
+                        return nil
+                    }
                     let bounds = area.shape.bounds()
                     let cx = (bounds.pMin.x + bounds.pMax.x) * 0.5
                     let cy = (bounds.pMin.y + bounds.pMax.y) * 0.5
