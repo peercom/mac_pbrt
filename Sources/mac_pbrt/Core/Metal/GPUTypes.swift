@@ -11,10 +11,11 @@ public struct GPU_Ray {
     public var mediumIndex: Int32
     public var prevRU: Float
     public var prevRL: Float
+    public var throughputLambda: simd_float4
     public var lambda: simd_float4
     public var lambdaPDF: simd_float4
     
-    public init(origin: simd_float3, direction: simd_float3, throughput: simd_float3, tMax: Float, active: Bool, lastSpecularBounce: UInt32 = 1, mediumIndex: Int32 = -1, prevRU: Float = 1.0, prevRL: Float = 1.0, lambda: simd_float4 = simd_float4(0, 0, 0, 0), lambdaPDF: simd_float4 = simd_float4(1, 1, 1, 1)) {
+    public init(origin: simd_float3, direction: simd_float3, throughput: simd_float3, tMax: Float, active: Bool, lastSpecularBounce: UInt32 = 1, mediumIndex: Int32 = -1, prevRU: Float = 1.0, prevRL: Float = 1.0, throughputLambda: simd_float4 = simd_float4(1, 1, 1, 1), lambda: simd_float4 = simd_float4(0, 0, 0, 0), lambdaPDF: simd_float4 = simd_float4(1, 1, 1, 1)) {
         self.origin = origin
         self.direction = direction
         self.throughput = throughput
@@ -24,6 +25,7 @@ public struct GPU_Ray {
         self.mediumIndex = mediumIndex
         self.prevRU = prevRU
         self.prevRL = prevRL
+        self.throughputLambda = throughputLambda
         self.lambda = lambda
         self.lambdaPDF = lambdaPDF
     }

@@ -20,6 +20,33 @@ inline float sinPhi(float3 w) {
     return (sint == 0.0f) ? 0.0f : clamp(w.y / sint, -1.0f, 1.0f);
 }
 
+inline float gaussian_wavelength(float lambda, float mean, float sigma) {
+    float d = (lambda - mean) / max(sigma, 1e-3f);
+    return exp(-0.5f * d * d);
+}
+
+inline float3 wavelength_to_rgb_basis(float lambda) {
+    float r = gaussian_wavelength(lambda, 610.0f, 35.0f);
+    float g = gaussian_wavelength(lambda, 545.0f, 30.0f);
+    float b = gaussian_wavelength(lambda, 460.0f, 25.0f);
+    return float3(r, g, b);
+}
+
+inline float sample_rgb_spectrum(float3 rgb, float lambda) {
+    float3 basis = wavelength_to_rgb_basis(lambda);
+    float m = max(1e-6f, max(basis.x, max(basis.y, basis.z)));
+    return max(0.0f, dot(rgb, basis / m));
+}
+
+inline float3 spectral_packet_to_rgb(float4 L, float4 lambda, float4 lambdaPDF) {
+    float3 c = float3(0.0f);
+    c += (L.x / max(lambdaPDF.x, 1e-8f)) * wavelength_to_rgb_basis(lambda.x);
+    c += (L.y / max(lambdaPDF.y, 1e-8f)) * wavelength_to_rgb_basis(lambda.y);
+    c += (L.z / max(lambdaPDF.z, 1e-8f)) * wavelength_to_rgb_basis(lambda.z);
+    c += (L.w / max(lambdaPDF.w, 1e-8f)) * wavelength_to_rgb_basis(lambda.w);
+    return 0.25f * c;
+}
+
 // Standard PCG32 Generator State
 struct RNG {
     uint64_t state;
@@ -359,6 +386,7 @@ kernel void generate_rays(
     rays[index].mediumIndex = initialMediumIndex;
     rays[index].prevRU = 1.0f;
     rays[index].prevRL = 1.0f;
+    rays[index].throughputLambda = float4(1.0f);
 
     // P0 spectral groundwork: carry a 4-lambda packet per ray.
     // Stratified sampling in [360nm, 830nm] with uniform PDF.
@@ -1174,6 +1202,12 @@ kernel void shade_surface(
         rays[index].direction = wi;
         rays[index].tMax = 1e30f;
         rays[index].throughput *= albedo;
+        float4 tpL = ray.throughputLambda;
+        tpL.x *= sample_rgb_spectrum(albedo, ray.lambda.x);
+        tpL.y *= sample_rgb_spectrum(albedo, ray.lambda.y);
+        tpL.z *= sample_rgb_spectrum(albedo, ray.lambda.z);
+        tpL.w *= sample_rgb_spectrum(albedo, ray.lambda.w);
+        rays[index].throughputLambda = tpL;
         rays[index].lastSpecularBounce = 1;
         rays[index].prevRU = ray.prevRU;
         rays[index].prevRL = 0.0f;
@@ -1565,6 +1599,7 @@ kernel void shade_surface(
         rays[index].direction = wi;
         rays[index].tMax = 1e30f;
         rays[index].throughput = updatedThroughput;
+        rays[index].throughputLambda = ray.throughputLambda;
         rays[index].lastSpecularBounce = lastSpecularBounce;
         rays[index].prevRU = ray.prevRU;
         rays[index].prevRL = (lastSpecularBounce != 0u) ? 0.0f : (ray.prevRU / max(pdf, 1e-8f));
@@ -1895,6 +1930,7 @@ kernel void shade_surface(
         rays[index].direction = wi;
         rays[index].tMax = 1e30f;
         rays[index].lastSpecularBounce = 0;
+        rays[index].throughputLambda = ray.throughputLambda;
         rays[index].prevRU = ray.prevRU;
         rays[index].prevRL = ray.prevRU / max(pdf, 1e-8f);
         
@@ -2265,6 +2301,7 @@ kernel void shade_surface(
         rays[index].direction = wi;
         rays[index].tMax = 1e30f;
         rays[index].lastSpecularBounce = 0;
+        rays[index].throughputLambda = ray.throughputLambda;
         rays[index].prevRU = ray.prevRU;
         rays[index].prevRL = ray.prevRU / max(pdf, 1e-8f);
         
@@ -2358,6 +2395,7 @@ kernel void shade_surface(
         rays[index].direction = wi;
         rays[index].tMax = 1e30f;
         rays[index].lastSpecularBounce = 0;
+        rays[index].throughputLambda = ray.throughputLambda;
         rays[index].prevRU = ray.prevRU;
         rays[index].prevRL = ray.prevRU / max(pdf, 1e-8f);
         
@@ -2632,6 +2670,7 @@ kernel void shade_surface(
         rays[index].direction = wi;
         rays[index].tMax = 1e30f;
         rays[index].lastSpecularBounce = 0;
+        rays[index].throughputLambda = ray.throughputLambda;
         
         float pdf = z_diff / M_PI_F; // cos(theta) / pi
         if (pdf <= 1e-6f) {
@@ -2643,6 +2682,14 @@ kernel void shade_surface(
         
         float3 f_bounce = albedo / M_PI_F;
         float3 updatedThroughput = rays[index].throughput * f_bounce * abs(z_diff) / pdf;
+        float4 updatedThroughputLambda = ray.throughputLambda;
+        updatedThroughputLambda.x *= sample_rgb_spectrum(albedo, ray.lambda.x) * abs(z_diff) / pdf;
+        updatedThroughputLambda.y *= sample_rgb_spectrum(albedo, ray.lambda.y) * abs(z_diff) / pdf;
+        updatedThroughputLambda.z *= sample_rgb_spectrum(albedo, ray.lambda.z) * abs(z_diff) / pdf;
+        updatedThroughputLambda.w *= sample_rgb_spectrum(albedo, ray.lambda.w) * abs(z_diff) / pdf;
+        rays[index].throughputLambda = updatedThroughputLambda;
+        // Use spectral packet estimate for matte-path throughput.
+        updatedThroughput = spectral_packet_to_rgb(updatedThroughputLambda, ray.lambda, ray.lambdaPDF);
         
         if (isnan(updatedThroughput.x) || isnan(updatedThroughput.y) || isnan(updatedThroughput.z) || 
             isinf(updatedThroughput.x) || isinf(updatedThroughput.y) || isinf(updatedThroughput.z)) {
