@@ -114,6 +114,38 @@ inline float trowbridge_reitz_G(float3 wo, float3 wi, float alphax, float alphay
     return 1.0f / (1.0f + trowbridge_reitz_lambda(wo, alphax, alphay) + trowbridge_reitz_lambda(wi, alphax, alphay));
 }
 
+inline float trowbridge_reitz_G1(float3 w, float alphax, float alphay) {
+    return 1.0f / (1.0f + trowbridge_reitz_lambda(w, alphax, alphay));
+}
+
+inline float trowbridge_reitz_visible_wm_pdf(float3 wo, float3 wm, float alphax, float alphay) {
+    float absCosWo = absCosTheta(wo);
+    if (absCosWo <= 1e-6f) return 0.0f;
+    return trowbridge_reitz_G1(wo, alphax, alphay) * trowbridge_reitz_D(wm, alphax, alphay) * abs(dot(wo, wm)) / absCosWo;
+}
+
+inline float2 sample_uniform_disk_polar(float u1, float u2) {
+    float r = sqrt(u1);
+    float phi = 2.0f * M_PI_F * u2;
+    return float2(r * cos(phi), r * sin(phi));
+}
+
+inline float3 sample_trowbridge_reitz_visible_normal(float3 wo, float alphax, float alphay, float u1, float u2) {
+    float3 wh = normalize(float3(alphax * wo.x, alphay * wo.y, wo.z));
+    if (wh.z < 0.0f) wh = -wh;
+    
+    float3 T1 = (wh.z < 0.99999f) ? normalize(cross(float3(0.0f, 0.0f, 1.0f), wh)) : float3(1.0f, 0.0f, 0.0f);
+    float3 T2 = cross(wh, T1);
+    
+    float2 p = sample_uniform_disk_polar(u1, u2);
+    float h = sqrt(max(0.0f, 1.0f - p.x * p.x));
+    p.y = mix(h, p.y, 0.5f * (1.0f + wh.z));
+    
+    float pz = sqrt(max(0.0f, 1.0f - dot(p, p)));
+    float3 nh = p.x * T1 + p.y * T2 + pz * wh;
+    return normalize(float3(alphax * nh.x, alphay * nh.y, max(1e-6f, nh.z)));
+}
+
 // Math Helpers for HairBxDF
 inline float I0(float x) {
     float val = 0.0f;
@@ -910,7 +942,7 @@ kernel void shade_surface(
                                 // MIS Weight for Direct Light Sample
                                 bool useMIS = (lights[i].type == 2 || lights[i].type == 6);
                                 float p_light = (lights[i].type == 2) ? p_light_infinite : p_light_area;
-                                float p_spec = D_light * abs(wh_l.z) / (4.0f * abs(dot(wo_l, wh_l)));
+                                float p_spec = trowbridge_reitz_visible_wm_pdf(wo_l, wh_l, alphax, alphay) / (4.0f * max(abs(dot(wo_l, wh_l)), 1e-6f));
                                 float w_light = useMIS
                                     ? (p_light * p_light) / (p_light * p_light + p_spec * p_spec + 1e-5f)
                                     : 1.0f;
@@ -956,7 +988,7 @@ kernel void shade_surface(
                                 float D_light = trowbridge_reitz_D(wh_l, alphax, alphay);
                                 float G_light = trowbridge_reitz_G(wo_l, wi_l, alphax, alphay);
                                 float3 f_light = F_light * D_light * G_light / denom;
-                                float p_spec = D_light * abs(wh_l.z) / (4.0f * abs(dot(wo_l, wh_l)));
+                                float p_spec = trowbridge_reitz_visible_wm_pdf(wo_l, wh_l, alphax, alphay) / (4.0f * max(abs(dot(wo_l, wh_l)), 1e-6f));
                                 float w_light = (p_light_emit * p_light_emit) / (p_light_emit * p_light_emit + p_spec * p_spec + 1e-5f);
                                 float cosTheta = max(0.0f, dot(n, wi));
                                 radiance += (Li_emit * f_light * w_light * cosTheta) * invEmissiveSamples;
@@ -978,12 +1010,7 @@ kernel void shade_surface(
         float rnd1 = rand_float(&rng);
         float rnd2 = rand_float(&rng);
         
-        float phi = 2.0f * M_PI_F * rnd2;
-        float tanTheta2 = alphax * alphax * rnd1 / (1.0f - rnd1);
-        float ct = 1.0f / sqrt(1.0f + tanTheta2);
-        float st = sqrt(max(0.0f, 1.0f - ct * ct));
-        
-        float3 wh_l = float3(st * cos(phi), st * sin(phi), ct);
+        float3 wh_l = sample_trowbridge_reitz_visible_normal(wo_l, alphax, alphay, rnd1, rnd2);
         if (wo_l.z * wh_l.z < 0.0f) wh_l = -wh_l;
         
         float3 wi_l = -wo_l + 2.0f * dot(wo_l, wh_l) * wh_l;
@@ -998,7 +1025,8 @@ kernel void shade_surface(
         float D_bounce = trowbridge_reitz_D(wh_l, alphax, alphay);
         float G_bounce = trowbridge_reitz_G(wo_l, wi_l, alphax, alphay);
         
-        float pdf = D_bounce * abs(wh_l.z) / (4.0f * dot(wo_l, wh_l));
+        float pdf_wm = trowbridge_reitz_visible_wm_pdf(wo_l, wh_l, alphax, alphay);
+        float pdf = pdf_wm / (4.0f * max(abs(dot(wo_l, wh_l)), 1e-6f));
         if (pdf <= 1e-6f || isnan(pdf) || isinf(pdf)) {
             rays[index].active = false;
             return;
@@ -1172,7 +1200,7 @@ kernel void shade_surface(
                             f_specular = mat.k * F_spec * D_spec * G_spec / denom; // mat.k holds Ks
                             
                             // MIS Weight Specular
-                            float p_spec = branchProb * D_spec * abs(wh_l.z) / (4.0f * abs(dot(wo_l, wh_l)));
+                            float p_spec = branchProb * trowbridge_reitz_visible_wm_pdf(wo_l, wh_l, alphax, alphay) / (4.0f * max(abs(dot(wo_l, wh_l)), 1e-6f));
                             float w_spec = useMIS
                                 ? (p_light * p_light) / (p_light * p_light + p_spec * p_spec + 1e-5f)
                                 : 1.0f;
@@ -1232,7 +1260,7 @@ kernel void shade_surface(
                                     float D_spec = trowbridge_reitz_D(wh_l, alphax, alphay);
                                     float G_spec = trowbridge_reitz_G(wo_l, wi_l, alphax, alphay);
                                     f_specular = mat.k * F_spec * D_spec * G_spec / denom;
-                                    float p_spec = branchProb * D_spec * abs(wh_l.z) / (4.0f * abs(dot(wo_l, wh_l)));
+                                    float p_spec = branchProb * trowbridge_reitz_visible_wm_pdf(wo_l, wh_l, alphax, alphay) / (4.0f * max(abs(dot(wo_l, wh_l)), 1e-6f));
                                     float w_spec = (p_light * p_light) / (p_light * p_light + p_spec * p_spec + 1e-5f);
                                     f_specular *= w_spec;
                                 }
@@ -1267,11 +1295,7 @@ kernel void shade_surface(
         float pdf = 0.0f;
         
         if (rnd0 < branchProb) { // Sample Specular Coat
-            float phi = 2.0f * M_PI_F * rnd2;
-            float tanTheta2 = alphax * alphax * rnd1 / (1.0f - rnd1);
-            float ct = 1.0f / sqrt(1.0f + tanTheta2);
-            float st = sqrt(max(0.0f, 1.0f - ct * ct));
-            float3 wh_l = float3(st * cos(phi), st * sin(phi), ct);
+            float3 wh_l = sample_trowbridge_reitz_visible_normal(wo_l, alphax, alphay, rnd1, rnd2);
             if (wo_l.z * wh_l.z < 0.0f) wh_l = -wh_l;
             
             wi_l = -wo_l + 2.0f * dot(wo_l, wh_l) * wh_l;
@@ -1282,7 +1306,8 @@ kernel void shade_surface(
             float D_spec = trowbridge_reitz_D(wh_l, alphax, alphay);
             float G_spec = trowbridge_reitz_G(wo_l, wi_l, alphax, alphay);
             
-            float specPdf = D_spec * abs(wh_l.z) / (4.0f * abs(dot(wo_l, wh_l)));
+            float specPdfWm = trowbridge_reitz_visible_wm_pdf(wo_l, wh_l, alphax, alphay);
+            float specPdf = specPdfWm / (4.0f * max(abs(dot(wo_l, wh_l)), 1e-6f));
             if (specPdf <= 1e-6f || isnan(specPdf) || isinf(specPdf)) { rays[index].active = false; return; }
             
             float denom = 4.0f * abs(wi_l.z) * abs(wo_l.z);
