@@ -8,14 +8,16 @@ public struct GPU_Ray {
     public var tMax: Float
     public var active: Bool
     public var lastSpecularBounce: UInt32
+    public var mediumIndex: Int32
     
-    public init(origin: simd_float3, direction: simd_float3, throughput: simd_float3, tMax: Float, active: Bool, lastSpecularBounce: UInt32 = 1) {
+    public init(origin: simd_float3, direction: simd_float3, throughput: simd_float3, tMax: Float, active: Bool, lastSpecularBounce: UInt32 = 1, mediumIndex: Int32 = -1) {
         self.origin = origin
         self.direction = direction
         self.throughput = throughput
         self.tMax = tMax
         self.active = active
         self.lastSpecularBounce = lastSpecularBounce
+        self.mediumIndex = mediumIndex
     }
 }
 

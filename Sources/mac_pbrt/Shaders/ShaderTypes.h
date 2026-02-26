@@ -10,6 +10,7 @@ typedef struct {
   float tMax;
   bool active;
   unsigned int lastSpecularBounce;
+  int mediumIndex; // -1: vacuum/none, >=0: medium slot
 } GPU_Ray;
 
 typedef struct {
@@ -70,5 +71,14 @@ typedef struct {
   int samplesPerPixel; // Not used on GPU side accumulation really anymore if we
                        // do it per sample
 } GPU_FilmPixel;
+
+typedef struct {
+  simd_float3 origin;
+  simd_float3 direction;
+  float maxDistance;
+  unsigned int pixelIndex;
+  simd_float3 contribution;
+  float pad0;
+} GPU_ShadowRay;
 
 #endif /* ShaderTypes_h */

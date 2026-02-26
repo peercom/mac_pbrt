@@ -4,6 +4,7 @@ import simd
 public class PBRTScene {
     public let aggregate: Primitive
     public let lights: [Light]
+    public let namedMedia: [String: Medium]
 
     public let infiniteLights: [EnvironmentLight]
     public let sampler: Sampler?
@@ -11,9 +12,10 @@ public class PBRTScene {
     public let integratorName: String
     public let maxDepth: Int
 
-    public init(aggregate: Primitive, lights: [Light] = [], sampler: Sampler? = nil, pixelFilter: Filter? = nil, integratorName: String = "path", maxDepth: Int = 5) {
+    public init(aggregate: Primitive, lights: [Light] = [], namedMedia: [String: Medium] = [:], sampler: Sampler? = nil, pixelFilter: Filter? = nil, integratorName: String = "path", maxDepth: Int = 5) {
         self.aggregate = aggregate
         self.lights = lights
+        self.namedMedia = namedMedia
         self.sampler = sampler
         self.pixelFilter = pixelFilter
         self.integratorName = integratorName

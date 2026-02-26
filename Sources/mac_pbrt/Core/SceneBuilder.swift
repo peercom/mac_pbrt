@@ -748,6 +748,6 @@ public class SceneBuilder {
         } else {
             aggregate = SimpleAggregate(primitives: primitives)
         }
-        return PBRTScene(aggregate: aggregate, lights: lights, sampler: sampler, pixelFilter: pixelFilter, integratorName: integratorName, maxDepth: maxDepth)
+        return PBRTScene(aggregate: aggregate, lights: lights, namedMedia: namedMedia, sampler: sampler, pixelFilter: pixelFilter, integratorName: integratorName, maxDepth: maxDepth)
     }
 }

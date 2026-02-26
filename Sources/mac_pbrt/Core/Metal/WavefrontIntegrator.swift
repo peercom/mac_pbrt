@@ -29,6 +29,14 @@ public class WavefrontIntegrator: Integrator {
     private let generateRaysPipeline: MTLComputePipelineState
     private let intersectRaysPipeline: MTLComputePipelineState
     private let shadeSurfacePipeline: MTLComputePipelineState
+    private let compactActiveRaysPipeline: MTLComputePipelineState
+    private let handleEscapedRaysPipeline: MTLComputePipelineState
+    private let handleEmissiveHitsPipeline: MTLComputePipelineState
+    private let compactSurfaceHitsPipeline: MTLComputePipelineState
+    private let compactMediumRaysPipeline: MTLComputePipelineState
+    private let processMediumRaysPipeline: MTLComputePipelineState
+    private let traceShadowRaysPipeline: MTLComputePipelineState
+    private let accumulateShadowContributionsPipeline: MTLComputePipelineState
     
     // Cached AS and Geometry
     private var ias: MTLAccelerationStructure?
@@ -69,13 +77,41 @@ public class WavefrontIntegrator: Integrator {
         
         // Setup pipelines
         guard let genPipeline = context.makeComputePipelineState(functionName: "generate_rays"),
-              let intersectPipeline = context.makeComputePipelineState(functionName: "intersect_rays"),
-              let shadePipeline = context.makeComputePipelineState(functionName: "shade_surface") else {
+              let intersectPipeline = context.makeComputePipelineState(functionName: "intersect_rays_queued"),
+              let shadePipeline = context.makeComputePipelineState(functionName: "shade_surface"),
+              let compactPipeline = context.makeComputePipelineState(functionName: "compact_active_rays"),
+              let escapedPipeline = context.makeComputePipelineState(functionName: "handle_escaped_rays_queued"),
+              let emissivePipeline = context.makeComputePipelineState(functionName: "handle_emissive_hits_queued"),
+              let compactHitsPipeline = context.makeComputePipelineState(functionName: "compact_surface_hits"),
+              let compactMediumPipeline = context.makeComputePipelineState(functionName: "compact_medium_rays"),
+              let processMediumPipeline = context.makeComputePipelineState(functionName: "process_medium_rays_queued"),
+              let traceShadowPipeline = context.makeComputePipelineState(functionName: "trace_shadow_rays_queued"),
+              let accumulateShadowPipeline = context.makeComputePipelineState(functionName: "accumulate_shadow_contributions_queued") else {
             fatalError("Failed to create Metal pipelines")
         }
         self.generateRaysPipeline = genPipeline
         self.intersectRaysPipeline = intersectPipeline
         self.shadeSurfacePipeline = shadePipeline
+        self.compactActiveRaysPipeline = compactPipeline
+        self.handleEscapedRaysPipeline = escapedPipeline
+        self.handleEmissiveHitsPipeline = emissivePipeline
+        self.compactSurfaceHitsPipeline = compactHitsPipeline
+        self.compactMediumRaysPipeline = compactMediumPipeline
+        self.processMediumRaysPipeline = processMediumPipeline
+        self.traceShadowRaysPipeline = traceShadowPipeline
+        self.accumulateShadowContributionsPipeline = accumulateShadowPipeline
+    }
+
+    private func threadgroupSize(for pipeline: MTLComputePipelineState) -> MTLSize {
+        let width = max(1, pipeline.threadExecutionWidth)
+        let maxThreads = max(width, pipeline.maxTotalThreadsPerThreadgroup)
+        let height = max(1, min(8, maxThreads / width))
+        return MTLSize(width: width, height: height, depth: 1)
+    }
+
+    private func threadgroupWidth1D(for pipeline: MTLComputePipelineState) -> Int {
+        let width = max(1, pipeline.threadExecutionWidth)
+        return max(1, min(pipeline.maxTotalThreadsPerThreadgroup, width * 4))
     }
     private func loadGPUTexture(tex: Texture<Spectrumf>, textures: inout [MTLTexture], textureMap: inout [String: Int32], textureLoader: MTKTextureLoader) -> Int32 {
         var targetImgTex: ImageTexture<Spectrumf>? = nil
@@ -731,6 +767,12 @@ public class WavefrontIntegrator: Integrator {
               let pixelBuffer = context.device.makeBuffer(length: pixelBufferSize, options: .storageModeShared) else {
             return
         }
+
+        // Current medium queue implementation uses one global homogeneous medium slot.
+        var globalMediumSigmaT = simd_float3.zero
+        if let firstHomogeneousMedium = scene.namedMedia.values.compactMap({ $0 as? HomogeneousMedium }).first {
+            globalMediumSigmaT = firstHomogeneousMedium.sigma_t.toSIMD3()
+        }
         
         // 3. Launch Kernels
         let totalSamples = sampler.samplesPerPixel
@@ -743,43 +785,89 @@ public class WavefrontIntegrator: Integrator {
         initialCommandBuffer.commit()
         initialCommandBuffer.waitUntilCompleted()
         
-        let threadsPerThreadgroup = MTLSize(width: 16, height: 16, depth: 1)
+        let generateThreadsPerThreadgroup = threadgroupSize(for: generateRaysPipeline)
+        let compactThreadsPerThreadgroup = threadgroupSize(for: compactActiveRaysPipeline)
+        let compactMediumThreadsPerThreadgroupWidth = threadgroupWidth1D(for: compactMediumRaysPipeline)
+        let processMediumThreadsPerThreadgroupWidth = threadgroupWidth1D(for: processMediumRaysPipeline)
+        let compactHitsThreadsPerThreadgroupWidth = threadgroupWidth1D(for: compactSurfaceHitsPipeline)
+        let escapedThreadsPerThreadgroupWidth = threadgroupWidth1D(for: handleEscapedRaysPipeline)
+        let emissiveThreadsPerThreadgroupWidth = threadgroupWidth1D(for: handleEmissiveHitsPipeline)
+        let intersectThreadsPerThreadgroupWidth = threadgroupWidth1D(for: intersectRaysPipeline)
+        let shadeThreadsPerThreadgroupWidth = threadgroupWidth1D(for: shadeSurfacePipeline)
+        let traceShadowThreadsPerThreadgroupWidth = threadgroupWidth1D(for: traceShadowRaysPipeline)
+        let accumulateShadowThreadsPerThreadgroupWidth = threadgroupWidth1D(for: accumulateShadowContributionsPipeline)
         let threadsPerGrid = MTLSize(width: res.x, height: res.y, depth: 1)
+        let shadowQueueMultiplier = (nPixels <= 1_000_000) ? 4 : 2
+        let shadowQueueCapacity = max(nPixels, 1) * shadowQueueMultiplier
+        let shadowRayStride = 64 // Matches GPU_ShadowRay packed payload size in ShaderTypes.h/Metal.
+        guard let activeRayIndexBuffer = context.device.makeBuffer(length: nPixels * MemoryLayout<UInt32>.stride, options: .storageModePrivate),
+              let activeRayCountBuffer = context.device.makeBuffer(length: MemoryLayout<UInt32>.stride, options: .storageModeShared),
+              let surfaceHitIndexBuffer = context.device.makeBuffer(length: nPixels * MemoryLayout<UInt32>.stride, options: .storageModePrivate),
+              let surfaceHitCountBuffer = context.device.makeBuffer(length: MemoryLayout<UInt32>.stride, options: .storageModeShared),
+              let mediumRayIndexBuffer = context.device.makeBuffer(length: nPixels * MemoryLayout<UInt32>.stride, options: .storageModePrivate),
+              let mediumRayCountBuffer = context.device.makeBuffer(length: MemoryLayout<UInt32>.stride, options: .storageModeShared),
+              let shadowRayBuffer = context.device.makeBuffer(length: shadowQueueCapacity * shadowRayStride, options: .storageModePrivate),
+              let shadowVisibilityBuffer = context.device.makeBuffer(length: shadowQueueCapacity * MemoryLayout<UInt32>.stride, options: .storageModePrivate),
+              let shadowRayCountBuffer = context.device.makeBuffer(length: MemoryLayout<UInt32>.stride, options: .storageModeShared),
+              let shadowOverflowCountBuffer = context.device.makeBuffer(length: MemoryLayout<UInt32>.stride, options: .storageModeShared) else {
+            return
+        }
         
         for s in 0..<totalSamples {
             autoreleasepool {
-                let commandBuffer = context.commandQueue.makeCommandBuffer()!
-                
                 var resValue = simd_uint2(UInt32(res.x), UInt32(res.y))
                 var sampleIdx = UInt32(s)
-                
-                for bounce in 0..<maxDepth {
-                    // Kernel A: Generate Rays (only at bounce 0)
-                    if bounce == 0 {
-                        let genEncoder = commandBuffer.makeComputeCommandEncoder()!
-                        genEncoder.setComputePipelineState(generateRaysPipeline)
-                        genEncoder.setBuffer(rayBuffer, offset: 0, index: 0)
-                        genEncoder.setBytes(&resValue, length: MemoryLayout<simd_uint2>.size, index: 1)
-                        genEncoder.setBytes(&sampleIdx, length: MemoryLayout<UInt32>.size, index: 2)
-                        
-                        if let pc = camera as? PerspectiveCamera {
-                            var cToW = pc.cameraToWorld.m.toSIMD4x4()
-                            var rToC = pc.rasterToCamera.m.toSIMD4x4()
-                            genEncoder.setBytes(&cToW, length: MemoryLayout<simd_float4x4>.size, index: 3)
-                            genEncoder.setBytes(&rToC, length: MemoryLayout<simd_float4x4>.size, index: 4)
-                        }
-                        
-                        genEncoder.dispatchThreads(threadsPerGrid, threadsPerThreadgroup: threadsPerThreadgroup)
-                        genEncoder.endEncoding()
+
+                // Kernel A: Generate Rays once per sample.
+                if let generateCommandBuffer = context.commandQueue.makeCommandBuffer() {
+                    let genEncoder = generateCommandBuffer.makeComputeCommandEncoder()!
+                    genEncoder.setComputePipelineState(generateRaysPipeline)
+                    genEncoder.setBuffer(rayBuffer, offset: 0, index: 0)
+                    genEncoder.setBytes(&resValue, length: MemoryLayout<simd_uint2>.size, index: 1)
+                    genEncoder.setBytes(&sampleIdx, length: MemoryLayout<UInt32>.size, index: 2)
+
+                    if let pc = camera as? PerspectiveCamera {
+                        var cToW = pc.cameraToWorld.m.toSIMD4x4()
+                        var rToC = pc.rasterToCamera.m.toSIMD4x4()
+                        genEncoder.setBytes(&cToW, length: MemoryLayout<simd_float4x4>.size, index: 3)
+                        genEncoder.setBytes(&rToC, length: MemoryLayout<simd_float4x4>.size, index: 4)
                     }
-                    
-                    // Kernel B: Ray-Surface Intersection (Hardware RT)
+
+                    genEncoder.dispatchThreads(threadsPerGrid, threadsPerThreadgroup: generateThreadsPerThreadgroup)
+                    genEncoder.endEncoding()
+                    generateCommandBuffer.commit()
+                    generateCommandBuffer.waitUntilCompleted()
+                }
+
+                for bounce in 0..<maxDepth {
+                    let commandBuffer = context.commandQueue.makeCommandBuffer()!
+                    let prepassBlit = commandBuffer.makeBlitCommandEncoder()!
+                    prepassBlit.fill(buffer: shadowRayCountBuffer, range: 0..<MemoryLayout<UInt32>.stride, value: 0)
+                    prepassBlit.fill(buffer: shadowOverflowCountBuffer, range: 0..<MemoryLayout<UInt32>.stride, value: 0)
+                    prepassBlit.fill(buffer: activeRayCountBuffer, range: 0..<MemoryLayout<UInt32>.stride, value: 0)
+                    prepassBlit.fill(buffer: mediumRayCountBuffer, range: 0..<MemoryLayout<UInt32>.stride, value: 0)
+                    prepassBlit.endEncoding()
+
+                    // Kernel B0: Compact active rays into a queue for queued wavefront stages.
+                    let compactEncoder = commandBuffer.makeComputeCommandEncoder()!
+                    compactEncoder.setComputePipelineState(compactActiveRaysPipeline)
+                    compactEncoder.setBuffer(rayBuffer, offset: 0, index: 0)
+                    compactEncoder.setBytes(&resValue, length: MemoryLayout<simd_uint2>.size, index: 1)
+                    compactEncoder.setBuffer(activeRayIndexBuffer, offset: 0, index: 2)
+                    compactEncoder.setBuffer(activeRayCountBuffer, offset: 0, index: 3)
+                    compactEncoder.dispatchThreads(threadsPerGrid, threadsPerThreadgroup: compactThreadsPerThreadgroup)
+                    compactEncoder.endEncoding()
+
+                    // Kernel B1: Ray-Surface Intersection (Hardware RT) over compacted active-ray queue.
                     let intersectEncoder = commandBuffer.makeComputeCommandEncoder()!
                     intersectEncoder.setComputePipelineState(intersectRaysPipeline)
                     intersectEncoder.setBuffer(rayBuffer, offset: 0, index: 0)
                     intersectEncoder.setBuffer(hitBuffer, offset: 0, index: 1)
-                    intersectEncoder.setBytes(&resValue, length: MemoryLayout<simd_uint2>.size, index: 2)
-                    intersectEncoder.setAccelerationStructure(accel, bufferIndex: 3)
+                    intersectEncoder.setBuffer(activeRayIndexBuffer, offset: 0, index: 2)
+                    intersectEncoder.setBuffer(activeRayCountBuffer, offset: 0, index: 3)
+                    var activeRayQueueCapacity = UInt32(nPixels)
+                    intersectEncoder.setBytes(&activeRayQueueCapacity, length: MemoryLayout<UInt32>.size, index: 4)
+                    intersectEncoder.setAccelerationStructure(accel, bufferIndex: 5)
                     
                     if #available(macOS 13.0, iOS 16.0, *) {
                         intersectEncoder.useResources(self.primitiveAccelerationStructures, usage: .read)
@@ -792,10 +880,100 @@ public class WavefrontIntegrator: Integrator {
                         intersectEncoder.useResource(descBuf, usage: .read)
                     }
                     
-                    intersectEncoder.dispatchThreads(threadsPerGrid, threadsPerThreadgroup: threadsPerThreadgroup)
+                    let intersectThreads = MTLSize(width: nPixels, height: 1, depth: 1)
+                    let intersectTgWidth = max(1, min(intersectThreadsPerThreadgroupWidth, nPixels))
+                    let intersectThreadgroup = MTLSize(width: intersectTgWidth, height: 1, depth: 1)
+                    intersectEncoder.dispatchThreads(intersectThreads, threadsPerThreadgroup: intersectThreadgroup)
                     intersectEncoder.endEncoding()
+
+                    // Kernel B1.5: Medium queue pass applies transmittance along the intersected segment.
+                    let compactMediumEncoder = commandBuffer.makeComputeCommandEncoder()!
+                    compactMediumEncoder.setComputePipelineState(compactMediumRaysPipeline)
+                    compactMediumEncoder.setBuffer(rayBuffer, offset: 0, index: 0)
+                    compactMediumEncoder.setBuffer(activeRayIndexBuffer, offset: 0, index: 1)
+                    compactMediumEncoder.setBuffer(activeRayCountBuffer, offset: 0, index: 2)
+                    compactMediumEncoder.setBuffer(mediumRayIndexBuffer, offset: 0, index: 3)
+                    compactMediumEncoder.setBuffer(mediumRayCountBuffer, offset: 0, index: 4)
+                    compactMediumEncoder.setBytes(&activeRayQueueCapacity, length: MemoryLayout<UInt32>.size, index: 5)
+                    let compactMediumThreads = MTLSize(width: nPixels, height: 1, depth: 1)
+                    let compactMediumTgWidth = max(1, min(compactMediumThreadsPerThreadgroupWidth, nPixels))
+                    let compactMediumThreadgroup = MTLSize(width: compactMediumTgWidth, height: 1, depth: 1)
+                    compactMediumEncoder.dispatchThreads(compactMediumThreads, threadsPerThreadgroup: compactMediumThreadgroup)
+                    compactMediumEncoder.endEncoding()
+
+                    let processMediumEncoder = commandBuffer.makeComputeCommandEncoder()!
+                    processMediumEncoder.setComputePipelineState(processMediumRaysPipeline)
+                    processMediumEncoder.setBuffer(rayBuffer, offset: 0, index: 0)
+                    processMediumEncoder.setBuffer(hitBuffer, offset: 0, index: 1)
+                    processMediumEncoder.setBuffer(mediumRayIndexBuffer, offset: 0, index: 2)
+                    processMediumEncoder.setBuffer(mediumRayCountBuffer, offset: 0, index: 3)
+                    var mediumQueueCapacity = UInt32(nPixels)
+                    processMediumEncoder.setBytes(&mediumQueueCapacity, length: MemoryLayout<UInt32>.size, index: 4)
+                    processMediumEncoder.setBytes(&globalMediumSigmaT, length: MemoryLayout<simd_float3>.size, index: 5)
+                    let mediumThreads = MTLSize(width: nPixels, height: 1, depth: 1)
+                    let mediumTgWidth = max(1, min(processMediumThreadsPerThreadgroupWidth, nPixels))
+                    let mediumThreadgroup = MTLSize(width: mediumTgWidth, height: 1, depth: 1)
+                    processMediumEncoder.dispatchThreads(mediumThreads, threadsPerThreadgroup: mediumThreadgroup)
+                    processMediumEncoder.endEncoding()
+
+                    // Kernel B2: Escaped-ray handling in a dedicated stage.
+                    let escapedEncoder = commandBuffer.makeComputeCommandEncoder()!
+                    escapedEncoder.setComputePipelineState(handleEscapedRaysPipeline)
+                    escapedEncoder.setBuffer(rayBuffer, offset: 0, index: 0)
+                    escapedEncoder.setBuffer(hitBuffer, offset: 0, index: 1)
+                    escapedEncoder.setBuffer(pixelBuffer, offset: 0, index: 2)
+                    escapedEncoder.setBuffer(activeRayIndexBuffer, offset: 0, index: 3)
+                    escapedEncoder.setBuffer(activeRayCountBuffer, offset: 0, index: 4)
+                    escapedEncoder.setBuffer(lightBuffer!, offset: 0, index: 5)
+                    var lightCountValue = self.gpuLightCount
+                    escapedEncoder.setBytes(&lightCountValue, length: MemoryLayout<UInt32>.size, index: 6)
+                    escapedEncoder.setBytes(&activeRayQueueCapacity, length: MemoryLayout<UInt32>.size, index: 7)
+                    escapedEncoder.setTexture(self.environmentMap, index: 0)
+                    let escapedThreads = MTLSize(width: nPixels, height: 1, depth: 1)
+                    let escapedTgWidth = max(1, min(escapedThreadsPerThreadgroupWidth, nPixels))
+                    let escapedThreadgroup = MTLSize(width: escapedTgWidth, height: 1, depth: 1)
+                    escapedEncoder.dispatchThreads(escapedThreads, threadsPerThreadgroup: escapedThreadgroup)
+                    escapedEncoder.endEncoding()
+
+                    // Kernel B3: Handle emissive intersections.
+                    let emissiveEncoder = commandBuffer.makeComputeCommandEncoder()!
+                    emissiveEncoder.setComputePipelineState(handleEmissiveHitsPipeline)
+                    emissiveEncoder.setBuffer(rayBuffer, offset: 0, index: 0)
+                    emissiveEncoder.setBuffer(hitBuffer, offset: 0, index: 1)
+                    emissiveEncoder.setBuffer(pixelBuffer, offset: 0, index: 2)
+                    emissiveEncoder.setBuffer(activeRayIndexBuffer, offset: 0, index: 3)
+                    emissiveEncoder.setBuffer(activeRayCountBuffer, offset: 0, index: 4)
+                    emissiveEncoder.setBuffer(matBuf, offset: 0, index: 5)
+                    emissiveEncoder.setBuffer(instBuf, offset: 0, index: 6)
+                    var emissiveTriCount = self.emissiveTriangleCount
+                    emissiveEncoder.setBytes(&emissiveTriCount, length: MemoryLayout<UInt32>.size, index: 7)
+                    emissiveEncoder.setBytes(&activeRayQueueCapacity, length: MemoryLayout<UInt32>.size, index: 8)
+                    let emissiveThreads = MTLSize(width: nPixels, height: 1, depth: 1)
+                    let emissiveTgWidth = max(1, min(emissiveThreadsPerThreadgroupWidth, nPixels))
+                    let emissiveThreadgroup = MTLSize(width: emissiveTgWidth, height: 1, depth: 1)
+                    emissiveEncoder.dispatchThreads(emissiveThreads, threadsPerThreadgroup: emissiveThreadgroup)
+                    emissiveEncoder.endEncoding()
+
+                    // Kernel B4: Compact only true surface hits for queued shading.
+                    let compactHitsBlit = commandBuffer.makeBlitCommandEncoder()!
+                    compactHitsBlit.fill(buffer: surfaceHitCountBuffer, range: 0..<MemoryLayout<UInt32>.stride, value: 0)
+                    compactHitsBlit.endEncoding()
+
+                    let compactHitsEncoder = commandBuffer.makeComputeCommandEncoder()!
+                    compactHitsEncoder.setComputePipelineState(compactSurfaceHitsPipeline)
+                    compactHitsEncoder.setBuffer(rayBuffer, offset: 0, index: 0)
+                    compactHitsEncoder.setBuffer(hitBuffer, offset: 0, index: 1)
+                    compactHitsEncoder.setBuffer(activeRayIndexBuffer, offset: 0, index: 2)
+                    compactHitsEncoder.setBuffer(activeRayCountBuffer, offset: 0, index: 3)
+                    compactHitsEncoder.setBuffer(surfaceHitIndexBuffer, offset: 0, index: 4)
+                    compactHitsEncoder.setBuffer(surfaceHitCountBuffer, offset: 0, index: 5)
+                    compactHitsEncoder.setBytes(&activeRayQueueCapacity, length: MemoryLayout<UInt32>.size, index: 6)
+                    let compactHitThreads = MTLSize(width: nPixels, height: 1, depth: 1)
+                    let compactHitTgWidth = max(1, min(compactHitsThreadsPerThreadgroupWidth, nPixels))
+                    let compactHitThreadgroup = MTLSize(width: compactHitTgWidth, height: 1, depth: 1)
+                    compactHitsEncoder.dispatchThreads(compactHitThreads, threadsPerThreadgroup: compactHitThreadgroup)
+                    compactHitsEncoder.endEncoding()
                     
-                    // Kernel C: Shade Surface
                     let shadeEncoder = commandBuffer.makeComputeCommandEncoder()!
                     shadeEncoder.setComputePipelineState(shadeSurfacePipeline)
                     shadeEncoder.setBuffer(rayBuffer, offset: 0, index: 0)
@@ -811,7 +989,7 @@ public class WavefrontIntegrator: Integrator {
                     shadeEncoder.setBytes(&lCount, length: MemoryLayout<UInt32>.size, index: 8)
                     shadeEncoder.setBuffer(matBuf, offset: 0, index: 9)
                     shadeEncoder.setAccelerationStructure(accel, bufferIndex: 10)
-                    
+
                     if #available(macOS 13.0, iOS 16.0, *) {
                         shadeEncoder.useResources(self.primitiveAccelerationStructures, usage: .read)
                     } else {
@@ -822,14 +1000,14 @@ public class WavefrontIntegrator: Integrator {
                     if let descBuf = self.iasDescriptorBuffer {
                         shadeEncoder.useResource(descBuf, usage: .read)
                     }
-                    
+
                     shadeEncoder.setBuffer(instBuf, offset: 0, index: 11)
                     shadeEncoder.setBuffer(uvBuf, offset: 0, index: 12)
-                    
+
                     if !self.textures.isEmpty {
                         shadeEncoder.setTextures(self.textures, range: 0..<self.textures.count)
                     }
-                    shadeEncoder.setTexture(self.environmentMap, index: 127) // Use index 127 to follow the array of 127 procedural textures
+                    shadeEncoder.setTexture(self.environmentMap, index: 127)
                     shadeEncoder.setBuffer(self.envMapMarginalCDF ?? lightBuffer!, offset: 0, index: 14)
                     shadeEncoder.setBuffer(self.envMapConditionalCDF ?? lightBuffer!, offset: 0, index: 15)
                     shadeEncoder.setBuffer(emissiveTriBuf, offset: 0, index: 16)
@@ -840,15 +1018,63 @@ public class WavefrontIntegrator: Integrator {
                     shadeEncoder.setBytes(&emissiveSamples, length: MemoryLayout<UInt32>.size, index: 19)
                     var pathDepth = UInt32(bounce)
                     shadeEncoder.setBytes(&pathDepth, length: MemoryLayout<UInt32>.size, index: 20)
-                    
-                    shadeEncoder.dispatchThreads(threadsPerGrid, threadsPerThreadgroup: threadsPerThreadgroup)
+                    shadeEncoder.setBuffer(surfaceHitIndexBuffer, offset: 0, index: 21)
+                    shadeEncoder.setBuffer(surfaceHitCountBuffer, offset: 0, index: 22)
+                    var surfaceHitQueueCapacity = UInt32(nPixels)
+                    shadeEncoder.setBytes(&surfaceHitQueueCapacity, length: MemoryLayout<UInt32>.size, index: 23)
+                    shadeEncoder.setBuffer(shadowRayBuffer, offset: 0, index: 24)
+                    shadeEncoder.setBuffer(shadowRayCountBuffer, offset: 0, index: 25)
+                    var enableQueuedShadowRays: UInt32 = 1
+                    shadeEncoder.setBytes(&enableQueuedShadowRays, length: MemoryLayout<UInt32>.size, index: 26)
+                    var shadowCapacityValue = UInt32(shadowQueueCapacity)
+                    shadeEncoder.setBytes(&shadowCapacityValue, length: MemoryLayout<UInt32>.size, index: 27)
+                    shadeEncoder.setBuffer(shadowOverflowCountBuffer, offset: 0, index: 28)
+
+                    let shadeThreads = MTLSize(width: nPixels, height: 1, depth: 1)
+                    let shadeTgWidth = max(1, min(shadeThreadsPerThreadgroupWidth, nPixels))
+                    let shadeThreadgroup = MTLSize(width: shadeTgWidth, height: 1, depth: 1)
+                    shadeEncoder.dispatchThreads(shadeThreads, threadsPerThreadgroup: shadeThreadgroup)
                     shadeEncoder.endEncoding()
+
+                    // Kernel D/E: Trace queued shadow rays and accumulate visible contributions.
+                    let traceEncoder = commandBuffer.makeComputeCommandEncoder()!
+                    traceEncoder.setComputePipelineState(traceShadowRaysPipeline)
+                    traceEncoder.setBuffer(shadowRayBuffer, offset: 0, index: 0)
+                    traceEncoder.setBuffer(shadowVisibilityBuffer, offset: 0, index: 1)
+                    traceEncoder.setBuffer(shadowRayCountBuffer, offset: 0, index: 2)
+                    traceEncoder.setBytes(&shadowCapacityValue, length: MemoryLayout<UInt32>.size, index: 3)
+                    traceEncoder.setAccelerationStructure(accel, bufferIndex: 4)
+                    let shadowThreads = MTLSize(width: shadowQueueCapacity, height: 1, depth: 1)
+                    let shadowTgWidth = max(1, min(traceShadowThreadsPerThreadgroupWidth, shadowQueueCapacity))
+                    let shadowThreadgroup = MTLSize(width: shadowTgWidth, height: 1, depth: 1)
+                    traceEncoder.dispatchThreads(shadowThreads, threadsPerThreadgroup: shadowThreadgroup)
+                    traceEncoder.endEncoding()
+
+                    let accumulateEncoder = commandBuffer.makeComputeCommandEncoder()!
+                    accumulateEncoder.setComputePipelineState(accumulateShadowContributionsPipeline)
+                    accumulateEncoder.setBuffer(shadowRayBuffer, offset: 0, index: 0)
+                    accumulateEncoder.setBuffer(shadowVisibilityBuffer, offset: 0, index: 1)
+                    accumulateEncoder.setBuffer(shadowRayCountBuffer, offset: 0, index: 2)
+                    accumulateEncoder.setBytes(&shadowCapacityValue, length: MemoryLayout<UInt32>.size, index: 3)
+                    accumulateEncoder.setBuffer(pixelBuffer, offset: 0, index: 4)
+                    let accumulateTgWidth = max(1, min(accumulateShadowThreadsPerThreadgroupWidth, shadowQueueCapacity))
+                    let accumulateThreadgroup = MTLSize(width: accumulateTgWidth, height: 1, depth: 1)
+                    accumulateEncoder.dispatchThreads(shadowThreads, threadsPerThreadgroup: accumulateThreadgroup)
+                    accumulateEncoder.endEncoding()
+
+                    commandBuffer.commit()
+                    commandBuffer.waitUntilCompleted()
+
+                    let surfaceHitCount = surfaceHitCountBuffer.contents().load(as: UInt32.self)
+                    let shadowOverflowCount = shadowOverflowCountBuffer.contents().load(as: UInt32.self)
+                    if shadowOverflowCount > 0 {
+                        print("[WavefrontIntegrator] Shadow queue overflow at bounce \(bounce): \(shadowOverflowCount) rays spilled to inline fallback.")
+                    }
+                    if surfaceHitCount == 0 {
+                        break
+                    }
                 }
-                
-                commandBuffer.commit()
-                commandBuffer.waitUntilCompleted()
-                
-                
+
                 // Read back to Film for live preview (throttle readbacks for performance?)
                 // We'll read back every sample for simplicity and real-time accuracy since UI updates are throttled inside ContentView anyway.
                 readBackToFilm(pixelBuffer: pixelBuffer, res: res, currentSamples: s + 1)
