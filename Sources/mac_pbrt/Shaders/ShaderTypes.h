@@ -13,6 +13,8 @@ typedef struct {
   int mediumIndex; // -1: vacuum/none, >=0: medium slot
   float prevRU;
   float prevRL;
+  simd_float4 lambda;
+  simd_float4 lambdaPDF;
 } GPU_Ray;
 
 typedef struct {

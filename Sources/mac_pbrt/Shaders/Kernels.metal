@@ -359,6 +359,20 @@ kernel void generate_rays(
     rays[index].mediumIndex = initialMediumIndex;
     rays[index].prevRU = 1.0f;
     rays[index].prevRL = 1.0f;
+
+    // P0 spectral groundwork: carry a 4-lambda packet per ray.
+    // Stratified sampling in [360nm, 830nm] with uniform PDF.
+    constexpr float lambdaMin = 360.0f;
+    constexpr float lambdaMax = 830.0f;
+    float lambdaRange = lambdaMax - lambdaMin;
+    float base = rand_float(&rng);
+    rays[index].lambda = float4(
+        lambdaMin + lambdaRange * fract(base + 0.00f) ,
+        lambdaMin + lambdaRange * fract(base + 0.25f) ,
+        lambdaMin + lambdaRange * fract(base + 0.50f) ,
+        lambdaMin + lambdaRange * fract(base + 0.75f)
+    );
+    rays[index].lambdaPDF = float4(1.0f / lambdaRange);
 }
 
 struct Sample1DResult {
