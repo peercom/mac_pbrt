@@ -343,6 +343,60 @@ struct Sample2DResult {
     float pdf;
 };
 
+inline float3 equal_area_square_to_sphere(float2 p) {
+    float u = 2.0f * p.x - 1.0f;
+    float v = 2.0f * p.y - 1.0f;
+    float up = abs(u), vp = abs(v);
+
+    float signedDistance = 1.0f - (up + vp);
+    float d = abs(signedDistance);
+    float r = 1.0f - d;
+
+    float phi = ((r == 0.0f ? 1.0f : ((vp - up) / r + 1.0f)) * 0.25f * M_PI_F);
+    float z = copysign(1.0f - r * r, signedDistance);
+    float xyScale = r * sqrt(max(0.0f, 2.0f - r * r));
+
+    float cosPhi = copysign(cos(phi), u);
+    float sinPhi = copysign(sin(phi), v);
+    return float3(cosPhi * xyScale, sinPhi * xyScale, z);
+}
+
+inline float2 equal_area_sphere_to_square(float3 dIn) {
+    float3 d = normalize(dIn);
+    float x = abs(d.x), y = abs(d.y), z = abs(d.z);
+
+    float r = sqrt(max(0.0f, 1.0f - z));
+    float a = max(x, y), b = min(x, y);
+    b = (a == 0.0f) ? 0.0f : (b / a);
+
+    const float t1 = 0.4067585662467884896f * 1e-5f;
+    const float t2 = 0.6362265452740161349f;
+    const float t3 = 0.6157201789828021349f * 1e-2f;
+    const float t4 = -0.2473337332812689441f;
+    const float t5 = 0.8817706647753162947f * 1e-1f;
+    const float t6 = 0.4190388180291657359f * 1e-1f;
+    const float t7 = -0.2513909723434835093f * 1e-1f;
+    float phi = b * (t1 + b * (t2 + b * (t3 + b * (t4 + b * (t5 + b * (t6 + b * t7))))));
+    if (x < y) phi = 1.0f - phi;
+
+    float v = phi * r;
+    float u = r - v;
+    if (d.z < 0.0f) {
+        float tmp = u;
+        u = 1.0f - v;
+        v = 1.0f - tmp;
+    }
+
+    u = copysign(u, d.x);
+    v = copysign(v, d.y);
+    return float2(0.5f * (u + 1.0f), 0.5f * (v + 1.0f));
+}
+
+inline float3 light_to_world_dir(GPU_Light light, float3 wLight) {
+    float3x3 w2l = float3x3(light.worldToLight[0].xyz, light.worldToLight[1].xyz, light.worldToLight[2].xyz);
+    return transpose(w2l) * wLight;
+}
+
 inline Sample2DResult samplePiecewiseConstant2D(
     device float *marginalCDF, int marginalCount,
     device float *conditionalCDF, int conditionalCount,
@@ -365,29 +419,12 @@ inline void sample_infinite_light(thread RNG* rng, float3 n, GPU_Light light, te
         float2 u = float2(rand_float(rng), rand_float(rng));
         int nx = (int)light.envMapSizeIntegral.x;
         int ny = (int)light.envMapSizeIntegral.y;
-        float integral = light.envMapSizeIntegral.z;
-        
         Sample2DResult sample2D = samplePiecewiseConstant2D(envMapMarginalCDF, ny, envMapConditionalCDF, nx, u);
-        
-        float mapPdf = sample2D.pdf / integral;
-        float v = sample2D.value.y;
-        float u_coord = sample2D.value.x;
-        
-        float theta = v * M_PI_F;
-        float phi = u_coord * 2.0f * M_PI_F;
-        float cosTheta = cos(theta);
-        float sinTheta = sin(theta);
-        float sinPhi = sin(phi);
-        float cosPhi = cos(phi);
-        
-        float3 wLight = float3(sinTheta * cosPhi, cosTheta, sinTheta * sinPhi);
-        L = normalize((light.worldToLight * float4(wLight, 0.0f)).xyz);
-        
-        if (sinTheta == 0.0f) {
-            p_light = 0.0f;
-        } else {
-            p_light = mapPdf / (2.0f * M_PI_F * M_PI_F * sinTheta);
-        }
+
+        float2 uv = sample2D.value;
+        float3 wLight = equal_area_square_to_sphere(uv);
+        L = normalize(light_to_world_dir(light, wLight));
+        p_light = sample2D.pdf / (4.0f * M_PI_F);
         
         if (p_light == 0.0f || isinf(p_light) || isnan(p_light)) {
             Li = float3(0.0f);
@@ -395,7 +432,6 @@ inline void sample_infinite_light(thread RNG* rng, float3 n, GPU_Light light, te
         }
         
         constexpr sampler linearSampler(coord::normalized, filter::linear, address::clamp_to_edge);
-        float2 uv = float2(u_coord, v);
         float4 texel = envMap.sample(linearSampler, uv);
         Li = texel.xyz * light.color / p_light;
     } else {
@@ -416,28 +452,7 @@ inline void sample_infinite_light(thread RNG* rng, float3 n, GPU_Light light, te
         
         if (!is_null_texture(envMap)) {
             float3 d = (light.worldToLight * float4(L, 0.0f)).xyz;
-            float px = abs(d.x), py = abs(d.y), pz = abs(d.z);
-            float r_tex = sqrt(max(0.0f, 1.0f - pz));
-            float a = max(px, py), b = min(px, py);
-            b = a == 0.0f ? 0.0f : b / a;
-            
-            const float t1 = 0.4067585662467884896f * 1e-5f;
-            const float t2 = 0.6362265452740161349f;
-            const float t3 = 0.6157201789828021349f * 1e-2f;
-            const float t4 = -0.2473337332812689441f;
-            const float t5 = 0.8817706647753162947f * 1e-1f;
-            const float t6 = 0.4190388180291657359f * 1e-1f;
-            const float t7 = -0.2513909723434835093f * 1e-1f;
-            
-            float phi_tex = b * (t1 + b * (t2 + b * (t3 + b * (t4 + b * (t5 + b * (t6 + b * t7))))));
-            if (px < py) phi_tex = 1.0f - phi_tex;
-            
-            float v = phi_tex * r_tex;
-            float u = r_tex - v;
-            if (d.z < 0.0f) { float tmp = u; u = 1.0f - v; v = 1.0f - tmp; }
-            u = copysign(u, d.x);
-            v = copysign(v, d.y);
-            float2 uv = float2(0.5f * (u + 1.0f), 0.5f * (v + 1.0f));
+            float2 uv = equal_area_sphere_to_square(d);
             constexpr sampler linearSampler(coord::normalized, filter::linear, address::clamp_to_edge);
             float4 texel = envMap.sample(linearSampler, uv);
             Li = texel.xyz * light.color / p_light;
@@ -603,14 +618,9 @@ inline float infinite_light_direction_pdf(float3 wWorld,
     if (nx <= 0 || ny <= 0) return 0.0f;
 
     float3 wl = normalize((light.worldToLight * float4(wWorld, 0.0f)).xyz);
-    float cosTheta = clamp(wl.y, -1.0f, 1.0f);
-    float theta = acos(cosTheta);
-    float phi = atan2(wl.z, wl.x);
-    if (phi < 0.0f) phi += 2.0f * M_PI_F;
-    float u = phi * (1.0f / (2.0f * M_PI_F));
-    float v = theta * (1.0f / M_PI_F);
-    float sinTheta = sin(theta);
-    if (sinTheta <= 1e-7f) return 0.0f;
+    float2 uv = equal_area_sphere_to_square(wl);
+    float u = uv.x;
+    float v = uv.y;
 
     int iy = min(max((int)floor(v * ny), 0), ny - 1);
     int ix = min(max((int)floor(u * nx), 0), nx - 1);
@@ -624,8 +634,8 @@ inline float infinite_light_direction_pdf(float3 wWorld,
     float c1x = envMapConditionalCDF[rowOffset + ix + 1];
     float pdfX = max(0.0f, (c1x - c0x) * nx);
 
-    float mapPdf = (pdfX * pdfY) / light.envMapSizeIntegral.z;
-    return mapPdf / (2.0f * M_PI_F * M_PI_F * sinTheta);
+    float mapPdf = pdfX * pdfY;
+    return mapPdf / (4.0f * M_PI_F);
 }
 
 inline int resolve_transmitted_medium(bool entering, int currentMediumIndex, int insideMediumIndex, int outsideMediumIndex) {
@@ -771,32 +781,7 @@ kernel void handle_escaped_rays_queued(
     if (hasInfinite && !is_null_texture(envMap)) {
         constexpr sampler linearSampler(coord::normalized, filter::linear, address::clamp_to_edge);
         float3 d = (infinite_light.worldToLight * float4(ray.direction, 0.0f)).xyz;
-        float px = abs(d.x), py = abs(d.y), pz = abs(d.z);
-        float r = sqrt(max(0.0f, 1.0f - pz));
-
-        float a = max(px, py), b = min(px, py);
-        b = a == 0.0f ? 0.0f : b / a;
-
-        const float t1 = 0.4067585662467884896f * 1e-5f;
-        const float t2 = 0.6362265452740161349f;
-        const float t3 = 0.6157201789828021349f * 1e-2f;
-        const float t4 = -0.2473337332812689441f;
-        const float t5 = 0.8817706647753162947f * 1e-1f;
-        const float t6 = 0.4190388180291657359f * 1e-1f;
-        const float t7 = -0.2513909723434835093f * 1e-1f;
-
-        float phi = b * (t1 + b * (t2 + b * (t3 + b * (t4 + b * (t5 + b * (t6 + b * t7))))));
-        if (px < py) phi = 1.0f - phi;
-
-        float v = phi * r;
-        float u = r - v;
-        if (d.z < 0.0f) {
-            float tmp = u; u = 1.0f - v; v = 1.0f - tmp;
-        }
-
-        u = copysign(u, d.x);
-        v = copysign(v, d.y);
-        float2 uv = float2(0.5f * (u + 1.0f), 0.5f * (v + 1.0f));
+        float2 uv = equal_area_sphere_to_square(d);
         float4 texel = envMap.sample(linearSampler, uv);
         color = texel.xyz * L_inf;
     } else if (!hasInfinite || (L_inf.x == 0 && L_inf.y == 0 && L_inf.z == 0)) {

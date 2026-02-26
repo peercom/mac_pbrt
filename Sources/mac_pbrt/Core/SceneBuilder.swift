@@ -630,7 +630,9 @@ public class SceneBuilder {
             L = L * scale
             var filename: String? = nil
             if let texName = params["filename"] as? String {
-                if let base = self.baseURL {
+                if texName.hasPrefix("/") || texName.hasPrefix("http") {
+                    filename = texName
+                } else if let base = self.baseURL {
                     filename = base.deletingLastPathComponent().appendingPathComponent(texName).path
                 } else {
                     filename = texName

@@ -3,6 +3,59 @@ import CoreGraphics
 import ImageIO
 import simd
 
+@inline(__always)
+private func equalAreaSquareToSphere(_ uv: simd_float2) -> simd_float3 {
+    let u = 2.0 * uv.x - 1.0
+    let v = 2.0 * uv.y - 1.0
+    let up = abs(u)
+    let vp = abs(v)
+    let signedDistance = 1.0 - (up + vp)
+    let d = abs(signedDistance)
+    let r = 1.0 - d
+    let phi = ((r == 0 ? 1.0 : ((vp - up) / r + 1.0)) * 0.25 * Float.pi)
+    let z = copysign(1.0 - r * r, signedDistance)
+    let xyScale = r * sqrt(max(0.0, 2.0 - r * r))
+    let x = copysign(cos(phi) * xyScale, u)
+    let y = copysign(sin(phi) * xyScale, v)
+    return simd_float3(x, y, z)
+}
+
+@inline(__always)
+private func equalAreaSphereToSquare(_ dIn: simd_float3) -> simd_float2 {
+    let d = simd_normalize(dIn)
+    let x = abs(d.x)
+    let y = abs(d.y)
+    let z = abs(d.z)
+    let r = sqrt(max(0.0, 1.0 - z))
+    let a = max(x, y)
+    var b = min(x, y)
+    b = (a == 0.0) ? 0.0 : (b / a)
+
+    let t1: Float = 0.406758566246788489601959989e-5
+    let t2: Float = 0.636226545274016134946890922156
+    let t3: Float = 0.61572017898280213493197203466e-2
+    let t4: Float = -0.247333733281268944196501420480
+    let t5: Float = 0.881770664775316294736387951347e-1
+    let t6: Float = 0.419038818029165735901852432784e-1
+    let t7: Float = -0.251390972343483509333252996350e-1
+
+    var phi = b * (t1 + b * (t2 + b * (t3 + b * (t4 + b * (t5 + b * (t6 + b * t7))))))
+    if x < y { phi = 1.0 - phi }
+
+    var v = phi * r
+    var u = r - v
+
+    if d.z < 0 {
+        swap(&u, &v)
+        u = 1.0 - u
+        v = 1.0 - v
+    }
+
+    u = copysign(u, d.x)
+    v = copysign(v, d.y)
+    return simd_float2(0.5 * (u + 1.0), 0.5 * (v + 1.0))
+}
+
 public class ImageInfiniteLight: EnvironmentLight {
     public let flags: LightFlags = [.infinite, .area]
     public let nSamples: Int = 1
@@ -17,6 +70,7 @@ public class ImageInfiniteLight: EnvironmentLight {
     public let worldToLight: Transform
     
     public let distribution: PiecewiseConstant2D
+    public let compensatedDistribution: PiecewiseConstant2D
     public let resolution: simd_int2
     public var imagePixels: [simd_float3] = []
     
@@ -53,14 +107,13 @@ public class ImageInfiniteLight: EnvironmentLight {
                 let floatPtr = ptr.withMemoryRebound(to: Float.self, capacity: len / 4) { $0 }
                 let floatsPerPixel = cgImage.bitsPerPixel / 32
                 for y in 0..<height {
-                    let sinTheta = sin(Float.pi * Float(Float(y) + 0.5) / Float(height))
                     for x in 0..<width {
                         let idx = (y * cgImage.bytesPerRow / 4) + (x * floatsPerPixel)
                         let r = max(0.0, floatPtr[idx])
                         let g = floatsPerPixel > 1 ? max(0.0, floatPtr[idx+1]) : r
                         let b = floatsPerPixel > 2 ? max(0.0, floatPtr[idx+2]) : r
                         let lum = r * 0.2126 + g * 0.7152 + b * 0.0722
-                        filter.append(lum * sinTheta)
+                        filter.append(lum)
                         self.imagePixels[y * width + x] = simd_float3(r, g, b)
                     }
                 }
@@ -68,14 +121,13 @@ public class ImageInfiniteLight: EnvironmentLight {
                 let halfPtr = ptr.withMemoryRebound(to: Float16.self, capacity: len / 2) { $0 }
                 let floatsPerPixel = cgImage.bitsPerPixel / 16
                 for y in 0..<height {
-                    let sinTheta = sin(Float.pi * Float(Float(y) + 0.5) / Float(height))
                     for x in 0..<width {
                         let idx = (y * cgImage.bytesPerRow / 2) + (x * floatsPerPixel)
                         let r = max(0.0, Float(halfPtr[idx]))
                         let g = floatsPerPixel > 1 ? max(0.0, Float(halfPtr[idx+1])) : r
                         let b = floatsPerPixel > 2 ? max(0.0, Float(halfPtr[idx+2])) : r
                         let lum = r * 0.2126 + g * 0.7152 + b * 0.0722
-                        filter.append(lum * sinTheta)
+                        filter.append(lum)
                         self.imagePixels[y * width + x] = simd_float3(r, g, b)
                     }
                 }
@@ -83,14 +135,13 @@ public class ImageInfiniteLight: EnvironmentLight {
                 let bytePtr = ptr
                 let bytesPerPixel = cgImage.bitsPerPixel / 8
                 for y in 0..<height {
-                    let sinTheta = sin(Float.pi * Float(Float(y) + 0.5) / Float(height))
                     for x in 0..<width {
                         let idx = (y * cgImage.bytesPerRow) + (x * bytesPerPixel)
                         let r = Float(bytePtr[idx]) / 255.0
                         let g = bytesPerPixel > 1 ? Float(bytePtr[idx+1]) / 255.0 : r
                         let b = bytesPerPixel > 2 ? Float(bytePtr[idx+2]) / 255.0 : r
                         let lum = r * 0.2126 + g * 0.7152 + b * 0.0722
-                        filter.append(lum * sinTheta)
+                        filter.append(lum)
                         self.imagePixels[y * width + x] = simd_float3(r, g, b)
                     }
                 }
@@ -100,8 +151,24 @@ public class ImageInfiniteLight: EnvironmentLight {
             filter = [1.0]
             self.imagePixels = [simd_float3(1, 1, 1)]
         }
+        if filter.isEmpty {
+            filter = [1.0]
+        }
+
+        var compensated = filter
+        let average = compensated.reduce(0, +) / Float(compensated.count)
+        for i in compensated.indices {
+            compensated[i] = max(0.0, compensated[i] - average)
+        }
+        if compensated.allSatisfy({ $0 == 0.0 }) {
+            for i in compensated.indices {
+                compensated[i] = 1.0
+            }
+        }
+
         self.resolution = res
         self.distribution = PiecewiseConstant2D(data: filter, nx: Int(res.x), ny: Int(res.y))
+        self.compensatedDistribution = PiecewiseConstant2D(data: compensated, nx: Int(res.x), ny: Int(res.y))
     }
     
     public func unoccluded(scene: PBRTScene, p0: Interaction, p1: Interaction) -> Bool {
@@ -114,19 +181,12 @@ public class ImageInfiniteLight: EnvironmentLight {
             return (Spectrumf(constant: 0), Vector3f(0, 1, 0), 0, VisibilityTester(p0: si, p1: si))
         }
         
-        let theta = uv.y * Float.pi
-        let phi = uv.x * 2.0 * Float.pi
-        let cos_theta = cos(theta)
-        let sin_theta = sin(theta)
-        let sin_phi = sin(phi)
-        let cos_phi = cos(phi)
-        
-        // Spherical coordinate to direction, mapped to PBRT standard matching CGImage layout
-        let wLight = Vector3f(sin_theta * cos_phi, cos_theta, sin_theta * sin_phi)
+        let wLSimd = equalAreaSquareToSphere(simd_float2(uv.x, uv.y))
+        let wLight = Vector3f(wLSimd.x, wLSimd.y, wLSimd.z)
         let wi = lightToWorld.apply(wLight).normalized()
         
-        var pdf = mapPdf / (2.0 * Float.pi * Float.pi * sin_theta)
-        if sin_theta == 0 || pdf.isNaN || pdf.isInfinite {
+        var pdf = mapPdf / (4.0 * Float.pi)
+        if pdf <= 0 || pdf.isNaN || pdf.isInfinite {
             pdf = 0
             return (Spectrumf(constant: 0), Vector3f(0, 1, 0), 0, VisibilityTester(p0: si, p1: si))
         }
@@ -145,12 +205,10 @@ public class ImageInfiniteLight: EnvironmentLight {
     public func le(ray: Ray) -> Spectrumf {
         let wLight = worldToLight.apply(ray.d).normalized()
         
-        let theta = acos(min(max(wLight.y, -1.0), 1.0))
-        var phi = atan2(wLight.z, wLight.x)
-        if phi < 0 { phi += 2.0 * Float.pi }
-        
-        let u = phi / (2.0 * Float.pi)
-        let v = theta / Float.pi
+        let wLSimd = simd_float3(wLight.x, wLight.y, wLight.z)
+        let uv = equalAreaSphereToSquare(wLSimd)
+        let u = uv.x
+        let v = uv.y
         
         let x = min(max(Int(u * Float(resolution.x)), 0), Int(resolution.x) - 1)
         let y = min(max(Int(v * Float(resolution.y)), 0), Int(resolution.y) - 1)

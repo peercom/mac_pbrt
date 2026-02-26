@@ -59,6 +59,8 @@ public class WavefrontIntegrator: Integrator {
     private var environmentMap: MTLTexture?
     private var envMapMarginalCDF: MTLBuffer?
     private var envMapConditionalCDF: MTLBuffer?
+    private var envMapCompensatedMarginalCDF: MTLBuffer?
+    private var envMapCompensatedConditionalCDF: MTLBuffer?
     
     struct MaterialCacheKey: Hashable {
         let matId: ObjectIdentifier
@@ -689,6 +691,13 @@ public class WavefrontIntegrator: Integrator {
                         
                         let condBytes = dist.flatConditionalCDF.count * MemoryLayout<Float>.stride
                         self.envMapConditionalCDF = context.device.makeBuffer(bytes: dist.flatConditionalCDF, length: condBytes, options: .storageModeManaged)
+
+                        let compDist = imageLight.compensatedDistribution
+                        let compMarginalBytes = compDist.pMarginal.cdf.count * MemoryLayout<Float>.stride
+                        self.envMapCompensatedMarginalCDF = context.device.makeBuffer(bytes: compDist.pMarginal.cdf, length: compMarginalBytes, options: .storageModeManaged)
+
+                        let compCondBytes = compDist.flatConditionalCDF.count * MemoryLayout<Float>.stride
+                        self.envMapCompensatedConditionalCDF = context.device.makeBuffer(bytes: compDist.flatConditionalCDF, length: compCondBytes, options: .storageModeManaged)
                         
                         envMapData = simd_float3(Float(dist.pConditionalV[0].count), Float(dist.pMarginal.count), dist.integral)
                     } else if let infLight = envLight as? InfiniteAreaLight {
@@ -952,8 +961,8 @@ public class WavefrontIntegrator: Integrator {
                     var lightCountValue = self.gpuLightCount
                     escapedEncoder.setBytes(&lightCountValue, length: MemoryLayout<UInt32>.size, index: 6)
                     escapedEncoder.setBytes(&activeRayQueueCapacity, length: MemoryLayout<UInt32>.size, index: 7)
-                    escapedEncoder.setBuffer(self.envMapMarginalCDF, offset: 0, index: 8)
-                    escapedEncoder.setBuffer(self.envMapConditionalCDF, offset: 0, index: 9)
+                    escapedEncoder.setBuffer(self.envMapCompensatedMarginalCDF ?? self.envMapMarginalCDF, offset: 0, index: 8)
+                    escapedEncoder.setBuffer(self.envMapCompensatedConditionalCDF ?? self.envMapConditionalCDF, offset: 0, index: 9)
                     escapedEncoder.setTexture(self.environmentMap, index: 0)
                     let escapedThreads = MTLSize(width: nPixels, height: 1, depth: 1)
                     let escapedTgWidth = max(1, min(escapedThreadsPerThreadgroupWidth, nPixels))
@@ -1034,8 +1043,8 @@ public class WavefrontIntegrator: Integrator {
                         shadeEncoder.setTextures(self.textures, range: 0..<self.textures.count)
                     }
                     shadeEncoder.setTexture(self.environmentMap, index: 127)
-                    shadeEncoder.setBuffer(self.envMapMarginalCDF ?? lightBuffer!, offset: 0, index: 14)
-                    shadeEncoder.setBuffer(self.envMapConditionalCDF ?? lightBuffer!, offset: 0, index: 15)
+                    shadeEncoder.setBuffer((self.envMapCompensatedMarginalCDF ?? self.envMapMarginalCDF) ?? lightBuffer!, offset: 0, index: 14)
+                    shadeEncoder.setBuffer((self.envMapCompensatedConditionalCDF ?? self.envMapConditionalCDF) ?? lightBuffer!, offset: 0, index: 15)
                     shadeEncoder.setBuffer(emissiveTriBuf, offset: 0, index: 16)
                     var emissiveCount = self.emissiveTriangleCount
                     shadeEncoder.setBytes(&emissiveCount, length: MemoryLayout<UInt32>.size, index: 17)
