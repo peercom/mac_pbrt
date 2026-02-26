@@ -45,12 +45,16 @@ public struct GPU_InstanceData {
     public var vertexOffset: UInt32
     public var indexOffset: UInt32
     public var materialIndex: Int32
+    public var insideMediumIndex: Int32
+    public var outsideMediumIndex: Int32
     public var objectToWorld: simd_float4x3
     
-    public init(vertexOffset: UInt32, indexOffset: UInt32, materialIndex: Int32, objectToWorld: simd_float4x3) {
+    public init(vertexOffset: UInt32, indexOffset: UInt32, materialIndex: Int32, insideMediumIndex: Int32 = -1, outsideMediumIndex: Int32 = -1, objectToWorld: simd_float4x3) {
         self.vertexOffset = vertexOffset
         self.indexOffset = indexOffset
         self.materialIndex = materialIndex
+        self.insideMediumIndex = insideMediumIndex
+        self.outsideMediumIndex = outsideMediumIndex
         self.objectToWorld = objectToWorld
     }
 }

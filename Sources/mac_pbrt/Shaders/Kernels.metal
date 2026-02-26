@@ -838,7 +838,8 @@ kernel void process_medium_rays_queued(
     device uint *mediumRayIndices [[buffer(2)]],
     device atomic_uint *mediumRayCount [[buffer(3)]],
     constant uint &mediumQueueCapacity [[buffer(4)]],
-    constant float3 &globalMediumSigmaT [[buffer(5)]],
+    device float3 *mediumSigmaT [[buffer(5)]],
+    constant uint &mediumSlotCount [[buffer(6)]],
     uint tid [[thread_position_in_grid]]
 ) {
     uint count = atomic_load_explicit(&mediumRayCount[0], memory_order_relaxed);
@@ -853,7 +854,8 @@ kernel void process_medium_rays_queued(
     float distance = max(0.0f, hit.distance);
     if (distance <= 0.0f) return;
 
-    float3 sigmaT = max(globalMediumSigmaT, float3(0.0f));
+    if (ray.mediumIndex < 0 || uint(ray.mediumIndex) >= mediumSlotCount) return;
+    float3 sigmaT = max(mediumSigmaT[ray.mediumIndex], float3(0.0f));
     float3 Tr = exp(-sigmaT * distance);
     ray.throughput *= Tr;
 
@@ -1053,8 +1055,8 @@ kernel void shade_surface(
             rays[index].tMax = 1e30f;
             rays[index].throughput *= albedo; 
             rays[index].lastSpecularBounce = 1;
-            // First medium work-item source: transmission rays are treated as inside medium slot 0.
-            rays[index].mediumIndex = 0;
+            // Medium transition follows primitive medium interface.
+            rays[index].mediumIndex = entering ? inst.insideMediumIndex : inst.outsideMediumIndex;
             if (isnan(rays[index].throughput.x) || isinf(rays[index].throughput.x)) rays[index].active = false;
         }
         if (rays[index].active && !apply_russian_roulette(&rng, pathDepth, &rays[index].throughput)) {

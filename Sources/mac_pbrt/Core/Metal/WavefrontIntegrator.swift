@@ -206,18 +206,19 @@ public class WavefrontIntegrator: Integrator {
                                    allUVs: inout [simd_float2],
                                    gpuMaterials: inout [GPU_Material],
                                    materialMap: inout [MaterialCacheKey: Int32],
+                                   mediumNameToSlot: [String: Int32],
                                    textures: inout [MTLTexture],
                                    textureMap: inout [String: Int32],
                                    textureLoader: MTKTextureLoader,
-                                   instances: inout [(accel: MTLAccelerationStructure, transform: Transform, vertexOffset: UInt32, indexOffset: UInt32, materialIndex: Int32)]) {
+                                   instances: inout [(accel: MTLAccelerationStructure, transform: Transform, vertexOffset: UInt32, indexOffset: UInt32, materialIndex: Int32, insideMediumIndex: Int32, outsideMediumIndex: Int32)]) {
         
         if let aggregate = primitive as? SimpleAggregate {
             for p in aggregate.primitives {
-                collectPrimitives(primitive: p, allVertices: &allVertices, allNormals: &allNormals, allIndices: &allIndices, allUVs: &allUVs, gpuMaterials: &gpuMaterials, materialMap: &materialMap, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader, instances: &instances)
+                collectPrimitives(primitive: p, allVertices: &allVertices, allNormals: &allNormals, allIndices: &allIndices, allUVs: &allUVs, gpuMaterials: &gpuMaterials, materialMap: &materialMap, mediumNameToSlot: mediumNameToSlot, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader, instances: &instances)
             }
         } else if let bvh = primitive as? BVHAccel {
             for p in bvh.primitives {
-                collectPrimitives(primitive: p, allVertices: &allVertices, allNormals: &allNormals, allIndices: &allIndices, allUVs: &allUVs, gpuMaterials: &gpuMaterials, materialMap: &materialMap, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader, instances: &instances)
+                collectPrimitives(primitive: p, allVertices: &allVertices, allNormals: &allNormals, allIndices: &allIndices, allUVs: &allUVs, gpuMaterials: &gpuMaterials, materialMap: &materialMap, mediumNameToSlot: mediumNameToSlot, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader, instances: &instances)
             }
         } else if let meshPrim = primitive as? MeshPrimitive {
             let mesh = meshPrim.mesh
@@ -339,7 +340,9 @@ public class WavefrontIntegrator: Integrator {
                 }
             }
             
-            instances.append((accel: buildResult.accel, transform: meshPrim.objectToWorld, vertexOffset: vOffset, indexOffset: iOffset, materialIndex: matIdx))
+            let insideMediumIndex = mediumNameToSlot[meshPrim.insideMedium] ?? -1
+            let outsideMediumIndex = mediumNameToSlot[meshPrim.outsideMedium] ?? -1
+            instances.append((accel: buildResult.accel, transform: meshPrim.objectToWorld, vertexOffset: vOffset, indexOffset: iOffset, materialIndex: matIdx, insideMediumIndex: insideMediumIndex, outsideMediumIndex: outsideMediumIndex))
         } else if let geo = primitive as? GeometricPrimitive {
             let mesh = geo.shape.tesselate()
             
@@ -470,13 +473,25 @@ public class WavefrontIntegrator: Integrator {
                 }
             }
             
-            instances.append((accel: buildResult.accel, transform: geo.shape.objectToWorld, vertexOffset: vOffset, indexOffset: iOffset, materialIndex: matIdx))
+            let insideMediumIndex = mediumNameToSlot[geo.insideMedium] ?? -1
+            let outsideMediumIndex = mediumNameToSlot[geo.outsideMedium] ?? -1
+            instances.append((accel: buildResult.accel, transform: geo.shape.objectToWorld, vertexOffset: vOffset, indexOffset: iOffset, materialIndex: matIdx, insideMediumIndex: insideMediumIndex, outsideMediumIndex: outsideMediumIndex))
         }
     }
     
     public func render(scene: PBRTScene, progress: ((Double) -> Void)?) {
         let res = film.fullResolution
         let nPixels = res.x * res.y
+        let sortedHomogeneousNames = scene.namedMedia.keys.sorted().filter { scene.namedMedia[$0] is HomogeneousMedium }
+        var mediumNameToSlot: [String: Int32] = [:]
+        var mediumSigmaTValues: [simd_float3] = []
+        mediumSigmaTValues.reserveCapacity(sortedHomogeneousNames.count)
+        for (slot, name) in sortedHomogeneousNames.enumerated() {
+            guard let medium = scene.namedMedia[name] as? HomogeneousMedium else { continue }
+            mediumNameToSlot[name] = Int32(slot)
+            mediumSigmaTValues.append(medium.sigma_t.toSIMD3())
+        }
+        var mediumSlotCount = UInt32(mediumSigmaTValues.count)
         
         // 1. Build Acceleration Structure if needed
         if ias == nil {
@@ -486,12 +501,12 @@ public class WavefrontIntegrator: Integrator {
             var allUVs: [simd_float2] = []
             var gpuMaterials: [GPU_Material] = []
             var materialMap: [MaterialCacheKey: Int32] = [:]
-            var gatheredInstances: [(accel: MTLAccelerationStructure, transform: Transform, vertexOffset: UInt32, indexOffset: UInt32, materialIndex: Int32)] = []
+            var gatheredInstances: [(accel: MTLAccelerationStructure, transform: Transform, vertexOffset: UInt32, indexOffset: UInt32, materialIndex: Int32, insideMediumIndex: Int32, outsideMediumIndex: Int32)] = []
             var gatheredTextures: [MTLTexture] = []
             var textureMap: [String: Int32] = [:]
             let textureLoader = MTKTextureLoader(device: context.device)
             
-            collectPrimitives(primitive: scene.aggregate, allVertices: &allVertices, allNormals: &allNormals, allIndices: &allIndices, allUVs: &allUVs, gpuMaterials: &gpuMaterials, materialMap: &materialMap, textures: &gatheredTextures, textureMap: &textureMap, textureLoader: textureLoader, instances: &gatheredInstances)
+            collectPrimitives(primitive: scene.aggregate, allVertices: &allVertices, allNormals: &allNormals, allIndices: &allIndices, allUVs: &allUVs, gpuMaterials: &gpuMaterials, materialMap: &materialMap, mediumNameToSlot: mediumNameToSlot, textures: &gatheredTextures, textureMap: &textureMap, textureLoader: textureLoader, instances: &gatheredInstances)
             
             let vMB = Double(allVertices.count * MemoryLayout<Point3f>.stride) / 1_048_576.0
             let nMB = Double(allNormals.count * MemoryLayout<Normal3f>.stride) / 1_048_576.0
@@ -528,7 +543,7 @@ public class WavefrontIntegrator: Integrator {
                 let c2 = simd_float3(m.columns.2.x, m.columns.2.y, m.columns.2.z)
                 let c3 = simd_float3(m.columns.3.x, m.columns.3.y, m.columns.3.z)
                 let sub4x3 = simd_float4x3(c0, c1, c2, c3)
-                return GPU_InstanceData(vertexOffset: inst.vertexOffset, indexOffset: inst.indexOffset, materialIndex: inst.materialIndex, objectToWorld: sub4x3)
+                return GPU_InstanceData(vertexOffset: inst.vertexOffset, indexOffset: inst.indexOffset, materialIndex: inst.materialIndex, insideMediumIndex: inst.insideMediumIndex, outsideMediumIndex: inst.outsideMediumIndex, objectToWorld: sub4x3)
             }
             self.instanceDataBuffer = context.device.makeBuffer(bytes: gpuInstanceData, length: gpuInstanceData.count * MemoryLayout<GPU_InstanceData>.stride, options: .storageModeShared)
             
@@ -768,10 +783,9 @@ public class WavefrontIntegrator: Integrator {
             return
         }
 
-        // Current medium queue implementation uses one global homogeneous medium slot.
-        var globalMediumSigmaT = simd_float3.zero
-        if let firstHomogeneousMedium = scene.namedMedia.values.compactMap({ $0 as? HomogeneousMedium }).first {
-            globalMediumSigmaT = firstHomogeneousMedium.sigma_t.toSIMD3()
+        let mediumSigmaUpload = mediumSigmaTValues.isEmpty ? [simd_float3.zero] : mediumSigmaTValues
+        guard let mediumSigmaTBuffer = context.device.makeBuffer(bytes: mediumSigmaUpload, length: mediumSigmaUpload.count * MemoryLayout<simd_float3>.stride, options: .storageModeShared) else {
+            return
         }
         
         // 3. Launch Kernels
@@ -909,7 +923,8 @@ public class WavefrontIntegrator: Integrator {
                     processMediumEncoder.setBuffer(mediumRayCountBuffer, offset: 0, index: 3)
                     var mediumQueueCapacity = UInt32(nPixels)
                     processMediumEncoder.setBytes(&mediumQueueCapacity, length: MemoryLayout<UInt32>.size, index: 4)
-                    processMediumEncoder.setBytes(&globalMediumSigmaT, length: MemoryLayout<simd_float3>.size, index: 5)
+                    processMediumEncoder.setBuffer(mediumSigmaTBuffer, offset: 0, index: 5)
+                    processMediumEncoder.setBytes(&mediumSlotCount, length: MemoryLayout<UInt32>.size, index: 6)
                     let mediumThreads = MTLSize(width: nPixels, height: 1, depth: 1)
                     let mediumTgWidth = max(1, min(processMediumThreadsPerThreadgroupWidth, nPixels))
                     let mediumThreadgroup = MTLSize(width: mediumTgWidth, height: 1, depth: 1)

@@ -27,6 +27,8 @@ typedef struct {
   unsigned int vertexOffset;
   unsigned int indexOffset;
   int materialIndex;
+  int insideMediumIndex;
+  int outsideMediumIndex;
   simd_float4x3 objectToWorld;
 } GPU_InstanceData;
 
