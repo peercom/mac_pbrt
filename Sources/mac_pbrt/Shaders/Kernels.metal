@@ -99,7 +99,7 @@ inline float3 spectral_packet_to_rgb(float4 L, float4 lambda, float4 lambdaPDF) 
     rgb.z =  0.0557f * X - 0.2040f * Y + 1.0570f * Z;
     // Calibration so current pseudo-spectral transport stays numerically stable
     // while moving toward film/sensor-style conversion.
-    constexpr float sensorScale = 0.0060f;
+    constexpr float sensorScale = 0.0059f;
     return rgb * (0.25f * sensorScale);
 }
 
