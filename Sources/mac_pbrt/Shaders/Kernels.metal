@@ -100,7 +100,7 @@ inline float3 spectral_packet_to_rgb(float4 L, float4 lambda, float4 lambdaPDF) 
     // Calibration so current pseudo-spectral transport stays numerically stable
     // while moving toward film/sensor-style conversion.
     constexpr float sensorScale = 0.0060f;
-    return max(float3(0.0f), rgb * (0.25f * sensorScale));
+    return rgb * (0.25f * sensorScale);
 }
 
 inline float3 spectral_direct_estimate(float4 throughputLambda,
