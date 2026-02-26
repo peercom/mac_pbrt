@@ -38,16 +38,57 @@ inline float sample_rgb_spectrum(float3 rgb, float lambda) {
     return max(0.0f, dot(rgb, basis / m));
 }
 
+inline float cie_x_approx(float lambda) {
+    float t1 = (lambda - 442.0f) * ((lambda < 442.0f) ? 0.0624f : 0.0374f);
+    float t2 = (lambda - 599.8f) * ((lambda < 599.8f) ? 0.0264f : 0.0323f);
+    float t3 = (lambda - 501.1f) * ((lambda < 501.1f) ? 0.0490f : 0.0382f);
+    return 0.362f * exp(-0.5f * t1 * t1) + 1.056f * exp(-0.5f * t2 * t2) - 0.065f * exp(-0.5f * t3 * t3);
+}
+
+inline float cie_y_approx(float lambda) {
+    float t1 = (lambda - 568.8f) * ((lambda < 568.8f) ? 0.0213f : 0.0247f);
+    float t2 = (lambda - 530.9f) * ((lambda < 530.9f) ? 0.0613f : 0.0322f);
+    return 0.821f * exp(-0.5f * t1 * t1) + 0.286f * exp(-0.5f * t2 * t2);
+}
+
+inline float cie_z_approx(float lambda) {
+    float t1 = (lambda - 437.0f) * ((lambda < 437.0f) ? 0.0845f : 0.0278f);
+    float t2 = (lambda - 459.0f) * ((lambda < 459.0f) ? 0.0385f : 0.0725f);
+    return 1.217f * exp(-0.5f * t1 * t1) + 0.681f * exp(-0.5f * t2 * t2);
+}
+
 inline float3 spectral_packet_to_rgb(float4 L, float4 lambda, float4 lambdaPDF) {
-    float3 c = float3(0.0f);
-    // With the current RGB->pseudo-spectral basis model, explicit 1/pdf scaling
-    // here over-amplifies energy. Keep packet reconstruction normalized by sample
-    // count only until full PBRT-style spectral sensor/film transport is in place.
-    c += L.x * wavelength_to_rgb_basis(lambda.x);
-    c += L.y * wavelength_to_rgb_basis(lambda.y);
-    c += L.z * wavelength_to_rgb_basis(lambda.z);
-    c += L.w * wavelength_to_rgb_basis(lambda.w);
-    return 0.25f * c;
+    // PBRT-like sensor path approximation:
+    // 1) Divide spectral estimate by wavelength PDF.
+    // 2) Project onto CIE XYZ response curves.
+    // 3) Convert XYZ -> linear sRGB.
+    // 4) Average over spectral samples.
+    float X = 0.0f, Y = 0.0f, Z = 0.0f;
+    float v0 = L.x / max(lambdaPDF.x, 1e-8f);
+    float v1 = L.y / max(lambdaPDF.y, 1e-8f);
+    float v2 = L.z / max(lambdaPDF.z, 1e-8f);
+    float v3 = L.w / max(lambdaPDF.w, 1e-8f);
+    X += v0 * cie_x_approx(lambda.x);
+    Y += v0 * cie_y_approx(lambda.x);
+    Z += v0 * cie_z_approx(lambda.x);
+    X += v1 * cie_x_approx(lambda.y);
+    Y += v1 * cie_y_approx(lambda.y);
+    Z += v1 * cie_z_approx(lambda.y);
+    X += v2 * cie_x_approx(lambda.z);
+    Y += v2 * cie_y_approx(lambda.z);
+    Z += v2 * cie_z_approx(lambda.z);
+    X += v3 * cie_x_approx(lambda.w);
+    Y += v3 * cie_y_approx(lambda.w);
+    Z += v3 * cie_z_approx(lambda.w);
+
+    float3 rgb;
+    rgb.x =  3.2406f * X - 1.5372f * Y - 0.4986f * Z;
+    rgb.y = -0.9689f * X + 1.8758f * Y + 0.0415f * Z;
+    rgb.z =  0.0557f * X - 0.2040f * Y + 1.0570f * Z;
+    // Calibration so current pseudo-spectral transport stays numerically stable
+    // while moving toward film/sensor-style conversion.
+    constexpr float sensorScale = 0.0060f;
+    return max(float3(0.0f), rgb * (0.25f * sensorScale));
 }
 
 inline float3 spectral_direct_estimate(float4 throughputLambda,
