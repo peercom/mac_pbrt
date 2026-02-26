@@ -40,10 +40,13 @@ inline float sample_rgb_spectrum(float3 rgb, float lambda) {
 
 inline float3 spectral_packet_to_rgb(float4 L, float4 lambda, float4 lambdaPDF) {
     float3 c = float3(0.0f);
-    c += (L.x / max(lambdaPDF.x, 1e-8f)) * wavelength_to_rgb_basis(lambda.x);
-    c += (L.y / max(lambdaPDF.y, 1e-8f)) * wavelength_to_rgb_basis(lambda.y);
-    c += (L.z / max(lambdaPDF.z, 1e-8f)) * wavelength_to_rgb_basis(lambda.z);
-    c += (L.w / max(lambdaPDF.w, 1e-8f)) * wavelength_to_rgb_basis(lambda.w);
+    // With the current RGB->pseudo-spectral basis model, explicit 1/pdf scaling
+    // here over-amplifies energy. Keep packet reconstruction normalized by sample
+    // count only until full PBRT-style spectral sensor/film transport is in place.
+    c += L.x * wavelength_to_rgb_basis(lambda.x);
+    c += L.y * wavelength_to_rgb_basis(lambda.y);
+    c += L.z * wavelength_to_rgb_basis(lambda.z);
+    c += L.w * wavelength_to_rgb_basis(lambda.w);
     return 0.25f * c;
 }
 
@@ -711,10 +714,10 @@ inline bool apply_russian_roulette(thread RNG* rng,
     float3 t = *throughput;
     float mRgb = max(t.x, max(t.y, t.z));
     float4 tl = *throughputLambda;
-    float l0 = tl.x / max(lambdaPDF.x, 1e-8f);
-    float l1 = tl.y / max(lambdaPDF.y, 1e-8f);
-    float l2 = tl.z / max(lambdaPDF.z, 1e-8f);
-    float l3 = tl.w / max(lambdaPDF.w, 1e-8f);
+    float l0 = tl.x;
+    float l1 = tl.y;
+    float l2 = tl.z;
+    float l3 = tl.w;
     float mLambda = max(max(l0, l1), max(l2, l3));
     float m = max(mRgb, mLambda);
     float pSurvive = clamp(m, 0.05f, 0.95f);
@@ -2772,13 +2775,11 @@ kernel void shade_surface(
         float3 f_bounce = albedo / M_PI_F;
         float3 updatedThroughput = rays[index].throughput * f_bounce * abs(z_diff) / pdf;
         float4 updatedThroughputLambda = ray.throughputLambda;
-        updatedThroughputLambda.x *= sample_rgb_spectrum(albedo, ray.lambda.x) * abs(z_diff) / pdf;
-        updatedThroughputLambda.y *= sample_rgb_spectrum(albedo, ray.lambda.y) * abs(z_diff) / pdf;
-        updatedThroughputLambda.z *= sample_rgb_spectrum(albedo, ray.lambda.z) * abs(z_diff) / pdf;
-        updatedThroughputLambda.w *= sample_rgb_spectrum(albedo, ray.lambda.w) * abs(z_diff) / pdf;
+        updatedThroughputLambda.x *= sample_rgb_spectrum(f_bounce, ray.lambda.x) * abs(z_diff) / pdf;
+        updatedThroughputLambda.y *= sample_rgb_spectrum(f_bounce, ray.lambda.y) * abs(z_diff) / pdf;
+        updatedThroughputLambda.z *= sample_rgb_spectrum(f_bounce, ray.lambda.z) * abs(z_diff) / pdf;
+        updatedThroughputLambda.w *= sample_rgb_spectrum(f_bounce, ray.lambda.w) * abs(z_diff) / pdf;
         rays[index].throughputLambda = updatedThroughputLambda;
-        // Use spectral packet estimate for matte-path throughput.
-        updatedThroughput = spectral_packet_to_rgb(updatedThroughputLambda, ray.lambda, ray.lambdaPDF);
         
         if (isnan(updatedThroughput.x) || isnan(updatedThroughput.y) || isnan(updatedThroughput.z) || 
             isinf(updatedThroughput.x) || isinf(updatedThroughput.y) || isinf(updatedThroughput.z)) {
