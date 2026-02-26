@@ -2496,8 +2496,14 @@ kernel void shade_surface(
         
         RNG rng_dl;
         init_rng(&rng_dl, index, sampleIndex * 3812497ULL + 34567ULL);
+        float lightChoicePMF = (lightCount > 0u) ? (1.0f / float(lightCount)) : 1.0f;
+        uint sampledLightIndex = 0u;
+        if (lightCount > 0u) {
+            sampledLightIndex = min((uint)(rand_float(&rng_dl) * float(lightCount)), lightCount - 1u);
+        }
         
         for (uint i = 0; i < lightCount; ++i) {
+            if (i != sampledLightIndex) continue;
             GPU_Light light = lights[i];
             float3 L;
             float3 Li;
@@ -2599,10 +2605,11 @@ kernel void shade_surface(
                 Li = light.color;
                 dist = 1e30f;
             }
+            Li *= (1.0f / max(lightChoicePMF, 1e-8f));
             
             float cosTheta = max(0.0f, dot(n, L));
             bool useMIS = (lights[i].type == 2 || lights[i].type == 6);
-            float p_light = (lights[i].type == 2) ? p_light_infinite : p_light_area;
+            float p_light = ((lights[i].type == 2) ? p_light_infinite : p_light_area) * lightChoicePMF;
             float p_bsdf = cosTheta * (1.0f / M_PI_F);
             float w_light = useMIS
                 ? (p_light / max(1e-8f, p_light + p_bsdf))
