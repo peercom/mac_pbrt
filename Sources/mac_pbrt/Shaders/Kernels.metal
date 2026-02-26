@@ -57,6 +57,18 @@ inline float cie_z_approx(float lambda) {
     return 1.217f * exp(-0.5f * t1 * t1) + 0.681f * exp(-0.5f * t2 * t2);
 }
 
+inline float visible_wavelengths_pdf(float lambda) {
+    if (lambda < 360.0f || lambda > 830.0f) return 0.0f;
+    float x = 0.0072f * (lambda - 538.0f);
+    float c = cosh(x);
+    return 0.0039398042f / max(1e-8f, c * c);
+}
+
+inline float sample_visible_wavelength(float u) {
+    float uc = clamp(u, 1e-6f, 1.0f - 1e-6f);
+    return 538.0f - 138.888889f * atanh(0.85691062f - 1.82750197f * uc);
+}
+
 inline float3 spectral_packet_to_rgb(float4 L, float4 lambda, float4 lambdaPDF) {
     // PBRT-like sensor path approximation:
     // 1) Divide spectral estimate by wavelength PDF.
@@ -445,19 +457,23 @@ kernel void generate_rays(
     rays[index].prevRL = 1.0f;
     rays[index].throughputLambda = float4(1.0f);
 
-    // P0 spectral groundwork: carry a 4-lambda packet per ray.
-    // Stratified sampling in [360nm, 830nm] with uniform PDF.
-    constexpr float lambdaMin = 360.0f;
-    constexpr float lambdaMax = 830.0f;
-    float lambdaRange = lambdaMax - lambdaMin;
+    // PBRT-like visible wavelength packet sampling.
     float base = rand_float(&rng);
-    rays[index].lambda = float4(
-        lambdaMin + lambdaRange * fract(base + 0.00f) ,
-        lambdaMin + lambdaRange * fract(base + 0.25f) ,
-        lambdaMin + lambdaRange * fract(base + 0.50f) ,
-        lambdaMin + lambdaRange * fract(base + 0.75f)
+    float u0 = fract(base + 0.00f);
+    float u1 = fract(base + 0.25f);
+    float u2 = fract(base + 0.50f);
+    float u3 = fract(base + 0.75f);
+    float l0 = sample_visible_wavelength(u0);
+    float l1 = sample_visible_wavelength(u1);
+    float l2 = sample_visible_wavelength(u2);
+    float l3 = sample_visible_wavelength(u3);
+    rays[index].lambda = float4(l0, l1, l2, l3);
+    rays[index].lambdaPDF = float4(
+        max(1e-8f, visible_wavelengths_pdf(l0)),
+        max(1e-8f, visible_wavelengths_pdf(l1)),
+        max(1e-8f, visible_wavelengths_pdf(l2)),
+        max(1e-8f, visible_wavelengths_pdf(l3))
     );
-    rays[index].lambdaPDF = float4(1.0f / lambdaRange);
 }
 
 struct Sample1DResult {
