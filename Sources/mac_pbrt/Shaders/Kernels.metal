@@ -265,6 +265,7 @@ kernel void generate_rays(
     constant uint &sampleIndex [[buffer(2)]],
     constant float4x4 &cameraToWorld [[buffer(3)]],
     constant float4x4 &invProjection [[buffer(4)]],
+    constant int &initialMediumIndex [[buffer(5)]],
     uint2 id [[thread_position_in_grid]]
 ) {
     if (id.x >= resolution.x || id.y >= resolution.y) return;
@@ -295,7 +296,8 @@ kernel void generate_rays(
     rays[index].tMax = 1e30f;
     rays[index].active = true;
     rays[index].lastSpecularBounce = 1;
-    rays[index].mediumIndex = -1;
+    rays[index].mediumIndex = initialMediumIndex;
+    rays[index].prevBSDFPdf = 0.0f;
 }
 
 struct Sample1DResult {
@@ -579,6 +581,65 @@ inline bool apply_russian_roulette(thread RNG* rng, uint pathDepth, device float
     return true;
 }
 
+inline float power_heuristic(float pA, float pB) {
+    float a2 = pA * pA;
+    float b2 = pB * pB;
+    float denom = a2 + b2;
+    return (denom > 0.0f) ? (a2 / denom) : 1.0f;
+}
+
+inline float infinite_light_direction_pdf(float3 wWorld,
+                                          GPU_Light light,
+                                          texture2d<float> envMap,
+                                          device float *envMapMarginalCDF,
+                                          device float *envMapConditionalCDF) {
+    if (light.type != 2) return 0.0f;
+    if (is_null_texture(envMap)) return 0.0f;
+    if (!envMapMarginalCDF || !envMapConditionalCDF) return 0.0f;
+    if (light.envMapSizeIntegral.z <= 0.0f) return 0.0f;
+
+    int nx = (int)light.envMapSizeIntegral.x;
+    int ny = (int)light.envMapSizeIntegral.y;
+    if (nx <= 0 || ny <= 0) return 0.0f;
+
+    float3 wl = normalize((light.worldToLight * float4(wWorld, 0.0f)).xyz);
+    float cosTheta = clamp(wl.y, -1.0f, 1.0f);
+    float theta = acos(cosTheta);
+    float phi = atan2(wl.z, wl.x);
+    if (phi < 0.0f) phi += 2.0f * M_PI_F;
+    float u = phi * (1.0f / (2.0f * M_PI_F));
+    float v = theta * (1.0f / M_PI_F);
+    float sinTheta = sin(theta);
+    if (sinTheta <= 1e-7f) return 0.0f;
+
+    int iy = min(max((int)floor(v * ny), 0), ny - 1);
+    int ix = min(max((int)floor(u * nx), 0), nx - 1);
+
+    float c0y = envMapMarginalCDF[iy];
+    float c1y = envMapMarginalCDF[iy + 1];
+    float pdfY = max(0.0f, (c1y - c0y) * ny);
+
+    int rowOffset = iy * (nx + 1);
+    float c0x = envMapConditionalCDF[rowOffset + ix];
+    float c1x = envMapConditionalCDF[rowOffset + ix + 1];
+    float pdfX = max(0.0f, (c1x - c0x) * nx);
+
+    float mapPdf = (pdfX * pdfY) / light.envMapSizeIntegral.z;
+    return mapPdf / (2.0f * M_PI_F * M_PI_F * sinTheta);
+}
+
+inline int resolve_transmitted_medium(bool entering, int currentMediumIndex, int insideMediumIndex, int outsideMediumIndex) {
+    int target = entering ? insideMediumIndex : outsideMediumIndex;
+    if (target >= 0) return target;
+
+    int otherSide = entering ? outsideMediumIndex : insideMediumIndex;
+    if (otherSide >= 0) {
+        return (currentMediumIndex == otherSide) ? -1 : otherSide;
+    }
+
+    return currentMediumIndex;
+}
+
 kernel void intersect_rays(
     device GPU_Ray *rays [[buffer(0)]],
     device GPU_Intersection *hits [[buffer(1)]],
@@ -679,6 +740,8 @@ kernel void handle_escaped_rays_queued(
     device GPU_Light *lights [[buffer(5)]],
     constant uint &lightCount [[buffer(6)]],
     constant uint &activeRayQueueCapacity [[buffer(7)]],
+    device float *envMapMarginalCDF [[buffer(8)]],
+    device float *envMapConditionalCDF [[buffer(9)]],
     texture2d<float> envMap [[texture(0)]],
     uint tid [[thread_position_in_grid]]
 ) {
@@ -746,7 +809,10 @@ kernel void handle_escaped_rays_queued(
 
     float3 missColor = color;
     if (hasInfinite && ray.lastSpecularBounce == 0) {
-        missColor = float3(0.0f);
+        float p_b = max(ray.prevBSDFPdf, 0.0f);
+        float p_l = infinite_light_direction_pdf(ray.direction, infinite_light, envMap, envMapMarginalCDF, envMapConditionalCDF);
+        float w_b = (p_b > 0.0f) ? power_heuristic(p_b, p_l) : 1.0f;
+        missColor *= w_b;
     }
     float3 addedLight = clamp_firefly(missColor * ray.throughput, 10000.0f);
     if (!isnan(addedLight.x) && !isnan(addedLight.y) && !isnan(addedLight.z) &&
@@ -784,7 +850,7 @@ kernel void handle_emissive_hits_queued(
 
     bool allowEmissiveHit = (emissiveTriangleCount == 0) || (ray.lastSpecularBounce != 0);
     if (length(mat.emission) > 0.0f && allowEmissiveHit) {
-        float3 addedLight = clamp_firefly(mat.emission * ray.throughput, 10.0f);
+        float3 addedLight = mat.emission * ray.throughput;
         if (!isnan(addedLight.x) && !isinf(addedLight.x) &&
             !isnan(addedLight.y) && !isinf(addedLight.y) &&
             !isnan(addedLight.z) && !isinf(addedLight.z)) {
@@ -840,6 +906,7 @@ kernel void process_medium_rays_queued(
     constant uint &mediumQueueCapacity [[buffer(4)]],
     device float3 *mediumSigmaT [[buffer(5)]],
     constant uint &mediumSlotCount [[buffer(6)]],
+    device atomic_uint *mediumDebugCounters [[buffer(7)]],
     uint tid [[thread_position_in_grid]]
 ) {
     uint count = atomic_load_explicit(&mediumRayCount[0], memory_order_relaxed);
@@ -854,10 +921,14 @@ kernel void process_medium_rays_queued(
     float distance = max(0.0f, hit.distance);
     if (distance <= 0.0f) return;
 
-    if (ray.mediumIndex < 0 || uint(ray.mediumIndex) >= mediumSlotCount) return;
+    if (ray.mediumIndex < 0 || uint(ray.mediumIndex) >= mediumSlotCount) {
+        atomic_fetch_add_explicit(&mediumDebugCounters[7], 1u, memory_order_relaxed);
+        return;
+    }
     float3 sigmaT = max(mediumSigmaT[ray.mediumIndex], float3(0.0f));
     float3 Tr = exp(-sigmaT * distance);
     ray.throughput *= Tr;
+    atomic_fetch_add_explicit(&mediumDebugCounters[6], 1u, memory_order_relaxed);
 
     if (isnan(ray.throughput.x) || isnan(ray.throughput.y) || isnan(ray.throughput.z) ||
         isinf(ray.throughput.x) || isinf(ray.throughput.y) || isinf(ray.throughput.z)) {
@@ -939,6 +1010,7 @@ kernel void shade_surface(
     constant uint &enableQueuedShadowRays [[buffer(26)]],
     constant uint &shadowQueueCapacity [[buffer(27)]],
     device atomic_uint *shadowQueueOverflowCount [[buffer(28)]],
+    device atomic_uint *mediumDebugCounters [[buffer(29)]],
     uint3 tid [[thread_position_in_grid]]
 ) {
     uint hitCount = atomic_load_explicit(&surfaceHitCount[0], memory_order_relaxed);
@@ -1011,6 +1083,7 @@ kernel void shade_surface(
         rays[index].tMax = 1e30f;
         rays[index].throughput *= albedo;
         rays[index].lastSpecularBounce = 1;
+        rays[index].prevBSDFPdf = 0.0f;
         RNG rng_rr;
         init_rng(&rng_rr, index, sampleIndex * 3812497ULL + 9187ULL + uint64_t(pathDepth) * 2971ULL);
         if (!apply_russian_roulette(&rng_rr, pathDepth, &rays[index].throughput)) {
@@ -1042,6 +1115,7 @@ kernel void shade_surface(
             rays[index].tMax = 1e30f;
             rays[index].lastSpecularBounce = 1;
             rays[index].mediumIndex = ray.mediumIndex;
+            rays[index].prevBSDFPdf = 0.0f;
             // CPU Mirror reflection doesn't tint with Kt, uses Kr (currently Kr is stored in albedo if it's a mirror, but here glass Kt is stored in albedo). 
             // In a full PBRT implementation Glass has Kt and Kr. Here we approximate by leaving throughput unmodified for reflection (or you could multiply by a Kr if passed).
             // Actually, we must multiply by F to conserve energy if we were splitting rays, but since we roulette, the expected value already accounts for it if we divide by the PDF.
@@ -1055,8 +1129,24 @@ kernel void shade_surface(
             rays[index].tMax = 1e30f;
             rays[index].throughput *= albedo; 
             rays[index].lastSpecularBounce = 1;
-            // Medium transition follows primitive medium interface.
-            rays[index].mediumIndex = entering ? inst.insideMediumIndex : inst.outsideMediumIndex;
+            rays[index].prevBSDFPdf = 0.0f;
+            // Medium transition follows primitive medium interface with safe fallback behavior.
+            int resolvedMedium = resolve_transmitted_medium(entering, ray.mediumIndex, inst.insideMediumIndex, inst.outsideMediumIndex);
+            rays[index].mediumIndex = resolvedMedium;
+            atomic_fetch_add_explicit(&mediumDebugCounters[0], 1u, memory_order_relaxed);
+            int targetMedium = entering ? inst.insideMediumIndex : inst.outsideMediumIndex;
+            int otherSideMedium = entering ? inst.outsideMediumIndex : inst.insideMediumIndex;
+            if (targetMedium >= 0) {
+                if (entering) atomic_fetch_add_explicit(&mediumDebugCounters[1], 1u, memory_order_relaxed);
+                else atomic_fetch_add_explicit(&mediumDebugCounters[2], 1u, memory_order_relaxed);
+            } else if (otherSideMedium >= 0) {
+                atomic_fetch_add_explicit(&mediumDebugCounters[3], 1u, memory_order_relaxed);
+            } else {
+                atomic_fetch_add_explicit(&mediumDebugCounters[4], 1u, memory_order_relaxed);
+            }
+            if (resolvedMedium == ray.mediumIndex) {
+                atomic_fetch_add_explicit(&mediumDebugCounters[5], 1u, memory_order_relaxed);
+            }
             if (isnan(rays[index].throughput.x) || isinf(rays[index].throughput.x)) rays[index].active = false;
         }
         if (rays[index].active && !apply_russian_roulette(&rng, pathDepth, &rays[index].throughput)) {
@@ -1086,6 +1176,11 @@ kernel void shade_surface(
             float p_light_area = 0.0f;
             
             if (light.type == 2) {
+                // Align with PBRT volpath's allowIncompletePDF behavior for uniform infinite lights.
+                // If no environment map is present, escaped-ray contribution handles this path.
+                if (is_null_texture(envMap)) {
+                    continue;
+                }
                 sample_infinite_light(&rng_dl, n, light, envMap, envMapMarginalCDF, envMapConditionalCDF, L, Li, dist, p_light_infinite);
             } else if (light.type == 0) {
                 float3 toLight = light.position - hit.p;
@@ -1199,7 +1294,7 @@ kernel void shade_surface(
                             s.direction = L;
                             s.maxDistance = dist - 0.002f;
                             s.pixelIndex = index;
-                            s.contribution = clamp_firefly(unoccluded * throughput, 10.0f);
+                            s.contribution = unoccluded * throughput;
                             s.pad0 = 0.0f;
                             shadowRays[out] = s;
                         } else {
@@ -1274,7 +1369,7 @@ kernel void shade_surface(
                                     s.direction = L_emit;
                                     s.maxDistance = dist_emit - 0.002f;
                                     s.pixelIndex = index;
-                                    s.contribution = clamp_firefly(unoccludedEmit * throughput, 10.0f);
+                                    s.contribution = unoccludedEmit * throughput;
                                     s.pad0 = 0.0f;
                                     shadowRays[out] = s;
                                 } else {
@@ -1359,6 +1454,7 @@ kernel void shade_surface(
         rays[index].direction = wi;
         rays[index].tMax = 1e30f;
         rays[index].lastSpecularBounce = 0;
+        rays[index].prevBSDFPdf = pdf;
         
         float3 updatedThroughput = rays[index].throughput * f_bounce * absCosTheta(wi_l) / pdf;
         if (isnan(updatedThroughput.x) || isnan(updatedThroughput.y) || isnan(updatedThroughput.z) || 
@@ -1395,6 +1491,9 @@ kernel void shade_surface(
             float p_light_area = 0.0f;
             
             if (light.type == 2) {
+                if (is_null_texture(envMap)) {
+                    continue;
+                }
                 sample_infinite_light(&rng_dl, n, light, envMap, envMapMarginalCDF, envMapConditionalCDF, L, Li, dist, p_light_infinite);
             } else if (light.type == 0) {
                 float3 toLight = light.position - hit.p;
@@ -1528,7 +1627,7 @@ kernel void shade_surface(
                                 s.direction = L;
                         s.maxDistance = dist - 0.002f;
                         s.pixelIndex = index;
-                                s.contribution = clamp_firefly(unoccluded * ray.throughput, 10.0f);
+                                s.contribution = unoccluded * ray.throughput;
                                 s.pad0 = 0.0f;
                                 shadowRays[out] = s;
                             } else {
@@ -1618,7 +1717,7 @@ kernel void shade_surface(
                                 s.direction = L_emit;
                                 s.maxDistance = dist_emit - 0.002f;
                                 s.pixelIndex = index;
-                                s.contribution = clamp_firefly(unoccludedEmit * ray.throughput, 10.0f);
+                                s.contribution = unoccludedEmit * ray.throughput;
                                 s.pad0 = 0.0f;
                                 shadowRays[out] = s;
                             } else {
@@ -1724,6 +1823,7 @@ kernel void shade_surface(
         rays[index].direction = wi;
         rays[index].tMax = 1e30f;
         rays[index].lastSpecularBounce = 0;
+        rays[index].prevBSDFPdf = pdf;
         
         float3 updatedThroughput = rays[index].throughput * f_bounce * abs(wi_l.z) / pdf;
         if (isnan(updatedThroughput.x) || isnan(updatedThroughput.y) || isnan(updatedThroughput.z) || 
@@ -1815,6 +1915,7 @@ kernel void shade_surface(
         rays[index].direction = wi;
         rays[index].tMax = 1e30f;
         rays[index].lastSpecularBounce = 0;
+        rays[index].prevBSDFPdf = pdf;
         
         float3 updatedThroughput = rays[index].throughput * f_bounce * abs(wi_l.z) / max(1e-5f, pdf);
         if (isnan(updatedThroughput.x) || isnan(updatedThroughput.y) || isnan(updatedThroughput.z) || 
@@ -1843,6 +1944,9 @@ kernel void shade_surface(
             float p_light_area = 0.0f;
             
             if (light.type == 2) { // Infinite / Ambient Approximation
+                if (is_null_texture(envMap)) {
+                    continue;
+                }
                 sample_infinite_light(&rng_dl, n, light, envMap, envMapMarginalCDF, envMapConditionalCDF, L, Li, dist, p_light_infinite);
             } else if (light.type == 0) { // Point
                 float3 toLight = light.position - hit.p;
@@ -1952,7 +2056,7 @@ kernel void shade_surface(
                         s.direction = L;
                     s.maxDistance = dist - 0.002f;
                     s.pixelIndex = index;
-                        s.contribution = clamp_firefly(unoccluded * throughput, 10.0f);
+                        s.contribution = unoccluded * throughput;
                         s.pad0 = 0.0f;
                         shadowRays[out] = s;
                     } else {
@@ -2016,7 +2120,7 @@ kernel void shade_surface(
                             sray.direction = L_emit;
                             sray.maxDistance = dist_emit - 0.002f;
                             sray.pixelIndex = index;
-                            sray.contribution = clamp_firefly(unoccludedEmit * throughput, 10.0f);
+                            sray.contribution = unoccludedEmit * throughput;
                             sray.pad0 = 0.0f;
                             shadowRays[out] = sray;
                         } else {
@@ -2055,7 +2159,7 @@ kernel void shade_surface(
         }
         
         
-        float3 addedLight = clamp_firefly(radiance * throughput, 10.0f);
+        float3 addedLight = radiance * throughput;
         
         if (!isnan(addedLight.x) && !isnan(addedLight.y) && !isnan(addedLight.z) &&
             !isinf(addedLight.x) && !isinf(addedLight.y) && !isinf(addedLight.z)) {
@@ -2090,6 +2194,7 @@ kernel void shade_surface(
             rays[index].active = false;
             return;
         }
+        rays[index].prevBSDFPdf = pdf;
         
         float3 f_bounce = albedo / M_PI_F;
         float3 updatedThroughput = rays[index].throughput * f_bounce * abs(z_diff) / pdf;

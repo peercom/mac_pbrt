@@ -9,8 +9,9 @@ public struct GPU_Ray {
     public var active: Bool
     public var lastSpecularBounce: UInt32
     public var mediumIndex: Int32
+    public var prevBSDFPdf: Float
     
-    public init(origin: simd_float3, direction: simd_float3, throughput: simd_float3, tMax: Float, active: Bool, lastSpecularBounce: UInt32 = 1, mediumIndex: Int32 = -1) {
+    public init(origin: simd_float3, direction: simd_float3, throughput: simd_float3, tMax: Float, active: Bool, lastSpecularBounce: UInt32 = 1, mediumIndex: Int32 = -1, prevBSDFPdf: Float = 0.0) {
         self.origin = origin
         self.direction = direction
         self.throughput = throughput
@@ -18,6 +19,7 @@ public struct GPU_Ray {
         self.active = active
         self.lastSpecularBounce = lastSpecularBounce
         self.mediumIndex = mediumIndex
+        self.prevBSDFPdf = prevBSDFPdf
     }
 }
 

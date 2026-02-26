@@ -253,7 +253,8 @@ public class PBRTParser {
             lensRadius: 0,
             focalDistance: 10,
             fov: state.fov,
-            fullResolution: state.filmResolution
+            fullResolution: state.filmResolution,
+            mediumName: state.cameraMediumName
         )
         
         return (builder.build(), camera)
@@ -271,6 +272,9 @@ public class PBRTParser {
             state.cameraTransform = state.graphicsState.currentTransform
             if let fov = cameraParams["fov"] as? Float {
                 state.fov = fov
+            }
+            if let medium = cameraParams["medium"] as? String {
+                state.cameraMediumName = medium
             }
             
         case "Film":

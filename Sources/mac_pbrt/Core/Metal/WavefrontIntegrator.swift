@@ -492,6 +492,10 @@ public class WavefrontIntegrator: Integrator {
             mediumSigmaTValues.append(medium.sigma_t.toSIMD3())
         }
         var mediumSlotCount = UInt32(mediumSigmaTValues.count)
+        var initialCameraMediumIndex: Int32 = -1
+        if !camera.mediumName.isEmpty {
+            initialCameraMediumIndex = mediumNameToSlot[camera.mediumName] ?? -1
+        }
         
         // 1. Build Acceleration Structure if needed
         if ias == nil {
@@ -787,6 +791,7 @@ public class WavefrontIntegrator: Integrator {
         guard let mediumSigmaTBuffer = context.device.makeBuffer(bytes: mediumSigmaUpload, length: mediumSigmaUpload.count * MemoryLayout<simd_float3>.stride, options: .storageModeShared) else {
             return
         }
+        let debugMediumTransitions = (ProcessInfo.processInfo.environment["PBRT_DEBUG_MEDIUM"] == "1")
         
         // 3. Launch Kernels
         let totalSamples = sampler.samplesPerPixel
@@ -820,6 +825,7 @@ public class WavefrontIntegrator: Integrator {
               let surfaceHitCountBuffer = context.device.makeBuffer(length: MemoryLayout<UInt32>.stride, options: .storageModeShared),
               let mediumRayIndexBuffer = context.device.makeBuffer(length: nPixels * MemoryLayout<UInt32>.stride, options: .storageModePrivate),
               let mediumRayCountBuffer = context.device.makeBuffer(length: MemoryLayout<UInt32>.stride, options: .storageModeShared),
+              let mediumDebugCountBuffer = context.device.makeBuffer(length: 8 * MemoryLayout<UInt32>.stride, options: .storageModeShared),
               let shadowRayBuffer = context.device.makeBuffer(length: shadowQueueCapacity * shadowRayStride, options: .storageModePrivate),
               let shadowVisibilityBuffer = context.device.makeBuffer(length: shadowQueueCapacity * MemoryLayout<UInt32>.stride, options: .storageModePrivate),
               let shadowRayCountBuffer = context.device.makeBuffer(length: MemoryLayout<UInt32>.stride, options: .storageModeShared),
@@ -846,6 +852,7 @@ public class WavefrontIntegrator: Integrator {
                         genEncoder.setBytes(&cToW, length: MemoryLayout<simd_float4x4>.size, index: 3)
                         genEncoder.setBytes(&rToC, length: MemoryLayout<simd_float4x4>.size, index: 4)
                     }
+                    genEncoder.setBytes(&initialCameraMediumIndex, length: MemoryLayout<Int32>.size, index: 5)
 
                     genEncoder.dispatchThreads(threadsPerGrid, threadsPerThreadgroup: generateThreadsPerThreadgroup)
                     genEncoder.endEncoding()
@@ -860,6 +867,7 @@ public class WavefrontIntegrator: Integrator {
                     prepassBlit.fill(buffer: shadowOverflowCountBuffer, range: 0..<MemoryLayout<UInt32>.stride, value: 0)
                     prepassBlit.fill(buffer: activeRayCountBuffer, range: 0..<MemoryLayout<UInt32>.stride, value: 0)
                     prepassBlit.fill(buffer: mediumRayCountBuffer, range: 0..<MemoryLayout<UInt32>.stride, value: 0)
+                    prepassBlit.fill(buffer: mediumDebugCountBuffer, range: 0..<(8 * MemoryLayout<UInt32>.stride), value: 0)
                     prepassBlit.endEncoding()
 
                     // Kernel B0: Compact active rays into a queue for queued wavefront stages.
@@ -925,6 +933,7 @@ public class WavefrontIntegrator: Integrator {
                     processMediumEncoder.setBytes(&mediumQueueCapacity, length: MemoryLayout<UInt32>.size, index: 4)
                     processMediumEncoder.setBuffer(mediumSigmaTBuffer, offset: 0, index: 5)
                     processMediumEncoder.setBytes(&mediumSlotCount, length: MemoryLayout<UInt32>.size, index: 6)
+                    processMediumEncoder.setBuffer(mediumDebugCountBuffer, offset: 0, index: 7)
                     let mediumThreads = MTLSize(width: nPixels, height: 1, depth: 1)
                     let mediumTgWidth = max(1, min(processMediumThreadsPerThreadgroupWidth, nPixels))
                     let mediumThreadgroup = MTLSize(width: mediumTgWidth, height: 1, depth: 1)
@@ -943,6 +952,8 @@ public class WavefrontIntegrator: Integrator {
                     var lightCountValue = self.gpuLightCount
                     escapedEncoder.setBytes(&lightCountValue, length: MemoryLayout<UInt32>.size, index: 6)
                     escapedEncoder.setBytes(&activeRayQueueCapacity, length: MemoryLayout<UInt32>.size, index: 7)
+                    escapedEncoder.setBuffer(self.envMapMarginalCDF, offset: 0, index: 8)
+                    escapedEncoder.setBuffer(self.envMapConditionalCDF, offset: 0, index: 9)
                     escapedEncoder.setTexture(self.environmentMap, index: 0)
                     let escapedThreads = MTLSize(width: nPixels, height: 1, depth: 1)
                     let escapedTgWidth = max(1, min(escapedThreadsPerThreadgroupWidth, nPixels))
@@ -1044,6 +1055,7 @@ public class WavefrontIntegrator: Integrator {
                     var shadowCapacityValue = UInt32(shadowQueueCapacity)
                     shadeEncoder.setBytes(&shadowCapacityValue, length: MemoryLayout<UInt32>.size, index: 27)
                     shadeEncoder.setBuffer(shadowOverflowCountBuffer, offset: 0, index: 28)
+                    shadeEncoder.setBuffer(mediumDebugCountBuffer, offset: 0, index: 29)
 
                     let shadeThreads = MTLSize(width: nPixels, height: 1, depth: 1)
                     let shadeTgWidth = max(1, min(shadeThreadsPerThreadgroupWidth, nPixels))
@@ -1084,6 +1096,20 @@ public class WavefrontIntegrator: Integrator {
                     let shadowOverflowCount = shadowOverflowCountBuffer.contents().load(as: UInt32.self)
                     if shadowOverflowCount > 0 {
                         print("[WavefrontIntegrator] Shadow queue overflow at bounce \(bounce): \(shadowOverflowCount) rays spilled to inline fallback.")
+                    }
+                    if debugMediumTransitions {
+                        let mediumDebug = mediumDebugCountBuffer.contents().assumingMemoryBound(to: UInt32.self)
+                        let transmission = mediumDebug[0]
+                        let enterAssigned = mediumDebug[1]
+                        let exitAssigned = mediumDebug[2]
+                        let singleSide = mediumDebug[3]
+                        let noInterface = mediumDebug[4]
+                        let unchanged = mediumDebug[5]
+                        let attenuated = mediumDebug[6]
+                        let invalidSlot = mediumDebug[7]
+                        if transmission > 0 || attenuated > 0 || invalidSlot > 0 {
+                            print("[MediumDebug] bounce \(bounce): tx=\(transmission) enter=\(enterAssigned) exit=\(exitAssigned) single=\(singleSide) none=\(noInterface) unchanged=\(unchanged) attenuated=\(attenuated) invalidSlot=\(invalidSlot)")
+                        }
                     }
                     if surfaceHitCount == 0 {
                         break

@@ -68,8 +68,8 @@ public class SceneBuilder {
         } else if type == "metal" {
             let eta = getSpectrumTexture(name: "eta", params: params, defaultVal: Spectrumf(values: [0.15, 0.15, 0.15, 1.0])) // copper-ish fallback
             let k = getSpectrumTexture(name: "k", params: params, defaultVal: Spectrumf(values: [3.0, 3.0, 3.0, 1.0]))
-            let uRoughness = getFloatTexture(name: "uroughness", params: params, defaultVal: 0.1)
-            let vRoughness = getFloatTexture(name: "vroughness", params: params, defaultVal: 0.1)
+            let uRoughness = getFloatTexture(name: "uroughness", params: params, defaultVal: 0.0)
+            let vRoughness = getFloatTexture(name: "vroughness", params: params, defaultVal: 0.0)
             let remap = (params["remaproughness"] as? Bool) ?? true
             return MetalMaterial(eta: eta, k: k, uRoughness: uRoughness, vRoughness: vRoughness, remapRoughness: remap)
         } else if type == "glass" {
@@ -101,8 +101,8 @@ public class SceneBuilder {
         } else if type == "conductor" {
             let eta = getSpectrumTexture(name: "eta", params: params, defaultVal: Spectrumf(values: [0.15, 0.15, 0.15, 1.0]))
             let k = getSpectrumTexture(name: "k", params: params, defaultVal: Spectrumf(values: [3.0, 3.0, 3.0, 1.0]))
-            let uRoughness = getFloatTexture(name: "uroughness", params: params, defaultVal: 0.1)
-            let vRoughness = getFloatTexture(name: "vroughness", params: params, defaultVal: 0.1)
+            let uRoughness = getFloatTexture(name: "uroughness", params: params, defaultVal: 0.0)
+            let vRoughness = getFloatTexture(name: "vroughness", params: params, defaultVal: 0.0)
             let remap = (params["remaproughness"] as? Bool) ?? true
             return MetalMaterial(eta: eta, k: k, uRoughness: uRoughness, vRoughness: vRoughness, remapRoughness: remap)
         } else if type == "coatedconductor" {
@@ -111,8 +111,8 @@ public class SceneBuilder {
             if params["conductor.eta"] == nil { eta = getSpectrumTexture(name: "eta", params: params, defaultVal: Spectrumf(values: [0.15, 0.15, 0.15, 1.0])) }
             var k = getSpectrumTexture(name: "conductor.k", params: params, defaultVal: Spectrumf(values: [3.0, 3.0, 3.0, 1.0]))
             if params["conductor.k"] == nil { k = getSpectrumTexture(name: "k", params: params, defaultVal: Spectrumf(values: [3.0, 3.0, 3.0, 1.0])) }
-            var roughness = getFloatTexture(name: "conductor.roughness", params: params, defaultVal: 0.1)
-            if params["conductor.roughness"] == nil { roughness = getFloatTexture(name: "roughness", params: params, defaultVal: 0.1) }
+            var roughness = getFloatTexture(name: "conductor.roughness", params: params, defaultVal: 0.0)
+            if params["conductor.roughness"] == nil { roughness = getFloatTexture(name: "roughness", params: params, defaultVal: 0.0) }
             
             let remap = (params["remaproughness"] as? Bool) ?? true
             return MetalMaterial(eta: eta, k: k, uRoughness: roughness, vRoughness: roughness, remapRoughness: remap)
