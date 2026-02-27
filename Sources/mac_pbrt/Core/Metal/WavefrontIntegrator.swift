@@ -650,7 +650,7 @@ public class WavefrontIntegrator: Integrator {
                                    textures: inout [MTLTexture],
                                    textureMap: inout [String: Int32],
                                    textureLoader: MTKTextureLoader,
-                                   instances: inout [(accel: MTLAccelerationStructure, transform: Transform, vertexOffset: UInt32, indexOffset: UInt32, materialIndex: Int32, insideMediumIndex: Int32, outsideMediumIndex: Int32)]) {
+                                   instances: inout [(accel: MTLAccelerationStructure, transform: Transform, vertexOffset: UInt32, indexOffset: UInt32, materialIndex: Int32, insideMediumIndex: Int32, outsideMediumIndex: Int32, areaLightTwoSided: Bool)]) {
         
         if let aggregate = primitive as? SimpleAggregate {
             for p in aggregate.primitives {
@@ -688,7 +688,10 @@ public class WavefrontIntegrator: Integrator {
             var matIdx: Int32 = -1
             if let mat = meshPrim.material {
                 let id = ObjectIdentifier(mat)
-                var emissionOpt = simd_float3(0,0,0) // Note: MeshPrimitive doesn't directly hold AreaLight in mac_pbrt yet
+                var emissionOpt = simd_float3(0,0,0)
+                if let e = meshPrim.areaLightEmission {
+                    emissionOpt = e.toSIMD3()
+                }
                 let cacheKey = MaterialCacheKey(matId: id, emission: emissionOpt)
                 if let existing = materialMap[cacheKey] {
                     matIdx = existing
@@ -815,7 +818,7 @@ public class WavefrontIntegrator: Integrator {
             
             let insideMediumIndex = mediumNameToSlot[meshPrim.insideMedium] ?? -1
             let outsideMediumIndex = mediumNameToSlot[meshPrim.outsideMedium] ?? -1
-            instances.append((accel: buildResult.accel, transform: meshPrim.objectToWorld, vertexOffset: vOffset, indexOffset: iOffset, materialIndex: matIdx, insideMediumIndex: insideMediumIndex, outsideMediumIndex: outsideMediumIndex))
+            instances.append((accel: buildResult.accel, transform: meshPrim.objectToWorld, vertexOffset: vOffset, indexOffset: iOffset, materialIndex: matIdx, insideMediumIndex: insideMediumIndex, outsideMediumIndex: outsideMediumIndex, areaLightTwoSided: meshPrim.areaLightTwoSided))
         } else if let geo = primitive as? GeometricPrimitive {
             let mesh = geo.shape.tesselate()
             
@@ -983,7 +986,8 @@ public class WavefrontIntegrator: Integrator {
             
             let insideMediumIndex = mediumNameToSlot[geo.insideMedium] ?? -1
             let outsideMediumIndex = mediumNameToSlot[geo.outsideMedium] ?? -1
-            instances.append((accel: buildResult.accel, transform: geo.shape.objectToWorld, vertexOffset: vOffset, indexOffset: iOffset, materialIndex: matIdx, insideMediumIndex: insideMediumIndex, outsideMediumIndex: outsideMediumIndex))
+            let geoAreaLightTwoSided = (geo.areaLight as? DiffuseAreaLight)?.twoSided ?? false
+            instances.append((accel: buildResult.accel, transform: geo.shape.objectToWorld, vertexOffset: vOffset, indexOffset: iOffset, materialIndex: matIdx, insideMediumIndex: insideMediumIndex, outsideMediumIndex: outsideMediumIndex, areaLightTwoSided: geoAreaLightTwoSided))
         }
     }
     
@@ -1018,7 +1022,7 @@ public class WavefrontIntegrator: Integrator {
             var allUVs: [simd_float2] = []
             var gpuMaterials: [GPU_Material] = []
             var materialMap: [MaterialCacheKey: Int32] = [:]
-            var gatheredInstances: [(accel: MTLAccelerationStructure, transform: Transform, vertexOffset: UInt32, indexOffset: UInt32, materialIndex: Int32, insideMediumIndex: Int32, outsideMediumIndex: Int32)] = []
+            var gatheredInstances: [(accel: MTLAccelerationStructure, transform: Transform, vertexOffset: UInt32, indexOffset: UInt32, materialIndex: Int32, insideMediumIndex: Int32, outsideMediumIndex: Int32, areaLightTwoSided: Bool)] = []
             var gatheredTextures: [MTLTexture] = []
             var textureMap: [String: Int32] = [:]
             let textureLoader = MTKTextureLoader(device: context.device)
@@ -1100,7 +1104,8 @@ public class WavefrontIntegrator: Integrator {
                     let area = 0.5 * length(cross(e1, e2))
                     if area > 1e-8 {
                         let emissiveIndex = Int32(gpuEmissiveTriangles.count)
-                        gpuEmissiveTriangles.append(GPU_EmissiveTriangle(p0: p0, p1: p1, p2: p2, emission: emission, area: area))
+                        let twoSidedFlag: Float = inst.areaLightTwoSided ? 1.0 : 0.0
+                        gpuEmissiveTriangles.append(GPU_EmissiveTriangle(p0: p0, p1: p1, p2: p2, emission: emission, area: area, padding: simd_float3(twoSidedFlag, 0, 0)))
                         if globalPrim >= 0 && globalPrim < emissivePrimitiveToLightIndex.count {
                             emissivePrimitiveToLightIndex[globalPrim] = emissiveIndex
                         }
@@ -1158,7 +1163,7 @@ public class WavefrontIntegrator: Integrator {
             }
             
             // Build Light Buffer
-            let gpuLights = scene.lights.compactMap { light -> GPU_Light? in
+            var gpuLights = scene.lights.compactMap { light -> GPU_Light? in
                 if let pt = light as? PointLight {
                     return GPU_Light(color: pt.i.toSIMD3(), position: pt.pLight.toSIMD3(), direction: simd_float3(0,0,0), type: 0)
                 } else if let dist = light as? DistantLight {
@@ -1299,6 +1304,31 @@ public class WavefrontIntegrator: Integrator {
                 }
                 return nil
             }
+            if self.emissiveTriangleCount > 0 && !gpuLights.contains(where: { $0.type == 6 }) {
+                var totalArea: Float = 0
+                var totalPower = simd_float3.zero
+                for tri in gpuEmissiveTriangles {
+                    let a = max(0, tri.area)
+                    totalArea += a
+                    totalPower += tri.emission * a
+                }
+                let avgEmission: simd_float3
+                if totalArea > 1e-8 {
+                    avgEmission = totalPower / totalArea
+                } else {
+                    avgEmission = simd_float3(1, 1, 1)
+                }
+                gpuLights.append(
+                    GPU_Light(
+                        color: avgEmission,
+                        position: simd_float3.zero,
+                        direction: simd_float3(0, 1, 0),
+                        type: 6,
+                        coneAngles: simd_float2(max(totalArea, 1e-6), 0)
+                    )
+                )
+            }
+
             if gpuLights.isEmpty {
                 // Create a dummy light buffer to satisfy Metal function signatures
                 var dummyLight = GPU_Light(color: .zero, position: .zero, direction: .zero, type: 0)
@@ -1312,38 +1342,38 @@ public class WavefrontIntegrator: Integrator {
                 var weights = [Float](repeating: 1.0, count: gpuLights.count)
                 let pi = Float.pi
                 let radius2 = sceneRadius * sceneRadius
-                @inline(__always) func luminance(_ c: simd_float3) -> Float {
-                    max(1e-6, 0.2126 * c.x + 0.7152 * c.y + 0.0722 * c.z)
+                @inline(__always) func averageComponent(_ c: simd_float3) -> Float {
+                    max(1e-6, (c.x + c.y + c.z) / 3.0)
                 }
                 for i in gpuLights.indices {
                     let l = gpuLights[i]
-                    let lum = luminance(l.color)
-                    var w = lum
+                    let avg = averageComponent(l.color)
+                    var w = avg
                     switch l.type {
                     case 0: // PointLight::Phi ~ 4*pi*I
-                        w = (4.0 * pi) * lum
+                        w = (4.0 * pi) * avg
                     case 1: // DistantLight::Phi ~ pi*R^2*L
-                        w = pi * radius2 * lum
-                    case 2: // InfiniteLight::Phi ~ 4*pi*pi*R^2*L(avg env)
-                        let envAvg = max(1.0, l.envMapSizeIntegral.z)
-                        w = 4.0 * pi * pi * radius2 * lum * envAvg
+                        w = pi * radius2 * avg
+                    case 2: // InfiniteLight::Phi ~ 4*pi*pi*R^2*L with map integral scale when available
+                        let envIntegral = max(1e-6, l.envMapSizeIntegral.z)
+                        w = 4.0 * pi * pi * radius2 * avg * envIntegral
                     case 3: // SpotLight::Phi from cone falloff integral
                         let cosTotalWidth = l.coneAngles.x
                         let cosFalloffStart = l.coneAngles.y
                         let coneIntegral = max(1e-4, (1.0 - cosFalloffStart) + 0.5 * (cosFalloffStart - cosTotalWidth))
-                        w = 2.0 * pi * coneIntegral * lum
+                        w = 2.0 * pi * coneIntegral * avg
                     case 4: // Goniometric light (point-like base)
-                        w = (4.0 * pi) * lum
+                        w = (4.0 * pi) * avg
                     case 5: // Projection light (cone-like approximation)
                         let t = max(0.0, l.coneAngles.x)
                         let cosTheta = 1.0 / sqrt(max(1e-6, 1.0 + 2.0 * t * t))
                         let solidAngleApprox = max(1e-4, 2.0 * pi * (1.0 - cosTheta))
-                        w = solidAngleApprox * lum
+                        w = solidAngleApprox * avg
                     case 6: // DiffuseAreaLight::Phi ~ pi * area * Le
                         let area = max(1e-6, l.coneAngles.x)
-                        w = pi * area * lum
+                        w = pi * area * avg
                     default:
-                        w = lum
+                        w = avg
                     }
                     weights[i] = max(1e-6, w)
                 }

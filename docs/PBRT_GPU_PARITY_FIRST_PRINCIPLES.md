@@ -436,3 +436,19 @@ Largest remaining image-impact gaps are now:
 - 2026-02-27 (rev+51): Headless PNG output moved closer to PBRT export semantics.
   - `Film.makeImage` now supports disabling transitional output scale.
   - Headless non-EXR export path uses `applyOutputScale=false`, so CLI PNG output reflects raw normalized film values (with exposure/tone mapping) rather than transitional preview calibration.
+- 2026-02-27 (rev+52): Spectrum numeric-array parsing upgraded from RGB triplet approximation to CIE integration.
+  - Parser now converts numeric `"spectrum"` arrays (including interleaved wavelength/value lists used by Cornell-style scenes) directly into `Spectrumf` instead of passing raw float arrays through fallback material defaults.
+  - CPU-side spectrum conversion now integrates sampled SPD values against PBRT CIE 1931 tables (`CIE_X/Y/Z`) loaded from `pbrt-v4/src/pbrt/util/spectrum.cpp`, then converts XYZ to linear sRGB.
+  - Impact: restores chromatic wall/light behavior for spectral scene assets that previously rendered near grayscale due to parser/type mismatch.
+- 2026-02-27 (rev+53): Added file-backed SPD spectrum string resolution.
+  - `getSpectrumTexture(...)` now resolves string `"spectrum"` parameters as:
+    1) named spectrum identifiers, then
+    2) scene-relative or absolute SPD files (numeric wavelength/value data), cached after first load.
+  - This closes a functional parity hole for PBRT scenes that reference external `.spd`-style spectral data files.
+- 2026-02-27 (rev+54): Replaced placeholder blackbody parsing with temperature-based spectrum generation.
+  - Parser `blackbody` now computes a Planck-shaped spectrum over `360..830nm` (5nm sampling), applies optional PBRT scale parameter, normalizes, and converts via the same CIE path as other SPDs.
+  - Removes prior non-physical `blackbody -> constant white` fallback behavior.
+- 2026-02-27 (rev+55): Light PMF weighting moved closer to PBRT `PowerLightSampler` contract.
+  - GPU light-choice PMF now uses average radiance component as a `Phi(...).Average` proxy instead of luminance-weighted heuristics.
+  - Existing per-light flux-shape factors are retained, but the core weighting basis now better matches PBRT power sampling semantics.
+  - Remaining gap: full PBRT light-sampler parity would require contextual samplers (e.g. BVH light sampler) and direct use of PBRT light `Phi` implementations per light class.

@@ -102,13 +102,13 @@ public struct GPU_EmissiveTriangle {
     public var area: Float
     public var padding: simd_float3
     
-    public init(p0: simd_float3, p1: simd_float3, p2: simd_float3, emission: simd_float3, area: Float) {
+    public init(p0: simd_float3, p1: simd_float3, p2: simd_float3, emission: simd_float3, area: Float, padding: simd_float3 = .zero) {
         self.p0 = p0
         self.p1 = p1
         self.p2 = p2
         self.emission = emission
         self.area = area
-        self.padding = simd_float3.zero
+        self.padding = padding
     }
 }
 

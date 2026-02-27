@@ -245,6 +245,17 @@ public class SceneBuilder {
             if let spec = Spectrumf.getNamedSpectrum(texName) {
                 return ConstantTexture(value: spec)
             }
+            let resolvedPath: String
+            if texName.hasPrefix("/") || texName.hasPrefix("http") {
+                resolvedPath = texName
+            } else if let b = baseURL {
+                resolvedPath = b.deletingLastPathComponent().appendingPathComponent(texName).path
+            } else {
+                resolvedPath = texName
+            }
+            if let spec = Spectrumf.loadSPDSpectrum(from: resolvedPath) {
+                return ConstantTexture(value: spec)
+            }
         } else if let val = paramValue(name, params: params) as? Spectrumf {
             return ConstantTexture(value: val)
         } else if let val = paramValue(name, params: params) as? Float {
@@ -479,7 +490,19 @@ public class SceneBuilder {
             let matName = state.graphicsState.currentMaterial
             let material = namedMaterials[matName] ?? makeMaterial(type: matName, params: [:])
             
-            let meshPrim = MeshPrimitive(mesh: mesh, material: material, objectToWorld: currentTransform, worldToObject: currentTransform.inverse())
+            var areaEmission: Spectrumf? = nil
+            var areaTwoSided = false
+            if let lightParams = state.graphicsState.currentAreaLight {
+                areaEmission = (lightParams["L"] as? Spectrumf) ?? Spectrumf(constant: 400.0)
+                areaTwoSided = (lightParams["twosided"] as? Bool) ?? false
+            }
+
+            let meshPrim = MeshPrimitive(mesh: mesh,
+                                         material: material,
+                                         objectToWorld: currentTransform,
+                                         worldToObject: currentTransform.inverse(),
+                                         areaLightEmission: areaEmission,
+                                         areaLightTwoSided: areaTwoSided)
             
             if let activeInstance = activeInstanceName {
                 instancedPrimitives[activeInstance, default: []].append(meshPrim)
@@ -543,7 +566,19 @@ public class SceneBuilder {
                 let matName = state.graphicsState.currentMaterial
                 let material = namedMaterials[matName] ?? makeMaterial(type: matName, params: [:])
                 
-                let meshPrim = MeshPrimitive(mesh: mesh, material: material, objectToWorld: currentTransform, worldToObject: currentTransform.inverse())
+                var areaEmission: Spectrumf? = nil
+                var areaTwoSided = false
+                if let lightParams = state.graphicsState.currentAreaLight {
+                    areaEmission = (lightParams["L"] as? Spectrumf) ?? Spectrumf(constant: 400.0)
+                    areaTwoSided = (lightParams["twosided"] as? Bool) ?? false
+                }
+
+                let meshPrim = MeshPrimitive(mesh: mesh,
+                                             material: material,
+                                             objectToWorld: currentTransform,
+                                             worldToObject: currentTransform.inverse(),
+                                             areaLightEmission: areaEmission,
+                                             areaLightTwoSided: areaTwoSided)
                 
                 if let activeInstance = activeInstanceName {
                     instancedPrimitives[activeInstance, default: []].append(meshPrim)
@@ -585,7 +620,20 @@ public class SceneBuilder {
             let material = namedMaterials[matName] ?? makeMaterial(type: matName, params: [:])
             print("Binding PLYMesh to material: \(matName) -> \(material)")
             
-            let meshPrim = MeshPrimitive(mesh: mesh, material: material, objectToWorld: currentTransform, worldToObject: currentTransform.inverse(), insideMedium: state.graphicsState.currentInsideMedium, outsideMedium: state.graphicsState.currentOutsideMedium)
+            var areaEmission: Spectrumf? = nil
+            var areaTwoSided = false
+            if let lightParams = state.graphicsState.currentAreaLight {
+                areaEmission = (lightParams["L"] as? Spectrumf) ?? Spectrumf(constant: 400.0)
+                areaTwoSided = (lightParams["twosided"] as? Bool) ?? false
+            }
+            let meshPrim = MeshPrimitive(mesh: mesh,
+                                         material: material,
+                                         objectToWorld: currentTransform,
+                                         worldToObject: currentTransform.inverse(),
+                                         insideMedium: state.graphicsState.currentInsideMedium,
+                                         outsideMedium: state.graphicsState.currentOutsideMedium,
+                                         areaLightEmission: areaEmission,
+                                         areaLightTwoSided: areaTwoSided)
             
             if let activeInstance = activeInstanceName {
                 instancedPrimitives[activeInstance, default: []].append(meshPrim)
@@ -609,7 +657,8 @@ public class SceneBuilder {
             var areaLight: AreaLight?
             if let lightParams = state.graphicsState.currentAreaLight {
                 let L = (lightParams["L"] as? Spectrumf) ?? Spectrumf(constant: 400.0)
-                let light = DiffuseAreaLight(Lemit: L, shape: s, twoSided: false)
+                let twoSided = (lightParams["twosided"] as? Bool) ?? false
+                let light = DiffuseAreaLight(Lemit: L, shape: s, twoSided: twoSided)
                 areaLight = light
                 print("DEBUG: Attached AreaLight to shape '\(type)' with L=\(L)")
                 lights.append(light)

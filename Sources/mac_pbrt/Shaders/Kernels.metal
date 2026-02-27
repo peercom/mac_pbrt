@@ -1094,6 +1094,13 @@ inline void sample_area_light(thread RNG* rng,
     sample_area_light(rng, hitP, light, L, Li, dist, p_light, pLightDummy, nLightDummy);
 }
 
+inline float emissive_triangle_cos_theta(GPU_EmissiveTriangle tri, float3 L) {
+    float3 nLight = normalize(cross(tri.p1 - tri.p0, tri.p2 - tri.p0));
+    bool twoSided = tri.padding.x > 0.5f;
+    float cosTheta = dot(nLight, -L);
+    return twoSided ? abs(cosTheta) : max(0.0f, cosTheta);
+}
+
 inline void sample_emissive_triangle(thread RNG* rng,
                                      float3 hitP,
                                      device GPU_EmissiveTriangle *emissiveTriangles,
@@ -1165,7 +1172,7 @@ inline void sample_emissive_triangle(thread RNG* rng,
     
     float3 nLight = normalize(cross(tri.p1 - tri.p0, tri.p2 - tri.p0));
     nLightOut = nLight;
-    float cosThetaLight = max(0.0f, dot(nLight, -L));
+    float cosThetaLight = emissive_triangle_cos_theta(tri, L);
     if (cosThetaLight <= 0.0f) {
         Li = float3(0.0f);
         p_light = 0.0f;
@@ -1543,8 +1550,7 @@ kernel void handle_emissive_hits_queued(
             float dist = length(toLight);
             if (dist <= 1e-6f || tri.area <= 1e-8f) return;
             float3 wi = toLight / dist;
-            float3 nLight = normalize(cross(tri.p1 - tri.p0, tri.p2 - tri.p0));
-            float cosThetaLight = max(0.0f, dot(nLight, -wi));
+            float cosThetaLight = emissive_triangle_cos_theta(tri, wi);
             if (cosThetaLight <= 0.0f) return;
 
             float cdfHi = emissiveTriangleCDF[emissiveIndex];

@@ -201,6 +201,38 @@ public class PBRTParser {
         self.builder = builder
         self.inWorldBlock = true
     }
+
+    private func spectrumFromNumericValues(_ values: [Float]) -> Spectrumf {
+        Spectrumf.fromInterleavedSpectrum(values)
+    }
+
+    private func blackbodySpectrum(temperatureKelvin: Float, scale: Float = 1.0) -> Spectrumf {
+        let T = max(1.0, temperatureKelvin)
+        var samples: [Float] = []
+        samples.reserveCapacity(((830 - 360) / 5 + 1) * 2)
+
+        // Planck law in relative units (we normalize later).
+        let c2: Float = 1.4387769e-2 // m*K
+        var maxRadiance: Float = 0
+        for lambdaNm in stride(from: 360, through: 830, by: 5) {
+            let lambdaM = Float(lambdaNm) * 1e-9
+            let l5 = pow(lambdaM, 5)
+            let exponent = c2 / max(1e-12, lambdaM * T)
+            let denom = max(1e-20, exp(exponent) - 1.0)
+            let radiance = (1.0 / l5) / denom
+            if radiance > maxRadiance { maxRadiance = radiance }
+            samples.append(Float(lambdaNm))
+            samples.append(radiance)
+        }
+
+        if maxRadiance > 0 {
+            let invMax = scale / maxRadiance
+            for i in stride(from: 1, to: samples.count, by: 2) {
+                samples[i] *= invMax
+            }
+        }
+        return Spectrumf.fromInterleavedSpectrum(samples)
+    }
     
     /// Parse all world-block directives inline — used by Include
     public func parseWorld() {
@@ -668,13 +700,13 @@ public class PBRTParser {
                         while lexer.peekToken() != .rightBracket && lexer.peekToken() != nil {
                             vals.append(parseFloat())
                         }
-                        params[name] = vals.count == 1 ? vals[0] : vals
+                        params[name] = spectrumFromNumericValues(vals)
                     }
                 } else {
                     if case .string = lexer.peekToken() {
                         params[name] = parseString()
                     } else {
-                        params[name] = parseFloat()
+                        params[name] = Spectrumf(constant: parseFloat())
                     }
                 }
             case "blackbody":
@@ -684,16 +716,13 @@ public class PBRTParser {
                         vals.append(parseFloat())
                     }
                     if vals.count == 1 {
-                        // Just temperature. We don't have full blackbody mapping mathematically integrated, so map it roughly as pure white
-                        params[name] = Spectrumf(constant: 1.0)
+                        params[name] = blackbodySpectrum(temperatureKelvin: vals[0], scale: 1.0)
                     } else if vals.count == 2 {
-                        // Temperature and Scale (in legacy some formats)
-                        params[name] = Spectrumf(constant: vals[1])
+                        params[name] = blackbodySpectrum(temperatureKelvin: vals[0], scale: vals[1])
                     }
                 } else {
                     let temp = parseFloat()
-                    // Map blackbody loosely into white 1.0
-                    params[name] = Spectrumf(constant: 1.0)
+                    params[name] = blackbodySpectrum(temperatureKelvin: temp, scale: 1.0)
                 }
             default:
                 // Skip unhandled type values

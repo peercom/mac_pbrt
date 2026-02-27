@@ -69,14 +69,25 @@ public struct MeshPrimitive: Primitive {
     public let worldToObject: Transform
     public let insideMedium: String
     public let outsideMedium: String
+    public let areaLightEmission: Spectrumf?
+    public let areaLightTwoSided: Bool
     
-    public init(mesh: TriangleMesh, material: Material?, objectToWorld: Transform, worldToObject: Transform, insideMedium: String = "", outsideMedium: String = "") {
+    public init(mesh: TriangleMesh,
+                material: Material?,
+                objectToWorld: Transform,
+                worldToObject: Transform,
+                insideMedium: String = "",
+                outsideMedium: String = "",
+                areaLightEmission: Spectrumf? = nil,
+                areaLightTwoSided: Bool = false) {
         self.mesh = mesh
         self.material = material
         self.objectToWorld = objectToWorld
         self.worldToObject = worldToObject
         self.insideMedium = insideMedium
         self.outsideMedium = outsideMedium
+        self.areaLightEmission = areaLightEmission
+        self.areaLightTwoSided = areaLightTwoSided
     }
     
     public func bounds() -> Bounds3f {

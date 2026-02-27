@@ -64,7 +64,7 @@ public class DiffuseAreaLight: AreaLight {
     public let Lemit: Spectrumf
     public let shape: Shape
     private let area: Float
-    private let twoSided: Bool
+    public let twoSided: Bool
     
     public init(Lemit: Spectrumf, shape: Shape, twoSided: Bool = false) {
         self.Lemit = Lemit
