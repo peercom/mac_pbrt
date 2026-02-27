@@ -36,6 +36,7 @@ public class WavefrontIntegrator: Integrator {
     private let film: Film
     private let sampler: Sampler
     private let maxDepth: Int
+    private let filmScale: Float
     
     // Metal resources
     private let context: MetalContext
@@ -113,6 +114,8 @@ public class WavefrontIntegrator: Integrator {
         self.sampler = sampler
         self.film = film
         self.maxDepth = maxDepth
+        self.filmScale = ProcessInfo.processInfo.environment["PBRT_FILM_SCALE"].flatMap(Float.init) ??
+                         (1.0 / 106.856895)
         do {
             self.context = try MetalContext.shared()
         } catch let error as MetalContext.Error {
@@ -277,11 +280,7 @@ public class WavefrontIntegrator: Integrator {
                            cameraExposureTime ??
                            1.0
             let iso = ProcessInfo.processInfo.environment["PBRT_SENSOR_ISO"].flatMap(Float.init) ?? isoFromScene
-            // Interim calibration while full PBRT film/output parity is still in progress.
-            // Set PBRT_SENSOR_CALIBRATION=1.0 to disable.
-            let calibration = ProcessInfo.processInfo.environment["PBRT_SENSOR_CALIBRATION"].flatMap(Float.init) ??
-                              (1.0 / 106.856895)
-            imagingRatio = max(1e-6, exposure * iso / 100.0 * calibration)
+            imagingRatio = max(1e-6, exposure * iso / 100.0)
         }
 
         // Default PBRT-like output matrix for RGBFilm with cie1931 sensor:
@@ -1704,9 +1703,9 @@ public class WavefrontIntegrator: Integrator {
                 let gpuPixel = pixelPtr[idx]
                 
                 let sumColor = Spectrumf(values: [
-                    gpuPixel.color.x,
-                    gpuPixel.color.y,
-                    gpuPixel.color.z,
+                    gpuPixel.color.x * self.filmScale,
+                    gpuPixel.color.y * self.filmScale,
+                    gpuPixel.color.z * self.filmScale,
                     1.0
                 ])
                 let avgColor = Spectrumf(values: [
