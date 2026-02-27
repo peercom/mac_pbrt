@@ -286,3 +286,9 @@ Largest remaining image-impact gaps are now:
   - Removed duplicated MIS weighting from direct-light numerator (`w_light`) in these paths; numerator now uses unweighted `f * cos`, with MIS handled through `r_u/r_l` denominator.
   - Inline (non-queued / overflow) shadow fallback now uses the same denominator (`average(r_u + r_l)`) for parity with queued accumulation.
   - Build: Debug `xcodebuild` succeeds.
+- 2026-02-27 (rev+21): CoatedDiffuse parameter plumbing to GPU branch.
+  - Host packing (`WavefrontIntegrator`): for `CoatedDiffuseMaterial` now uploads PBRT-coated parameters into GPU payload fields:
+    - thickness (`betaM`), g (`betaN`), layer albedo (`sigmaA`), and `eta`.
+  - Shader (`mat.type == 4`): diffuse base term now uses those uploaded layer parameters to apply coat-thickness transmittance attenuation (approximate) for both direct and indirect diffuse components.
+  - Scope note: this is a parameter-faithfulness and behavior-improvement step; full PBRT `LayeredBxDF` random-walk coated model is still pending and remains the primary parity gap.
+  - Build: Debug `xcodebuild` succeeds.

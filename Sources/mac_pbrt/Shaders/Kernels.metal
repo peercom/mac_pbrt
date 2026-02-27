@@ -2405,6 +2405,13 @@ kernel void shade_surface(
         float alphay = max(0.001f, mat.roughness.y);
         
         float3 wo_l = float3(dot(wo, ss), dot(wo, ts), dot(wo, nShade));
+        // CoatedDiffuse payload (PBRT params packed into currently-unused fields for type 4):
+        // sigmaA -> layer albedo, betaM -> thickness, betaN -> g.
+        bool coatedMode = (mat.betaM > 0.0f) || any(mat.sigmaA > float3(0.0f));
+        float coatThickness = max(0.0f, mat.betaM);
+        float coatG = clamp(mat.betaN, -1.0f, 1.0f);
+        float3 coatAlbedo = clamp(mat.sigmaA, float3(0.0f), float3(1.0f));
+        float3 coatSigmaApprox = max(float3(0.0f), (float3(1.0f) - coatAlbedo) * (1.0f + 0.5f * coatG));
         
         // Direct Lighting
         float3 radiance = float3(0, 0, 0);
@@ -2517,6 +2524,12 @@ kernel void shade_surface(
                 float F_i = fresnel_dielectric(abs(wi_l.z), 1.0f, mat.eta.x);
                 float F_o = fresnel_dielectric(abs(wo_l.z), 1.0f, mat.eta.x);
                 float3 f_diffuse = albedo * (1.0f - F_i) * (1.0f - F_o) * (1.0f / M_PI_F);
+                if (coatedMode && coatThickness > 0.0f) {
+                    float invCosI = 1.0f / max(1e-3f, abs(wi_l.z));
+                    float invCosO = 1.0f / max(1e-3f, abs(wo_l.z));
+                    float3 Tr = exp(-coatSigmaApprox * (coatThickness * (invCosI + invCosO)));
+                    f_diffuse *= Tr;
+                }
                 
                 float p_diffuse = (1.0f - branchProb) * abs(wi_l.z) / M_PI_F;
                 
@@ -2764,6 +2777,12 @@ kernel void shade_surface(
             float F_i = fresnel_dielectric(abs(wi_l.z), 1.0f, mat.eta.x);
             float F_o = fresnel_dielectric(abs(wo_l.z), 1.0f, mat.eta.x);
             f_bounce = albedo * (1.0f - F_i) * (1.0f - F_o) * (1.0f / M_PI_F);
+            if (coatedMode && coatThickness > 0.0f) {
+                float invCosI = 1.0f / max(1e-3f, abs(wi_l.z));
+                float invCosO = 1.0f / max(1e-3f, abs(wo_l.z));
+                float3 Tr = exp(-coatSigmaApprox * (coatThickness * (invCosI + invCosO)));
+                f_bounce *= Tr;
+            }
         }
         
         rays[index].origin = spawn_surface_ray_origin(hit.p, geom_n, n, wi);

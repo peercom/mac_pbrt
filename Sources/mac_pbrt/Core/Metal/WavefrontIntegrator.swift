@@ -419,6 +419,28 @@ public class WavefrontIntegrator: Integrator {
                         k = simd_float3(1.0, 1.0, 1.0)
                         let cdEta = coatedDiffuse.eta.evaluate(si: dummySI)
                         eta = simd_float3(cdEta, cdEta, cdEta)
+                        let coatAlb = coatedDiffuse.albedo.evaluate(si: dummySI).toSIMD3()
+                        let coatG = max(-1.0, min(1.0, coatedDiffuse.g))
+                        let coatThickness = max(0.0, coatedDiffuse.thickness.evaluate(si: dummySI))
+                        let coatMaxDepth = Float(max(1, coatedDiffuse.maxDepth))
+                        let coatSamples = Float(max(1, coatedDiffuse.nSamples))
+                        gpuMaterials.append(
+                            GPU_Material(
+                                albedo: albedoColor,
+                                type: type,
+                                albedoTexIndex: albedoTexIndex,
+                                roughness: roughness,
+                                eta: eta,
+                                k: k,
+                                emission: emissionOpt,
+                                sigmaA: coatAlb,   // Reused for coated layer albedo payload
+                                betaM: coatThickness, // Reused for coated thickness payload
+                                betaN: coatG,      // Reused for coated HG g payload
+                                hairEta: coatMaxDepth, // Reused for coated maxDepth payload
+                                alpha: coatSamples // Reused for coated nSamples payload
+                            )
+                        )
+                        appendedMaterial = true
                     } else if let mirror = mat as? MirrorMaterial {
                         type = 1
                         albedoColor = mirror.kr.evaluate(si: dummySI).toSIMD3()
@@ -562,6 +584,30 @@ public class WavefrontIntegrator: Integrator {
                         }
                         roughness = simd_float2(ur, vr)
                         k = simd_float3(1.0, 1.0, 1.0)
+                        let cdEta = coatedDiffuse.eta.evaluate(si: dummySI)
+                        eta = simd_float3(cdEta, cdEta, cdEta)
+                        let coatAlb = coatedDiffuse.albedo.evaluate(si: dummySI).toSIMD3()
+                        let coatG = max(-1.0, min(1.0, coatedDiffuse.g))
+                        let coatThickness = max(0.0, coatedDiffuse.thickness.evaluate(si: dummySI))
+                        let coatMaxDepth = Float(max(1, coatedDiffuse.maxDepth))
+                        let coatSamples = Float(max(1, coatedDiffuse.nSamples))
+                        gpuMaterials.append(
+                            GPU_Material(
+                                albedo: albedoColor,
+                                type: type,
+                                albedoTexIndex: albedoTexIndex,
+                                roughness: roughness,
+                                eta: eta,
+                                k: k,
+                                emission: emissionOpt,
+                                sigmaA: coatAlb,   // Reused for coated layer albedo payload
+                                betaM: coatThickness, // Reused for coated thickness payload
+                                betaN: coatG,      // Reused for coated HG g payload
+                                hairEta: coatMaxDepth, // Reused for coated maxDepth payload
+                                alpha: coatSamples // Reused for coated nSamples payload
+                            )
+                        )
+                        appendedMaterial = true
                     } else if let mirror = mat as? MirrorMaterial {
                         type = 1
                         albedoColor = mirror.kr.evaluate(si: dummySI).toSIMD3()
