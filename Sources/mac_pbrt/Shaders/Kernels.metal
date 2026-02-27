@@ -1729,8 +1729,6 @@ kernel void shade_surface(
                     Li = light.color;
                     dist = 1e30f;
                 }
-                Li *= (1.0f / max(lightChoicePMF, 1e-8f));
-
                 float3 wi_dl = L;
                 float3 wi_l_dl = float3(dot(wi_dl, ss), dot(wi_dl, ts), dot(wi_dl, n));
                 float3 f_dl;
@@ -1740,12 +1738,14 @@ kernel void shade_surface(
                 }
 
                 bool useMIS = (lights[i].type == 2 || lights[i].type == 6);
-                float p_light = ((lights[i].type == 2) ? p_light_infinite : p_light_area) * lightChoicePMF;
-                float w_light = useMIS
-                    ? (p_light / max(1e-8f, p_light + p_bsdf_dl))
-                    : 1.0f;
+                float lightPDF = lightChoicePMF;
+                if (lights[i].type == 2) lightPDF = p_light_infinite * lightChoicePMF;
+                else if (lights[i].type == 6) lightPDF = p_light_area * lightChoicePMF;
+                float bsdfPDF = useMIS ? p_bsdf_dl : 0.0f;
+                float4 r_u_shadow = max(ray.prevRU, float4(1e-8f)) * bsdfPDF;
+                float4 r_l_shadow = max(ray.prevRU, float4(1e-8f)) * lightPDF;
 
-                float3 fCosWeighted = f_dl * absCosTheta(wi_l_dl) * w_light;
+                float3 fCosWeighted = f_dl * absCosTheta(wi_l_dl);
                 float3 unoccluded = spectral_direct_estimate_runtime(ray.throughputLambda, ray.lambda, lambdaPDFLocal, Li, fCosWeighted, rgb2specData);
                 float3 shadowNg = normalize(geom_n);
                 if (!isfinite(shadowNg.x) || !isfinite(shadowNg.y) || !isfinite(shadowNg.z) || length(shadowNg) < 1e-6f) {
@@ -1766,8 +1766,8 @@ kernel void shade_surface(
                         s.pixelIndex = index;
                         s.contribution = unoccluded;
                         s.pad0 = 0.0f;
-                        s.r_u = max(ray.prevRU, float4(1e-8f));
-                        s.r_l = float4(0.0f);
+                        s.r_u = r_u_shadow;
+                        s.r_l = r_l_shadow;
                         shadowRays[out] = s;
                     } else {
                         atomic_fetch_add_explicit(&shadowQueueOverflowCount[0], 1u, memory_order_relaxed);
@@ -1781,7 +1781,8 @@ kernel void shade_surface(
                         typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
                         result = inter.intersect(shadowRay, accel, 0xFE);
                         if (result.type == raytracing::intersection_type::none) {
-                            radiance += unoccluded;
+                            float denom = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
+                            radiance += unoccluded / denom;
                         }
                     }
                 } else {
@@ -1795,7 +1796,8 @@ kernel void shade_surface(
                     typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
                     result = inter.intersect(shadowRay, accel, 0xFE);
                     if (result.type == raytracing::intersection_type::none) {
-                        radiance += unoccluded;
+                        float denom = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
+                        radiance += unoccluded / denom;
                     }
                 }
             }
@@ -2159,8 +2161,6 @@ kernel void shade_surface(
                 Li = light.color;
                 dist = 1e30f;
             }
-            Li *= (1.0f / max(lightChoicePMF, 1e-8f));
-            
             float3 wi = L;
             float3 wi_l = float3(dot(wi, ss), dot(wi, ts), dot(wi, n));
             float3 wh_l = wo_l + wi_l;
@@ -2177,14 +2177,15 @@ kernel void shade_surface(
                     
                     // MIS Weight for Direct Light Sample
                     bool useMIS = (lights[i].type == 2 || lights[i].type == 6);
-                    float p_light = ((lights[i].type == 2) ? p_light_infinite : p_light_area) * lightChoicePMF;
                     float p_spec = trowbridge_reitz_visible_wm_pdf(wo_l, wh_l, alphax, alphay) / (4.0f * max(abs(dot(wo_l, wh_l)), 1e-6f));
-                    float w_light = useMIS
-                        ? (p_light / max(1e-8f, p_light + p_spec))
-                        : 1.0f;
-                    
                     float cosTheta = max(0.0f, dot(n, wi));
-                    float3 fCosWeighted = f_light * w_light * cosTheta;
+                    float lightPDF = lightChoicePMF;
+                    if (lights[i].type == 2) lightPDF = p_light_infinite * lightChoicePMF;
+                    else if (lights[i].type == 6) lightPDF = p_light_area * lightChoicePMF;
+                    float bsdfPDF = useMIS ? p_spec : 0.0f;
+                    float4 r_u_shadow = max(ray.prevRU, float4(1e-8f)) * bsdfPDF;
+                    float4 r_l_shadow = max(ray.prevRU, float4(1e-8f)) * lightPDF;
+                    float3 fCosWeighted = f_light * cosTheta;
                     float3 unoccluded = spectral_direct_estimate_runtime(ray.throughputLambda, ray.lambda, ray.lambdaPDF, Li, fCosWeighted, rgb2specData);
 
                     float3 shadowNg = normalize(geom_n);
@@ -2206,8 +2207,8 @@ kernel void shade_surface(
                             s.pixelIndex = index;
                             s.contribution = unoccluded;
                             s.pad0 = 0.0f;
-                            s.r_u = max(ray.prevRU, float4(1e-8f));
-                            s.r_l = float4(0.0f);
+                            s.r_u = r_u_shadow;
+                            s.r_l = r_l_shadow;
                             shadowRays[out] = s;
                         } else {
                             atomic_fetch_add_explicit(&shadowQueueOverflowCount[0], 1u, memory_order_relaxed);
@@ -2222,7 +2223,8 @@ kernel void shade_surface(
                             result = inter.intersect(shadowRay, accel, 0xFE);
                             
                             if (result.type == raytracing::intersection_type::none) {
-                                radiance += unoccluded;
+                                float denomMIS = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
+                                radiance += unoccluded / denomMIS;
                             }
                         }
                     } else {
@@ -2237,7 +2239,8 @@ kernel void shade_surface(
                         result = inter.intersect(shadowRay, accel, 0xFE);
                         
                         if (result.type == raytracing::intersection_type::none) {
-                            radiance += unoccluded;
+                            float denomMIS = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
+                            radiance += unoccluded / denomMIS;
                         }
                     }
                 }
@@ -2503,30 +2506,23 @@ kernel void shade_surface(
                 Li = light.color;
                 dist = 1e30f;
             }
-            Li *= (1.0f / max(lightChoicePMF, 1e-8f));
-            
             float3 wi = L;
             float3 wi_l = float3(dot(wi, ss), dot(wi, ts), dot(wi, nShade));
             if (wo_l.z * wi_l.z > 0.0f) {
                 float coatProbDL = fresnel_dielectric(abs(wo_l.z), 1.0f, mat.eta.x);
                 float branchProb = clamp(coatProbDL, 0.0f, 1.0f);
                 bool useMIS = (lights[i].type == 2 || lights[i].type == 6);
-                float p_light = ((lights[i].type == 2) ? p_light_infinite : p_light_area) * lightChoicePMF;
                 
                 // Diffuse Lobe
                 float F_i = fresnel_dielectric(abs(wi_l.z), 1.0f, mat.eta.x);
                 float F_o = fresnel_dielectric(abs(wo_l.z), 1.0f, mat.eta.x);
                 float3 f_diffuse = albedo * (1.0f - F_i) * (1.0f - F_o) * (1.0f / M_PI_F);
                 
-                // MIS Weight Diffuse
                 float p_diffuse = (1.0f - branchProb) * abs(wi_l.z) / M_PI_F;
-                float w_diffuse = useMIS
-                    ? (p_light / max(1e-8f, p_light + p_diffuse))
-                    : 1.0f;
-                f_diffuse *= w_diffuse;
                 
                 // Specular Lobe
                 float3 f_specular = float3(0.0f);
+                float p_spec = 0.0f;
                 float3 wh_l = wo_l + wi_l;
                 if (wh_l.x != 0.0f || wh_l.y != 0.0f || wh_l.z != 0.0f) {
                     wh_l = normalize(wh_l);
@@ -2538,16 +2534,16 @@ kernel void shade_surface(
                         float D_spec = trowbridge_reitz_D(wh_l, alphax, alphay);
                         float G_spec = trowbridge_reitz_G(wo_l, wi_l, alphax, alphay);
                         f_specular = mat.k * F_spec * D_spec * G_spec / denom; // mat.k holds Ks
-                        
-                        // MIS Weight Specular
-                        float p_spec = branchProb * trowbridge_reitz_visible_wm_pdf(wo_l, wh_l, alphax, alphay) / (4.0f * max(abs(dot(wo_l, wh_l)), 1e-6f));
-                        float w_spec = useMIS
-                            ? (p_light / max(1e-8f, p_light + p_spec))
-                            : 1.0f;
-                        f_specular *= w_spec;
+                        p_spec = branchProb * trowbridge_reitz_visible_wm_pdf(wo_l, wh_l, alphax, alphay) / (4.0f * max(abs(dot(wo_l, wh_l)), 1e-6f));
                     }
                 }
                 float cosTheta = max(0.0f, dot(nShade, L));
+                float lightPDF = lightChoicePMF;
+                if (lights[i].type == 2) lightPDF = p_light_infinite * lightChoicePMF;
+                else if (lights[i].type == 6) lightPDF = p_light_area * lightChoicePMF;
+                float bsdfPDF = useMIS ? (p_diffuse + p_spec) : 0.0f;
+                float4 r_u_shadow = max(ray.prevRU, float4(1e-8f)) * bsdfPDF;
+                float4 r_l_shadow = max(ray.prevRU, float4(1e-8f)) * lightPDF;
                 float3 fCosWeighted = (f_diffuse + f_specular) * cosTheta;
                 float3 unoccluded = spectral_direct_estimate_runtime(ray.throughputLambda, ray.lambda, ray.lambdaPDF, Li, fCosWeighted, rgb2specData);
 
@@ -2567,11 +2563,11 @@ kernel void shade_surface(
                                 s.origin = shadowOrigin;
                                 s.direction = L;
                         s.maxDistance = shadowMaxDistance;
-                        s.pixelIndex = index;
+                                s.pixelIndex = index;
                                 s.contribution = unoccluded;
                                 s.pad0 = 0.0f;
-                                s.r_u = max(ray.prevRU, float4(1e-8f));
-                                s.r_l = float4(0.0f);
+                                s.r_u = r_u_shadow;
+                                s.r_l = r_l_shadow;
                                 shadowRays[out] = s;
                             } else {
                                 atomic_fetch_add_explicit(&shadowQueueOverflowCount[0], 1u, memory_order_relaxed);
@@ -2586,7 +2582,8 @@ kernel void shade_surface(
                         result = inter.intersect(shadowRay, accel, 0xFE);
                         
                         if (result.type == raytracing::intersection_type::none) {
-                            radiance += unoccluded;
+                            float denomMIS = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
+                            radiance += unoccluded / denomMIS;
                         }
                     }
                 } else {
@@ -2601,7 +2598,8 @@ kernel void shade_surface(
                     result = inter.intersect(shadowRay, accel, 0xFE);
                     
                     if (result.type == raytracing::intersection_type::none) {
-                        radiance += unoccluded;
+                        float denomMIS = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
+                        radiance += unoccluded / denomMIS;
                     }
                 }
             }
@@ -3010,16 +3008,16 @@ kernel void shade_surface(
                 Li = light.color;
                 dist = 1e30f;
             }
-            Li *= (1.0f / max(lightChoicePMF, 1e-8f));
-            
             float cosTheta = max(0.0f, dot(n, L));
             bool useMIS = (lights[i].type == 2 || lights[i].type == 6);
-            float p_light = ((lights[i].type == 2) ? p_light_infinite : p_light_area) * lightChoicePMF;
+            float lightPDF = lightChoicePMF;
+            if (lights[i].type == 2) lightPDF = p_light_infinite * lightChoicePMF;
+            else if (lights[i].type == 6) lightPDF = p_light_area * lightChoicePMF;
             float p_bsdf = cosTheta * (1.0f / M_PI_F);
-            float w_light = useMIS
-                ? (p_light / max(1e-8f, p_light + p_bsdf))
-                : 1.0f;
-            float3 fCosWeighted = albedo * cosTheta * (1.0f / M_PI_F) * w_light;
+            float bsdfPDF = useMIS ? p_bsdf : 0.0f;
+            float4 r_u_shadow = max(ray.prevRU, float4(1e-8f)) * bsdfPDF;
+            float4 r_l_shadow = max(ray.prevRU, float4(1e-8f)) * lightPDF;
+            float3 fCosWeighted = albedo * cosTheta * (1.0f / M_PI_F);
             float3 unoccluded = spectral_direct_estimate_runtime(ray.throughputLambda, ray.lambda, ray.lambdaPDF, Li, fCosWeighted, rgb2specData);
 
             float3 shadowNg = normalize(geom_n);
@@ -3041,8 +3039,8 @@ kernel void shade_surface(
                     s.pixelIndex = index;
                         s.contribution = unoccluded;
                         s.pad0 = 0.0f;
-                        s.r_u = max(ray.prevRU, float4(1e-8f));
-                        s.r_l = float4(0.0f);
+                        s.r_u = r_u_shadow;
+                        s.r_l = r_l_shadow;
                         shadowRays[out] = s;
                     } else {
                         atomic_fetch_add_explicit(&shadowQueueOverflowCount[0], 1u, memory_order_relaxed);
@@ -3058,7 +3056,8 @@ kernel void shade_surface(
                     result = inter.intersect(shadowRay, accel, 0xFE);
                     
                     if (result.type == raytracing::intersection_type::none) {
-                        radiance += unoccluded;
+                        float denomMIS = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
+                        radiance += unoccluded / denomMIS;
                     }
                 }
             } else {
@@ -3074,7 +3073,8 @@ kernel void shade_surface(
                 result = inter.intersect(shadowRay, accel, 0xFE);
                 
                 if (result.type == raytracing::intersection_type::none) {
-                    radiance += unoccluded;
+                    float denomMIS = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
+                    radiance += unoccluded / denomMIS;
                 }
             }
         }
