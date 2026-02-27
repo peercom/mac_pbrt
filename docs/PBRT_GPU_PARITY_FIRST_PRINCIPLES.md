@@ -159,3 +159,7 @@ Largest remaining image-impact gaps are now:
   - Shader: changed `spectral_direct_estimate(_runtime)` to evaluate light (`Li`) and BSDF*cos (`fCosWeighted`) spectra separately per wavelength and multiply in spectral domain.
   - Goal: reduce RGB-product approximation error in glossy/dielectric-heavy scenes.
   - Build: Debug `xcodebuild` succeeds.
+- 2026-02-27 (rev+7): CoatedDiffuse branch probability parity.
+  - Shader: removed non-reference `clamp(coatProb, 0.25, 0.75)` in coated diffuse direct/bounce sampling paths.
+  - Now uses Fresnel-derived branch probability (`clamp(coatProb, 0, 1)`), aligning branch PMFs and MIS factors closer to PBRT layered behavior.
+  - Build: Debug `xcodebuild` succeeds.

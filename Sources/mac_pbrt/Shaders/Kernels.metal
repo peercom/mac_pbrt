@@ -2383,7 +2383,7 @@ kernel void shade_surface(
             float3 wi_l = float3(dot(wi, ss), dot(wi, ts), dot(wi, nShade));
             if (wo_l.z * wi_l.z > 0.0f) {
                 float coatProbDL = fresnel_dielectric(abs(wo_l.z), 1.0f, mat.eta.x);
-                float branchProb = clamp(coatProbDL, 0.25f, 0.75f);
+                float branchProb = clamp(coatProbDL, 0.0f, 1.0f);
                 bool useMIS = (lights[i].type == 2 || lights[i].type == 6);
                 float p_light = (lights[i].type == 2) ? p_light_infinite : p_light_area;
                 
@@ -2489,7 +2489,7 @@ kernel void shade_surface(
                     float3 wi_l = float3(dot(wi, ss), dot(wi, ts), dot(wi, nShade));
                     if (wo_l.z * wi_l.z > 0.0f) {
                         float coatProbDL = fresnel_dielectric(abs(wo_l.z), 1.0f, mat.eta.x);
-                        float branchProb = clamp(coatProbDL, 0.25f, 0.75f);
+                        float branchProb = clamp(coatProbDL, 0.0f, 1.0f);
                         float p_light = p_light_emit;
                         
                         float F_i = fresnel_dielectric(abs(wi_l.z), 1.0f, mat.eta.x);
@@ -2584,7 +2584,7 @@ kernel void shade_surface(
         float rnd2 = rand_float(&rng);
         
         float coatProb = fresnel_dielectric(abs(wo_l.z), 1.0f, mat.eta.x);
-        float branchProb = clamp(coatProb, 0.25f, 0.75f);
+        float branchProb = clamp(coatProb, 0.0f, 1.0f);
         
         float3 wi;
         float3 wi_l;
