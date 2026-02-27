@@ -94,9 +94,16 @@ public class SceneBuilder {
         } else if type == "dielectric" {
             let eta = getFloatTexture(name: "eta", params: params, defaultVal: 1.5)
             let remap = (params["remaproughness"] as? Bool) ?? true
-            // PBRT dielectric uses U/V roughness
-            let uRoughness = getFloatTexture(name: "uroughness", params: params, defaultVal: 0.0)
-            let vRoughness = getFloatTexture(name: "vroughness", params: params, defaultVal: 0.0)
+            // PBRT dielectric uses U/V roughness with fallback to shared "roughness".
+            // Keep this aligned with pbrt-v4 DielectricMaterial::Create().
+            var uRoughness = getFloatTexture(name: "uroughness", params: params, defaultVal: 0.0)
+            var vRoughness = getFloatTexture(name: "vroughness", params: params, defaultVal: 0.0)
+            if params["uroughness"] == nil && params["uRoughness"] == nil {
+                uRoughness = getFloatTexture(name: "roughness", params: params, defaultVal: 0.0)
+            }
+            if params["vroughness"] == nil && params["vRoughness"] == nil {
+                vRoughness = getFloatTexture(name: "roughness", params: params, defaultVal: 0.0)
+            }
             return GlassMaterial(kr: ConstantTexture(value: Spectrumf(constant: 1.0)), kt: ConstantTexture(value: Spectrumf(constant: 1.0)), uRoughness: uRoughness, vRoughness: vRoughness, index: eta, remapRoughness: remap)
         } else if type == "conductor" {
             let eta = getSpectrumTexture(name: "eta", params: params, defaultVal: Spectrumf(values: [0.15, 0.15, 0.15, 1.0]))
