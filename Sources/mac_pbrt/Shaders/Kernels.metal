@@ -169,7 +169,9 @@ inline float sample_visible_wavelength(float u) {
     return 538.0f - 138.888889f * atanh(0.85691062f - 1.82750197f * uc);
 }
 
-inline float3 spectral_packet_to_rgb(float4 L, float4 lambda, float4 lambdaPDF) {
+inline float3 spectral_packet_to_rgb(float4 L,
+                                     float4 lambda,
+                                     float4 lambdaPDF) {
     // PBRT-like sensor path approximation:
     // 1) Divide spectral estimate by wavelength PDF.
     // 2) Project onto CIE XYZ response curves.
@@ -193,13 +195,13 @@ inline float3 spectral_packet_to_rgb(float4 L, float4 lambda, float4 lambdaPDF) 
     Y += v3 * cie_table_sample(CIE_Y, lambda.w);
     Z += v3 * cie_table_sample(CIE_Z, lambda.w);
 
+    // PBRT SampledSpectrum::ToXYZ() normalization:
+    // average over wavelength samples, then divide by CIE_Y_integral.
+    constexpr float cieYIntegral = 106.856895f;
     float3 rgb;
     rgb.x =  3.2406f * X - 1.5372f * Y - 0.4986f * Z;
     rgb.y = -0.9689f * X + 1.8758f * Y + 0.0415f * Z;
     rgb.z =  0.0557f * X - 0.2040f * Y + 1.0570f * Z;
-    // PBRT SampledSpectrum::ToXYZ() normalization:
-    // average over wavelength samples, then divide by CIE_Y_integral.
-    constexpr float cieYIntegral = 106.856895f;
     return rgb * (0.25f / cieYIntegral);
 }
 
@@ -207,7 +209,8 @@ inline float3 spectral_direct_estimate(float4 throughputLambda,
                                        float4 lambda,
                                        float4 lambdaPDF,
                                        float3 Li,
-                                       float3 fCosWeighted) {
+                                       float3 fCosWeighted,
+                                       device const float *rgb2specData) {
     float3 LiF = Li * fCosWeighted;
     float4 L;
     L.x = throughputLambda.x * sample_rgb_spectrum(LiF, lambda.x);

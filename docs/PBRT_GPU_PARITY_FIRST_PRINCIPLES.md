@@ -151,3 +151,6 @@ Largest remaining image-impact gaps are now:
   - Shader: replaced analytic CIE XYZ approximations with PBRT CIE 1931 tabulated data + 1nm linear interpolation.
   - Added generated shader header: `Sources/mac_pbrt/Shaders/CIETables.metalh` sourced from `pbrt-v4/src/pbrt/util/spectrum.cpp`.
   - Build: Debug `xcodebuild` succeeds.
+- 2026-02-27 (rev+5): Attempted runtime sensor-header path, then reverted.
+  - A runtime-header variant for sensor transform constants caused black output regression in scene renders and was rolled back.
+  - Kept change from rev+4 (PBRT CIE table-based XYZ integration), reverted only the header-based transform transport.
