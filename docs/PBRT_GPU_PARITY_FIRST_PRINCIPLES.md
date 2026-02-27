@@ -93,7 +93,8 @@ Largest remaining image-impact gaps are now:
   - Evidence: `pbrt-v4/src/pbrt/lightsamplers.h`, `lightsamplers.cpp`, `wavefront/surfscatter.cpp`.
 - Current Swift/Metal behavior:
   - Builds a single PMF from PBRT-`Phi`-inspired per-type power proxies (point/distant/infinite/spot/area formulas, with approximations for goniometric/projection).
-  - Uses that PMF in selected shader paths but not full PBRT strategy behavior.
+  - Active direct/escaped/emissive shader paths now apply contextual light-choice PMFs with explicit infinite-vs-bounded bucket probability splitting before per-light selection.
+  - Uses that PMF in selected shader paths but still not full PBRT strategy behavior (no full LightBVH/ExhaustiveLightSampler structures).
   - Evidence: `Sources/mac_pbrt/Core/Metal/WavefrontIntegrator.swift`.
 - Impact:
   - Sampling distribution mismatch can drive residual fireflies/noise differences.
@@ -452,3 +453,7 @@ Largest remaining image-impact gaps are now:
   - GPU light-choice PMF now uses average radiance component as a `Phi(...).Average` proxy instead of luminance-weighted heuristics.
   - Existing per-light flux-shape factors are retained, but the core weighting basis now better matches PBRT power sampling semantics.
   - Remaining gap: full PBRT light-sampler parity would require contextual samplers (e.g. BVH light sampler) and direct use of PBRT light `Phi` implementations per light class.
+- 2026-02-27 (rev+56): Contextual light-choice PMF refined with PBRT-like bucket split.
+  - Shader contextual light sampling now separates infinite and bounded light sets and applies explicit bucket probabilities (`pInfinite`, `pBounded`) before in-bucket sampling and PMF evaluation.
+  - `sample_light_index_contextual(...)` and `light_context_pmf_at(...)` now return/use bucket-weighted PMFs instead of a single flat normalized contextual sum across all light types.
+  - This reduces a structural mismatch versus PBRT Exhaustive/BVH sampler bucket semantics while keeping the existing lightweight GPU implementation.

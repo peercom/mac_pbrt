@@ -816,6 +816,7 @@ kernel void generate_rays(
     rays[index].active = true;
     rays[index].lastSpecularBounce = 1;
     rays[index].mediumIndex = initialMediumIndex;
+    rays[index].prevSurfaceNormal = float3(0.0f);
     rays[index].prevRU = float4(1.0f);
     rays[index].prevRL = float4(1.0f);
     rays[index].throughputLambda = float4(1.0f);
@@ -895,6 +896,190 @@ inline float light_pmf_at(device const float *lightPMF, uint lightCount, uint in
     if (lightCount == 0u) return 1.0f;
     if (!lightPMF) return 1.0f / float(lightCount);
     return max(lightPMF[min(index, lightCount - 1u)], 1e-8f);
+}
+
+inline float light_context_importance(float3 p,
+                                      float3 n,
+                                      GPU_Light light,
+                                      uint emissiveTriangleCount,
+                                      float basePMF) {
+    float base = max(basePMF, 1e-8f);
+    float ctx = 1.0f;
+    switch (light.type) {
+        case 0: // point
+        case 3: // spot
+        case 4: // goniometric
+        case 5: { // projection
+            float3 toLight = light.position - p;
+            float dist2 = max(dot(toLight, toLight), 1e-6f);
+            float3 wi = toLight * rsqrt(dist2);
+            float cosSurf = abs(dot(n, wi));
+            ctx = max(1e-6f, cosSurf / dist2);
+            break;
+        }
+        case 1: { // distant
+            float cosSurf = abs(dot(n, normalize(light.direction)));
+            ctx = max(1e-6f, cosSurf);
+            break;
+        }
+        case 6: { // area-like bucket
+            if (emissiveTriangleCount > 0u) {
+                // Triangle-level importance is handled by emissiveTriangleCDF.
+                ctx = 1.0f;
+            } else {
+                float3 toLight = light.position - p;
+                float dist2 = max(dot(toLight, toLight), 1e-6f);
+                float3 wi = toLight * rsqrt(dist2);
+                float cosSurf = abs(dot(n, wi));
+                float3 nLight = normalize(light.direction);
+                float cosLight = max(0.0f, dot(nLight, -wi));
+                ctx = max(1e-6f, (cosSurf * max(cosLight, 1e-3f)) / dist2);
+            }
+            break;
+        }
+        case 2: // infinite
+        default:
+            ctx = 1.0f;
+            break;
+    }
+    return base * ctx;
+}
+
+inline float compute_bucket_probabilities(uint lightCount,
+                                          device const GPU_Light *lights,
+                                          thread uint &nInfinite,
+                                          thread uint &nBounded) {
+    nInfinite = 0u;
+    nBounded = 0u;
+    for (uint i = 0u; i < lightCount; ++i) {
+        if (lights[i].type == 2) {
+            nInfinite += 1u;
+        } else {
+            nBounded += 1u;
+        }
+    }
+    float denom = float(nInfinite) + ((nBounded > 0u) ? 1.0f : 0.0f);
+    if (!(denom > 0.0f)) return 1.0f;
+    return float(nInfinite) / denom;
+}
+
+inline void sample_light_index_contextual(device const float *lightPMF,
+                                          uint lightCount,
+                                          device const GPU_Light *lights,
+                                          float3 p,
+                                          float3 n,
+                                          uint emissiveTriangleCount,
+                                          float u,
+                                          thread uint &sampledIndex,
+                                          thread float &sampledPMF) {
+    if (lightCount == 0u) {
+        sampledIndex = 0u;
+        sampledPMF = 1.0f;
+        return;
+    }
+
+    uint nInfinite = 0u, nBounded = 0u;
+    float pInfinite = compute_bucket_probabilities(lightCount, lights, nInfinite, nBounded);
+    float pBounded = max(0.0f, 1.0f - pInfinite);
+
+    float sumInfinite = 0.0f;
+    float sumBounded = 0.0f;
+    for (uint i = 0u; i < lightCount; ++i) {
+        float w = light_context_importance(p, n, lights[i], emissiveTriangleCount,
+                                           light_pmf_at(lightPMF, lightCount, i));
+        if (lights[i].type == 2) sumInfinite += w;
+        else sumBounded += w;
+    }
+
+    float total = pInfinite * sumInfinite + pBounded * sumBounded;
+    if (!(total > 0.0f) || !isfinite(total)) {
+        sampledIndex = sample_light_index_from_pmf(lightPMF, lightCount, u);
+        sampledPMF = light_pmf_at(lightPMF, lightCount, sampledIndex);
+        return;
+    }
+
+    float uu = clamp(u, 0.0f, 0.99999994f);
+    bool chooseInfinite = false;
+    if (nInfinite > 0u && nBounded > 0u) {
+        chooseInfinite = (uu < pInfinite);
+        uu = chooseInfinite ? (uu / max(pInfinite, 1e-8f))
+                            : ((uu - pInfinite) / max(pBounded, 1e-8f));
+    } else if (nInfinite > 0u) {
+        chooseInfinite = true;
+    } else {
+        chooseInfinite = false;
+    }
+
+    float bucketSum = chooseInfinite ? sumInfinite : sumBounded;
+    if (!(bucketSum > 0.0f) || !isfinite(bucketSum)) {
+        sampledIndex = sample_light_index_from_pmf(lightPMF, lightCount, u);
+        sampledPMF = light_pmf_at(lightPMF, lightCount, sampledIndex);
+        return;
+    }
+
+    float target = uu * bucketSum;
+    float accum = 0.0f;
+    uint idx = lightCount - 1u;
+    bool found = false;
+    for (uint i = 0u; i < lightCount; ++i) {
+        bool isInfinite = (lights[i].type == 2);
+        if (isInfinite != chooseInfinite) continue;
+        float w = light_context_importance(p, n, lights[i], emissiveTriangleCount,
+                                           light_pmf_at(lightPMF, lightCount, i));
+        accum += w;
+        if (target <= accum) {
+            idx = i;
+            found = true;
+            break;
+        }
+    }
+    if (!found) {
+        for (int i = int(lightCount) - 1; i >= 0; --i) {
+            bool isInfinite = (lights[uint(i)].type == 2);
+            if (isInfinite == chooseInfinite) {
+                idx = uint(i);
+                break;
+            }
+        }
+    }
+    sampledIndex = idx;
+    float w = light_context_importance(p, n, lights[idx], emissiveTriangleCount,
+                                       light_pmf_at(lightPMF, lightCount, idx));
+    float pBucket = (lights[idx].type == 2) ? pInfinite : pBounded;
+    sampledPMF = max(1e-8f, pBucket * (w / bucketSum));
+}
+
+inline float light_context_pmf_at(device const float *lightPMF,
+                                  uint lightCount,
+                                  device const GPU_Light *lights,
+                                  float3 p,
+                                  float3 n,
+                                  uint emissiveTriangleCount,
+                                  uint targetIndex) {
+    if (lightCount == 0u) return 1.0f;
+    targetIndex = min(targetIndex, lightCount - 1u);
+
+    uint nInfinite = 0u, nBounded = 0u;
+    float pInfinite = compute_bucket_probabilities(lightCount, lights, nInfinite, nBounded);
+    float pBounded = max(0.0f, 1.0f - pInfinite);
+    bool targetInfinite = (lights[targetIndex].type == 2);
+
+    float bucketSum = 0.0f;
+    for (uint i = 0u; i < lightCount; ++i) {
+        bool isInfinite = (lights[i].type == 2);
+        if (isInfinite != targetInfinite) continue;
+        float w = light_context_importance(p, n, lights[i], emissiveTriangleCount,
+                                           light_pmf_at(lightPMF, lightCount, i));
+        bucketSum += w;
+    }
+    if (!(bucketSum > 0.0f) || !isfinite(bucketSum)) {
+        return light_pmf_at(lightPMF, lightCount, targetIndex);
+    }
+
+    float pBucket = targetInfinite ? pInfinite : pBounded;
+    float w = light_context_importance(p, n, lights[targetIndex], emissiveTriangleCount,
+                                       light_pmf_at(lightPMF, lightCount, targetIndex));
+    return max(1e-8f, pBucket * (w / bucketSum));
 }
 
 struct Sample2DResult {
@@ -1479,7 +1664,11 @@ kernel void handle_escaped_rays_queued(
             Le /= max(1e-8f, spectrum_average(r_u));
         } else {
             float p_l = infinite_light_direction_pdf(ray.direction, light, envMap, envMapMarginalCDF, envMapConditionalCDF);
-            p_l *= light_pmf_at(lightPMF, lightCount, i);
+            float3 ctxN = ray.prevSurfaceNormal;
+            float lightChoicePDF = (dot(ctxN, ctxN) > 1e-8f)
+                ? light_context_pmf_at(lightPMF, lightCount, lights, ray.origin, normalize(ctxN), 0u, i)
+                : light_pmf_at(lightPMF, lightCount, i);
+            p_l *= lightChoicePDF;
             float denom = max(1e-8f, spectrum_average(r_u + r_l * p_l));
             Le /= denom;
         }
@@ -1520,6 +1709,9 @@ kernel void handle_emissive_hits_queued(
     constant uint &emissivePrimitiveCount [[buffer(12)]],
     device const float *rgb2specData [[buffer(13)]],
     constant uint &pathDepth [[buffer(14)]],
+    device GPU_Light *lights [[buffer(15)]],
+    constant uint &lightCount [[buffer(16)]],
+    device const float *lightPMF [[buffer(17)]],
     uint tid [[thread_position_in_grid]]
 ) {
     uint count = atomic_load_explicit(&activeRayCount[0], memory_order_relaxed);
@@ -1558,6 +1750,24 @@ kernel void handle_emissive_hits_queued(
             float triPMF = max(0.0f, cdfHi - cdfLo);
             float pA = triPMF / max(tri.area, 1e-8f);
             float p_l = max(0.0f, pA * dist * dist / max(cosThetaLight, 1e-8f));
+            if (lightCount > 0u) {
+                uint areaLightIndex = lightCount - 1u;
+                bool foundAreaLight = false;
+                for (uint li = 0u; li < lightCount; ++li) {
+                    if (lights[li].type == 6) {
+                        areaLightIndex = li;
+                        foundAreaLight = true;
+                        break;
+                    }
+                }
+                if (foundAreaLight) {
+                    float3 ctxN = ray.prevSurfaceNormal;
+                    float lightChoicePDF = (dot(ctxN, ctxN) > 1e-8f)
+                        ? light_context_pmf_at(lightPMF, lightCount, lights, ray.origin, normalize(ctxN), emissiveTriangleCount, areaLightIndex)
+                        : light_pmf_at(lightPMF, lightCount, areaLightIndex);
+                    p_l *= lightChoicePDF;
+                }
+            }
             float denom = max(1e-8f, spectrum_average(r_u + r_l * p_l));
             weight = 1.0f / denom;
         }
@@ -1790,6 +2000,7 @@ kernel void shade_surface(
     float3 n = normalize(normalMatrix * n_obj);
     if (length(n) < 0.1f || isnan(n.x)) { n = geom_n; }
     if (dot(n, geom_n) < 0.0f) { n = -n; }
+    rays[index].prevSurfaceNormal = n;
     
     // Shading
     GPU_Material mat = materials[inst.materialIndex];
@@ -1873,8 +2084,8 @@ kernel void shade_surface(
             uint sampledLightIndex = 0u;
             if (lightCount > 0u) {
                 float uLight = rand_float(&rng_dl);
-                sampledLightIndex = sample_light_index_from_pmf(lightPMF, lightCount, uLight);
-                lightChoicePMF = light_pmf_at(lightPMF, lightCount, sampledLightIndex);
+                sample_light_index_contextual(lightPMF, lightCount, lights, hit.p, n, emissiveTriangleCount, uLight,
+                                              sampledLightIndex, lightChoicePMF);
             }
 
             for (uint i = 0; i < lightCount; ++i) {
@@ -2321,8 +2532,8 @@ kernel void shade_surface(
         uint sampledLightIndex = 0u;
         if (lightCount > 0u) {
             float uLight = rand_float(&rng_dl);
-            sampledLightIndex = sample_light_index_from_pmf(lightPMF, lightCount, uLight);
-            lightChoicePMF = light_pmf_at(lightPMF, lightCount, sampledLightIndex);
+            sample_light_index_contextual(lightPMF, lightCount, lights, hit.p, n, emissiveTriangleCount, uLight,
+                                          sampledLightIndex, lightChoicePMF);
         }
         for (uint i = 0; i < lightCount; ++i) {
             if (i != sampledLightIndex) continue;
@@ -2690,8 +2901,8 @@ kernel void shade_surface(
         uint sampledLightIndex = 0u;
         if (lightCount > 0u) {
             float uLight = rand_float(&rng_dl);
-            sampledLightIndex = sample_light_index_from_pmf(lightPMF, lightCount, uLight);
-            lightChoicePMF = light_pmf_at(lightPMF, lightCount, sampledLightIndex);
+            sample_light_index_contextual(lightPMF, lightCount, lights, hit.p, n, emissiveTriangleCount, uLight,
+                                          sampledLightIndex, lightChoicePMF);
         }
         for (uint i = 0; i < lightCount; ++i) {
             if (i != sampledLightIndex) continue;
@@ -3130,8 +3341,8 @@ kernel void shade_surface(
         uint sampledLightIndex = 0u;
         if (lightCount > 0u) {
             float uLight = rand_float(&rng_dl);
-            sampledLightIndex = sample_light_index_from_pmf(lightPMF, lightCount, uLight);
-            lightChoicePMF = light_pmf_at(lightPMF, lightCount, sampledLightIndex);
+            sample_light_index_contextual(lightPMF, lightCount, lights, hit.p, n, emissiveTriangleCount, uLight,
+                                          sampledLightIndex, lightChoicePMF);
         }
 
         for (uint i = 0; i < lightCount; ++i) {
@@ -3329,8 +3540,8 @@ kernel void shade_surface(
         uint sampledLightIndex = 0u;
         if (lightCount > 0u) {
             float uLight = rand_float(&rng_dl);
-            sampledLightIndex = sample_light_index_from_pmf(lightPMF, lightCount, uLight);
-            lightChoicePMF = light_pmf_at(lightPMF, lightCount, sampledLightIndex);
+            sample_light_index_contextual(lightPMF, lightCount, lights, hit.p, n, emissiveTriangleCount, uLight,
+                                          sampledLightIndex, lightChoicePMF);
         }
         
         for (uint i = 0; i < lightCount; ++i) {

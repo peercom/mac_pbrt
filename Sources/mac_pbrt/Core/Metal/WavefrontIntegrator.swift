@@ -1614,6 +1614,10 @@ public class WavefrontIntegrator: Integrator {
                     emissiveEncoder.setBuffer(self.rgb2specDataBuffer, offset: 0, index: 13)
                     var pathDepthEmissive = UInt32(bounce)
                     emissiveEncoder.setBytes(&pathDepthEmissive, length: MemoryLayout<UInt32>.size, index: 14)
+                    emissiveEncoder.setBuffer(lightBuffer!, offset: 0, index: 15)
+                    var lightCountEmissive = self.gpuLightCount
+                    emissiveEncoder.setBytes(&lightCountEmissive, length: MemoryLayout<UInt32>.size, index: 16)
+                    emissiveEncoder.setBuffer(self.lightPMFBuffer ?? lightBuffer!, offset: 0, index: 17)
                     let emissiveThreads = MTLSize(width: nPixels, height: 1, depth: 1)
                     let emissiveTgWidth = max(1, min(emissiveThreadsPerThreadgroupWidth, nPixels))
                     let emissiveThreadgroup = MTLSize(width: emissiveTgWidth, height: 1, depth: 1)

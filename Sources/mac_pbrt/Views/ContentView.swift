@@ -171,6 +171,10 @@ struct ContentView: View {
             print("Failed to convert image to PNG data")
             return
         }
+        guard let tiffData = bitmapRep.representation(using: .tiff, properties: [:]) else {
+            print("Failed to convert image to TIFF data")
+            return
+        }
 
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "Render.png"
@@ -184,7 +188,7 @@ struct ContentView: View {
         formatLabel.drawsBackground = false
         formatLabel.frame = NSRect(x: 0, y: 5, width: 60, height: 20)
         let formatPopup = NSPopUpButton(frame: NSRect(x: 65, y: 4, width: 140, height: 24))
-        formatPopup.addItems(withTitles: ["PNG Image", "OpenEXR Image"])
+        formatPopup.addItems(withTitles: ["PNG Image", "OpenEXR Image", "TIFF Image"])
         formatView.addSubview(formatLabel)
         formatView.addSubview(formatPopup)
 
@@ -212,6 +216,9 @@ struct ContentView: View {
                     } else {
                         print("Failed to finalize EXR")
                     }
+                } else if ext == "tiff" || ext == "tif" {
+                    try tiffData.write(to: url)
+                    print("TIFF saved successfully to \(url.path)")
                 } else {
                     try pngData.write(to: url)
                     print("Image saved successfully to \(url.path)")
@@ -986,14 +993,28 @@ class SavePanelDelegateWrapper: NSObject {
 
     @objc func formatChanged(_ sender: NSPopUpButton) {
         guard let panel = panel else { return }
-        let isEXR = sender.indexOfSelectedItem == 1
-        panel.allowedContentTypes = isEXR ? [UTType("com.ilm.openexr-image")!] : [.png]
+        let selected = sender.indexOfSelectedItem
+        if selected == 1 {
+            panel.allowedContentTypes = [UTType("com.ilm.openexr-image")!]
+        } else if selected == 2 {
+            panel.allowedContentTypes = [.tiff]
+        } else {
+            panel.allowedContentTypes = [.png]
+        }
 
         let currentName = panel.nameFieldStringValue as NSString
         let base = currentName.deletingPathExtension
 
         if !base.isEmpty {
-            panel.nameFieldStringValue = base + (isEXR ? ".exr" : ".png")
+            let ext: String
+            if selected == 1 {
+                ext = ".exr"
+            } else if selected == 2 {
+                ext = ".tiff"
+            } else {
+                ext = ".png"
+            }
+            panel.nameFieldStringValue = base + ext
         }
     }
 }

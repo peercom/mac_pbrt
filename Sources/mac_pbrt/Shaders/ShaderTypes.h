@@ -11,6 +11,7 @@ typedef struct {
   bool active;
   unsigned int lastSpecularBounce;
   int mediumIndex; // -1: vacuum/none, >=0: medium slot
+  simd_float3 prevSurfaceNormal;
   simd_float4 prevRU;
   simd_float4 prevRL;
   simd_float4 throughputLambda;

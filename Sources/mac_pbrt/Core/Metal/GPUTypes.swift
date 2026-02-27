@@ -9,13 +9,14 @@ public struct GPU_Ray {
     public var active: Bool
     public var lastSpecularBounce: UInt32
     public var mediumIndex: Int32
+    public var prevSurfaceNormal: simd_float3
     public var prevRU: simd_float4
     public var prevRL: simd_float4
     public var throughputLambda: simd_float4
     public var lambda: simd_float4
     public var lambdaPDF: simd_float4
     
-    public init(origin: simd_float3, direction: simd_float3, throughput: simd_float3, tMax: Float, active: Bool, lastSpecularBounce: UInt32 = 1, mediumIndex: Int32 = -1, prevRU: simd_float4 = simd_float4(1, 1, 1, 1), prevRL: simd_float4 = simd_float4(1, 1, 1, 1), throughputLambda: simd_float4 = simd_float4(1, 1, 1, 1), lambda: simd_float4 = simd_float4(0, 0, 0, 0), lambdaPDF: simd_float4 = simd_float4(1, 1, 1, 1)) {
+    public init(origin: simd_float3, direction: simd_float3, throughput: simd_float3, tMax: Float, active: Bool, lastSpecularBounce: UInt32 = 1, mediumIndex: Int32 = -1, prevSurfaceNormal: simd_float3 = .zero, prevRU: simd_float4 = simd_float4(1, 1, 1, 1), prevRL: simd_float4 = simd_float4(1, 1, 1, 1), throughputLambda: simd_float4 = simd_float4(1, 1, 1, 1), lambda: simd_float4 = simd_float4(0, 0, 0, 0), lambdaPDF: simd_float4 = simd_float4(1, 1, 1, 1)) {
         self.origin = origin
         self.direction = direction
         self.throughput = throughput
@@ -23,6 +24,7 @@ public struct GPU_Ray {
         self.active = active
         self.lastSpecularBounce = lastSpecularBounce
         self.mediumIndex = mediumIndex
+        self.prevSurfaceNormal = prevSurfaceNormal
         self.prevRU = prevRU
         self.prevRL = prevRL
         self.throughputLambda = throughputLambda
