@@ -214,11 +214,13 @@ public class Film: @unchecked Sendable {
             let weight = weights[index]
             // Keep HDR output in raw linear film space for PBRT-like export semantics.
             let normalizedPixel = weight > 0 ? (pixel * (1.0 / weight)) : pixel
+            let converted = outputColorToLinearSRGB(simd_float3(normalizedPixel.values[0], normalizedPixel.values[1], normalizedPixel.values[2]),
+                                                    from: outputColorSpaceName)
             
             // Sanitize values
-            var valR = normalizedPixel.values[0].isNaN || normalizedPixel.values[0].isInfinite ? 0.0 : normalizedPixel.values[0]
-            var valG = normalizedPixel.values[1].isNaN || normalizedPixel.values[1].isInfinite ? 0.0 : normalizedPixel.values[1]
-            var valB = normalizedPixel.values[2].isNaN || normalizedPixel.values[2].isInfinite ? 0.0 : normalizedPixel.values[2]
+            var valR = converted.x.isNaN || converted.x.isInfinite ? 0.0 : converted.x
+            var valG = converted.y.isNaN || converted.y.isInfinite ? 0.0 : converted.y
+            var valB = converted.z.isNaN || converted.z.isInfinite ? 0.0 : converted.z
             var valA: Float32 = 1.0
             
             withUnsafeBytes(of: &valR) { pixelData.append(contentsOf: $0) }
