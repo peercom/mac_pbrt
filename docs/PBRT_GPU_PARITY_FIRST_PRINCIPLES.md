@@ -433,3 +433,6 @@ Largest remaining image-impact gaps are now:
 - 2026-02-27 (rev+50): HDR export color-space consistency fix.
   - `makeHDRImage` now converts non-sRGB film output RGB to linear sRGB before writing, matching its declared `linearSRGB` image color space.
   - This removes an internal data/tag mismatch that could otherwise bias HDR viewer interpretation for non-sRGB film color spaces.
+- 2026-02-27 (rev+51): Headless PNG output moved closer to PBRT export semantics.
+  - `Film.makeImage` now supports disabling transitional output scale.
+  - Headless non-EXR export path uses `applyOutputScale=false`, so CLI PNG output reflects raw normalized film values (with exposure/tone mapping) rather than transitional preview calibration.

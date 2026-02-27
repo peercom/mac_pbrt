@@ -128,7 +128,7 @@ enum MainLoader {
                     }
                 }
             } else {
-                if let cgImage = film.makeImage(exposure: 1.0) {
+                if let cgImage = film.makeImage(exposure: 1.0, applyOutputScale: false) {
                     let bitmapRep = NSBitmapImageRep(cgImage: cgImage)
                     if let pngData = bitmapRep.representation(using: .png, properties: [:]) {
                         try? pngData.write(to: URL(fileURLWithPath: outPath))

@@ -145,7 +145,7 @@ public class Film: @unchecked Sendable {
         pixels[y * fullResolution.x + x]
     }
 
-    public func makeImage(exposure: Float = 1.0) -> CGImage? {
+    public func makeImage(exposure: Float = 1.0, applyOutputScale: Bool = true) -> CGImage? {
         let width = fullResolution.x
         let height = fullResolution.y
         var data = [UInt8]()
@@ -153,7 +153,8 @@ public class Film: @unchecked Sendable {
         
         for (index, pixel) in pixels.enumerated() {
             let weight = weights[index]
-            let normalizedPixel = (weight > 0 ? (pixel * (1.0 / weight)) : pixel) * outputScale
+            let scale = applyOutputScale ? outputScale : 1.0
+            let normalizedPixel = (weight > 0 ? (pixel * (1.0 / weight)) : pixel) * scale
             
             // Convert from configured film output color space to display-linear sRGB for UI preview.
             let converted = outputColorToLinearSRGB(simd_float3(normalizedPixel.values[0], normalizedPixel.values[1], normalizedPixel.values[2]),
