@@ -96,12 +96,18 @@ public class WavefrontIntegrator: Integrator {
             throw SetupError.metalContext(error)
         }
         _ = try context.makeComputePipelineState(functionName: "generate_rays")
-        guard loadRGB2SpecBuffer(device: context.device, cameraExposureTime: nil) != nil else {
+        guard loadRGB2SpecBuffer(device: context.device,
+                                 cameraExposureTime: nil,
+                                 sensorSettings: FilmSensorSettings()) != nil else {
             throw SetupError.missingRGB2SpecBuffers
         }
     }
 
-    public init(camera: Camera, sampler: Sampler, film: Film, maxDepth: Int) throws {
+    public init(camera: Camera,
+                sampler: Sampler,
+                film: Film,
+                maxDepth: Int,
+                sensorSettings: FilmSensorSettings = FilmSensorSettings()) throws {
         memoryTrackers.append(DeallocationTracker("WavefrontIntegrator"))
         self.camera = camera
         self.sampler = sampler
@@ -155,7 +161,9 @@ public class WavefrontIntegrator: Integrator {
 
         let shutterDelta = max(0.0, camera.shutterClose - camera.shutterOpen)
         let cameraExposureTime: Float? = shutterDelta > 0 ? shutterDelta : nil
-        guard let dataBuffer = Self.loadRGB2SpecBuffer(device: context.device, cameraExposureTime: cameraExposureTime) else {
+        guard let dataBuffer = Self.loadRGB2SpecBuffer(device: context.device,
+                                                       cameraExposureTime: cameraExposureTime,
+                                                       sensorSettings: sensorSettings) else {
             throw SetupError.missingRGB2SpecBuffers
         }
         self.rgb2specDataBuffer = dataBuffer
@@ -173,7 +181,51 @@ public class WavefrontIntegrator: Integrator {
         return max(1, min(pipeline.maxTotalThreadsPerThreadgroup, width * 4))
     }
 
-    private static func loadRGB2SpecBuffer(device: MTLDevice, cameraExposureTime: Float?) -> MTLBuffer? {
+    private static func daylightWhitePointXY(temperature: Float) -> simd_float2 {
+        let t = max(4000.0, min(25000.0, temperature))
+        let x: Float
+        if t <= 7000.0 {
+            x = Float((-4.6070e9 / pow(Double(t), 3.0)) +
+                      (2.9678e6 / pow(Double(t), 2.0)) +
+                      (0.09911e3 / Double(t)) +
+                      0.244063)
+        } else {
+            x = Float((-2.0064e9 / pow(Double(t), 3.0)) +
+                      (1.9018e6 / pow(Double(t), 2.0)) +
+                      (0.24748e3 / Double(t)) +
+                      0.237040)
+        }
+        let y = (-3.0 * x * x) + (2.87 * x) - 0.275
+        return simd_float2(x, y)
+    }
+
+    private static func xyToXYZ(_ xy: simd_float2) -> simd_float3 {
+        let y = max(1e-6 as Float, xy.y)
+        return simd_float3(xy.x / y, 1.0, (1.0 - xy.x - xy.y) / y)
+    }
+
+    private static func whiteBalanceMatrix(sourceWhiteXY: simd_float2,
+                                           targetWhiteXY: simd_float2) -> simd_float3x3 {
+        let bradford = simd_float3x3(rows: [
+            simd_float3(0.8951, 0.2664, -0.1614),
+            simd_float3(-0.7502, 1.7135, 0.0367),
+            simd_float3(0.0389, -0.0685, 1.0296)
+        ])
+        let invBradford = bradford.inverse
+        let sourceXYZ = xyToXYZ(sourceWhiteXY)
+        let targetXYZ = xyToXYZ(targetWhiteXY)
+        let sourceCone = bradford * sourceXYZ
+        let targetCone = bradford * targetXYZ
+        let scale = simd_float3(targetCone.x / max(1e-6 as Float, sourceCone.x),
+                                targetCone.y / max(1e-6 as Float, sourceCone.y),
+                                targetCone.z / max(1e-6 as Float, sourceCone.z))
+        let diag = simd_float3x3(diagonal: scale)
+        return invBradford * diag * bradford
+    }
+
+    private static func loadRGB2SpecBuffer(device: MTLDevice,
+                                           cameraExposureTime: Float?,
+                                           sensorSettings: FilmSensorSettings) -> MTLBuffer? {
         let expectedScaleBytes = 64 * MemoryLayout<Float>.stride
         let expectedCoeffCount = 3 * 64 * 64 * 64 * 3
         let expectedCoeffBytes = expectedCoeffCount * MemoryLayout<Float>.stride
@@ -209,28 +261,39 @@ public class WavefrontIntegrator: Integrator {
             return nil
         }
 
+        let sensorName = sensorSettings.sensorName.lowercased()
+        let whiteBalance = sensorSettings.whiteBalance
+        let isoFromScene = sensorSettings.iso > 0 ? sensorSettings.iso : 100.0
+
         var imagingRatio: Float = 1.0
         if let v = ProcessInfo.processInfo.environment["PBRT_SENSOR_IMAGING_RATIO"].flatMap(Float.init), v > 0 {
             imagingRatio = v
         } else {
-            // Temporary calibration while full PBRT film/output pipeline parity is in progress.
-            // Keeps brightness stable after switching to PBRT-style sensor estimator scaling.
-            let sensorCalibration: Float = 1.0 / 106.856895
-            // PBRT-style default: imagingRatio = exposureTime * ISO / 100.
-            // Allow env override first, then camera shutter interval when available.
             let exposure = ProcessInfo.processInfo.environment["PBRT_SENSOR_EXPOSURE_TIME"].flatMap(Float.init) ??
-                           cameraExposureTime.map { $0 * sensorCalibration } ??
-                           (1.0 * sensorCalibration)
-            let iso = ProcessInfo.processInfo.environment["PBRT_SENSOR_ISO"].flatMap(Float.init) ?? 100.0
+                           cameraExposureTime ??
+                           1.0
+            let iso = ProcessInfo.processInfo.environment["PBRT_SENSOR_ISO"].flatMap(Float.init) ?? isoFromScene
             imagingRatio = max(1e-6, exposure * iso / 100.0)
         }
 
         // Default PBRT-like output matrix for RGBFilm with cie1931 sensor:
         // outputRGBFromSensorRGB = RGBFromXYZ * identity.
+        var outputMatrixRGBFromXYZ = simd_float3x3(rows: [
+            simd_float3(3.2406, -1.5372, -0.4986),
+            simd_float3(-0.9689, 1.8758, 0.0415),
+            simd_float3(0.0557, -0.2040, 1.0570)
+        ])
+        if sensorName == "cie1931", whiteBalance > 0 {
+            let sourceWhite = daylightWhitePointXY(temperature: whiteBalance)
+            let targetWhite = simd_float2(0.3127, 0.3290) // sRGB D65 white point
+            let xyzFromSensorRGB = whiteBalanceMatrix(sourceWhiteXY: sourceWhite, targetWhiteXY: targetWhite)
+            outputMatrixRGBFromXYZ = outputMatrixRGBFromXYZ * xyzFromSensorRGB
+        }
+
         var outputMatrix: [Float] = [
-             3.2406, -1.5372, -0.4986,
-            -0.9689,  1.8758,  0.0415,
-             0.0557, -0.2040,  1.0570
+            outputMatrixRGBFromXYZ[0, 0], outputMatrixRGBFromXYZ[0, 1], outputMatrixRGBFromXYZ[0, 2],
+            outputMatrixRGBFromXYZ[1, 0], outputMatrixRGBFromXYZ[1, 1], outputMatrixRGBFromXYZ[1, 2],
+            outputMatrixRGBFromXYZ[2, 0], outputMatrixRGBFromXYZ[2, 1], outputMatrixRGBFromXYZ[2, 2]
         ]
         if let mStr = ProcessInfo.processInfo.environment["PBRT_SENSOR_OUTPUT_MATRIX"] {
             let vals = mStr
@@ -248,6 +311,13 @@ public class WavefrontIntegrator: Integrator {
         sensorTail[11] = 360.0
         sensorTail[12] = 830.0
         sensorTail[13] = Float(sensorCurveCount)
+        let maxComponentOverride = ProcessInfo.processInfo.environment["PBRT_SENSOR_MAX_COMPONENT"].flatMap(Float.init)
+        let maxComponent = maxComponentOverride ?? sensorSettings.maxComponentValue
+        sensorTail[14] = maxComponent.isFinite ? max(0.0, maxComponent) : 0.0
+
+        if sensorName != "cie1931" {
+            print("Warning: Sensor '\(sensorName)' is not fully implemented on GPU; using cie1931 curves.")
+        }
 
         if let curvesPath = ProcessInfo.processInfo.environment["PBRT_SENSOR_CURVES_CSV"],
            let curveData = try? String(contentsOfFile: curvesPath, encoding: .utf8) {

@@ -19,6 +19,11 @@ struct mac_pbrtApp: App {
                     NotificationCenter.default.post(name: .init("SaveImageNotification"), object: nil)
                 }
                 .keyboardShortcut("s", modifiers: .command)
+                
+                Button("Scene Graph Explorer...") {
+                    NotificationCenter.default.post(name: .showSceneGraphNotification, object: nil)
+                }
+                .keyboardShortcut("g", modifiers: [.command, .shift])
             }
         }
         
@@ -89,7 +94,11 @@ enum MainLoader {
             let integrator: Integrator
             if isGPU {
                 do {
-                    integrator = try WavefrontIntegrator(camera: camera, sampler: sampler, film: film, maxDepth: scene.maxDepth)
+                    integrator = try WavefrontIntegrator(camera: camera,
+                                                         sampler: sampler,
+                                                         film: film,
+                                                         maxDepth: scene.maxDepth,
+                                                         sensorSettings: scene.filmSensorSettings)
                 } catch {
                     print("A compatible GPU is required.")
                     print("GPU setup failed: \(error.localizedDescription)")

@@ -40,10 +40,13 @@ Largest remaining image-impact gaps are now:
   - Evidence: `pbrt-v4/src/pbrt/film.h:95-100`, `pbrt-v4/src/pbrt/wavefront/film.cpp:22-38`.
 - Current Swift/Metal behavior:
   - Converts spectral packet to RGB in shader via PBRT CIE 1931 tabulated curves (ported tables, 1nm linear interpolation), then XYZ->linear sRGB.
-  - Still bypasses PBRT `PixelSensor` object path (`ToSensorRGB`, `XYZFromSensorRGB`, configurable sensor model / white-balance matrix) and writes directly to film buffer.
+  - Uses runtime sensor parameters (imaging ratio + output matrix + max-component clamp) and now keeps raw accumulated radiance in Film storage with sample-count weight, rather than writing pre-averaged RGB.
+  - Film-driven sensor params (`iso`, `whitebalance`, `sensor`, `maxcomponentvalue`) now flow from scene parsing into GPU sensor setup; imaging ratio follows PBRT default `exposureTime * ISO / 100` when no env override is set.
+  - CIE1931 white-balance adaptation is now applied in output-matrix setup (D-temperature -> D65 adaptation path), but non-`cie1931` named sensor spectra are still not fully implemented in GPU runtime.
+  - Still bypasses full PBRT `PixelSensor` object behavior for arbitrary named sensor spectra and full wavefront film accumulation/output semantics.
   - Evidence: `Sources/mac_pbrt/Shaders/Kernels.metal`, `Sources/mac_pbrt/Shaders/CIETables.metalh`.
-  - Host readback averages and writes directly to film pixels, bypassing PBRT-style sensor model and camera ray weighting path.
-  - Evidence: `Sources/mac_pbrt/Core/Metal/WavefrontIntegrator.swift:1160-1198`.
+  - Camera shutter and film sensor parameters are parsed and plumbed into camera exposure-time based imaging ratio setup.
+  - Evidence: `Sources/mac_pbrt/Core/Metal/WavefrontIntegrator.swift`, `Sources/mac_pbrt/Core/Parser.swift`, `Sources/mac_pbrt/Core/ParserState.swift`, `Sources/mac_pbrt/Core/PerspectiveCamera.swift`, `Sources/mac_pbrt/Core/Scene.swift`.
 - Impact:
   - Major approximation error from analytic CIE fits reduced.
   - Remaining mismatch is from missing full PBRT sensor object semantics and film-side output transform handling.
@@ -66,7 +69,7 @@ Largest remaining image-impact gaps are now:
   - Evidence: `pbrt-v4/src/pbrt/lights.h:581-604`, `pbrt-v4/src/pbrt/lights.cpp:739-761`, `pbrt-v4/src/pbrt/wavefront/surfscatter.cpp:266-310`.
 - Current Swift/Metal behavior:
   - This revision realigns helper contracts to PBRT-style `Li == Le` for sampled infinite/area/emissive lights and keeps light PDF exclusively in MIS denominator state (`r_l`).
-  - Visibility rays now use explicit shadow segment setup with source-side offset and finite-light endpoint offseting in active one-light paths.
+  - Visibility rays now use explicit shadow segment setup with source-side offset and finite-light endpoint offseting in active one-light paths, including point-like finite lights.
   - Remaining gap: this is PBRT-structure-aligned but still not a full semantic port of `SpawnRayTo(...)` across all light/geometry contexts.
   - Evidence: `Sources/mac_pbrt/Shaders/Kernels.metal` (`setup_shadow_segment(...)` and direct-light branches), PBRT reference in `pbrt-v4/src/pbrt/wavefront/surfscatter.cpp:309`.
 - Impact:
@@ -78,9 +81,9 @@ Largest remaining image-impact gaps are now:
   - Evidence: `pbrt-v4/src/pbrt/bxdfs.h:946`, `pbrt-v4/src/pbrt/wavefront/surfscatter.cpp:263-315`.
 - Current Swift/Metal behavior:
   - Hair branch includes one-light PMF NEE, queues shadow rays, and accumulates direct lighting.
-  - MIS now includes a BSDF-PDF term using a shader-side approximation built from existing hair scattering helpers (`Ap/Mp/Np`).
-  - Remaining gap: this is not yet PBRT's exact hair PDF evaluation path.
-  - Evidence: `Sources/mac_pbrt/Shaders/Kernels.metal` hair branch direct-light section (`mat.type == 6`) and `hair_bsdf_pdf_approx(...)`.
+  - MIS now includes a BSDF-PDF term with PBRT-style tilt/longitudinal parameterization (`v`, `s`, `sin2kAlpha/cos2kAlpha`) and improved hair bounce PDF usage.
+  - Remaining gap: implementation is still marked approximate and not yet a full one-to-one port of PBRT hair `Sample_f/PDF` end-to-end behavior.
+  - Evidence: `Sources/mac_pbrt/Shaders/Kernels.metal` hair branch direct-light section (`mat.type == 6`), `hair_bsdf_pdf_approx(...)`, and hair helper functions.
 - Impact:
   - Major under-lighting gap reduced; residual variance mismatch remains due to incomplete hair MIS coupling.
 
@@ -157,6 +160,10 @@ Largest remaining image-impact gaps are now:
   - PBRT: `util/color.cpp`, `util/color.h`.
 - Sensor conversion now uses PBRT CIE 1931 tabulated curves (replacing analytic fit approximation).
   - Swift/Metal: `CIETables.metalh` + `Kernels.metal`.
+- Camera shutter parameters are now parsed and used for camera exposure-time plumbing into sensor imaging-ratio setup.
+  - Swift/Metal: `Parser.swift`, `ParserState.swift`, `PerspectiveCamera.swift`, `WavefrontIntegrator.swift`.
+- Film sensor params (`iso`, `whitebalance`, `sensor`, `maxcomponentvalue`) are parsed and consumed by GPU sensor setup; CIE1931 white-balance adaptation and sensor max-component clamp are now runtime-configurable.
+  - Swift/Metal: `Parser.swift`, `ParserState.swift`, `Scene.swift`, `WavefrontIntegrator.swift`, `Kernels.metal`.
 - CoatedDiffuse stability and branch-PMF parity improved:
   - Shading frame bug fixed and non-reference `0.25..0.75` branch clamp removed.
 - Escaped/emissive depth-condition parity for MIS weighting now matches PBRT logic (`depth==0 || specular`).
@@ -167,13 +174,13 @@ Largest remaining image-impact gaps are now:
 ## Updated Priority List
 1. Implement PBRT-equivalent sensor/film conversion path on GPU (PixelSensor semantics + output transform parity).
 2. Port PBRT layered `coateddiffuse` model on GPU (thickness/albedo/g/maxDepth/nsamples behavior), replacing simplified type-4 approximation.
-3. Replace approximate hair BSDF PDF in direct-light MIS with PBRT-exact hair PDF evaluation path.
-4. Align PMF construction and strategy with PBRT LightSampler behavior.
-5. Continue removing hybrid RGB/scalar shortcuts in direct/indirect transport stages.
-6. Complete rgb2spec semantic parity (especially illuminant semantics).
-7. Expand wavelength secondary-termination parity across remaining transport paths.
-8. Close medium transport parity gap beyond Beer attenuation.
-9. Complete full PBRT `SpawnRayTo` semantic parity across all light/geometry contexts (after current finite-light endpoint offset improvements).
+3. Align PMF construction and strategy with PBRT LightSampler behavior.
+4. Continue removing hybrid RGB/scalar shortcuts in direct/indirect transport stages.
+5. Complete rgb2spec semantic parity (especially illuminant semantics).
+6. Expand wavelength secondary-termination parity across remaining transport paths.
+7. Close medium transport parity gap beyond Beer attenuation.
+8. Complete full PBRT `SpawnRayTo` semantic parity across all light/geometry contexts (after current finite-light endpoint offset improvements).
+9. Finalize hair BSDF sampling/PDF one-to-one parity with PBRT implementation.
 
 ## Maintenance Protocol (Keep This File Current)
 - Update cadence: refresh this file every 3 commits that touch rendering/math, or immediately after any P0 parity change.
@@ -366,3 +373,27 @@ Largest remaining image-impact gaps are now:
     - Active one-light direct paths now use a two-ended finite-light shadow segment setup (`setup_shadow_segment`) with source and sampled-light endpoint offseting.
     - Remaining gap is full semantic parity with PBRT `SpawnRayTo(...)` across all contexts/light types.
   - Updated priority order to keep sensor/film and coated layered model as top visual-impact blockers.
+- 2026-02-27 (rev+32): Hair scattering/PDF parity refinement pass.
+  - Shader hair path now uses PBRT-style longitudinal/azimuthal parameterization (`v`, `s`, `sin2kAlpha/cos2kAlpha`) and improved bounce PDF handling (removed isotropic fallback).
+  - Hair direct-light and bounce evaluation share a common hair BSDF evaluation helper for better structural alignment.
+  - Scope note: still not a full one-to-one port of PBRT hair `Sample_f/PDF` behavior.
+- 2026-02-27 (rev+33): Film accumulation semantics moved closer to PBRT weighting order.
+  - Host readback now stores accumulated radiance sum in `Film` with sample-count weight instead of writing pre-averaged RGB with weight 1.
+  - This aligns accumulation behavior with weighted film storage semantics and reduces one source of sensor/film divergence.
+- 2026-02-27 (rev+34): Direct-light finite endpoint offsets extended to point-like lights.
+  - Active one-light direct visibility rays now use finite-light endpoint offseting for point/spot/goniometric/projection in addition to area/emissive paths.
+  - This narrows the remaining `SpawnRayTo` semantic gap for finite lights.
+- 2026-02-27 (rev+35): Sensor normalization parity correction.
+  - Shader sensor conversion removed non-reference `CIE_Y_integral` normalization factor, following PBRT `PixelSensor::ToSensorRGB` estimator structure more closely.
+- 2026-02-27 (rev+36): Brightness stabilization during sensor/film transition.
+  - Added interim imaging-ratio fallback calibration in host sensor parameter setup to keep renders visually stable while full film/output parity is still in progress.
+- 2026-02-27 (rev+37): Camera exposure plumbing and shutter parameter parity.
+  - `PerspectiveCamera` now preserves constructor shutter interval values.
+  - Parser now reads `shutteropen` / `shutterclose` camera params and passes them through to the camera.
+  - Sensor imaging-ratio setup now consumes camera exposure time (with current interim calibration fallback) when env overrides are absent.
+- 2026-02-27 (rev+38): Brightness regression fix after exposure plumbing.
+  - Adjusted interim imaging-ratio calibration to apply consistently with camera exposure-time plumbing, restoring stable brightness after the shutter-based integration step.
+- 2026-02-27 (rev+39): Film sensor parameter parity plumbing and PBRT imaging-ratio default.
+  - Parser now reads `Film` sensor parameters (`iso`, `whitebalance`, `sensor`, `maxcomponentvalue`) into scene state.
+  - GPU sensor setup now consumes scene film sensor settings and uses PBRT default imaging ratio formula `exposureTime * ISO / 100` when no env override is supplied (calibration fallback removed).
+  - Added CIE1931 white-balance adaptation in output-matrix setup and wired sensor max-component clamp into shader-side sensor RGB conversion.

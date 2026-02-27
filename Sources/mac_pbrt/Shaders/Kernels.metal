@@ -153,6 +153,7 @@ inline float sample_rgb_spectrum_runtime(float3 rgbIn,
 #define SENSOR_LAMBDA_MIN_OFFSET 11
 #define SENSOR_LAMBDA_MAX_OFFSET 12
 #define SENSOR_SAMPLE_COUNT_OFFSET 13
+#define SENSOR_MAX_COMPONENT_OFFSET 14
 #define SENSOR_CURVE_BASE_OFFSET 16
 
 inline float cie_table_sample(constant float *table, float lambda) {
@@ -230,7 +231,14 @@ inline float3 spectral_packet_to_sensor_rgb(float4 L,
     // PBRT PixelSensor::ToSensorRGB: average over sampled wavelengths and apply imagingRatio.
     float imagingRatio = 1.0f;
     if (rgb2specData) imagingRatio = max(1e-6f, rgb2specData[SENSOR_PARAM_BASE + 0]);
-    return float3(X, Y, Z) * (imagingRatio * 0.25f);
+    float3 sensorRGB = float3(X, Y, Z) * (imagingRatio * 0.25f);
+    if (rgb2specData) {
+        float maxComponent = rgb2specData[SENSOR_PARAM_BASE + SENSOR_MAX_COMPONENT_OFFSET];
+        if (maxComponent > 0.0f) {
+            sensorRGB = min(sensorRGB, float3(maxComponent));
+        }
+    }
+    return sensorRGB;
 }
 
 inline float3 sensor_rgb_to_output_rgb(float3 sensorRGB,

@@ -276,6 +276,18 @@ public class PBRTParser {
                     state.filmResolution.y = y
                 }
             }
+            if let iso = params["iso"] as? Float, iso > 0 {
+                state.filmSensorSettings.iso = iso
+            }
+            if let whiteBalance = params["whitebalance"] as? Float {
+                state.filmSensorSettings.whiteBalance = whiteBalance
+            }
+            if let sensor = params["sensor"] as? String, !sensor.isEmpty {
+                state.filmSensorSettings.sensorName = sensor.lowercased()
+            }
+            if let maxComponent = params["maxcomponentvalue"] as? Float, maxComponent > 0 {
+                state.filmSensorSettings.maxComponentValue = maxComponent
+            }
             
         case "LookAt":
             let ex = parseFloat(), ey = parseFloat(), ez = parseFloat()

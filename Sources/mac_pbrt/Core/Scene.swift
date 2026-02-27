@@ -1,6 +1,23 @@
 import Foundation
 import simd
 
+public struct FilmSensorSettings {
+    public var iso: Float
+    public var whiteBalance: Float
+    public var sensorName: String
+    public var maxComponentValue: Float
+
+    public init(iso: Float = 100.0,
+                whiteBalance: Float = 0.0,
+                sensorName: String = "cie1931",
+                maxComponentValue: Float = Float.greatestFiniteMagnitude) {
+        self.iso = iso
+        self.whiteBalance = whiteBalance
+        self.sensorName = sensorName
+        self.maxComponentValue = maxComponentValue
+    }
+}
+
 public class PBRTScene {
     public let aggregate: Primitive
     public let lights: [Light]
@@ -11,8 +28,16 @@ public class PBRTScene {
     public let pixelFilter: Filter?
     public let integratorName: String
     public let maxDepth: Int
+    public let filmSensorSettings: FilmSensorSettings
 
-    public init(aggregate: Primitive, lights: [Light] = [], namedMedia: [String: Medium] = [:], sampler: Sampler? = nil, pixelFilter: Filter? = nil, integratorName: String = "path", maxDepth: Int = 5) {
+    public init(aggregate: Primitive,
+                lights: [Light] = [],
+                namedMedia: [String: Medium] = [:],
+                sampler: Sampler? = nil,
+                pixelFilter: Filter? = nil,
+                integratorName: String = "path",
+                maxDepth: Int = 5,
+                filmSensorSettings: FilmSensorSettings = FilmSensorSettings()) {
         self.aggregate = aggregate
         self.lights = lights
         self.namedMedia = namedMedia
@@ -20,6 +45,7 @@ public class PBRTScene {
         self.pixelFilter = pixelFilter
         self.integratorName = integratorName
         self.maxDepth = maxDepth
+        self.filmSensorSettings = filmSensorSettings
         
         var infLights: [EnvironmentLight] = []
         for light in lights {

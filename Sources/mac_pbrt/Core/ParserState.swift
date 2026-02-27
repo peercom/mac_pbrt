@@ -41,6 +41,7 @@ public class ParserState {
     public var shutterClose: Float = 1.0
     public var fov: Float = 90.0
     public var filmResolution: (x: Int, y: Int) = (400, 300)
+    public var filmSensorSettings: FilmSensorSettings = FilmSensorSettings()
     public var lookAt: (eye: Point3f, look: Point3f, up: Vector3f) = (Point3f(0, 0, 0), Point3f(0, 0, 1), Vector3f(0, 1, 0))
     
     public init() {

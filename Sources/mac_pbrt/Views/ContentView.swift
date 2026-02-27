@@ -6,6 +6,7 @@ import Darwin.Mach
 extension Notification.Name {
     static let loadSceneNotification = Notification.Name("LoadSceneNotification")
     static let saveImageNotification = Notification.Name("SaveImageNotification")
+    static let showSceneGraphNotification = Notification.Name("ShowSceneGraphNotification")
 }
 
 private let incompatibleGPUMessage = "A compatible GPU is required to render scenes."
@@ -45,6 +46,8 @@ struct ContentView: View {
     @State private var showAbout = false
     @State private var loadedSceneURL: URL?
     @State private var sceneStats: SceneStats?
+    @State private var sceneGraphSnapshot: SceneGraphSnapshot?
+    @State private var showSceneGraphExplorer = false
 
     // Runtime state (effective renderer state, not just form inputs)
     @State private var activeSceneName: String = "Demo Scene"
@@ -82,11 +85,17 @@ struct ContentView: View {
             .sheet(isPresented: $showAbout) {
                 AboutView()
             }
+            .sheet(isPresented: $showSceneGraphExplorer) {
+                SceneGraphExplorerSheetView(snapshot: sceneGraphSnapshot)
+            }
             .onReceive(NotificationCenter.default.publisher(for: .loadSceneNotification)) { _ in
                 openSceneFile()
             }
             .onReceive(NotificationCenter.default.publisher(for: .saveImageNotification)) { _ in
                 saveImageToFile()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .showSceneGraphNotification)) { _ in
+                showSceneGraphExplorer = true
             }
         }
         .preferredColorScheme(.dark)
@@ -124,8 +133,10 @@ struct ContentView: View {
             do {
                 let parsed = try parseScene(url: url, resolution: resolution)
                 let stats = buildSceneStats(scene: parsed.scene, sceneName: url.lastPathComponent)
+                let graphSnapshot = buildSceneGraphSnapshot(scene: parsed.scene, camera: parsed.camera, sceneName: url.lastPathComponent)
                 await MainActor.run {
                     self.sceneStats = stats
+                    self.sceneGraphSnapshot = graphSnapshot
                     self.activeResolution = parsed.resolution
                     self.activeSamples = self.samples
                     self.activeEngine = "GPU (Metal)"
@@ -140,6 +151,7 @@ struct ContentView: View {
             } catch {
                 await MainActor.run {
                     self.sceneStats = nil
+                    self.sceneGraphSnapshot = nil
                     self.currentStep = "Scene analysis failed: \(error.localizedDescription)"
                     self.appResidentMemoryBytes = currentResidentMemoryBytes()
                 }
@@ -501,10 +513,12 @@ struct ContentView: View {
             }
 
             let stats = buildSceneStats(scene: scene, sceneName: customSceneURL?.lastPathComponent ?? "Demo Scene")
+            let graphSnapshot = buildSceneGraphSnapshot(scene: scene, camera: camera, sceneName: customSceneURL?.lastPathComponent ?? "Demo Scene")
             let sceneMaxDepth = scene.maxDepth
 
             await MainActor.run {
                 self.sceneStats = stats
+                self.sceneGraphSnapshot = graphSnapshot
                 self.activeSceneName = stats.sceneName
                 self.activeEngine = isGPU ? "GPU (Metal)" : "CPU"
                 self.activeResolution = res
@@ -525,7 +539,11 @@ struct ContentView: View {
             let integrator: Integrator
             do {
                 integrator = isGPU
-                    ? try WavefrontIntegrator(camera: camera, sampler: sampler, film: film, maxDepth: scene.maxDepth)
+                    ? try WavefrontIntegrator(camera: camera,
+                                              sampler: sampler,
+                                              film: film,
+                                              maxDepth: scene.maxDepth,
+                                              sensorSettings: scene.filmSensorSettings)
                     : SamplerIntegrator(camera: camera, sampler: sampler, film: film, maxDepth: scene.maxDepth)
             } catch {
                 let message = Self.gpuSetupMessage(for: error)
