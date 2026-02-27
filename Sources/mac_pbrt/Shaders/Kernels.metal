@@ -607,6 +607,99 @@ struct HairApPDF {
     float pdf[4];
 };
 
+inline void hair_scattering_params(float beta_m,
+                                   float beta_n,
+                                   float alpha,
+                                   thread float v[4],
+                                   thread float& s,
+                                   thread float sin2kAlpha[3],
+                                   thread float cos2kAlpha[3]) {
+    float bm = clamp(beta_m, 0.0f, 1.0f);
+    float bn = clamp(beta_n, 0.0f, 1.0f);
+    float v0 = sqr(0.726f * bm + 0.812f * sqr(bm) + 3.7f * pow(bm, 20.0f));
+    v[0] = v0;
+    v[1] = 0.25f * v0;
+    v[2] = 4.0f * v0;
+    v[3] = v[2];
+    constexpr float SqrtPiOver8 = 0.626657069f;
+    s = SqrtPiOver8 * (0.265f * bn + 1.194f * sqr(bn) + 5.372f * pow(bn, 22.0f));
+    s = max(1e-5f, s);
+
+    sin2kAlpha[0] = sin(alpha);
+    cos2kAlpha[0] = sqrt(max(0.0f, 1.0f - sqr(sin2kAlpha[0])));
+    for (int i = 1; i < 3; ++i) {
+        sin2kAlpha[i] = 2.0f * cos2kAlpha[i - 1] * sin2kAlpha[i - 1];
+        cos2kAlpha[i] = sqr(cos2kAlpha[i - 1]) - sqr(sin2kAlpha[i - 1]);
+    }
+}
+
+inline void hair_scaled_theta_o(int p,
+                                float sinTheta_o,
+                                float cosTheta_o,
+                                const thread float sin2kAlpha[3],
+                                const thread float cos2kAlpha[3],
+                                thread float& sinThetap_o,
+                                thread float& cosThetap_o) {
+    if (p == 0) {
+        sinThetap_o = sinTheta_o * cos2kAlpha[1] - cosTheta_o * sin2kAlpha[1];
+        cosThetap_o = cosTheta_o * cos2kAlpha[1] + sinTheta_o * sin2kAlpha[1];
+    } else if (p == 1) {
+        sinThetap_o = sinTheta_o * cos2kAlpha[0] + cosTheta_o * sin2kAlpha[0];
+        cosThetap_o = cosTheta_o * cos2kAlpha[0] - sinTheta_o * sin2kAlpha[0];
+    } else if (p == 2) {
+        sinThetap_o = sinTheta_o * cos2kAlpha[2] + cosTheta_o * sin2kAlpha[2];
+        cosThetap_o = cosTheta_o * cos2kAlpha[2] - sinTheta_o * sin2kAlpha[2];
+    } else {
+        sinThetap_o = sinTheta_o;
+        cosThetap_o = cosTheta_o;
+    }
+    cosThetap_o = abs(cosThetap_o);
+}
+
+inline float3 hair_f_eval(float3 wo_l,
+                          float3 wi_l,
+                          float h,
+                          float eta,
+                          float3 sigma_a,
+                          float beta_m,
+                          float beta_n,
+                          float alpha) {
+    float sinTheta_o = clamp(wo_l.x, -1.0f, 1.0f);
+    float cosTheta_o = sqrt(max(0.0f, 1.0f - sqr(sinTheta_o)));
+    if (cosTheta_o <= 1e-5f) return float3(0.0f);
+    float phi_o = atan2(wo_l.z, wo_l.y);
+    float gamma_o = asin(clamp(h, -1.0f, 1.0f));
+
+    float sinTheta_i = clamp(wi_l.x, -1.0f, 1.0f);
+    float cosTheta_i = sqrt(max(0.0f, 1.0f - sqr(sinTheta_i)));
+    float phi_i = atan2(wi_l.z, wi_l.y);
+
+    float sinTheta_t = sinTheta_o / max(eta, 1e-5f);
+    float cosTheta_t = sqrt(max(0.0f, 1.0f - sqr(sinTheta_t)));
+    float etap = sqrt(max(1e-5f, sqr(eta) - sqr(sinTheta_o))) / cosTheta_o;
+    float sinGamma_t = h / max(etap, 1e-5f);
+    float cosGamma_t = sqrt(max(0.0f, 1.0f - sqr(sinGamma_t)));
+    float gamma_t = asin(clamp(sinGamma_t, -1.0f, 1.0f));
+    float3 T = exp(-sigma_a * (2.0f * cosGamma_t / max(1e-5f, cosTheta_t)));
+    HairApData ap = Ap(cosTheta_o, eta, h, T);
+
+    float v[4], s;
+    float sin2kAlpha[3], cos2kAlpha[3];
+    hair_scattering_params(beta_m, beta_n, alpha, v, s, sin2kAlpha, cos2kAlpha);
+
+    float phi = phi_i - phi_o;
+    float3 fsum = float3(0.0f);
+    for (int p = 0; p < 3; ++p) {
+        float sinThetap_o, cosThetap_o;
+        hair_scaled_theta_o(p, sinTheta_o, cosTheta_o, sin2kAlpha, cos2kAlpha, sinThetap_o, cosThetap_o);
+        fsum += Mp(cosTheta_i, cosThetap_o, sinTheta_i, sinThetap_o, v[p]) *
+                ap.ap[p] * Np(phi, p, s, gamma_o, gamma_t);
+    }
+    fsum += Mp(cosTheta_i, cosTheta_o, sinTheta_i, sinTheta_o, v[3]) * ap.ap[3] * (1.0f / (2.0f * M_PI_F));
+    float absCosWi = max(abs(wi_l.z), 1e-6f);
+    return fsum / absCosWi;
+}
+
 inline HairApPDF CalcApPDF(float cosTheta_o, float eta, float h, float3 sigma_a) {
     HairApPDF pdf;
     float sinTheta_o = sqrt(max(0.0f, 1.0f - sqr(cosTheta_o)));
@@ -657,16 +750,17 @@ inline float hair_bsdf_pdf_approx(float3 wo_l,
     float gamma_t = asin(clamp(sinGamma_t, -1.0f, 1.0f));
 
     HairApPDF apPdf = CalcApPDF(cosTheta_o, eta, h, sigma_a);
-    float v[4] = { sqr(0.726f * beta_m), sqr(0.25f * beta_m), sqr(0.726f * beta_m), sqr(beta_m) };
-    float shifted_sin_o[4] = { sinTheta_o + alpha, sinTheta_o - alpha, sinTheta_o - 1.5f * alpha, sinTheta_o };
+    float v[4], s;
+    float sin2kAlpha[3], cos2kAlpha[3];
+    hair_scattering_params(beta_m, beta_n, alpha, v, s, sin2kAlpha, cos2kAlpha);
 
     float phi = phi_i - phi_o;
     float pdf = 0.0f;
     for (int p = 0; p < 3; ++p) {
-        float sinThetap_o = shifted_sin_o[p];
-        float cosThetap_o = sqrt(max(0.01f, 1.0f - sqr(sinThetap_o)));
+        float sinThetap_o, cosThetap_o;
+        hair_scaled_theta_o(p, sinTheta_o, cosTheta_o, sin2kAlpha, cos2kAlpha, sinThetap_o, cosThetap_o);
         pdf += Mp(cosTheta_i, cosThetap_o, sinTheta_i, sinThetap_o, v[p]) *
-               apPdf.pdf[p] * Np(phi, p, beta_n, gamma_o, gamma_t);
+               apPdf.pdf[p] * Np(phi, p, s, gamma_o, gamma_t);
     }
     pdf += Mp(cosTheta_i, cosTheta_o, sinTheta_i, sinTheta_o, v[3]) *
            apPdf.pdf[3] * (1.0f / (2.0f * M_PI_F));
@@ -3025,29 +3119,7 @@ kernel void shade_surface(
             }
 
             float3 wi_l_dl = float3(dot(L, vX), dot(L, vY), dot(L, vZ));
-            float sinTheta_i_dl = clamp(wi_l_dl.x, -1.0f, 1.0f);
-            float cosTheta_i_dl = sqrt(max(0.0f, 1.0f - sqr(sinTheta_i_dl)));
-            float phi_i_dl = atan2(wi_l_dl.z, wi_l_dl.y);
-            float sinTheta_t_dl = sinTheta_o / eta;
-            float cosTheta_t_dl = sqrt(max(0.0f, 1.0f - sqr(sinTheta_t_dl)));
-            float etap_dl = sqrt(max(1e-5f, sqr(eta) - sqr(sinTheta_o))) / max(cosTheta_o, 1e-5f);
-            float sinGamma_t_dl = h / etap_dl;
-            float cosGamma_t_dl = sqrt(max(0.0f, 1.0f - sqr(sinGamma_t_dl)));
-            float gamma_t_dl = asin(clamp(sinGamma_t_dl, -1.0f, 1.0f));
-            float3 T_dl = exp(-sigma_a * (2.0f * cosGamma_t_dl / max(1e-5f, cosTheta_t_dl)));
-            HairApData ap_dl = Ap(cosTheta_o, eta, h, T_dl);
-            float v_dl[4] = { sqr(0.726f * beta_m), sqr(0.25f * beta_m), sqr(0.726f * beta_m), sqr(beta_m) };
-            float shift_dl = alpha;
-            float shifted_sin_o_dl[4] = { sinTheta_o + shift_dl, sinTheta_o - shift_dl, sinTheta_o - 1.5f * shift_dl, sinTheta_o };
-
-            float3 f_hair = float3(0.0f);
-            float phi_dl = phi_i_dl - phi_o;
-            for (int order = 0; order < 4; ++order) {
-                float shifted_cos = sqrt(max(0.01f, 1.0f - sqr(shifted_sin_o_dl[order])));
-                float mp = Mp(cosTheta_i_dl, shifted_cos, sinTheta_i_dl, shifted_sin_o_dl[order], v_dl[order]);
-                float np = Np(phi_dl, order, beta_n, gamma_o, gamma_t_dl);
-                f_hair += mp * ap_dl.ap[order] * np;
-            }
+            float3 f_hair = hair_f_eval(wo_l, wi_l_dl, h, eta, sigma_a, beta_m, beta_n, alpha);
             if (!(f_hair.x > 0.0f || f_hair.y > 0.0f || f_hair.z > 0.0f)) continue;
 
             bool useMIS = (lights[i].type == 2 || lights[i].type == 6);
@@ -3120,27 +3192,31 @@ kernel void shade_surface(
         }
         
         HairApPDF apPdf = CalcApPDF(cosTheta_o, eta, h, sigma_a);
-        
-        int p = 0;
-        float pdf_p = 0.0f;
-        for (int i = 0; i < 3; ++i) {
-            if (rnd1 < apPdf.pdf[i]) {
-                p = i;
-                pdf_p = apPdf.pdf[i];
-                break;
-            }
-            rnd1 -= apPdf.pdf[i];
-            if (i == 2) { p = 3; pdf_p = apPdf.pdf[3]; }
+        int p = 3;
+        float cdf = 0.0f;
+        for (int i = 0; i < 4; ++i) {
+            cdf += max(0.0f, apPdf.pdf[i]);
+            if (rnd1 < cdf) { p = i; break; }
         }
-        if (pdf_p <= 0.0f) { rays[index].active = false; return; }
+
+        float v_hair[4], s_hair;
+        float sin2kAlpha[3], cos2kAlpha[3];
+        hair_scattering_params(beta_m, beta_n, alpha, v_hair, s_hair, sin2kAlpha, cos2kAlpha);
+
+        float sinThetap_o, cosThetap_o;
+        hair_scaled_theta_o(p, sinTheta_o, cosTheta_o, sin2kAlpha, cos2kAlpha, sinThetap_o, cosThetap_o);
+
+        float uTheta = rand_float(&rng);
+        float uPhi = rand_float(&rng);
+        float cosTheta = 1.0f + v_hair[p] * log(max(uTheta, 1e-5f) + (1.0f - uTheta) * exp(-2.0f / max(v_hair[p], 1e-5f)));
+        cosTheta = clamp(cosTheta, -1.0f, 1.0f);
+        float sinTheta = sqrt(max(0.0f, 1.0f - sqr(cosTheta)));
+        float cosPhi = cos(2.0f * M_PI_F * uPhi);
+        float sinTheta_i = clamp(-cosTheta * sinThetap_o + sinTheta * cosPhi * cosThetap_o, -0.9999f, 0.9999f);
+        float cosTheta_i = sqrt(max(0.0f, 1.0f - sqr(sinTheta_i)));
         
-        float phi_i = phi_o + SampleTrimmedLogistic(rnd2, beta_n, -M_PI_F, M_PI_F);
-        
-        float sinTheta_i = clamp(2.0f * rand_float(&rng) - 1.0f, -0.99f, 0.99f); 
-        float cosTheta_i = sqrt(max(0.01f, 1.0f - sqr(sinTheta_i)));
-        
-        float3 wi_l = float3(sinTheta_i, cosTheta_i * cos(phi_i), cosTheta_i * sin(phi_i));
-        float3 wi = normalize(wi_l.x * vX + wi_l.y * vY + wi_l.z * vZ);
+        float3 wi_l = float3(0.0f);
+        float3 wi = float3(0.0f);
         
         float sinTheta_t = sinTheta_o / eta;
         float cosTheta_t = sqrt(max(0.0f, 1.0f - sqr(sinTheta_t)));
@@ -3149,22 +3225,15 @@ kernel void shade_surface(
         float cosGamma_t = sqrt(max(0.0f, 1.0f - sqr(sinGamma_t)));
         float gamma_t = asin(clamp(sinGamma_t, -1.0f, 1.0f));
         
-        float3 T = exp(-sigma_a * (2.0f * cosGamma_t / max(1e-5f, cosTheta_t)));
-        HairApData ap = Ap(cosTheta_o, eta, h, T);
-        
-        float v[4] = { sqr(0.726f * beta_m), sqr(0.25f * beta_m), sqr(0.726f * beta_m), sqr(beta_m) };
-        float shift = alpha;
-        float shifted_sin_o[4] = { sinTheta_o + shift, sinTheta_o - shift, sinTheta_o - 1.5f * shift, sinTheta_o };
-        
-        float3 f_bounce = float3(0.0f);
-        for (int order = 0; order < 4; ++order) {
-            float shifted_cos = sqrt(max(0.01f, 1.0f - sqr(shifted_sin_o[order])));
-            float mp = Mp(cosTheta_i, shifted_cos, sinTheta_i, shifted_sin_o[order], v[order]);
-            float np = Np(phi_i - phi_o, order, beta_n, gamma_o, gamma_t);
-            f_bounce += mp * ap.ap[order] * np;
-        }
-        
-        float pdf = pdf_p / (4.0f * M_PI_F); // Isotropic fallback for PDF to avoid zero division
+        float dphi = (p < 3) ? (Phi(p, gamma_o, gamma_t) + SampleTrimmedLogistic(rnd2, s_hair, -M_PI_F, M_PI_F))
+                             : (2.0f * M_PI_F * rnd2);
+        float phi_i = phi_o + dphi;
+        wi_l = float3(sinTheta_i, cosTheta_i * cos(phi_i), cosTheta_i * sin(phi_i));
+        wi = normalize(wi_l.x * vX + wi_l.y * vY + wi_l.z * vZ);
+
+        float3 f_bounce = hair_f_eval(wo_l, wi_l, h, eta, sigma_a, beta_m, beta_n, alpha);
+        float pdf = hair_bsdf_pdf_approx(wo_l, wi_l, h, eta, sigma_a, beta_m, beta_n, alpha);
+        if (pdf <= 1e-8f || !(f_bounce.x > 0.0f || f_bounce.y > 0.0f || f_bounce.z > 0.0f)) { rays[index].active = false; return; }
         
         rays[index].origin = spawn_surface_ray_origin(hit.p, geom_n, n, wi);
         rays[index].direction = wi;

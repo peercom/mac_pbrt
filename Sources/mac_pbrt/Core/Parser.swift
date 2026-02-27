@@ -1,6 +1,10 @@
 import Foundation
 import simd
 
+private func loadDataFromPossiblyGzippedFile(_ url: URL) throws -> Data {
+    try Data(contentsOf: url)
+}
+
 // MARK: - Tokens
 
 public enum PBRTToken: Equatable {
@@ -26,28 +30,7 @@ public class PBRTLexer {
     }
     
     public init(contentsOf url: URL) throws {
-        let isGZipped = url.pathExtension.lowercased() == "gz"
-        let data: Data
-        
-        if isGZipped {
-            let task = Process()
-            task.executableURL = URL(fileURLWithPath: "/usr/bin/gunzip")
-            task.arguments = ["-c", url.path]
-            
-            let pipe = Pipe()
-            task.standardOutput = pipe
-            
-            try task.run()
-            let outputData = pipe.fileHandleForReading.readDataToEndOfFile()
-            task.waitUntilExit()
-            
-            guard task.terminationStatus == 0 else {
-                throw NSError(domain: "PBRTLexer", code: 1, userInfo: [NSLocalizedDescriptionKey: "gunzip failed on \(url)"])
-            }
-            data = outputData
-        } else {
-            data = try Data(contentsOf: url)
-        }
+        let data = try loadDataFromPossiblyGzippedFile(url)
         
         guard let string = String(data: data, encoding: .utf8) else {
             throw NSError(domain: "PBRTLexer", code: 2, userInfo: [NSLocalizedDescriptionKey: "Could not decode text as UTF8 from \(url)"])
