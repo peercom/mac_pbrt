@@ -273,7 +273,11 @@ public class WavefrontIntegrator: Integrator {
                            cameraExposureTime ??
                            1.0
             let iso = ProcessInfo.processInfo.environment["PBRT_SENSOR_ISO"].flatMap(Float.init) ?? isoFromScene
-            imagingRatio = max(1e-6, exposure * iso / 100.0)
+            // Interim calibration while full PBRT film/output parity is still in progress.
+            // Set PBRT_SENSOR_CALIBRATION=1.0 to disable.
+            let calibration = ProcessInfo.processInfo.environment["PBRT_SENSOR_CALIBRATION"].flatMap(Float.init) ??
+                              (1.0 / 106.856895)
+            imagingRatio = max(1e-6, exposure * iso / 100.0 * calibration)
         }
 
         // Default PBRT-like output matrix for RGBFilm with cie1931 sensor:
@@ -290,10 +294,14 @@ public class WavefrontIntegrator: Integrator {
             outputMatrixRGBFromXYZ = outputMatrixRGBFromXYZ * xyzFromSensorRGB
         }
 
+        // simd matrices are column-major; shader expects row-major m00..m22.
+        let c0 = outputMatrixRGBFromXYZ.columns.0
+        let c1 = outputMatrixRGBFromXYZ.columns.1
+        let c2 = outputMatrixRGBFromXYZ.columns.2
         var outputMatrix: [Float] = [
-            outputMatrixRGBFromXYZ[0, 0], outputMatrixRGBFromXYZ[0, 1], outputMatrixRGBFromXYZ[0, 2],
-            outputMatrixRGBFromXYZ[1, 0], outputMatrixRGBFromXYZ[1, 1], outputMatrixRGBFromXYZ[1, 2],
-            outputMatrixRGBFromXYZ[2, 0], outputMatrixRGBFromXYZ[2, 1], outputMatrixRGBFromXYZ[2, 2]
+            c0.x, c1.x, c2.x,
+            c0.y, c1.y, c2.y,
+            c0.z, c1.z, c2.z
         ]
         if let mStr = ProcessInfo.processInfo.environment["PBRT_SENSOR_OUTPUT_MATRIX"] {
             let vals = mStr
