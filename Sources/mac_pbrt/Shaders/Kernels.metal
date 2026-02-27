@@ -211,12 +211,19 @@ inline float3 spectral_direct_estimate(float4 throughputLambda,
                                        float3 Li,
                                        float3 fCosWeighted,
                                        device const float *rgb2specData) {
-    float3 LiF = Li * fCosWeighted;
     float4 L;
-    L.x = throughputLambda.x * sample_rgb_spectrum(LiF, lambda.x);
-    L.y = throughputLambda.y * sample_rgb_spectrum(LiF, lambda.y);
-    L.z = throughputLambda.z * sample_rgb_spectrum(LiF, lambda.z);
-    L.w = throughputLambda.w * sample_rgb_spectrum(LiF, lambda.w);
+    L.x = throughputLambda.x *
+          sample_rgb_spectrum(Li, lambda.x) *
+          sample_rgb_spectrum(fCosWeighted, lambda.x);
+    L.y = throughputLambda.y *
+          sample_rgb_spectrum(Li, lambda.y) *
+          sample_rgb_spectrum(fCosWeighted, lambda.y);
+    L.z = throughputLambda.z *
+          sample_rgb_spectrum(Li, lambda.z) *
+          sample_rgb_spectrum(fCosWeighted, lambda.z);
+    L.w = throughputLambda.w *
+          sample_rgb_spectrum(Li, lambda.w) *
+          sample_rgb_spectrum(fCosWeighted, lambda.w);
     return spectral_packet_to_rgb(L, lambda, lambdaPDF);
 }
 
@@ -226,12 +233,19 @@ inline float3 spectral_direct_estimate_runtime(float4 throughputLambda,
                                                float3 Li,
                                                float3 fCosWeighted,
                                                device const float *rgb2specData) {
-    float3 LiF = Li * fCosWeighted;
     float4 L;
-    L.x = throughputLambda.x * sample_rgb_unbounded_spectrum_runtime(LiF, lambda.x, rgb2specData);
-    L.y = throughputLambda.y * sample_rgb_unbounded_spectrum_runtime(LiF, lambda.y, rgb2specData);
-    L.z = throughputLambda.z * sample_rgb_unbounded_spectrum_runtime(LiF, lambda.z, rgb2specData);
-    L.w = throughputLambda.w * sample_rgb_unbounded_spectrum_runtime(LiF, lambda.w, rgb2specData);
+    L.x = throughputLambda.x *
+          sample_rgb_unbounded_spectrum_runtime(Li, lambda.x, rgb2specData) *
+          sample_rgb_unbounded_spectrum_runtime(fCosWeighted, lambda.x, rgb2specData);
+    L.y = throughputLambda.y *
+          sample_rgb_unbounded_spectrum_runtime(Li, lambda.y, rgb2specData) *
+          sample_rgb_unbounded_spectrum_runtime(fCosWeighted, lambda.y, rgb2specData);
+    L.z = throughputLambda.z *
+          sample_rgb_unbounded_spectrum_runtime(Li, lambda.z, rgb2specData) *
+          sample_rgb_unbounded_spectrum_runtime(fCosWeighted, lambda.z, rgb2specData);
+    L.w = throughputLambda.w *
+          sample_rgb_unbounded_spectrum_runtime(Li, lambda.w, rgb2specData) *
+          sample_rgb_unbounded_spectrum_runtime(fCosWeighted, lambda.w, rgb2specData);
     return spectral_packet_to_rgb(L, lambda, lambdaPDF);
 }
 

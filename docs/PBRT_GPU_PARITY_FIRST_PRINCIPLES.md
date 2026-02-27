@@ -52,6 +52,7 @@ Largest remaining image-impact gaps are now:
 - Current Swift/Metal behavior:
   - Many terms are formed as RGB (`Li`, `fCosWeighted`) and converted to spectral only at `spectral_direct_estimate()`.
   - Evidence: `Sources/mac_pbrt/Shaders/Kernels.metal:162-173`, `:1511-1527`, `:1590-1593`.
+  - Revision update (2026-02-27 rev+6): direct-light estimator now lifts `Li` and `fCosWeighted` separately to spectral and multiplies in spectral space (replacing single-lift of RGB product). This reduces one major hybrid shortcut but does not yet make the whole path PBRT-equivalent.
 - Impact:
   - Material-light spectral interactions can deviate (especially glossy/metals/emissive-heavy scenes).
 
@@ -154,3 +155,7 @@ Largest remaining image-impact gaps are now:
 - 2026-02-27 (rev+5): Attempted runtime sensor-header path, then reverted.
   - A runtime-header variant for sensor transform constants caused black output regression in scene renders and was rolled back.
   - Kept change from rev+4 (PBRT CIE table-based XYZ integration), reverted only the header-based transform transport.
+- 2026-02-27 (rev+6): Direct-light spectral estimator refinement.
+  - Shader: changed `spectral_direct_estimate(_runtime)` to evaluate light (`Li`) and BSDF*cos (`fCosWeighted`) spectra separately per wavelength and multiply in spectral domain.
+  - Goal: reduce RGB-product approximation error in glossy/dielectric-heavy scenes.
+  - Build: Debug `xcodebuild` succeeds.
