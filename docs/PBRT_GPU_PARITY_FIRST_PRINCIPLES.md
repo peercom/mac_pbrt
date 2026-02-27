@@ -420,3 +420,10 @@ Largest remaining image-impact gaps are now:
 - 2026-02-27 (rev+46): LDR color encoding moved to sRGB OETF semantics.
   - LDR output conversion now uses piecewise sRGB transfer (`linear -> sRGB`) instead of a simple `pow(1/2.2)` gamma approximation.
   - This better matches PBRT color-encoding behavior for standard sRGB output paths.
+- 2026-02-27 (rev+47): Film colorspace plumbing and output matrix parity step.
+  - Parser now reads `Film "string colorspace"` and propagates it into GPU sensor/output setup.
+  - Output `RGBFromXYZ` matrix is now selected from PBRT color-space definitions (`srgb`, `dci-p3`, `rec2020`, `aces2065-1`) instead of hardcoded sRGB.
+  - White-balance adaptation target now follows the selected output color space white point (PBRT-like `outputColorSpace->w` behavior).
+- 2026-02-27 (rev+48): Preview/display path color-space handling refinement.
+  - `Film` now tracks configured output color space and converts non-sRGB film RGB to linear sRGB for `makeImage()` preview/display encoding.
+  - This keeps runtime output color-space semantics while avoiding display misinterpretation for non-sRGB film settings in the app UI.

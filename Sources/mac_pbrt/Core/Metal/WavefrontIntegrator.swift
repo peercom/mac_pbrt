@@ -223,6 +223,64 @@ public class WavefrontIntegrator: Integrator {
         return invBradford * diag * bradford
     }
 
+    private static func xyzFromxyY(_ xy: simd_float2, _ Y: Float = 1.0) -> simd_float3 {
+        let y = max(1e-6 as Float, xy.y)
+        return simd_float3((xy.x * Y) / y, Y, ((1.0 - xy.x - xy.y) * Y) / y)
+    }
+
+    private static func rgbFromXYZMatrix(r: simd_float2,
+                                         g: simd_float2,
+                                         b: simd_float2,
+                                         w: simd_float2) -> simd_float3x3 {
+        let R = xyzFromxyY(r)
+        let G = xyzFromxyY(g)
+        let B = xyzFromxyY(b)
+        let whiteXYZ = xyzFromxyY(w)
+        let rgb = simd_float3x3(columns: (R, G, B))
+        let c = rgb.inverse * whiteXYZ
+        let xyzFromRGB = simd_float3x3(columns: (R * c.x, G * c.y, B * c.z))
+        return xyzFromRGB.inverse
+    }
+
+    private static func outputColorSpaceRGBFromXYZ(named nameIn: String) -> (matrix: simd_float3x3, white: simd_float2, canonicalName: String) {
+        let name = nameIn.lowercased()
+        switch name {
+        case "dci-p3":
+            let white = simd_float2(0.3127, 0.3290) // P3-D65 in PBRT
+            return (rgbFromXYZMatrix(r: simd_float2(0.68, 0.32),
+                                     g: simd_float2(0.265, 0.690),
+                                     b: simd_float2(0.15, 0.06),
+                                     w: white),
+                    white,
+                    "dci-p3")
+        case "rec2020":
+            let white = simd_float2(0.3127, 0.3290)
+            return (rgbFromXYZMatrix(r: simd_float2(0.708, 0.292),
+                                     g: simd_float2(0.170, 0.797),
+                                     b: simd_float2(0.131, 0.046),
+                                     w: white),
+                    white,
+                    "rec2020")
+        case "aces2065-1":
+            // ACES2065-1 primaries and D60 white point (PBRT illum-acesD60).
+            let white = simd_float2(0.32168, 0.33767)
+            return (rgbFromXYZMatrix(r: simd_float2(0.7347, 0.2653),
+                                     g: simd_float2(0.0, 1.0),
+                                     b: simd_float2(0.0001, -0.077),
+                                     w: white),
+                    white,
+                    "aces2065-1")
+        default:
+            let white = simd_float2(0.3127, 0.3290)
+            return (rgbFromXYZMatrix(r: simd_float2(0.64, 0.33),
+                                     g: simd_float2(0.30, 0.60),
+                                     b: simd_float2(0.15, 0.06),
+                                     w: white),
+                    white,
+                    "srgb")
+        }
+    }
+
     private static func loadRGB2SpecBuffer(device: MTLDevice,
                                            cameraExposureTime: Float?,
                                            sensorSettings: FilmSensorSettings) -> MTLBuffer? {
@@ -268,6 +326,12 @@ public class WavefrontIntegrator: Integrator {
             whiteBalance = 6500.0
         }
         let isoFromScene = sensorSettings.iso > 0 ? sensorSettings.iso : 100.0
+        let (baseRGBFromXYZ, outputWhite, outputColorSpaceName) =
+            outputColorSpaceRGBFromXYZ(named: sensorSettings.outputColorSpaceName)
+        if outputColorSpaceName != sensorSettings.outputColorSpaceName.lowercased() &&
+           sensorSettings.outputColorSpaceName.lowercased() != "srgb" {
+            print("Warning: Unknown Film colorspace '\(sensorSettings.outputColorSpaceName)'; using sRGB.")
+        }
 
         var imagingRatio: Float = 1.0
         if let v = ProcessInfo.processInfo.environment["PBRT_SENSOR_IMAGING_RATIO"].flatMap(Float.init), v > 0 {
@@ -282,15 +346,10 @@ public class WavefrontIntegrator: Integrator {
 
         // Default PBRT-like output matrix for RGBFilm with cie1931 sensor:
         // outputRGBFromSensorRGB = RGBFromXYZ * identity.
-        var outputMatrixRGBFromXYZ = simd_float3x3(rows: [
-            simd_float3(3.2406, -1.5372, -0.4986),
-            simd_float3(-0.9689, 1.8758, 0.0415),
-            simd_float3(0.0557, -0.2040, 1.0570)
-        ])
+        var outputMatrixRGBFromXYZ = baseRGBFromXYZ
         if whiteBalance > 0 {
             let sourceWhite = daylightWhitePointXY(temperature: whiteBalance)
-            let targetWhite = simd_float2(0.3127, 0.3290) // sRGB D65 white point
-            let xyzFromSensorRGB = whiteBalanceMatrix(sourceWhiteXY: sourceWhite, targetWhiteXY: targetWhite)
+            let xyzFromSensorRGB = whiteBalanceMatrix(sourceWhiteXY: sourceWhite, targetWhiteXY: outputWhite)
             outputMatrixRGBFromXYZ = outputMatrixRGBFromXYZ * xyzFromSensorRGB
         }
 

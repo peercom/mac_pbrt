@@ -11,20 +11,67 @@ private func linearToSRGB(_ x: Float) -> Float {
     return 1.055 * pow(v, 1.0 / 2.4) - 0.055
 }
 
+private func outputColorToLinearSRGB(_ rgb: simd_float3, from colorSpace: String) -> simd_float3 {
+    let n = colorSpace.lowercased()
+    if n == "srgb" || n.isEmpty {
+        return rgb
+    }
+
+    // PBRT color space matrices:
+    // convert output-space RGB -> XYZ, then XYZ -> linear sRGB.
+    let xyzFromRGB: simd_float3x3
+    switch n {
+    case "dci-p3":
+        xyzFromRGB = simd_float3x3(rows: [
+            simd_float3(0.486571, 0.265668, 0.198217),
+            simd_float3(0.228975, 0.691739, 0.079287),
+            simd_float3(0.000000, 0.045113, 1.043944)
+        ])
+    case "rec2020":
+        xyzFromRGB = simd_float3x3(rows: [
+            simd_float3(0.636958, 0.144617, 0.168881),
+            simd_float3(0.262700, 0.677998, 0.059302),
+            simd_float3(0.000000, 0.028073, 1.060985)
+        ])
+    case "aces2065-1":
+        xyzFromRGB = simd_float3x3(rows: [
+            simd_float3(0.952552, 0.000000, 0.000094),
+            simd_float3(0.343966, 0.728166, -0.072133),
+            simd_float3(0.000000, 0.000000, 1.008825)
+        ])
+    default:
+        return rgb
+    }
+
+    let rgbFromXYZ_sRGB = simd_float3x3(rows: [
+        simd_float3(3.2406, -1.5372, -0.4986),
+        simd_float3(-0.9689, 1.8758, 0.0415),
+        simd_float3(0.0557, -0.2040, 1.0570)
+    ])
+    let xyz = xyzFromRGB * rgb
+    return rgbFromXYZ_sRGB * xyz
+}
+
 public class Film: @unchecked Sendable {
     public let fullResolution: (x: Int, y: Int)
     public let diagonal: Float
     public let filename: String
     public let filter: Filter?
+    public let outputColorSpaceName: String
     private var pixels: [Spectrumf]
     private var weights: [Float]
     private let outputScale: Float
 
-    public init(resolution: (x: Int, y: Int), diagonal: Float, filename: String, filter: Filter? = nil) {
+    public init(resolution: (x: Int, y: Int),
+                diagonal: Float,
+                filename: String,
+                filter: Filter? = nil,
+                outputColorSpaceName: String = "srgb") {
         self.fullResolution = resolution
         self.diagonal = diagonal
         self.filename = filename
         self.filter = filter
+        self.outputColorSpaceName = outputColorSpaceName.lowercased()
         self.pixels = Array(repeating: Spectrumf(constant: 0), count: resolution.x * resolution.y)
         self.weights = Array(repeating: 0.0, count: resolution.x * resolution.y)
         self.outputScale = ProcessInfo.processInfo.environment["PBRT_FILM_SCALE"].flatMap(Float.init) ??
@@ -97,10 +144,14 @@ public class Film: @unchecked Sendable {
             let weight = weights[index]
             let normalizedPixel = (weight > 0 ? (pixel * (1.0 / weight)) : pixel) * outputScale
             
+            // Convert from configured film output color space to display-linear sRGB for UI preview.
+            let converted = outputColorToLinearSRGB(simd_float3(normalizedPixel.values[0], normalizedPixel.values[1], normalizedPixel.values[2]),
+                                                    from: outputColorSpaceName)
+
             // Sanitize values
-            let valR = normalizedPixel.values[0].isNaN || normalizedPixel.values[0].isInfinite ? 0.0 : normalizedPixel.values[0]
-            let valG = normalizedPixel.values[1].isNaN || normalizedPixel.values[1].isInfinite ? 0.0 : normalizedPixel.values[1]
-            let valB = normalizedPixel.values[2].isNaN || normalizedPixel.values[2].isInfinite ? 0.0 : normalizedPixel.values[2]
+            let valR = converted.x.isNaN || converted.x.isInfinite ? 0.0 : converted.x
+            let valG = converted.y.isNaN || converted.y.isInfinite ? 0.0 : converted.y
+            let valB = converted.z.isNaN || converted.z.isInfinite ? 0.0 : converted.z
             
             // Simple Exposure Tone Mapping
             var r = 1.0 - exp(-valR * exposure)

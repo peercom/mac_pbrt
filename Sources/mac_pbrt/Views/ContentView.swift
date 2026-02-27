@@ -529,7 +529,11 @@ struct ContentView: View {
                 self.currentStep = "Building acceleration structures..."
             }
 
-            let film = Film(resolution: res, diagonal: 1.0, filename: "output.png", filter: scene.pixelFilter)
+            let film = Film(resolution: res,
+                            diagonal: 1.0,
+                            filename: "output.png",
+                            filter: scene.pixelFilter,
+                            outputColorSpaceName: scene.filmSensorSettings.outputColorSpaceName)
             let sampler = scene.sampler ?? IndependentSampler(samplesPerPixel: samplesPerPixel)
 
             await MainActor.run {

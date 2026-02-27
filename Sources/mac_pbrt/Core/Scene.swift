@@ -5,15 +5,18 @@ public struct FilmSensorSettings {
     public var iso: Float
     public var whiteBalance: Float
     public var sensorName: String
+    public var outputColorSpaceName: String
     public var maxComponentValue: Float
 
     public init(iso: Float = 100.0,
                 whiteBalance: Float = 0.0,
                 sensorName: String = "cie1931",
+                outputColorSpaceName: String = "srgb",
                 maxComponentValue: Float = Float.greatestFiniteMagnitude) {
         self.iso = iso
         self.whiteBalance = whiteBalance
         self.sensorName = sensorName
+        self.outputColorSpaceName = outputColorSpaceName
         self.maxComponentValue = maxComponentValue
     }
 }

@@ -285,6 +285,9 @@ public class PBRTParser {
             if let sensor = params["sensor"] as? String, !sensor.isEmpty {
                 state.filmSensorSettings.sensorName = sensor.lowercased()
             }
+            if let colorSpace = params["colorspace"] as? String, !colorSpace.isEmpty {
+                state.filmSensorSettings.outputColorSpaceName = colorSpace.lowercased()
+            }
             if let maxComponent = params["maxcomponentvalue"] as? Float, maxComponent > 0 {
                 state.filmSensorSettings.maxComponentValue = maxComponent
             }

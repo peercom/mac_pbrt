@@ -88,7 +88,11 @@ enum MainLoader {
             let fallbackSamples = UserDefaults.standard.integer(forKey: "pixelSamples") > 0 ? UserDefaults.standard.integer(forKey: "pixelSamples") : 16
             let samplesPerPixel = samplesOverride ?? fallbackSamples
             
-            let film = Film(resolution: res, diagonal: 1.0, filename: "output.png", filter: scene.pixelFilter)
+            let film = Film(resolution: res,
+                            diagonal: 1.0,
+                            filename: "output.png",
+                            filter: scene.pixelFilter,
+                            outputColorSpaceName: scene.filmSensorSettings.outputColorSpaceName)
             let sampler = samplesOverride != nil ? IndependentSampler(samplesPerPixel: samplesOverride!) : (scene.sampler ?? IndependentSampler(samplesPerPixel: samplesPerPixel))
             
             let integrator: Integrator
