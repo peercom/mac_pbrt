@@ -141,7 +141,8 @@ public class Film: @unchecked Sendable {
         
         for (index, pixel) in pixels.enumerated() {
             let weight = weights[index]
-            let normalizedPixel = (weight > 0 ? (pixel * (1.0 / weight)) : pixel) * outputScale
+            // Keep HDR output in raw linear film space for PBRT-like export semantics.
+            let normalizedPixel = weight > 0 ? (pixel * (1.0 / weight)) : pixel
             
             // Sanitize values
             var valR = normalizedPixel.values[0].isNaN || normalizedPixel.values[0].isInfinite ? 0.0 : normalizedPixel.values[0]

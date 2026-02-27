@@ -414,3 +414,6 @@ Largest remaining image-impact gaps are now:
 - 2026-02-27 (rev+44): Film storage parity refinement for transitional calibration.
   - Raw GPU radiance sums are now stored into `Film` without transitional scale at readback.
   - Temporary calibration (`PBRT_FILM_SCALE`) is now applied only in film output conversion (`makeImage` / `makeHDRImage`), keeping internal accumulation closer to PBRT film semantics.
+- 2026-02-27 (rev+45): HDR export path moved closer to PBRT film semantics.
+  - Transitional output scale is now applied only in LDR preview/output mapping (`makeImage`).
+  - `makeHDRImage` now exports raw normalized linear film values (no transitional scale), improving parity for HDR/reference comparisons.
