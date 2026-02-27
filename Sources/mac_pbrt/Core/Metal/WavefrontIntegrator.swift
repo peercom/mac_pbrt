@@ -36,7 +36,6 @@ public class WavefrontIntegrator: Integrator {
     private let film: Film
     private let sampler: Sampler
     private let maxDepth: Int
-    private let filmScale: Float
     
     // Metal resources
     private let context: MetalContext
@@ -114,8 +113,6 @@ public class WavefrontIntegrator: Integrator {
         self.sampler = sampler
         self.film = film
         self.maxDepth = maxDepth
-        self.filmScale = ProcessInfo.processInfo.environment["PBRT_FILM_SCALE"].flatMap(Float.init) ??
-                         (1.0 / 106.856895)
         do {
             self.context = try MetalContext.shared()
         } catch let error as MetalContext.Error {
@@ -1703,9 +1700,9 @@ public class WavefrontIntegrator: Integrator {
                 let gpuPixel = pixelPtr[idx]
                 
                 let sumColor = Spectrumf(values: [
-                    gpuPixel.color.x * self.filmScale,
-                    gpuPixel.color.y * self.filmScale,
-                    gpuPixel.color.z * self.filmScale,
+                    gpuPixel.color.x,
+                    gpuPixel.color.y,
+                    gpuPixel.color.z,
                     1.0
                 ])
                 let avgColor = Spectrumf(values: [

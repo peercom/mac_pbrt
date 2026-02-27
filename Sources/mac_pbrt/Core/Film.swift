@@ -9,6 +9,7 @@ public class Film: @unchecked Sendable {
     public let filter: Filter?
     private var pixels: [Spectrumf]
     private var weights: [Float]
+    private let outputScale: Float
 
     public init(resolution: (x: Int, y: Int), diagonal: Float, filename: String, filter: Filter? = nil) {
         self.fullResolution = resolution
@@ -17,6 +18,8 @@ public class Film: @unchecked Sendable {
         self.filter = filter
         self.pixels = Array(repeating: Spectrumf(constant: 0), count: resolution.x * resolution.y)
         self.weights = Array(repeating: 0.0, count: resolution.x * resolution.y)
+        self.outputScale = ProcessInfo.processInfo.environment["PBRT_FILM_SCALE"].flatMap(Float.init) ??
+                           (1.0 / 106.856895)
     }
 
     public func addSample(pFilm: Point3f, L: Spectrumf, weight: Float = 1.0) {
@@ -83,7 +86,7 @@ public class Film: @unchecked Sendable {
         
         for (index, pixel) in pixels.enumerated() {
             let weight = weights[index]
-            let normalizedPixel = weight > 0 ? (pixel * (1.0 / weight)) : pixel
+            let normalizedPixel = (weight > 0 ? (pixel * (1.0 / weight)) : pixel) * outputScale
             
             // Sanitize values
             let valR = normalizedPixel.values[0].isNaN || normalizedPixel.values[0].isInfinite ? 0.0 : normalizedPixel.values[0]
@@ -138,7 +141,7 @@ public class Film: @unchecked Sendable {
         
         for (index, pixel) in pixels.enumerated() {
             let weight = weights[index]
-            let normalizedPixel = weight > 0 ? (pixel * (1.0 / weight)) : pixel
+            let normalizedPixel = (weight > 0 ? (pixel * (1.0 / weight)) : pixel) * outputScale
             
             // Sanitize values
             var valR = normalizedPixel.values[0].isNaN || normalizedPixel.values[0].isInfinite ? 0.0 : normalizedPixel.values[0]

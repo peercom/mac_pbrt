@@ -411,3 +411,6 @@ Largest remaining image-impact gaps are now:
   - Sensor imaging ratio now follows PBRT formula directly (`exposureTime * ISO / 100`) without embedded non-reference calibration factor.
   - To preserve current brightness while full film/output parity remains in progress, a temporary host film scale (`PBRT_FILM_SCALE`, default `1/106.856895`) is applied at GPU readback before film storage.
   - This keeps sensor-side math closer to PBRT while isolating remaining display-energy calibration into an explicit transitional stage.
+- 2026-02-27 (rev+44): Film storage parity refinement for transitional calibration.
+  - Raw GPU radiance sums are now stored into `Film` without transitional scale at readback.
+  - Temporary calibration (`PBRT_FILM_SCALE`) is now applied only in film output conversion (`makeImage` / `makeHDRImage`), keeping internal accumulation closer to PBRT film semantics.
