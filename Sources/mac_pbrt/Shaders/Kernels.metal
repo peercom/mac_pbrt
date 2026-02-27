@@ -371,7 +371,8 @@ inline bool eval_rough_dielectric_f_pdf(
     float etaMaterial,
     float alphax,
     float alphay,
-    float3 albedo,
+    float3 kr,
+    float3 kt,
     thread float3 &f,
     thread float &pdf
 ) {
@@ -404,7 +405,7 @@ inline bool eval_rough_dielectric_f_pdf(
 
     if (reflect) {
         float denom = max(1e-8f, abs(4.0f * wi.z * wo.z));
-        f = float3(D * G * R / denom);
+        f = kr * float3(D * G * R / denom);
         pdf = pWm / (4.0f * max(abs(dot(wo, wm)), 1e-6f)) * (pr / sum);
     } else {
         float dotWiWm = dot(wi, wm);
@@ -417,7 +418,7 @@ inline bool eval_rough_dielectric_f_pdf(
         float cosProd = max(1e-8f, abs(wi.z * wo.z));
         float ft = D * T * G * abs((dotWiWm * dotWoWm) / (cosProd * denom));
         ft /= max(1e-8f, etap * etap); // Radiance transport mode
-        f = albedo * float3(ft);
+        f = kt * float3(ft);
     }
 
     if (pdf <= 0.0f || isnan(pdf) || isinf(pdf)) return false;
@@ -1460,6 +1461,8 @@ kernel void shade_surface(
         bool effectivelySmooth = (etaMaterial == 1.0f) || (maxAlpha < 1e-3f);
         float alphax = max(0.001f, mat.roughness.x);
         float alphay = max(0.001f, mat.roughness.y);
+        float3 kt = albedo;
+        float3 kr = max(mat.k, float3(0.0f));
 
         RNG rng;
         init_rng(&rng, index, sampleIndex * 3812497ULL + as_type<uint>(ray.direction.x) + as_type<uint>(ray.direction.y));
@@ -1576,7 +1579,7 @@ kernel void shade_surface(
                 float3 wi_l_dl = float3(dot(wi_dl, ss), dot(wi_dl, ts), dot(wi_dl, n));
                 float3 f_dl;
                 float p_bsdf_dl;
-                if (!eval_rough_dielectric_f_pdf(wo_l, wi_l_dl, etaMaterial, alphax, alphay, albedo, f_dl, p_bsdf_dl)) {
+                if (!eval_rough_dielectric_f_pdf(wo_l, wi_l_dl, etaMaterial, alphax, alphay, kr, kt, f_dl, p_bsdf_dl)) {
                     continue;
                 }
 
@@ -1647,7 +1650,7 @@ kernel void shade_surface(
                     float3 wi_l_emit = float3(dot(L_emit, ss), dot(L_emit, ts), dot(L_emit, n));
                     float3 f_emit;
                     float p_bsdf_emit;
-                    if (!eval_rough_dielectric_f_pdf(wo_l, wi_l_emit, etaMaterial, alphax, alphay, albedo, f_emit, p_bsdf_emit)) {
+                    if (!eval_rough_dielectric_f_pdf(wo_l, wi_l_emit, etaMaterial, alphax, alphay, kr, kt, f_emit, p_bsdf_emit)) {
                         continue;
                     }
 
@@ -1717,7 +1720,7 @@ kernel void shade_surface(
                 wi_l = float3(-wo_l.x, -wo_l.y, wo_l.z);
                 wi = normalize(wi_l.x * ss + wi_l.y * ts + wi_l.z * n);
                 pdf = pr / sum;
-                f_bounce = float3(R / max(abs(wi_l.z), 1e-6f));
+                f_bounce = kr * float3(R / max(abs(wi_l.z), 1e-6f));
                 lastSpecularBounce = 1u;
             } else {
                 float etaRefract = etaMaterial;
@@ -1740,7 +1743,7 @@ kernel void shade_surface(
 
                 etap = etaRefract;
                 pdf = pt / sum;
-                float3 ft = albedo * (T / max(abs(wi_l.z), 1e-6f));
+                float3 ft = kt * (T / max(abs(wi_l.z), 1e-6f));
                 ft /= max(1e-8f, etap * etap); // TransportMode::Radiance scale
                 f_bounce = ft;
                 isTransmission = true;
@@ -1769,7 +1772,7 @@ kernel void shade_surface(
                 float denom = 4.0f * max(abs(wi_l.z), 1e-6f) * max(abs(wo_l.z), 1e-6f);
                 float D = trowbridge_reitz_D(wm, alphax, alphay);
                 float G = trowbridge_reitz_G(wo_l, wi_l, alphax, alphay);
-                f_bounce = float3((D * G * R) / denom);
+                f_bounce = kr * float3((D * G * R) / denom);
                 lastSpecularBounce = 0u;
             } else {
                 float etaRefract = etaMaterial;
@@ -1808,7 +1811,7 @@ kernel void shade_surface(
                 float G = trowbridge_reitz_G(wo_l, wi_l, alphax, alphay);
                 float cosProd = max(1e-8f, abs(wi_l.z) * abs(wo_l.z));
                 float ftScalar = T * D * G * abs((dotWiWm * dotWoWm) / (cosProd * denom));
-                float3 ft = albedo * float3(ftScalar);
+                float3 ft = kt * float3(ftScalar);
                 ft /= max(1e-8f, etap * etap); // TransportMode::Radiance scale
                 f_bounce = ft;
                 isTransmission = true;
