@@ -634,6 +634,46 @@ inline HairApPDF CalcApPDF(float cosTheta_o, float eta, float h, float3 sigma_a)
     return pdf;
 }
 
+inline float hair_bsdf_pdf_approx(float3 wo_l,
+                                  float3 wi_l,
+                                  float h,
+                                  float eta,
+                                  float3 sigma_a,
+                                  float beta_m,
+                                  float beta_n,
+                                  float alpha) {
+    float sinTheta_o = clamp(wo_l.x, -1.0f, 1.0f);
+    float cosTheta_o = sqrt(max(0.0f, 1.0f - sqr(sinTheta_o)));
+    if (cosTheta_o <= 1e-5f) return 0.0f;
+    float phi_o = atan2(wo_l.z, wo_l.y);
+    float gamma_o = asin(clamp(h, -1.0f, 1.0f));
+
+    float sinTheta_i = clamp(wi_l.x, -1.0f, 1.0f);
+    float cosTheta_i = sqrt(max(0.0f, 1.0f - sqr(sinTheta_i)));
+    float phi_i = atan2(wi_l.z, wi_l.y);
+
+    float etap = sqrt(max(1e-5f, sqr(eta) - sqr(sinTheta_o))) / cosTheta_o;
+    float sinGamma_t = h / max(etap, 1e-5f);
+    float gamma_t = asin(clamp(sinGamma_t, -1.0f, 1.0f));
+
+    HairApPDF apPdf = CalcApPDF(cosTheta_o, eta, h, sigma_a);
+    float v[4] = { sqr(0.726f * beta_m), sqr(0.25f * beta_m), sqr(0.726f * beta_m), sqr(beta_m) };
+    float shifted_sin_o[4] = { sinTheta_o + alpha, sinTheta_o - alpha, sinTheta_o - 1.5f * alpha, sinTheta_o };
+
+    float phi = phi_i - phi_o;
+    float pdf = 0.0f;
+    for (int p = 0; p < 3; ++p) {
+        float sinThetap_o = shifted_sin_o[p];
+        float cosThetap_o = sqrt(max(0.01f, 1.0f - sqr(sinThetap_o)));
+        pdf += Mp(cosTheta_i, cosThetap_o, sinTheta_i, sinThetap_o, v[p]) *
+               apPdf.pdf[p] * Np(phi, p, beta_n, gamma_o, gamma_t);
+    }
+    pdf += Mp(cosTheta_i, cosTheta_o, sinTheta_i, sinTheta_o, v[3]) *
+           apPdf.pdf[3] * (1.0f / (2.0f * M_PI_F));
+    if (!isfinite(pdf) || pdf <= 0.0f) return 0.0f;
+    return pdf;
+}
+
 kernel void generate_rays(
     device GPU_Ray *rays [[buffer(0)]],
     constant uint2 &resolution [[buffer(1)]],
@@ -2900,7 +2940,8 @@ kernel void shade_surface(
             float lightPDF = lightChoicePMF;
             if (lights[i].type == 2) lightPDF = p_light_infinite * lightChoicePMF;
             else if (lights[i].type == 6) lightPDF = p_light_area * lightChoicePMF;
-            float bsdfPDF = useMIS ? 0.0f : 0.0f; // Conservative: no BSDF-PDF MIS term yet for hair.
+            float hairPDF = hair_bsdf_pdf_approx(wo_l, wi_l_dl, h, eta, sigma_a, beta_m, beta_n, alpha);
+            float bsdfPDF = useMIS ? hairPDF : 0.0f;
             float4 r_u_shadow = max(ray.prevRU, float4(1e-8f)) * bsdfPDF;
             float4 r_l_shadow = max(ray.prevRU, float4(1e-8f)) * lightPDF;
             float3 fCosWeighted = f_hair * abs(wi_l_dl.z);
