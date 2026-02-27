@@ -60,7 +60,7 @@ typedef struct {
 
 typedef struct {
   simd_float3 albedo;
-  int type; // 0: Matte, 1: Mirror, 2: Glass, 3: Metal, 4: Plastic, 6: Hair
+  int type; // 0: Matte, 1: Mirror, 2: Glass, 3: Metal, 4: Plastic, 5: ThinDielectric, 6: Hair, 7: CoatedDiffuse
   int albedoTexIndex; // -1 if unused
   simd_float2 roughness;
   simd_float3 eta;

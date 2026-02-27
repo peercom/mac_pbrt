@@ -2395,7 +2395,7 @@ kernel void shade_surface(
             return;
         }
         return;
-    } else if (mat.type == 4) { // Plastic (Coated Diffuse)
+    } else if (mat.type == 4 || mat.type == 7) { // Plastic / CoatedDiffuse
         float3 wo = -ray.direction;
         float3 nShade = (dot(wo, n) >= 0.0f) ? n : -n;
         float3 ss = (abs(nShade.x) > 0.1f) ? normalize(cross(nShade, float3(0, 1, 0))) : normalize(cross(nShade, float3(1, 0, 0)));
@@ -2407,7 +2407,7 @@ kernel void shade_surface(
         float3 wo_l = float3(dot(wo, ss), dot(wo, ts), dot(wo, nShade));
         // CoatedDiffuse payload (PBRT params packed into currently-unused fields for type 4):
         // sigmaA -> layer albedo, betaM -> thickness, betaN -> g.
-        bool coatedMode = (mat.betaM > 0.0f) || any(mat.sigmaA > float3(0.0f));
+        bool coatedMode = (mat.type == 7) || (mat.betaM > 0.0f) || any(mat.sigmaA > float3(0.0f));
         float coatThickness = max(0.0f, mat.betaM);
         float coatG = clamp(mat.betaN, -1.0f, 1.0f);
         float3 coatAlbedo = clamp(mat.sigmaA, float3(0.0f), float3(1.0f));

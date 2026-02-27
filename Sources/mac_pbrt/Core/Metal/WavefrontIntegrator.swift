@@ -406,7 +406,7 @@ public class WavefrontIntegrator: Integrator {
                         roughness = simd_float2(r, r)
                         k = plastic.ks.evaluate(si: dummySI).toSIMD3() // Store Ks in k for now
                     } else if let coatedDiffuse = mat as? CoatedDiffuseMaterial {
-                        type = 4
+                        type = 7
                         albedoColor = coatedDiffuse.reflectance.evaluate(si: dummySI).toSIMD3()
                         albedoTexIndex = loadGPUTexture(tex: coatedDiffuse.reflectance, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
                         var ur = coatedDiffuse.uRoughness.evaluate(si: dummySI)
@@ -573,7 +573,7 @@ public class WavefrontIntegrator: Integrator {
                         roughness = simd_float2(r, r)
                         k = plastic.ks.evaluate(si: dummySI).toSIMD3()
                     } else if let coatedDiffuse = mat as? CoatedDiffuseMaterial {
-                        type = 4
+                        type = 7
                         albedoColor = coatedDiffuse.reflectance.evaluate(si: dummySI).toSIMD3()
                         albedoTexIndex = loadGPUTexture(tex: coatedDiffuse.reflectance, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
                         var ur = coatedDiffuse.uRoughness.evaluate(si: dummySI)
