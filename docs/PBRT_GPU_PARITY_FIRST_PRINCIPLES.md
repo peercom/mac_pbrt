@@ -163,3 +163,9 @@ Largest remaining image-impact gaps are now:
   - Shader: removed non-reference `clamp(coatProb, 0.25, 0.75)` in coated diffuse direct/bounce sampling paths.
   - Now uses Fresnel-derived branch probability (`clamp(coatProb, 0, 1)`), aligning branch PMFs and MIS factors closer to PBRT layered behavior.
   - Build: Debug `xcodebuild` succeeds.
+- 2026-02-27 (rev+8): `r_u/r_l` depth-condition parity for escaped/emissive handling.
+  - Shader/host: escaped-ray and emissive-hit kernels now receive current wavefront depth and apply PBRT-like condition:
+    - use `1 / r_u` weighting for `depth == 0 || specularBounce`,
+    - otherwise use MIS denominator with light PDF term.
+  - This removes a subtle condition mismatch where only `specularBounce` was checked.
+  - Build: Debug `xcodebuild` succeeds.

@@ -1046,6 +1046,8 @@ public class WavefrontIntegrator: Integrator {
                     escapedEncoder.setBuffer((self.envMapCompensatedMarginalCDF ?? self.envMapMarginalCDF) ?? lightBuffer!, offset: 0, index: 8)
                     escapedEncoder.setBuffer((self.envMapCompensatedConditionalCDF ?? self.envMapConditionalCDF) ?? lightBuffer!, offset: 0, index: 9)
                     escapedEncoder.setBuffer(self.rgb2specDataBuffer, offset: 0, index: 10)
+                    var pathDepthEscaped = UInt32(bounce)
+                    escapedEncoder.setBytes(&pathDepthEscaped, length: MemoryLayout<UInt32>.size, index: 11)
                     escapedEncoder.setTexture(self.environmentMap, index: 0)
                     let escapedThreads = MTLSize(width: nPixels, height: 1, depth: 1)
                     let escapedTgWidth = max(1, min(escapedThreadsPerThreadgroupWidth, nPixels))
@@ -1072,6 +1074,8 @@ public class WavefrontIntegrator: Integrator {
                     var emissivePrimCount = self.emissivePrimitiveCount
                     emissiveEncoder.setBytes(&emissivePrimCount, length: MemoryLayout<UInt32>.size, index: 12)
                     emissiveEncoder.setBuffer(self.rgb2specDataBuffer, offset: 0, index: 13)
+                    var pathDepthEmissive = UInt32(bounce)
+                    emissiveEncoder.setBytes(&pathDepthEmissive, length: MemoryLayout<UInt32>.size, index: 14)
                     let emissiveThreads = MTLSize(width: nPixels, height: 1, depth: 1)
                     let emissiveTgWidth = max(1, min(emissiveThreadsPerThreadgroupWidth, nPixels))
                     let emissiveThreadgroup = MTLSize(width: emissiveTgWidth, height: 1, depth: 1)

@@ -1086,6 +1086,7 @@ kernel void handle_escaped_rays_queued(
     device float *envMapMarginalCDF [[buffer(8)]],
     device float *envMapConditionalCDF [[buffer(9)]],
     device const float *rgb2specData [[buffer(10)]],
+    constant uint &pathDepth [[buffer(11)]],
     texture2d<float> envMap [[texture(0)]],
     uint tid [[thread_position_in_grid]]
 ) {
@@ -1121,7 +1122,7 @@ kernel void handle_escaped_rays_queued(
             Le = light.color;
         }
 
-        if (ray.lastSpecularBounce != 0u) {
+        if (pathDepth == 0u || ray.lastSpecularBounce != 0u) {
             Le /= r_u;
         } else {
             float p_l = infinite_light_direction_pdf(ray.direction, light, envMap, envMapMarginalCDF, envMapConditionalCDF);
@@ -1164,6 +1165,7 @@ kernel void handle_emissive_hits_queued(
     device int *emissivePrimitiveToLightIndex [[buffer(11)]],
     constant uint &emissivePrimitiveCount [[buffer(12)]],
     device const float *rgb2specData [[buffer(13)]],
+    constant uint &pathDepth [[buffer(14)]],
     uint tid [[thread_position_in_grid]]
 ) {
     uint count = atomic_load_explicit(&activeRayCount[0], memory_order_relaxed);
@@ -1181,7 +1183,7 @@ kernel void handle_emissive_hits_queued(
 
     if (length(mat.emission) > 0.0f) {
         float weight = 1.0f / max(1e-8f, ray.prevRU);
-        if (ray.lastSpecularBounce == 0 && emissiveTriangleCount > 0) {
+        if (pathDepth != 0u && ray.lastSpecularBounce == 0 && emissiveTriangleCount > 0) {
             uint primGlobal = (inst.indexOffset / 3u) + hit.primitiveIndex;
             if (primGlobal >= emissivePrimitiveCount) return;
             int emissiveIndex = emissivePrimitiveToLightIndex[primGlobal];
