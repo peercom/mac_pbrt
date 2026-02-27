@@ -11,12 +11,17 @@ struct mac_pbrtApp: App {
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("Load Scene...") {
-                    NotificationCenter.default.post(name: .init("LoadSceneNotification"), object: nil)
+                    NotificationCenter.default.post(name: .loadSceneNotification, object: nil)
                 }
                 .keyboardShortcut("o", modifiers: .command)
+
+                Button("Import glTF...") {
+                    NotificationCenter.default.post(name: .importGltfNotification, object: nil)
+                }
+                .keyboardShortcut("o", modifiers: [.command, .shift])
                 
                 Button("Save Image...") {
-                    NotificationCenter.default.post(name: .init("SaveImageNotification"), object: nil)
+                    NotificationCenter.default.post(name: .saveImageNotification, object: nil)
                 }
                 .keyboardShortcut("s", modifiers: .command)
                 
@@ -43,23 +48,41 @@ enum MainLoader {
         
         if let fileIdx = args.firstIndex(of: "--file"), fileIdx + 1 < args.count {
             filePath = args[fileIdx + 1]
-        } else if let pbrtArg = args.first(where: { $0.hasSuffix(".pbrt") }) {
-            filePath = pbrtArg
+        } else if let importIdx = args.firstIndex(of: "--import"), importIdx + 1 < args.count {
+            filePath = args[importIdx + 1]
+        } else if let sceneArg = args.first(where: {
+            let ext = URL(fileURLWithPath: $0).pathExtension.lowercased()
+            return ext == "pbrt" || ext == "gltf" || ext == "glb"
+        }) {
+            filePath = sceneArg
         }
         
-        if let path = filePath {
-            let fileURL = URL(fileURLWithPath: path)
+        if let rawPath = filePath, let fileURL = resolveSceneURL(rawPath) {
             let isGPU = args.contains("--gpu")
+            let importOnly = args.contains("--import-only")
+            let importDebug = args.contains("--import-debug")
             let outPath = args.firstIndex(of: "--out").map { args[$0 + 1] } ?? "/tmp/output.png"
             
             let samplesOpt = args.firstIndex(of: "--samples").flatMap { Int(args[$0 + 1]) }
             
-            print("Starting Headless CLI Render for: \(path)")
+            print("Starting Headless CLI Render for: \(fileURL.path)")
             print("GPU Engine: \(isGPU)")
             print("Output Path: \(outPath)")
+            print("Import Debug: \(importDebug)")
+            if importOnly {
+                print("Mode: import-only")
+            }
             
             // Render headlessly
-            await runHeadless(sceneURL: fileURL, isGPU: isGPU, outPath: outPath, samplesOverride: samplesOpt)
+            await runHeadless(sceneURL: fileURL,
+                              isGPU: isGPU,
+                              outPath: outPath,
+                              samplesOverride: samplesOpt,
+                              importOnly: importOnly,
+                              importDebug: importDebug)
+            exit(0)
+        } else if let rawPath = filePath {
+            print("Failed to resolve scene path: \(rawPath)")
             exit(0)
         } else {
             // No CLI Arguments, run standard SwiftUI app
@@ -67,17 +90,58 @@ enum MainLoader {
         }
     }
     
-    static func runHeadless(sceneURL: URL, isGPU: Bool, outPath: String, samplesOverride: Int?) async {
+    static func runHeadless(sceneURL: URL,
+                            isGPU: Bool,
+                            outPath: String,
+                            samplesOverride: Int?,
+                            importOnly: Bool,
+                            importDebug: Bool) async {
         do {
-            let lexer = try PBRTLexer(contentsOf: sceneURL)
-            let parser = PBRTParser(lexer: lexer)
-            guard let parsed = parser.parse() else {
-                print("Failed to parse scene!")
-                return
+            let ext = sceneURL.pathExtension.lowercased()
+            let parsedScene: PBRTScene
+            let parsedCamera: Camera
+
+            if ext == "gltf" || ext == "glb" {
+                let importer = GltfImporter(url: sceneURL, targetResolution: (x: 400, y: 300), debugLogging: importDebug)
+                let imported = try importer.load()
+
+                print("glTF Import Summary:")
+                print("- Format: \(imported.summary.fileFormat)")
+                print("- Scenes: \(imported.summary.sceneCount), Nodes: \(imported.summary.nodeCount)")
+                print("- Meshes: \(imported.summary.meshCount), Primitives: \(imported.summary.primitiveCount)")
+                print("- Materials: \(imported.summary.materialCount), Textures: \(imported.summary.textureCount), Images: \(imported.summary.imageCount)")
+                print("- Buffers: \(imported.summary.bufferCount), Declared Bytes: \(imported.summary.declaredBufferBytes)")
+
+                for warning in imported.report.warnings {
+                    print("[glTF Import Warning] \(warning.message)")
+                }
+                for error in imported.report.errors {
+                    print("[glTF Import Error] \(error.message)")
+                }
+                if imported.report.hasErrors {
+                    print("glTF import failed with \(imported.report.errors.count) error(s).")
+                    return
+                }
+                if importOnly {
+                    print("Import-only complete.")
+                    return
+                }
+
+                parsedScene = imported.pbrtScene
+                parsedCamera = imported.camera
+            } else {
+                let lexer = try PBRTLexer(contentsOf: sceneURL)
+                let parser = PBRTParser(lexer: lexer)
+                guard let parsed = parser.parse() else {
+                    print("Failed to parse scene!")
+                    return
+                }
+                parsedScene = parsed.scene
+                parsedCamera = parsed.camera
             }
             
-            let scene = parsed.scene
-            let camera = parsed.camera
+            let scene = parsedScene
+            let camera = parsedCamera
             
             var res = (x: 400, y: 300)
             if let perspCamera = camera as? PerspectiveCamera {
@@ -117,8 +181,8 @@ enum MainLoader {
                 print("Render Progress: \(String(format: "%.1f", p * 100))%")
             }
             
-            let ext = URL(fileURLWithPath: outPath).pathExtension.lowercased()
-            if ext == "exr" {
+            let outputExt = URL(fileURLWithPath: outPath).pathExtension.lowercased()
+            if outputExt == "exr" {
                 if let hdrCGImage = film.makeHDRImage() {
                     if let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: outPath) as CFURL, "com.ilm.openexr-image" as CFString, 1, nil) {
                         CGImageDestinationAddImage(dest, hdrCGImage, nil)
@@ -139,5 +203,27 @@ enum MainLoader {
         } catch {
             print("CLI Render Error: \(error)")
         }
+    }
+
+    private static func resolveSceneURL(_ rawPath: String) -> URL? {
+        let path = NSString(string: rawPath).expandingTildeInPath
+        let fm = FileManager.default
+
+        if path.hasPrefix("/") {
+            return URL(fileURLWithPath: path).standardizedFileURL
+        }
+
+        let cwdURL = URL(fileURLWithPath: fm.currentDirectoryPath)
+        let cwdCandidate = cwdURL.appendingPathComponent(path).standardizedFileURL
+        if fm.fileExists(atPath: cwdCandidate.path) {
+            return cwdCandidate
+        }
+
+        let homeCandidate = fm.homeDirectoryForCurrentUser.appendingPathComponent(path).standardizedFileURL
+        if fm.fileExists(atPath: homeCandidate.path) {
+            return homeCandidate
+        }
+
+        return URL(fileURLWithPath: path).standardizedFileURL
     }
 }

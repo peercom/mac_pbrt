@@ -5,6 +5,7 @@ import Darwin.Mach
 
 extension Notification.Name {
     static let loadSceneNotification = Notification.Name("LoadSceneNotification")
+    static let importGltfNotification = Notification.Name("ImportGltfNotification")
     static let saveImageNotification = Notification.Name("SaveImageNotification")
     static let showSceneGraphNotification = Notification.Name("ShowSceneGraphNotification")
 }
@@ -46,6 +47,8 @@ struct ContentView: View {
     @State private var showAbout = false
     @State private var loadedSceneURL: URL?
     @State private var sceneStats: SceneStats?
+    @State private var latestImportReport: ImportReport?
+    @State private var latestImportSummary: GltfImportSummary?
     @State private var sceneGraphSnapshot: SceneGraphSnapshot?
     @State private var showSceneGraphExplorer = false
 
@@ -91,6 +94,9 @@ struct ContentView: View {
             .onReceive(NotificationCenter.default.publisher(for: .loadSceneNotification)) { _ in
                 openSceneFile()
             }
+            .onReceive(NotificationCenter.default.publisher(for: .importGltfNotification)) { _ in
+                openGltfFile()
+            }
             .onReceive(NotificationCenter.default.publisher(for: .saveImageNotification)) { _ in
                 saveImageToFile()
             }
@@ -117,10 +123,46 @@ struct ContentView: View {
             hasSceneAssetAccess = hasAccess
             sceneAccessMessage = hasAccess ? nil : "Grant folder access for scene assets to load referenced meshes and textures."
             renderedImage = nil
+            latestImportReport = nil
+            latestImportSummary = nil
             progress = 0.0
             currentStep = hasAccess
                 ? "Loaded \(url.lastPathComponent), analyzing scene..."
                 : "Loaded \(url.lastPathComponent). Additional folder access is required."
+            activeSceneName = url.lastPathComponent
+            if hasAccess {
+                analyzeSceneForStats(url: url, resolution: (x: width, y: height))
+            }
+        }
+    }
+
+    private func openGltfFile() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        var types: [UTType] = []
+        if let gltf = UTType(filenameExtension: "gltf") { types.append(gltf) }
+        if let glb = UTType(filenameExtension: "glb") { types.append(glb) }
+        panel.allowedContentTypes = types.isEmpty ? [.data] : types
+
+        if panel.runModal() == .OK, let url = panel.url {
+            let ext = url.pathExtension.lowercased()
+            guard ext == "gltf" || ext == "glb" else {
+                currentStep = "Selected file is not a glTF 2.0 file."
+                return
+            }
+
+            let hasAccess = ensureSceneAssetAccess(for: url)
+            loadedSceneURL = url
+            hasSceneAssetAccess = hasAccess
+            sceneAccessMessage = hasAccess ? nil : "Grant folder access for scene assets to load referenced meshes and textures."
+            renderedImage = nil
+            latestImportReport = nil
+            latestImportSummary = nil
+            progress = 0.0
+            currentStep = hasAccess
+                ? "Imported \(url.lastPathComponent), analyzing scene..."
+                : "Imported \(url.lastPathComponent). Additional folder access is required."
             activeSceneName = url.lastPathComponent
             if hasAccess {
                 analyzeSceneForStats(url: url, resolution: (x: width, y: height))
@@ -136,6 +178,8 @@ struct ContentView: View {
                 let graphSnapshot = buildSceneGraphSnapshot(scene: parsed.scene, camera: parsed.camera, sceneName: url.lastPathComponent)
                 await MainActor.run {
                     self.sceneStats = stats
+                    self.latestImportReport = parsed.importReport
+                    self.latestImportSummary = parsed.importSummary
                     self.sceneGraphSnapshot = graphSnapshot
                     self.activeResolution = parsed.resolution
                     self.activeSamples = self.samples
@@ -339,6 +383,38 @@ struct ContentView: View {
 
                         Divider().overlay(.white.opacity(0.15))
 
+                        if let summary = latestImportSummary {
+                            Text("Import Summary")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            statRow("Format", summary.fileFormat)
+                            statRow("Scene Index", "\(summary.selectedSceneIndex) / \(max(0, summary.sceneCount - 1))")
+                            statRow("Nodes", "\(summary.nodeCount)")
+                            statRow("Meshes/Prims", "\(summary.meshCount) / \(summary.primitiveCount)")
+                            statRow("Materials", "\(summary.materialCount)")
+                            statRow("Textures/Images", "\(summary.textureCount) / \(summary.imageCount)")
+                            statRow("Accessors", "\(summary.accessorCount)")
+                            statRow("Buffers", "\(summary.bufferCount) (\(formatBytes(UInt64(summary.declaredBufferBytes))))")
+                            statRow("Extensions", "\(summary.extensionCount)")
+                            Divider().overlay(.white.opacity(0.15))
+                        }
+
+                        if let report = latestImportReport {
+                            Text("Import Report")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            statRow("Warnings", "\(report.warnings.count)")
+                            statRow("Errors", "\(report.errors.count)")
+                            let issues = (report.errors + report.warnings).prefix(4)
+                            ForEach(Array(issues.enumerated()), id: \.offset) { _, issue in
+                                Text(issue.message)
+                                    .font(.caption2)
+                                    .foregroundStyle(issue.severity == .error ? .red : .yellow)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            Divider().overlay(.white.opacity(0.15))
+                        }
+
                         statRow("Renderer Memory", formatBytes(estimatedRendererMemoryBytes))
                         statRow("App Memory", formatBytes(appResidentMemoryBytes))
                     }
@@ -487,11 +563,21 @@ struct ContentView: View {
                     scene = parsed.scene
                     camera = parsed.camera
                     res = parsed.resolution
+                    let importReport = parsed.importReport
+                    let importSummary = parsed.importSummary
+                    await MainActor.run {
+                        self.latestImportReport = importReport
+                        self.latestImportSummary = importSummary
+                    }
                 } else {
                     let fallback = buildFallbackScene(resolution: res)
                     scene = fallback.scene
                     camera = fallback.camera
                     res = fallback.resolution
+                    await MainActor.run {
+                        self.latestImportReport = nil
+                        self.latestImportSummary = nil
+                    }
                 }
             } catch {
                 await MainActor.run {
@@ -794,7 +880,31 @@ private final class SecurityScopedAccessController: ObservableObject {
     }
 }
 
-private func parseScene(url: URL, resolution: (x: Int, y: Int)) throws -> (scene: PBRTScene, camera: Camera, resolution: (x: Int, y: Int)) {
+private func parseScene(url: URL, resolution: (x: Int, y: Int)) throws -> (scene: PBRTScene, camera: Camera, resolution: (x: Int, y: Int), importReport: ImportReport?, importSummary: GltfImportSummary?) {
+    let ext = url.pathExtension.lowercased()
+    if ext == "gltf" || ext == "glb" {
+        let importer = GltfImporter(url: url, targetResolution: resolution)
+        let result = try importer.load()
+        for warning in result.report.warnings {
+            print("[glTF Import Warning] \(warning.message)")
+        }
+        for error in result.report.errors {
+            print("[glTF Import Error] \(error.message)")
+        }
+        if result.report.hasErrors {
+            throw NSError(
+                domain: "RayLoom.gltf.import",
+                code: 2001,
+                userInfo: [NSLocalizedDescriptionKey: "glTF import failed with \(result.report.errors.count) error(s)"]
+            )
+        }
+        var effectiveResolution = resolution
+        if let perspective = result.camera as? PerspectiveCamera {
+            effectiveResolution = perspective.fullResolution
+        }
+        return (result.pbrtScene, result.camera, effectiveResolution, result.report, result.summary)
+    }
+
     let lexer = try PBRTLexer(contentsOf: url)
     let parser = PBRTParser(lexer: lexer, overrideResolution: resolution)
     guard let parsed = parser.parse() else {
@@ -806,7 +916,7 @@ private func parseScene(url: URL, resolution: (x: Int, y: Int)) throws -> (scene
         effectiveResolution = perspective.fullResolution
     }
 
-    return (parsed.scene, parsed.camera, effectiveResolution)
+    return (parsed.scene, parsed.camera, effectiveResolution, nil, nil)
 }
 
 private func buildFallbackScene(resolution: (x: Int, y: Int)) -> (scene: PBRTScene, camera: Camera, resolution: (x: Int, y: Int)) {
