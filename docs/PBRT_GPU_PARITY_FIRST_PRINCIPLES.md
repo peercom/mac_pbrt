@@ -1,0 +1,280 @@
+# PBRT-v4 GPU Parity Audit (First Principles)
+
+Last updated: February 27, 2026
+Scope: Lighting/material transport parity of Swift/Metal GPU renderer vs PBRT-v4 C++ wavefront path integrator.
+Method: Fresh source comparison (no assumptions from prior change lists).
+
+## Reference Sources
+- Swift/Metal:
+  - `Sources/mac_pbrt/Shaders/Kernels.metal`
+  - `Sources/mac_pbrt/Shaders/ShaderTypes.h`
+  - `Sources/mac_pbrt/Core/Metal/WavefrontIntegrator.swift`
+  - `Sources/mac_pbrt/Core/Film.swift`
+- PBRT C++:
+  - `pbrt-v4/src/pbrt/wavefront/surfscatter.cpp`
+  - `pbrt-v4/src/pbrt/wavefront/integrator.cpp`
+  - `pbrt-v4/src/pbrt/wavefront/film.cpp`
+  - `pbrt-v4/src/pbrt/film.h`
+  - `pbrt-v4/src/pbrt/util/spectrum.h`
+  - `pbrt-v4/src/pbrt/util/spectrum.cpp`
+  - `pbrt-v4/src/pbrt/util/color.h`
+  - `pbrt-v4/src/pbrt/util/color.cpp`
+
+## Executive Summary
+Parity has improved significantly in spectral handling and dielectric/coated bounce correctness, and the recent LightSampler PMF migration is in place for matte + rough dielectric + escaped MIS.
+However, the renderer is still not PBRT-wavefront-equivalent in several high-impact architecture points.
+
+Largest remaining image-impact gaps are now:
+1. Sensor/film path is still a shader-side approximation, not PBRT `PixelSensor` + film output transform pipeline.
+2. `coateddiffuse` on GPU is still a simplified two-lobe approximation, not PBRT layered random-walk coating.
+3. Light-sampling architecture remains mixed/non-PBRT (metal/plastic/coated/hair still loop all lights).
+4. Light PMF construction remains heuristic and not PBRT LightSampler strategy-equivalent.
+5. Spectral transport is improved but still hybrid in multiple stages.
+6. Media handling remains Beer attenuation-only and does not match PBRT wavefront volumetric scattering.
+
+## Detailed Deviations (Ordered by Visual Impact)
+
+### P0-1. Sensor/Film Pipeline Not Yet PBRT-Equivalent
+- PBRT behavior:
+  - Converts spectral radiance using `PixelSensor::ToSensorRGB()` (divides by wavelength PDF, applies sensor curves and imaging ratio) and then film output transform.
+  - Evidence: `pbrt-v4/src/pbrt/film.h:95-100`, `pbrt-v4/src/pbrt/wavefront/film.cpp:22-38`.
+- Current Swift/Metal behavior:
+  - Converts spectral packet to RGB in shader via PBRT CIE 1931 tabulated curves (ported tables, 1nm linear interpolation), then XYZ->linear sRGB.
+  - Still bypasses PBRT `PixelSensor` object path (`ToSensorRGB`, `XYZFromSensorRGB`, configurable sensor model / white-balance matrix) and writes directly to film buffer.
+  - Evidence: `Sources/mac_pbrt/Shaders/Kernels.metal`, `Sources/mac_pbrt/Shaders/CIETables.metalh`.
+  - Host readback averages and writes directly to film pixels, bypassing PBRT-style sensor model and camera ray weighting path.
+  - Evidence: `Sources/mac_pbrt/Core/Metal/WavefrontIntegrator.swift:1160-1198`.
+- Impact:
+  - Major approximation error from analytic CIE fits reduced.
+  - Remaining mismatch is from missing full PBRT sensor object semantics and film-side output transform handling.
+
+### P0-2. CoatedDiffuse Is Not PBRT Layered Model
+- PBRT behavior:
+  - `coateddiffuse` evaluates a layered BSDF (`CoatedDiffuseBxDF`) with thickness, albedo, asymmetry `g`, max depth and samples.
+  - Evidence: `pbrt-v4/src/pbrt/materials.cpp` (`CoatedDiffuseMaterial::GetBxDF`), `pbrt-v4/src/pbrt/materials.h`.
+- Current Swift/Metal behavior:
+  - `CoatedDiffuseMaterial` exists on CPU path, but GPU packing maps it to `type == 4` shared with plastic and only sends reflectance/roughness/eta-like fields.
+  - Shader `mat.type == 4` uses a simplified diffuse + microfacet-coat mixture; no layered random-walk through thickness/albedo/g parameters.
+  - Evidence: `Sources/mac_pbrt/Core/Metal/WavefrontIntegrator.swift` (coateddiffuse packed as type 4), `Sources/mac_pbrt/Shaders/Kernels.metal` (`mat.type == 4` branch).
+- Impact:
+  - Biggest remaining material-appearance gap for scenes like BMW floor/body reflection behavior and coated dielectrics.
+
+### P0-3. Light Sampling Strategy Diverges from PBRT LightSampler PMF
+- PBRT behavior:
+  - Samples one light by PMF (`lightSampler.Sample(...)`) and folds PMF into MIS consistently.
+  - Evidence: `pbrt-v4/src/pbrt/wavefront/surfscatter.cpp`.
+- Current Swift/Metal behavior:
+  - Matte and rough-dielectric branches now sample one light via runtime PMF and include `p(light)` in MIS terms.
+  - Escaped-ray infinite-light MIS denominator now multiplies directional PDF by `p(light)`.
+  - Metal/plastic/coated/hair branches still iterate all lights at each shading point.
+  - Evidence: `Sources/mac_pbrt/Shaders/Kernels.metal`.
+- Impact:
+  - Different variance and weighting behavior, especially as light count/distribution complexity grows.
+
+### P0-4. Light PMF Construction Is Heuristic, Not PBRT LightSampler Strategy
+- PBRT behavior:
+  - Uses selectable LightSampler strategies (uniform/power/BVH/exhaustive) with scene/context-aware PMF queries.
+  - Evidence: `pbrt-v4/src/pbrt/lightsamplers.h`, `lightsamplers.cpp`, `wavefront/surfscatter.cpp`.
+- Current Swift/Metal behavior:
+  - Builds a single PMF from PBRT-`Phi`-inspired per-type power proxies (point/distant/infinite/spot/area formulas, with approximations for goniometric/projection).
+  - Uses that PMF in selected shader paths but not full PBRT strategy behavior.
+  - Evidence: `Sources/mac_pbrt/Core/Metal/WavefrontIntegrator.swift`.
+- Impact:
+  - Sampling distribution mismatch can drive residual fireflies/noise differences.
+
+### P1-1. Spectral Transport Is Still Hybrid (RGB-First in Multiple Stages)
+- PBRT behavior:
+  - Maintains `SampledSpectrum` through BSDF/light/media and applies MIS weights in spectral throughput terms.
+  - Evidence: `pbrt-v4/src/pbrt/wavefront/surfscatter.cpp`, `pbrt-v4/src/pbrt/wavefront/integrator.cpp`.
+- Current Swift/Metal behavior:
+  - Direct-light estimator improved: `Li` and `fCosWeighted` are now lifted separately to spectral and multiplied per-wavelength.
+  - However, many BSDF/light computations, MIS terms, and queue payloads still originate in RGB/scalar forms before spectral projection.
+  - Evidence: `Sources/mac_pbrt/Shaders/Kernels.metal`.
+- Impact:
+  - Residual color/energy mismatch remains in difficult glossy/emissive interactions.
+
+### P1-2. RGB->Spectrum Semantics Are Partially Split, Still Missing Illuminant-Parity
+- PBRT behavior:
+  - Distinguishes `RGBAlbedoSpectrum`, `RGBUnboundedSpectrum`, `RGBIlluminantSpectrum` semantics.
+  - Evidence: `pbrt-v4/src/pbrt/util/spectrum.cpp`.
+- Current Swift/Metal behavior:
+  - Uses bounded/albedo and unbounded modes in shader runtime conversion.
+  - Does not fully model PBRT illuminant-spectrum semantics end-to-end.
+  - Evidence: `Sources/mac_pbrt/Shaders/Kernels.metal` (`sample_rgb_albedo_spectrum_runtime`, `sample_rgb_unbounded_spectrum_runtime`).
+- Impact:
+  - Remaining illuminant-specific mismatch (lower than earlier, still present).
+
+### P1-3. Wavelength Secondary Termination Is Partial
+- PBRT behavior:
+  - `SampledWavelengths::TerminateSecondary()` can collapse secondary wavelengths for efficiency/variance control.
+  - Evidence: `pbrt-v4/src/pbrt/util/spectrum.h`.
+- Current Swift/Metal behavior:
+  - Secondary termination helper exists and is used in dielectric/thin dielectric spectral-eta paths.
+  - Not consistently applied across all materials/transport stages.
+  - Evidence: `Sources/mac_pbrt/Shaders/Kernels.metal`, `Sources/mac_pbrt/Shaders/ShaderTypes.h`.
+- Impact:
+  - Potential variance/performance gap and mismatch in some spectral edge cases.
+
+### P1-4. Media Transport Is Simplified
+- PBRT behavior:
+  - Wavefront media path tracks majorant/sigma terms and updates `r_u/r_l` with volumetric scattering logic.
+  - Evidence: `pbrt-v4/src/pbrt/wavefront/intersect.h`.
+- Current Swift/Metal behavior:
+  - Medium queue currently applies Beer attenuation (`exp(-sigma_t * distance)`) only.
+  - No volumetric scattering/majorant tracking parity.
+  - Evidence: `Sources/mac_pbrt/Shaders/Kernels.metal` (`process_medium_rays_queued`).
+- Impact:
+  - Significant mismatch for scenes with participating media.
+
+### P1-5. Emissive Triangle Sampling Distribution Differs
+- PBRT behavior:
+  - Light sampling integrates with scene light sampler PMFs and light PDFs.
+- Current Swift/Metal behavior:
+  - Emissive triangle CDF built from `area * max(emissionRGB)`.
+  - Evidence: `Sources/mac_pbrt/Core/Metal/WavefrontIntegrator.swift`.
+- Impact:
+  - Can increase variance or skew contribution weights for strongly colored emitters.
+
+## Areas With Good/Improving Parity
+- Visible wavelength sampling function and PDF match PBRT formulas.
+  - Swift/Metal: `Kernels.metal` sampling functions and PDFs.
+  - PBRT: `util/sampling.h`, `util/spectrum.h`.
+- RGB->spectrum conversion now uses PBRT rgb2spec table evaluator math.
+  - Swift/Metal: `Kernels.metal` runtime evaluator + generated table data.
+  - PBRT: `util/color.cpp`, `util/color.h`.
+- Sensor conversion now uses PBRT CIE 1931 tabulated curves (replacing analytic fit approximation).
+  - Swift/Metal: `CIETables.metalh` + `Kernels.metal`.
+- CoatedDiffuse stability and branch-PMF parity improved:
+  - Shading frame bug fixed and non-reference `0.25..0.75` branch clamp removed.
+- Escaped/emissive depth-condition parity for MIS weighting now matches PBRT logic (`depth==0 || specular`).
+- Ray-state `prevRU/prevRL` is spectral (`float4`) on GPU and Swift mirror.
+- Rough dielectric and matte now use PMF-based one-light sampling.
+- Escaped infinite-light MIS now includes light PMF factor in the directional PDF term.
+
+## Updated Priority List
+1. Implement PBRT-equivalent sensor/film conversion path on GPU (PixelSensor semantics + output transform parity).
+2. Port PBRT layered `coateddiffuse` model on GPU (thickness/albedo/g/maxDepth/nsamples behavior), replacing simplified type-4 approximation.
+3. Extend PMF-based one-light sampling and PMF-consistent MIS to metal/plastic/coated/hair branches.
+4. Align PMF construction and strategy with PBRT LightSampler behavior.
+5. Continue removing hybrid RGB/scalar shortcuts in direct/indirect transport stages.
+6. Complete rgb2spec semantic parity (especially illuminant semantics).
+7. Expand wavelength secondary-termination parity across remaining transport paths.
+8. Close medium transport parity gap beyond Beer attenuation.
+
+## Maintenance Protocol (Keep This File Current)
+- Update cadence: refresh this file every 3 commits that touch rendering/math, or immediately after any P0 parity change.
+- For each refresh:
+  - Re-run source comparison against PBRT references listed above.
+  - Update priority ordering by expected visual impact.
+  - Add/remove items only with concrete source evidence (file + line references).
+  - Mark resolved items explicitly and keep a brief changelog below.
+
+## Changelog
+- 2026-02-26: Ground-up refresh completed. Added new finding that rgb2spec table math is now in place, but sensor/film parity remains the top blocker.
+- 2026-02-26 (rev+1): Began P0 execution.
+  - Shader: replaced calibrated spectral->RGB factor with PBRT-style normalization term (`1 / CIE_Y_integral` with sample averaging) in `Kernels.metal`.
+  - Shader: removed non-reference RGB fallback paths in escaped/emissive accumulation.
+  - Runtime stability: fixed `MetalContext` fallback library loading to prefer bundled `default.metallib` before cwd fallback and improved missing-function diagnostics.
+- 2026-02-27 (rev+2): Re-enabled PBRT rgb2spec table evaluation in shader path.
+  - Shader: restored table-driven RGB->spectrum interpolation and sigmoid polynomial evaluation in `Kernels.metal` (replacing Gaussian basis fallback).
+  - Precision: switched `sRGBToSpectrumTable_Data` storage to `float` to match PBRT coefficient precision.
+  - Build: Debug `xcodebuild` succeeds after table path restoration.
+- 2026-02-27 (rev+3): Dielectric/spectral parity follow-up.
+  - Shader: added PBRT-style unbounded RGB spectrum scaling (`scale = 2 * max(rgb)`) and used it for transport/light-side spectral conversion paths.
+  - Shader: separated dielectric reflection (`Kr`) and transmission (`Kt`) usage in rough/smooth branches.
+  - Host packing: Glass now uploads `Kt` texture as dielectric transmission color and `Kr` in `k` for reflection color.
+  - Parser/material mapping: `type "dielectric"` now follows PBRT roughness fallback semantics (`uroughness`/`vroughness` with fallback to `roughness`).
+  - Build: Debug `xcodebuild` succeeds after each patch.
+- 2026-02-27 (rev+4): Sensor conversion parity step.
+  - Shader: replaced analytic CIE XYZ approximations with PBRT CIE 1931 tabulated data + 1nm linear interpolation.
+  - Added generated shader header: `Sources/mac_pbrt/Shaders/CIETables.metalh` sourced from `pbrt-v4/src/pbrt/util/spectrum.cpp`.
+  - Build: Debug `xcodebuild` succeeds.
+- 2026-02-27 (rev+5): Attempted runtime sensor-header path, then reverted.
+  - A runtime-header variant for sensor transform constants caused black output regression in scene renders and was rolled back.
+  - Kept change from rev+4 (PBRT CIE table-based XYZ integration), reverted only the header-based transform transport.
+- 2026-02-27 (rev+6): Direct-light spectral estimator refinement.
+  - Shader: changed `spectral_direct_estimate(_runtime)` to evaluate light (`Li`) and BSDF*cos (`fCosWeighted`) spectra separately per wavelength and multiply in spectral domain.
+  - Goal: reduce RGB-product approximation error in glossy/dielectric-heavy scenes.
+  - Build: Debug `xcodebuild` succeeds.
+- 2026-02-27 (rev+7): CoatedDiffuse branch probability parity.
+  - Shader: removed non-reference `clamp(coatProb, 0.25, 0.75)` in coated diffuse direct/bounce sampling paths.
+  - Now uses Fresnel-derived branch probability (`clamp(coatProb, 0, 1)`), aligning branch PMFs and MIS factors closer to PBRT layered behavior.
+  - Build: Debug `xcodebuild` succeeds.
+- 2026-02-27 (rev+8): `r_u/r_l` depth-condition parity for escaped/emissive handling.
+  - Shader/host: escaped-ray and emissive-hit kernels now receive current wavefront depth and apply PBRT-like condition:
+    - use `1 / r_u` weighting for `depth == 0 || specularBounce`,
+    - otherwise use MIS denominator with light PDF term.
+  - This removes a subtle condition mismatch where only `specularBounce` was checked.
+  - Build: Debug `xcodebuild` succeeds.
+- 2026-02-27 (rev+9): Ground-up audit refresh after recent parity patches.
+  - Re-ran first-principles comparison against PBRT wavefront/film/material sources.
+  - Reordered priorities by current visual impact and implementation reality.
+  - Elevated `coateddiffuse` layered-model mismatch to top-P0 after sensor/film path.
+  - Marked progress on direct-light spectral split and escaped/emissive depth-condition parity while keeping scalar `r_u/r_l` as an active P0 gap.
+- 2026-02-27 (rev+10): Ground-up refresh after LightSampler PMF migration patch.
+  - Corrected state: `prevRU/prevRL` is spectral (`float4`) in ray payload.
+  - Recorded PMF-based one-light sampling now active for matte + rough dielectric.
+  - Recorded escaped infinite-light MIS denominator now includes `p(light)` factor.
+  - Re-prioritized gaps to focus on sensor/film, coateddiffuse layered model, full-branch light-sampling parity, and PMF-construction strategy parity.
+- 2026-02-27 (rev+11): Extended PMF one-light sampling to additional glossy branches.
+  - Shader: metal direct-light loop now samples one light via PMF and folds `p(light)` into MIS PDFs.
+  - Shader: coated/plastic direct-light loop now samples one light via PMF and folds `p(light)` into MIS PDFs.
+  - Build: Debug `xcodebuild` succeeds.
+- 2026-02-27 (rev+12): Improved PMF construction toward PBRT power sampling.
+  - Host: replaced generic luminance/area heuristic with PBRT-`Phi`-inspired per-type power proxies and scene-radius scaling in `WavefrontIntegrator`.
+  - Scope: still a single global PMF (not full PBRT LightSampler strategy/context behavior).
+  - Build: Debug `xcodebuild` succeeds.
+- 2026-02-27 (rev+13): Single-estimator direct-light unification for emissive geometry.
+  - Shader: metal/coated/matte `light.type == 6` now samples emissive triangles directly in the sampled-light path when emissive geometry exists.
+  - Shader: disabled legacy secondary emissive-triangle direct-light loops in those branches to avoid mixed estimators diverging from PBRT one-light sampling structure.
+  - Build: Debug `xcodebuild` succeeds.
+- 2026-02-27 (rev+14): Sensor-conversion refactor toward PBRT `PixelSensor` structure.
+  - Shader: split terminal spectral conversion into explicit `spectral_packet_to_sensor_rgb()` then `sensor_rgb_to_output_rgb()`.
+  - Shader: encoded PBRT-style `ToSensorRGB` semantics for default `cie1931` sensor path (`L / lambdaPDF`, sensor curves X/Y/Z, imaging ratio hook).
+  - Scope: defaults remain equivalent to current behavior (no custom sensor/white-balance matrix plumbing yet).
+  - Build: Debug `xcodebuild` succeeds.
+- 2026-02-27 (rev+15): Runtime sensor parameter plumbing.
+  - Host: appended sensor parameters to `rgb2specData` tail in `WavefrontIntegrator`: imaging ratio + 3x3 output matrix.
+  - Shader: terminal sensor/output conversion now reads imaging ratio and matrix from runtime buffer tail instead of hardcoded constants.
+  - Runtime controls:
+    - `PBRT_SENSOR_IMAGING_RATIO` (overrides exposure/ISO-derived value),
+    - `PBRT_SENSOR_EXPOSURE_TIME` and `PBRT_SENSOR_ISO` (if imaging ratio override is not set),
+    - `PBRT_SENSOR_OUTPUT_MATRIX` (9 floats, comma/space/semicolon separated, row-major).
+  - Scope: still default cie1931 sensor curves (X/Y/Z); custom spectral sensor curves are not yet implemented.
+  - Build: Debug `xcodebuild` succeeds.
+- 2026-02-27 (rev+16): Dielectric direct-shadow ray spawn parity improvement.
+  - Shader (`mat.type == 2`, rough dielectric direct-light path): replaced fixed `hit.p + n * 0.005` origin and `dist - 0.002` clamp with PBRT-style directional geometric-normal offset:
+    - origin uses `geom_n` and `sign(dot(L, geom_n))`,
+    - epsilon reduced to `1e-4`,
+    - max distance uses `max(dist - 2e-4, 1e-4)`.
+  - Rationale: align with `SpawnRayTo` behavior and reduce self-occlusion bias on grazing glass paths.
+  - Build: Debug `xcodebuild` succeeds.
+- 2026-02-27 (rev+17): Direct-light shadow spawn parity extended to metal/coated/matte.
+  - Shader: applied the same PBRT-style geometric-normal directional shadow spawn for active direct-light estimators in:
+    - metal branch (`mat.type == 3`),
+    - coated/plastic branch (`mat.type == 4`),
+    - matte branch (`mat.type == 0`).
+  - Replaced fixed `+ n * 0.005` / `dist - 0.002` constants with:
+    - `shadowOrigin = hit.p + geom_n * (1e-4 * sign(dot(L, geom_n)))`,
+    - `shadowMaxDistance = max(dist - 2e-4, 1e-4)`.
+  - Scope: active one-light direct paths only (legacy disabled emissive loops unchanged).
+  - Build: Debug `xcodebuild` succeeds.
+- 2026-02-27 (rev+18): Indirect bounce spawn parity for surface paths.
+  - Shader: added `spawn_surface_ray_origin(...)` helper and switched indirect bounce ray origins to geometric-normal directional offsets (`1e-4`) instead of fixed `+ n * 0.005`.
+  - Applied in active bounce paths:
+    - mirror (`mat.type == 1`),
+    - dielectric (`mat.type == 2`),
+    - thin dielectric (`mat.type == 5`),
+    - metal (`mat.type == 3`),
+    - coated/plastic (`mat.type == 4`),
+    - hair (`mat.type == 7`),
+    - matte (`mat.type == 0`).
+  - Rationale: align closer to PBRT `SpawnRay()`-style geometric offset behavior and reduce self-hit/acne bias for glossy transport.
+  - Build: Debug `xcodebuild` succeeds.
+- 2026-02-27 (rev+19): Queued-shadow accumulator now carries `r_u/r_l` state.
+  - Data model: extended `GPU_ShadowRay` payload with spectral MIS state (`r_u`, `r_l`) in both shader and Swift ABI.
+  - Host: replaced hardcoded shadow-ray stride with `MemoryLayout<GPU_ShadowRay>.stride` to keep ABI-safe buffer sizing.
+  - Shader enqueue: active direct-light queue writes now attach current `ray.prevRU` and zero `r_l`.
+  - Shader accumulate: queued shadow contribution now divides by `average(r_u + r_l)` before accumulation, matching PBRT wavefront `RecordShadowRayResult` denominator structure.
+  - Scope note: this revision establishes denominator/state plumbing; full per-sample `r_u/r_l` PDF factoring for each light type is still an open parity item.
+  - Build: Debug `xcodebuild` succeeds.

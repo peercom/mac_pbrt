@@ -9,10 +9,13 @@ public struct GPU_Ray {
     public var active: Bool
     public var lastSpecularBounce: UInt32
     public var mediumIndex: Int32
-    public var prevRU: Float
-    public var prevRL: Float
+    public var prevRU: simd_float4
+    public var prevRL: simd_float4
+    public var throughputLambda: simd_float4
+    public var lambda: simd_float4
+    public var lambdaPDF: simd_float4
     
-    public init(origin: simd_float3, direction: simd_float3, throughput: simd_float3, tMax: Float, active: Bool, lastSpecularBounce: UInt32 = 1, mediumIndex: Int32 = -1, prevRU: Float = 1.0, prevRL: Float = 1.0) {
+    public init(origin: simd_float3, direction: simd_float3, throughput: simd_float3, tMax: Float, active: Bool, lastSpecularBounce: UInt32 = 1, mediumIndex: Int32 = -1, prevRU: simd_float4 = simd_float4(1, 1, 1, 1), prevRL: simd_float4 = simd_float4(1, 1, 1, 1), throughputLambda: simd_float4 = simd_float4(1, 1, 1, 1), lambda: simd_float4 = simd_float4(0, 0, 0, 0), lambdaPDF: simd_float4 = simd_float4(1, 1, 1, 1)) {
         self.origin = origin
         self.direction = direction
         self.throughput = throughput
@@ -22,6 +25,9 @@ public struct GPU_Ray {
         self.mediumIndex = mediumIndex
         self.prevRU = prevRU
         self.prevRL = prevRL
+        self.throughputLambda = throughputLambda
+        self.lambda = lambda
+        self.lambdaPDF = lambdaPDF
     }
 }
 
@@ -108,7 +114,7 @@ public struct GPU_EmissiveTriangle {
 
 public struct GPU_Material {
     public var albedo: simd_float3
-    public var type: Int32 // 0: Matte, 1: Mirror, 2: Glass, 3: Metal, 4: Plastic, 6: Hair
+    public var type: Int32 // 0: Matte, 1: Mirror, 2: Glass/Dielectric, 3: Metal, 4: Plastic, 5: ThinDielectric, 6: Hair
     public var albedoTexIndex: Int32
     public var roughness: simd_float2
     public var eta: simd_float3
@@ -143,5 +149,34 @@ public struct GPU_FilmPixel {
     public init(color: simd_float4, samplesPerPixel: Int32) {
         self.color = color
         self.samplesPerPixel = samplesPerPixel
+    }
+}
+
+public struct GPU_ShadowRay {
+    public var origin: simd_float3
+    public var direction: simd_float3
+    public var maxDistance: Float
+    public var pixelIndex: UInt32
+    public var contribution: simd_float3
+    public var pad0: Float
+    public var r_u: simd_float4
+    public var r_l: simd_float4
+
+    public init(origin: simd_float3 = .zero,
+                direction: simd_float3 = simd_float3(0, 0, 1),
+                maxDistance: Float = 0,
+                pixelIndex: UInt32 = 0,
+                contribution: simd_float3 = .zero,
+                pad0: Float = 0,
+                r_u: simd_float4 = simd_float4(1, 1, 1, 1),
+                r_l: simd_float4 = simd_float4(0, 0, 0, 0)) {
+        self.origin = origin
+        self.direction = direction
+        self.maxDistance = maxDistance
+        self.pixelIndex = pixelIndex
+        self.contribution = contribution
+        self.pad0 = pad0
+        self.r_u = r_u
+        self.r_l = r_l
     }
 }

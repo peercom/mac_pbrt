@@ -1,0 +1,24 @@
+{
+    "configurations": [
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:mac_pbrt}",
+            "name": "Debug mac_pbrt",
+            "target": "mac_pbrt",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug mac_pbrt"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:mac_pbrt}",
+            "name": "Release mac_pbrt",
+            "target": "mac_pbrt",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release mac_pbrt"
+        }
+    ]
+}

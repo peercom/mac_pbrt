@@ -48,6 +48,8 @@ public class WavefrontIntegrator: Integrator {
     private var indexBuffer: MTLBuffer?
     private var uvBuffer: MTLBuffer?
     private var lightBuffer: MTLBuffer?
+    private var lightPMFBuffer: MTLBuffer?
+    private var lightCDFBuffer: MTLBuffer?
     private var gpuLightCount: UInt32 = 0
     private var emissiveTriangleBuffer: MTLBuffer?
     private var emissiveTriangleCount: UInt32 = 0
@@ -63,6 +65,7 @@ public class WavefrontIntegrator: Integrator {
     private var envMapConditionalCDF: MTLBuffer?
     private var envMapCompensatedMarginalCDF: MTLBuffer?
     private var envMapCompensatedConditionalCDF: MTLBuffer?
+    private var rgb2specDataBuffer: MTLBuffer?
     
     struct MaterialCacheKey: Hashable {
         let matId: ObjectIdentifier
@@ -104,6 +107,11 @@ public class WavefrontIntegrator: Integrator {
         self.processMediumRaysPipeline = processMediumPipeline
         self.traceShadowRaysPipeline = traceShadowPipeline
         self.accumulateShadowContributionsPipeline = accumulateShadowPipeline
+
+        guard let dataBuffer = Self.loadRGB2SpecBuffer(device: context.device) else {
+            fatalError("Failed to load runtime rgb2spec table buffers")
+        }
+        self.rgb2specDataBuffer = dataBuffer
     }
 
     private func threadgroupSize(for pipeline: MTLComputePipelineState) -> MTLSize {
@@ -116,6 +124,121 @@ public class WavefrontIntegrator: Integrator {
     private func threadgroupWidth1D(for pipeline: MTLComputePipelineState) -> Int {
         let width = max(1, pipeline.threadExecutionWidth)
         return max(1, min(pipeline.maxTotalThreadsPerThreadgroup, width * 4))
+    }
+
+    private static func loadRGB2SpecBuffer(device: MTLDevice) -> MTLBuffer? {
+        let expectedScaleBytes = 64 * MemoryLayout<Float>.stride
+        let expectedCoeffCount = 3 * 64 * 64 * 64 * 3
+        let expectedCoeffBytes = expectedCoeffCount * MemoryLayout<Float>.stride
+        let sensorCurveCount = 471 // 360...830 inclusive
+        let sensorParamCount = 16 + (3 * sensorCurveCount) // params + optional R/G/B curves
+        let sensorParamBytes = sensorParamCount * MemoryLayout<Float>.stride
+
+        func candidateURLs(fileName: String) -> [URL] {
+            var urls: [URL] = []
+            if let bundleURL = Bundle.main.url(forResource: fileName, withExtension: nil) {
+                urls.append(bundleURL)
+            }
+            // Fallback for development runs where resources are kept in source tree.
+            let sourceRoot = URL(fileURLWithPath: #filePath)
+                .deletingLastPathComponent() // Metal
+                .deletingLastPathComponent() // Core
+                .deletingLastPathComponent() // mac_pbrt
+            urls.append(sourceRoot.appendingPathComponent("Resources/rgb2spec/\(fileName)"))
+            return urls
+        }
+
+        func loadData(fileName: String, expectedBytes: Int) -> Data? {
+            for url in candidateURLs(fileName: fileName) {
+                if let data = try? Data(contentsOf: url), data.count == expectedBytes {
+                    return data
+                }
+            }
+            return nil
+        }
+
+        guard let scaleData = loadData(fileName: "srgb_scale_f32.bin", expectedBytes: expectedScaleBytes),
+              let coeffData = loadData(fileName: "srgb_coeff_f32.bin", expectedBytes: expectedCoeffBytes) else {
+            return nil
+        }
+
+        var imagingRatio: Float = 1.0
+        if let v = ProcessInfo.processInfo.environment["PBRT_SENSOR_IMAGING_RATIO"].flatMap(Float.init), v > 0 {
+            imagingRatio = v
+        } else {
+            let exposure = ProcessInfo.processInfo.environment["PBRT_SENSOR_EXPOSURE_TIME"].flatMap(Float.init) ?? 1.0
+            let iso = ProcessInfo.processInfo.environment["PBRT_SENSOR_ISO"].flatMap(Float.init) ?? 100.0
+            imagingRatio = max(1e-6, exposure * iso / 100.0)
+        }
+
+        // Default PBRT-like output matrix for RGBFilm with cie1931 sensor:
+        // outputRGBFromSensorRGB = RGBFromXYZ * identity.
+        var outputMatrix: [Float] = [
+             3.2406, -1.5372, -0.4986,
+            -0.9689,  1.8758,  0.0415,
+             0.0557, -0.2040,  1.0570
+        ]
+        if let mStr = ProcessInfo.processInfo.environment["PBRT_SENSOR_OUTPUT_MATRIX"] {
+            let vals = mStr
+                .split { $0 == "," || $0 == " " || $0 == ";" || $0 == "\t" || $0 == "\n" }
+                .compactMap { Float($0) }
+            if vals.count >= 9 {
+                outputMatrix = Array(vals.prefix(9))
+            }
+        }
+
+        var sensorTail = [Float](repeating: 0, count: sensorParamCount)
+        sensorTail[0] = imagingRatio
+        for i in 0..<9 { sensorTail[1 + i] = outputMatrix[i] }
+        sensorTail[10] = 0.0 // sensor mode: 0 = cie1931 XYZ, 1 = custom curves
+        sensorTail[11] = 360.0
+        sensorTail[12] = 830.0
+        sensorTail[13] = Float(sensorCurveCount)
+
+        if let curvesPath = ProcessInfo.processInfo.environment["PBRT_SENSOR_CURVES_CSV"],
+           let curveData = try? String(contentsOfFile: curvesPath, encoding: .utf8) {
+            var r = [Float](repeating: 0, count: sensorCurveCount)
+            var g = [Float](repeating: 0, count: sensorCurveCount)
+            var b = [Float](repeating: 0, count: sensorCurveCount)
+            var count = 0
+
+            let lines = curveData.split(whereSeparator: \.isNewline)
+            for raw in lines {
+                let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                if line.isEmpty || line.hasPrefix("#") { continue }
+                let parts = line.split { $0 == "," || $0 == ";" || $0 == " " || $0 == "\t" }
+                if parts.count < 4 { continue }
+                guard let wl = Int(parts[0]),
+                      let rv = Float(parts[1]),
+                      let gv = Float(parts[2]),
+                      let bv = Float(parts[3]) else { continue }
+                if wl < 360 || wl > 830 { continue }
+                let idx = wl - 360
+                r[idx] = rv
+                g[idx] = gv
+                b[idx] = bv
+                count += 1
+            }
+
+            if count > 0 {
+                sensorTail[10] = 1.0
+                let base = 16
+                for i in 0..<sensorCurveCount {
+                    sensorTail[base + i] = r[i]
+                    sensorTail[base + sensorCurveCount + i] = g[i]
+                    sensorTail[base + 2 * sensorCurveCount + i] = b[i]
+                }
+            }
+        }
+
+        var combined = Data()
+        combined.reserveCapacity(expectedScaleBytes + expectedCoeffBytes + sensorParamBytes)
+        combined.append(scaleData)
+        combined.append(coeffData)
+        sensorTail.withUnsafeBytes { combined.append(contentsOf: $0) }
+        return combined.withUnsafeBytes { ptr in
+            device.makeBuffer(bytes: ptr.baseAddress!, length: ptr.count, options: .storageModeShared)
+        }
     }
     private func loadGPUTexture(tex: Texture<Spectrumf>, textures: inout [MTLTexture], textureMap: inout [String: Int32], textureLoader: MTKTextureLoader) -> Int32 {
         var targetImgTex: ImageTexture<Spectrumf>? = nil
@@ -302,6 +425,8 @@ public class WavefrontIntegrator: Integrator {
                     } else if let glass = mat as? GlassMaterial {
                         type = 2
                         albedoColor = glass.kt.evaluate(si: dummySI).toSIMD3()
+                        albedoTexIndex = loadGPUTexture(tex: glass.kt, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
+                        k = glass.kr.evaluate(si: dummySI).toSIMD3() // Glass reflection color (Kr)
                         var ur = glass.uRoughness.evaluate(si: dummySI)
                         var vr = glass.vRoughness.evaluate(si: dummySI)
                         if glass.remapRoughness {
@@ -309,8 +434,17 @@ public class WavefrontIntegrator: Integrator {
                             vr = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: vr)
                         }
                         roughness = simd_float2(ur, vr)
-                        let etaVal = glass.index.evaluate(si: dummySI)
+                        if let etaTex = glass.etaSpectrum {
+                            eta = etaTex.evaluate(si: dummySI).toSIMD3()
+                        } else {
+                            let etaVal = glass.index.evaluate(si: dummySI)
+                            eta = simd_float3(etaVal, etaVal, etaVal)
+                        }
+                    } else if let thin = mat as? ThinDielectricMaterial {
+                        type = 5
+                        let etaVal = thin.index.evaluate(si: dummySI)
                         eta = simd_float3(etaVal, etaVal, etaVal)
+                        albedoColor = simd_float3(1.0, 1.0, 1.0)
                     } else if let metal = mat as? MetalMaterial {
                         type = 3
                         albedoColor = metal.eta.evaluate(si: dummySI).toSIMD3()
@@ -434,6 +568,8 @@ public class WavefrontIntegrator: Integrator {
                     } else if let glass = mat as? GlassMaterial {
                         type = 2
                         albedoColor = glass.kt.evaluate(si: dummySI).toSIMD3()
+                        albedoTexIndex = loadGPUTexture(tex: glass.kt, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
+                        k = glass.kr.evaluate(si: dummySI).toSIMD3() // Glass reflection color (Kr)
                         var ur = glass.uRoughness.evaluate(si: dummySI)
                         var vr = glass.vRoughness.evaluate(si: dummySI)
                         if glass.remapRoughness {
@@ -441,8 +577,17 @@ public class WavefrontIntegrator: Integrator {
                             vr = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: vr)
                         }
                         roughness = simd_float2(ur, vr)
-                        let etaVal = glass.index.evaluate(si: dummySI)
+                        if let etaTex = glass.etaSpectrum {
+                            eta = etaTex.evaluate(si: dummySI).toSIMD3()
+                        } else {
+                            let etaVal = glass.index.evaluate(si: dummySI)
+                            eta = simd_float3(etaVal, etaVal, etaVal)
+                        }
+                    } else if let thin = mat as? ThinDielectricMaterial {
+                        type = 5
+                        let etaVal = thin.index.evaluate(si: dummySI)
                         eta = simd_float3(etaVal, etaVal, etaVal)
+                        albedoColor = simd_float3(1.0, 1.0, 1.0)
                     } else if let metal = mat as? MetalMaterial {
                         type = 3
                         albedoColor = metal.eta.evaluate(si: dummySI).toSIMD3()
@@ -486,6 +631,9 @@ public class WavefrontIntegrator: Integrator {
     public func render(scene: PBRTScene, progress: ((Double) -> Void)?) {
         let res = film.fullResolution
         let nPixels = res.x * res.y
+        let worldBounds = scene.worldBound()
+        let worldDiag = worldBounds.pMax - worldBounds.pMin
+        let sceneRadius = max(0.001, simd_length(worldDiag.toSIMD3()) * 0.5)
         let sortedHomogeneousNames = scene.namedMedia.keys.sorted().filter { scene.namedMedia[$0] is HomogeneousMedium }
         var mediumNameToSlot: [String: Int32] = [:]
         var mediumSigmaTValues: [simd_float3] = []
@@ -765,6 +913,12 @@ public class WavefrontIntegrator: Integrator {
                     let boundsScale = simd_float2(tan(fov * Float.pi / 180.0 * 0.5), 0)
                     return GPU_Light(color: proj.I.toSIMD3(), position: proj.pLight.toSIMD3(), direction: simd_float3(0,0,0), type: 5, worldToLight: T, coneAngles: boundsScale, texIndex: mapIndex)
                 } else if let area = light as? DiffuseAreaLight {
+                    // When emissive triangles are available, they provide the
+                    // geometric area-light sampling path. Skip the legacy
+                    // analytic area-light approximation to avoid mixed estimators.
+                    if self.emissiveTriangleCount > 0 {
+                        return nil
+                    }
                     let bounds = area.shape.bounds()
                     let cx = (bounds.pMin.x + bounds.pMax.x) * 0.5
                     let cy = (bounds.pMin.y + bounds.pMax.y) * 0.5
@@ -788,9 +942,65 @@ public class WavefrontIntegrator: Integrator {
                 // Create a dummy light buffer to satisfy Metal function signatures
                 var dummyLight = GPU_Light(color: .zero, position: .zero, direction: .zero, type: 0)
                 self.lightBuffer = context.device.makeBuffer(bytes: &dummyLight, length: MemoryLayout<GPU_Light>.stride, options: .storageModeShared)
+                var unit: Float = 1.0
+                self.lightPMFBuffer = context.device.makeBuffer(bytes: &unit, length: MemoryLayout<Float>.stride, options: .storageModeShared)
+                self.lightCDFBuffer = context.device.makeBuffer(bytes: &unit, length: MemoryLayout<Float>.stride, options: .storageModeShared)
                 self.gpuLightCount = 0
             } else {
                 self.lightBuffer = context.device.makeBuffer(bytes: gpuLights, length: gpuLights.count * MemoryLayout<GPU_Light>.stride, options: .storageModeShared)
+                var weights = [Float](repeating: 1.0, count: gpuLights.count)
+                let pi = Float.pi
+                let radius2 = sceneRadius * sceneRadius
+                @inline(__always) func luminance(_ c: simd_float3) -> Float {
+                    max(1e-6, 0.2126 * c.x + 0.7152 * c.y + 0.0722 * c.z)
+                }
+                for i in gpuLights.indices {
+                    let l = gpuLights[i]
+                    let lum = luminance(l.color)
+                    var w = lum
+                    switch l.type {
+                    case 0: // PointLight::Phi ~ 4*pi*I
+                        w = (4.0 * pi) * lum
+                    case 1: // DistantLight::Phi ~ pi*R^2*L
+                        w = pi * radius2 * lum
+                    case 2: // InfiniteLight::Phi ~ 4*pi*pi*R^2*L(avg env)
+                        let envAvg = max(1.0, l.envMapSizeIntegral.z)
+                        w = 4.0 * pi * pi * radius2 * lum * envAvg
+                    case 3: // SpotLight::Phi from cone falloff integral
+                        let cosTotalWidth = l.coneAngles.x
+                        let cosFalloffStart = l.coneAngles.y
+                        let coneIntegral = max(1e-4, (1.0 - cosFalloffStart) + 0.5 * (cosFalloffStart - cosTotalWidth))
+                        w = 2.0 * pi * coneIntegral * lum
+                    case 4: // Goniometric light (point-like base)
+                        w = (4.0 * pi) * lum
+                    case 5: // Projection light (cone-like approximation)
+                        let t = max(0.0, l.coneAngles.x)
+                        let cosTheta = 1.0 / sqrt(max(1e-6, 1.0 + 2.0 * t * t))
+                        let solidAngleApprox = max(1e-4, 2.0 * pi * (1.0 - cosTheta))
+                        w = solidAngleApprox * lum
+                    case 6: // DiffuseAreaLight::Phi ~ pi * area * Le
+                        let area = max(1e-6, l.coneAngles.x)
+                        w = pi * area * lum
+                    default:
+                        w = lum
+                    }
+                    weights[i] = max(1e-6, w)
+                }
+                var sumW: Float = weights.reduce(0, +)
+                if sumW <= 0 {
+                    weights = [Float](repeating: 1.0 / Float(weights.count), count: weights.count)
+                } else {
+                    for i in weights.indices { weights[i] /= sumW }
+                }
+                var cdf = [Float](repeating: 0, count: weights.count)
+                var accum: Float = 0
+                for i in weights.indices {
+                    accum += weights[i]
+                    cdf[i] = accum
+                }
+                if !cdf.isEmpty { cdf[cdf.count - 1] = 1.0 }
+                self.lightPMFBuffer = context.device.makeBuffer(bytes: weights, length: weights.count * MemoryLayout<Float>.stride, options: .storageModeShared)
+                self.lightCDFBuffer = context.device.makeBuffer(bytes: cdf, length: cdf.count * MemoryLayout<Float>.stride, options: .storageModeShared)
                 self.gpuLightCount = UInt32(gpuLights.count)
             }
         }
@@ -839,7 +1049,7 @@ public class WavefrontIntegrator: Integrator {
         let threadsPerGrid = MTLSize(width: res.x, height: res.y, depth: 1)
         let shadowQueueMultiplier = (nPixels <= 1_000_000) ? 4 : 2
         let shadowQueueCapacity = max(nPixels, 1) * shadowQueueMultiplier
-        let shadowRayStride = 64 // Matches GPU_ShadowRay packed payload size in ShaderTypes.h/Metal.
+        let shadowRayStride = MemoryLayout<GPU_ShadowRay>.stride
         guard let activeRayIndexBuffer = context.device.makeBuffer(length: nPixels * MemoryLayout<UInt32>.stride, options: .storageModePrivate),
               let activeRayCountBuffer = context.device.makeBuffer(length: MemoryLayout<UInt32>.stride, options: .storageModeShared),
               let surfaceHitIndexBuffer = context.device.makeBuffer(length: nPixels * MemoryLayout<UInt32>.stride, options: .storageModePrivate),
@@ -955,6 +1165,7 @@ public class WavefrontIntegrator: Integrator {
                     processMediumEncoder.setBuffer(mediumSigmaTBuffer, offset: 0, index: 5)
                     processMediumEncoder.setBytes(&mediumSlotCount, length: MemoryLayout<UInt32>.size, index: 6)
                     processMediumEncoder.setBuffer(mediumDebugCountBuffer, offset: 0, index: 7)
+                    processMediumEncoder.setBuffer(self.rgb2specDataBuffer, offset: 0, index: 8)
                     let mediumThreads = MTLSize(width: nPixels, height: 1, depth: 1)
                     let mediumTgWidth = max(1, min(processMediumThreadsPerThreadgroupWidth, nPixels))
                     let mediumThreadgroup = MTLSize(width: mediumTgWidth, height: 1, depth: 1)
@@ -973,8 +1184,13 @@ public class WavefrontIntegrator: Integrator {
                     var lightCountValue = self.gpuLightCount
                     escapedEncoder.setBytes(&lightCountValue, length: MemoryLayout<UInt32>.size, index: 6)
                     escapedEncoder.setBytes(&activeRayQueueCapacity, length: MemoryLayout<UInt32>.size, index: 7)
-                    escapedEncoder.setBuffer(self.envMapCompensatedMarginalCDF ?? self.envMapMarginalCDF, offset: 0, index: 8)
-                    escapedEncoder.setBuffer(self.envMapCompensatedConditionalCDF ?? self.envMapConditionalCDF, offset: 0, index: 9)
+                    // Always bind buffers for argument validation, even if no env-map CDFs exist.
+                    escapedEncoder.setBuffer((self.envMapCompensatedMarginalCDF ?? self.envMapMarginalCDF) ?? lightBuffer!, offset: 0, index: 8)
+                    escapedEncoder.setBuffer((self.envMapCompensatedConditionalCDF ?? self.envMapConditionalCDF) ?? lightBuffer!, offset: 0, index: 9)
+                    escapedEncoder.setBuffer(self.rgb2specDataBuffer, offset: 0, index: 10)
+                    var pathDepthEscaped = UInt32(bounce)
+                    escapedEncoder.setBytes(&pathDepthEscaped, length: MemoryLayout<UInt32>.size, index: 11)
+                    escapedEncoder.setBuffer(self.lightPMFBuffer ?? lightBuffer!, offset: 0, index: 12)
                     escapedEncoder.setTexture(self.environmentMap, index: 0)
                     let escapedThreads = MTLSize(width: nPixels, height: 1, depth: 1)
                     let escapedTgWidth = max(1, min(escapedThreadsPerThreadgroupWidth, nPixels))
@@ -1000,6 +1216,9 @@ public class WavefrontIntegrator: Integrator {
                     emissiveEncoder.setBuffer(emissivePrimMapBuf, offset: 0, index: 11)
                     var emissivePrimCount = self.emissivePrimitiveCount
                     emissiveEncoder.setBytes(&emissivePrimCount, length: MemoryLayout<UInt32>.size, index: 12)
+                    emissiveEncoder.setBuffer(self.rgb2specDataBuffer, offset: 0, index: 13)
+                    var pathDepthEmissive = UInt32(bounce)
+                    emissiveEncoder.setBytes(&pathDepthEmissive, length: MemoryLayout<UInt32>.size, index: 14)
                     let emissiveThreads = MTLSize(width: nPixels, height: 1, depth: 1)
                     let emissiveTgWidth = max(1, min(emissiveThreadsPerThreadgroupWidth, nPixels))
                     let emissiveThreadgroup = MTLSize(width: emissiveTgWidth, height: 1, depth: 1)
@@ -1031,7 +1250,7 @@ public class WavefrontIntegrator: Integrator {
                     shadeEncoder.setBuffer(rayBuffer, offset: 0, index: 0)
                     shadeEncoder.setBuffer(hitBuffer, offset: 0, index: 1)
                     shadeEncoder.setBuffer(pixelBuffer, offset: 0, index: 2)
-                    shadeEncoder.setBytes(&resValue, length: MemoryLayout<simd_uint2>.size, index: 3)
+                    shadeEncoder.setBuffer(self.lightPMFBuffer ?? lightBuffer!, offset: 0, index: 3)
                     shadeEncoder.setBuffer(vBuf, offset: 0, index: 4)
                     shadeEncoder.setBuffer(iBuf, offset: 0, index: 5)
                     shadeEncoder.setBuffer(nBuf, offset: 0, index: 13)
@@ -1082,6 +1301,7 @@ public class WavefrontIntegrator: Integrator {
                     shadeEncoder.setBytes(&shadowCapacityValue, length: MemoryLayout<UInt32>.size, index: 27)
                     shadeEncoder.setBuffer(shadowOverflowCountBuffer, offset: 0, index: 28)
                     shadeEncoder.setBuffer(mediumDebugCountBuffer, offset: 0, index: 29)
+                    shadeEncoder.setBuffer(self.rgb2specDataBuffer, offset: 0, index: 30)
 
                     let shadeThreads = MTLSize(width: nPixels, height: 1, depth: 1)
                     let shadeTgWidth = max(1, min(shadeThreadsPerThreadgroupWidth, nPixels))
