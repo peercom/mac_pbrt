@@ -27,7 +27,7 @@ However, the renderer is still not PBRT-wavefront-equivalent in several high-imp
 Largest remaining image-impact gaps are now:
 1. Sensor/film path is still a shader-side approximation, not PBRT `PixelSensor` + film output transform pipeline.
 2. `coateddiffuse` on GPU is still a simplified two-lobe approximation, not PBRT layered random-walk coating.
-3. Light-sampling architecture remains mixed/non-PBRT (metal/plastic/coated/hair still loop all lights).
+3. Hair path still lacks PBRT-style direct-light (NEE) sampling.
 4. Light PMF construction remains heuristic and not PBRT LightSampler strategy-equivalent.
 5. Spectral transport is improved but still hybrid in multiple stages.
 6. Media handling remains Beer attenuation-only and does not match PBRT wavefront volumetric scattering.
@@ -59,19 +59,30 @@ Largest remaining image-impact gaps are now:
 - Impact:
   - Biggest remaining material-appearance gap for scenes like BMW floor/body reflection behavior and coated dielectrics.
 
-### P0-3. Light Sampling Strategy Diverges from PBRT LightSampler PMF
+### P0-3. Direct-Light Estimator: Major Contract Mismatches Closed; Residual Spawn Approximation Remains
 - PBRT behavior:
-  - Samples one light by PMF (`lightSampler.Sample(...)`) and folds PMF into MIS consistently.
-  - Evidence: `pbrt-v4/src/pbrt/wavefront/surfscatter.cpp`.
+  - `LightLiSample::L` is emitted radiance `Le`, not `Le / p_light`; PDFs are carried separately and only enter via MIS denominator state (`r_u/r_l`).
+  - `LightSampleContext` offset is used for light selection/sample PDFs, while visibility ray origin is spawned independently via `SpawnRayTo(w.pi, w.n, ..., ls->pLight.pi, ls->pLight.n)`.
+  - Evidence: `pbrt-v4/src/pbrt/lights.h:581-604`, `pbrt-v4/src/pbrt/lights.cpp:739-761`, `pbrt-v4/src/pbrt/wavefront/surfscatter.cpp:266-310`.
 - Current Swift/Metal behavior:
-  - Matte and rough-dielectric branches now sample one light via runtime PMF and include `p(light)` in MIS terms.
-  - Escaped-ray infinite-light MIS denominator now multiplies directional PDF by `p(light)`.
-  - Metal/plastic/coated/hair branches still iterate all lights at each shading point.
-  - Evidence: `Sources/mac_pbrt/Shaders/Kernels.metal`.
+  - This revision realigns helper contracts to PBRT-style `Li == Le` for sampled infinite/area/emissive lights and keeps light PDF exclusively in MIS denominator state (`r_l`).
+  - It also removes direct use of context-offset origins for visibility rays and restores per-light directional spawn offsets for queued and inline-shadow paths.
+  - Remaining gap: visibility rays are still a one-sided source offset approximation and do not yet implement full PBRT two-ended `SpawnRayTo(..., ls->pLight.n)` endpoint offsetting.
+  - Evidence: `Sources/mac_pbrt/Shaders/Kernels.metal:830-852`, `879-923`, `988-994`, direct-light branches in `mat.type == 0/2/3/4/7`.
 - Impact:
-  - Different variance and weighting behavior, especially as light count/distribution complexity grows.
+  - Major direct-light weighting mismatch is resolved; residual differences are now mostly edge-case self-intersection/precision behavior.
 
-### P0-4. Light PMF Construction Is Heuristic, Not PBRT LightSampler Strategy
+### P0-4. Hair Direct Lighting Missing
+- PBRT behavior:
+  - Hair is `GlossyReflection` and still participates in the generic non-specular direct-light sampling path.
+  - Evidence: `pbrt-v4/src/pbrt/bxdfs.h:946`, `pbrt-v4/src/pbrt/wavefront/surfscatter.cpp:263-315`.
+- Current Swift/Metal behavior:
+  - Hair branch only samples indirect bounce; there is no direct-light shadow-ray enqueue path in the hair case.
+  - Evidence: `Sources/mac_pbrt/Shaders/Kernels.metal:2803-2899`.
+- Impact:
+  - Under-lit hair and different convergence/noise characteristics versus PBRT.
+
+### P0-5. Light PMF Construction Is Heuristic, Not PBRT LightSampler Strategy
 - PBRT behavior:
   - Uses selectable LightSampler strategies (uniform/power/BVH/exhaustive) with scene/context-aware PMF queries.
   - Evidence: `pbrt-v4/src/pbrt/lightsamplers.h`, `lightsamplers.cpp`, `wavefront/surfscatter.cpp`.
@@ -154,12 +165,13 @@ Largest remaining image-impact gaps are now:
 ## Updated Priority List
 1. Implement PBRT-equivalent sensor/film conversion path on GPU (PixelSensor semantics + output transform parity).
 2. Port PBRT layered `coateddiffuse` model on GPU (thickness/albedo/g/maxDepth/nsamples behavior), replacing simplified type-4 approximation.
-3. Extend PMF-based one-light sampling and PMF-consistent MIS to metal/plastic/coated/hair branches.
+3. Add PBRT-style hair direct-light (NEE) integration with PMF-consistent MIS.
 4. Align PMF construction and strategy with PBRT LightSampler behavior.
-5. Continue removing hybrid RGB/scalar shortcuts in direct/indirect transport stages.
-6. Complete rgb2spec semantic parity (especially illuminant semantics).
-7. Expand wavelength secondary-termination parity across remaining transport paths.
-8. Close medium transport parity gap beyond Beer attenuation.
+5. Complete full PBRT `SpawnRayTo`-equivalent two-ended shadow ray offseting (source + sampled-light endpoint) where geometry data is available.
+6. Continue removing hybrid RGB/scalar shortcuts in direct/indirect transport stages.
+7. Complete rgb2spec semantic parity (especially illuminant semantics).
+8. Expand wavelength secondary-termination parity across remaining transport paths.
+9. Close medium transport parity gap beyond Beer attenuation.
 
 ## Maintenance Protocol (Keep This File Current)
 - Update cadence: refresh this file every 3 commits that touch rendering/math, or immediately after any P0 parity change.
@@ -313,4 +325,23 @@ Largest remaining image-impact gaps are now:
 - 2026-02-27 (rev+26): Extended PBRT light-sampling context offset parity to reflective branches.
   - Shader direct-light paths for metal (`type == 3`), plastic/coated (`type == 4/7`), and matte (`type == 0`) now use a single per-hit context origin based on PBRT offset semantics (`+wo` for reflective-only BSDFs), replacing per-light-direction origin flipping.
   - This unifies shadow-ray spawn behavior across queued and inline-shadow fallbacks and reduces divergence from PBRT `LightSampleContext` + `SpawnRayTo` usage.
+  - Build: Debug `xcodebuild` succeeds.
+- 2026-02-27 (rev+27): Deep re-audit and commit-by-commit verification against PBRT source.
+  - Scope: verified all rendering commits after merge-base `2b0bf64` against PBRT wavefront/lights/bxdf references.
+  - Verified aligned:
+    - `rev+20` (`f184d3d`) queued-shadow per-sample `r_u/r_l` PDF factoring and denominator handling matches PBRT `surfscatter`/`integrator` MIS structure.
+    - `rev+22..24` (`b3928b1`, `63c2baf`, `c4769d5`) coateddiffuse/plastic type split and payload isolation are structurally consistent with PBRT material separation.
+  - Verified partial-but-intentional:
+    - `rev+21` (`8398a69`) coated parameter upload is faithful input plumbing but still feeds an approximate shader model (not PBRT layered random walk).
+  - Verified NOT aligned (must-fix):
+    - `rev+25..26` (`2b31cc0`, `f9ddd4d`) applied LightSampleContext offset semantics directly to shadow-ray origin. PBRT uses context offset only for light selection/PDF (`ctx.pi`) and still spawns visibility rays via `SpawnRayTo(w.pi, w.n, ..., ls->pLight.pi, ls->pLight.n)`.
+    - Light sampling helper contract remains non-PBRT: area/infinite/emissive helpers provide `Li` scaled by `1/p_light` while MIS denominator also includes light PDF in `r_l`; PBRT `LightLiSample::L` is emitted radiance `Le` with PDF handled separately.
+  - Updated priorities to reflect these first-principles findings.
+- 2026-02-27 (rev+28): Closed the two must-fix mismatches from rev+27.
+  - Shader light-sampling helpers now return emitted radiance (`Le`) instead of `Le / p_light` for:
+    - infinite lights (`sample_infinite_light`),
+    - approximate area lights (`sample_area_light`),
+    - emissive triangles (`sample_emissive_triangle`).
+  - Direct-light branches (`matte`, `rough dielectric`, `metal`, `plastic/coated`) now spawn visibility rays from per-light directional source offsets (`spawn_surface_ray_origin(..., L)`) instead of reusing LightSampleContext-style origins.
+  - This restores PBRT-aligned estimator structure (`Ld = beta * Le`, PDFs only in `r_u/r_l` denominator state) while keeping current queue architecture.
   - Build: Debug `xcodebuild` succeeds.

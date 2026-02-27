@@ -848,7 +848,7 @@ inline void sample_infinite_light(thread RNG* rng, float3 n, GPU_Light light, te
         
         constexpr sampler linearSampler(coord::normalized, filter::linear, address::clamp_to_edge);
         float4 texel = envMap.sample(linearSampler, uv);
-        Li = texel.xyz * light.color / p_light;
+        Li = texel.xyz * light.color;
     } else {
         // Fallback Uniform Hemisphere
         float r1 = rand_float(rng);
@@ -863,14 +863,14 @@ inline void sample_infinite_light(thread RNG* rng, float3 n, GPU_Light light, te
         L = normalize(L_local.x * ss + L_local.y * ts + L_local.z * n);
         
         p_light = 1.0f / (2.0f * M_PI_F);
-        Li = light.color / p_light;
+        Li = light.color;
         
         if (!is_null_texture(envMap)) {
             float3 d = (light.worldToLight * float4(L, 0.0f)).xyz;
             float2 uv = equal_area_sphere_to_square(d);
             constexpr sampler linearSampler(coord::normalized, filter::linear, address::clamp_to_edge);
             float4 texel = envMap.sample(linearSampler, uv);
-            Li = texel.xyz * light.color / p_light;
+            Li = texel.xyz * light.color;
         }
     }
     dist = 1e30f;
@@ -918,7 +918,7 @@ inline void sample_area_light(thread RNG* rng, float3 hitP, GPU_Light light, thr
     
     // Uniform area sampling: pA = 1/area, convert through geometry term.
     if (cosThetaLight > 0.0f) {
-        Li = light.color * (area * cosThetaLight) / max(dist * dist, 1e-6f);
+        Li = light.color;
         p_light = max(0.0f, (dist * dist) / max(cosThetaLight * area, 1e-8f));
     } else {
         Li = float3(0.0f);
@@ -990,7 +990,7 @@ inline void sample_emissive_triangle(thread RNG* rng, float3 hitP, device GPU_Em
     float triPMF = max(0.0f, cdfHi - cdfLo);
     float pA = triPMF * (1.0f / tri.area);
     p_light = max(0.0f, pA * dist * dist / max(cosThetaLight, 1e-8f));
-    Li = tri.emission * (cosThetaLight / max(dist * dist, 1e-6f)) / max(pA, 1e-8f);
+    Li = tri.emission;
 }
 
 inline float3 clamp_firefly(float3 L, float maxLuminance) {
@@ -1628,9 +1628,6 @@ kernel void shade_surface(
         // PBRT-like direct lighting for rough dielectric (non-delta only), with MIS.
         if (!effectivelySmooth) {
             float3 radiance = float3(0.0f);
-            // PBRT parity: dielectric has both reflection and transmission lobes, so
-            // light-sampling context is offset using -wo rather than per-light direction.
-            float3 directCtxOrigin = spawn_surface_ray_origin(hit.p, geom_n, n, -wo);
             RNG rng_dl;
             init_rng(&rng_dl, index, sampleIndex * 3812497ULL + 12345ULL);
             float lightChoicePMF = 1.0f;
@@ -1751,13 +1748,14 @@ kernel void shade_surface(
                 float3 fCosWeighted = f_dl * absCosTheta(wi_l_dl);
                 float3 unoccluded = spectral_direct_estimate_runtime(ray.throughputLambda, ray.lambda, lambdaPDFLocal, Li, fCosWeighted, rgb2specData);
                 float shadowMaxDistance = max(dist - 2e-4f, 1e-4f);
+                float3 shadowOrigin = spawn_surface_ray_origin(hit.p, geom_n, n, L);
 
                 bool useQueuedShadow = (enableQueuedShadowRays != 0u);
                 if (useQueuedShadow) {
                     uint out = atomic_fetch_add_explicit(&shadowRayCount[0], 1u, memory_order_relaxed);
                     if (out < shadowQueueCapacity) {
                         GPU_ShadowRay s;
-                        s.origin = directCtxOrigin;
+                        s.origin = shadowOrigin;
                         s.direction = L;
                         s.maxDistance = shadowMaxDistance;
                         s.pixelIndex = index;
@@ -1769,7 +1767,7 @@ kernel void shade_surface(
                     } else {
                         atomic_fetch_add_explicit(&shadowQueueOverflowCount[0], 1u, memory_order_relaxed);
                         raytracing::ray shadowRay;
-                        shadowRay.origin = directCtxOrigin;
+                        shadowRay.origin = shadowOrigin;
                         shadowRay.direction = L;
                         shadowRay.min_distance = 0.0f;
                         shadowRay.max_distance = shadowMaxDistance;
@@ -1784,7 +1782,7 @@ kernel void shade_surface(
                     }
                 } else {
                     raytracing::ray shadowRay;
-                    shadowRay.origin = directCtxOrigin;
+                    shadowRay.origin = shadowOrigin;
                     shadowRay.direction = L;
                     shadowRay.min_distance = 0.0f;
                     shadowRay.max_distance = shadowMaxDistance;
@@ -2063,8 +2061,6 @@ kernel void shade_surface(
         float p_light_infinite = 1.0f;
         float lightChoicePMF = 1.0f;
         uint sampledLightIndex = 0u;
-        // PBRT parity: reflective-only BSDF light-sampling context offsets along +wo.
-        float3 directCtxOrigin = spawn_surface_ray_origin(hit.p, geom_n, n, wo);
         if (lightCount > 0u) {
             float uLight = rand_float(&rng_dl);
             sampledLightIndex = sample_light_index_from_pmf(lightPMF, lightCount, uLight);
@@ -2188,13 +2184,14 @@ kernel void shade_surface(
                     float3 unoccluded = spectral_direct_estimate_runtime(ray.throughputLambda, ray.lambda, ray.lambdaPDF, Li, fCosWeighted, rgb2specData);
 
                     float shadowMaxDistance = max(dist - 2e-4f, 1e-4f);
+                    float3 shadowOrigin = spawn_surface_ray_origin(hit.p, geom_n, n, L);
 
                     bool useQueuedShadow = (enableQueuedShadowRays != 0u);
                     if (useQueuedShadow) {
                         uint out = atomic_fetch_add_explicit(&shadowRayCount[0], 1u, memory_order_relaxed);
                         if (out < shadowQueueCapacity) {
                             GPU_ShadowRay s;
-                            s.origin = directCtxOrigin;
+                            s.origin = shadowOrigin;
                             s.direction = L;
                             s.maxDistance = shadowMaxDistance;
                             s.pixelIndex = index;
@@ -2206,7 +2203,7 @@ kernel void shade_surface(
                         } else {
                             atomic_fetch_add_explicit(&shadowQueueOverflowCount[0], 1u, memory_order_relaxed);
                             raytracing::ray shadowRay;
-                            shadowRay.origin = directCtxOrigin;
+                            shadowRay.origin = shadowOrigin;
                             shadowRay.direction = L;
                             shadowRay.min_distance = 0.0f;
                             shadowRay.max_distance = shadowMaxDistance;
@@ -2222,7 +2219,7 @@ kernel void shade_surface(
                         }
                     } else {
                         raytracing::ray shadowRay;
-                        shadowRay.origin = directCtxOrigin;
+                        shadowRay.origin = shadowOrigin;
                         shadowRay.direction = L;
                         shadowRay.min_distance = 0.0f;
                         shadowRay.max_distance = shadowMaxDistance;
@@ -2411,8 +2408,6 @@ kernel void shade_surface(
         init_rng(&rng_dl, index, sampleIndex * 3812497ULL + 12345ULL);
         float lightChoicePMF = 1.0f;
         uint sampledLightIndex = 0u;
-        // PBRT parity: plastic/coated are reflective-only at surface context.
-        float3 directCtxOrigin = spawn_surface_ray_origin(hit.p, geom_n, n, wo);
         if (lightCount > 0u) {
             float uLight = rand_float(&rng_dl);
             sampledLightIndex = sample_light_index_from_pmf(lightPMF, lightCount, uLight);
@@ -2555,13 +2550,14 @@ kernel void shade_surface(
                 float3 unoccluded = spectral_direct_estimate_runtime(ray.throughputLambda, ray.lambda, ray.lambdaPDF, Li, fCosWeighted, rgb2specData);
 
                 float shadowMaxDistance = max(dist - 2e-4f, 1e-4f);
+                float3 shadowOrigin = spawn_surface_ray_origin(hit.p, geom_n, n, L);
 
                 bool useQueuedShadow = (enableQueuedShadowRays != 0u);
                 if (useQueuedShadow) {
                     uint out = atomic_fetch_add_explicit(&shadowRayCount[0], 1u, memory_order_relaxed);
                             if (out < shadowQueueCapacity) {
                                 GPU_ShadowRay s;
-                                s.origin = directCtxOrigin;
+                                s.origin = shadowOrigin;
                                 s.direction = L;
                         s.maxDistance = shadowMaxDistance;
                                 s.pixelIndex = index;
@@ -2573,7 +2569,7 @@ kernel void shade_surface(
                             } else {
                                 atomic_fetch_add_explicit(&shadowQueueOverflowCount[0], 1u, memory_order_relaxed);
                                 raytracing::ray shadowRay;
-                        shadowRay.origin = directCtxOrigin;
+                        shadowRay.origin = shadowOrigin;
                         shadowRay.direction = L;
                         shadowRay.min_distance = 0.0f;
                         shadowRay.max_distance = shadowMaxDistance;
@@ -2589,7 +2585,7 @@ kernel void shade_surface(
                     }
                 } else {
                     raytracing::ray shadowRay;
-                    shadowRay.origin = directCtxOrigin;
+                    shadowRay.origin = shadowOrigin;
                     shadowRay.direction = L;
                     shadowRay.min_distance = 0.0f;
                     shadowRay.max_distance = shadowMaxDistance;
@@ -2908,8 +2904,6 @@ kernel void shade_surface(
         init_rng(&rng_dl, index, sampleIndex * 3812497ULL + 34567ULL);
         float lightChoicePMF = 1.0f;
         uint sampledLightIndex = 0u;
-        // PBRT parity: matte is reflective-only; offset context along +wo.
-        float3 directCtxOrigin = spawn_surface_ray_origin(hit.p, geom_n, n, -ray.direction);
         if (lightCount > 0u) {
             float uLight = rand_float(&rng_dl);
             sampledLightIndex = sample_light_index_from_pmf(lightPMF, lightCount, uLight);
@@ -3030,13 +3024,14 @@ kernel void shade_surface(
             float3 unoccluded = spectral_direct_estimate_runtime(ray.throughputLambda, ray.lambda, ray.lambdaPDF, Li, fCosWeighted, rgb2specData);
 
             float shadowMaxDistance = max(dist - 2e-4f, 1e-4f);
+            float3 shadowOrigin = spawn_surface_ray_origin(hit.p, geom_n, n, L);
 
             bool useQueuedShadow = (enableQueuedShadowRays != 0u);
             if (useQueuedShadow) {
                 uint out = atomic_fetch_add_explicit(&shadowRayCount[0], 1u, memory_order_relaxed);
                     if (out < shadowQueueCapacity) {
                         GPU_ShadowRay s;
-                        s.origin = directCtxOrigin;
+                        s.origin = shadowOrigin;
                         s.direction = L;
                     s.maxDistance = shadowMaxDistance;
                     s.pixelIndex = index;
@@ -3049,7 +3044,7 @@ kernel void shade_surface(
                         atomic_fetch_add_explicit(&shadowQueueOverflowCount[0], 1u, memory_order_relaxed);
                         // Queue overflow fallback to inline shadow test to avoid silently dropping direct lighting.
                     raytracing::ray shadowRay;
-                    shadowRay.origin = directCtxOrigin;
+                    shadowRay.origin = shadowOrigin;
                     shadowRay.direction = L;
                     shadowRay.min_distance = 0.0f;
                     shadowRay.max_distance = shadowMaxDistance;
@@ -3066,7 +3061,7 @@ kernel void shade_surface(
             } else {
                 // Shadow Ray
                 raytracing::ray shadowRay;
-                shadowRay.origin = directCtxOrigin;
+                shadowRay.origin = shadowOrigin;
                 shadowRay.direction = L;
                 shadowRay.min_distance = 0.0f;
                 shadowRay.max_distance = shadowMaxDistance;
