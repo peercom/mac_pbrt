@@ -213,10 +213,10 @@ struct ContentView: View {
     var headerView: some View {
         HStack {
             VStack(alignment: .leading) {
-                Text("PBRT Swift")
+                Text("RayLoom")
                     .font(.system(size: 32, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
-                Text("Physically Based Rendering Engine")
+                Text("A native macOS physically-based renderer with PBRT scene support.")
                     .font(.subheadline)
                     .foregroundStyle(.gray)
             }
@@ -981,7 +981,7 @@ struct AboutView: View {
 
     var body: some View {
         VStack(spacing: 20) {
-            Text("About PBRT Swift")
+            Text("About RayLoom")
                 .font(.largeTitle)
                 .bold()
 
@@ -998,7 +998,7 @@ struct AboutView: View {
 
             Divider()
 
-            Text("This macOS application brings the PBRT architecture to Swift and accelerates the rendering pipeline using Apple Metal.")
+            Text("A native macOS physically-based renderer with PBRT scene support.")
                 .font(.body)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal)

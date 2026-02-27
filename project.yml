@@ -13,6 +13,8 @@ targets:
           - "**/*.air"
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: com.mac-pbrt.mac-pbrt
+      INFOPLIST_KEY_CFBundleDisplayName: RayLoom
+      INFOPLIST_KEY_CFBundleName: RayLoom
       GENERATE_INFOPLIST_FILE: YES
       ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
       ENABLE_PREVIEWS: YES

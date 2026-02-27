@@ -96,7 +96,7 @@ public class WavefrontIntegrator: Integrator {
             throw SetupError.metalContext(error)
         }
         _ = try context.makeComputePipelineState(functionName: "generate_rays")
-        guard loadRGB2SpecBuffer(device: context.device) != nil else {
+        guard loadRGB2SpecBuffer(device: context.device, cameraExposureTime: nil) != nil else {
             throw SetupError.missingRGB2SpecBuffers
         }
     }
@@ -153,7 +153,9 @@ public class WavefrontIntegrator: Integrator {
         self.traceShadowRaysPipeline = traceShadowPipeline
         self.accumulateShadowContributionsPipeline = accumulateShadowPipeline
 
-        guard let dataBuffer = Self.loadRGB2SpecBuffer(device: context.device) else {
+        let shutterDelta = max(0.0, camera.shutterClose - camera.shutterOpen)
+        let cameraExposureTime: Float? = shutterDelta > 0 ? shutterDelta : nil
+        guard let dataBuffer = Self.loadRGB2SpecBuffer(device: context.device, cameraExposureTime: cameraExposureTime) else {
             throw SetupError.missingRGB2SpecBuffers
         }
         self.rgb2specDataBuffer = dataBuffer
@@ -171,7 +173,7 @@ public class WavefrontIntegrator: Integrator {
         return max(1, min(pipeline.maxTotalThreadsPerThreadgroup, width * 4))
     }
 
-    private static func loadRGB2SpecBuffer(device: MTLDevice) -> MTLBuffer? {
+    private static func loadRGB2SpecBuffer(device: MTLDevice, cameraExposureTime: Float?) -> MTLBuffer? {
         let expectedScaleBytes = 64 * MemoryLayout<Float>.stride
         let expectedCoeffCount = 3 * 64 * 64 * 64 * 3
         let expectedCoeffBytes = expectedCoeffCount * MemoryLayout<Float>.stride
@@ -211,9 +213,11 @@ public class WavefrontIntegrator: Integrator {
         if let v = ProcessInfo.processInfo.environment["PBRT_SENSOR_IMAGING_RATIO"].flatMap(Float.init), v > 0 {
             imagingRatio = v
         } else {
-            // Temporary calibration for current display path: keep default scene brightness
-            // stable while sensor/film parity work is still in progress.
-            let exposure = ProcessInfo.processInfo.environment["PBRT_SENSOR_EXPOSURE_TIME"].flatMap(Float.init) ?? (1.0 / 106.856895)
+            // PBRT-style default: imagingRatio = exposureTime * ISO / 100.
+            // Allow env override first, then camera shutter interval when available.
+            let exposure = ProcessInfo.processInfo.environment["PBRT_SENSOR_EXPOSURE_TIME"].flatMap(Float.init) ??
+                           cameraExposureTime ??
+                           (1.0 / 106.856895)
             let iso = ProcessInfo.processInfo.environment["PBRT_SENSOR_ISO"].flatMap(Float.init) ?? 100.0
             imagingRatio = max(1e-6, exposure * iso / 100.0)
         }
