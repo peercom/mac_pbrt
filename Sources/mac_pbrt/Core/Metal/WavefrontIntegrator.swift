@@ -262,7 +262,11 @@ public class WavefrontIntegrator: Integrator {
         }
 
         let sensorName = sensorSettings.sensorName.lowercased()
-        let whiteBalance = sensorSettings.whiteBalance
+        var whiteBalance = sensorSettings.whiteBalance
+        // PBRT default: for non-cie1931 sensors, whitebalance defaults to 6500K.
+        if sensorName != "cie1931", whiteBalance <= 0 {
+            whiteBalance = 6500.0
+        }
         let isoFromScene = sensorSettings.iso > 0 ? sensorSettings.iso : 100.0
 
         var imagingRatio: Float = 1.0
@@ -287,7 +291,7 @@ public class WavefrontIntegrator: Integrator {
             simd_float3(-0.9689, 1.8758, 0.0415),
             simd_float3(0.0557, -0.2040, 1.0570)
         ])
-        if sensorName == "cie1931", whiteBalance > 0 {
+        if whiteBalance > 0 {
             let sourceWhite = daylightWhitePointXY(temperature: whiteBalance)
             let targetWhite = simd_float2(0.3127, 0.3290) // sRGB D65 white point
             let xyzFromSensorRGB = whiteBalanceMatrix(sourceWhiteXY: sourceWhite, targetWhiteXY: targetWhite)

@@ -400,3 +400,6 @@ Largest remaining image-impact gaps are now:
 - 2026-02-27 (rev+40): Sensor max-component clamp semantics aligned with PBRT.
   - Shader sensor clamp now matches PBRT `RGBFilm` behavior: scales sensor RGB uniformly by `maxComponent / max(rgb)` when needed, instead of per-channel clipping.
   - This preserves chromaticity for bright highlights and reduces clamp-induced hue shifts.
+- 2026-02-27 (rev+41): White-balance default semantics moved closer to PBRT.
+  - Sensor setup now follows PBRT default behavior where non-`cie1931` sensors use `whitebalance=6500` when unspecified.
+  - White-balance adaptation is applied consistently in output-matrix setup (instead of being limited to explicit `cie1931` branching).
