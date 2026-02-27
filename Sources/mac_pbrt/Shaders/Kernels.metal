@@ -227,11 +227,10 @@ inline float3 spectral_packet_to_sensor_rgb(float4 L,
     Y += v3 * sample_sensor_curve_runtime(rgb2specData, 1, lambda.w);
     Z += v3 * sample_sensor_curve_runtime(rgb2specData, 2, lambda.w);
 
-    // Average over wavelength samples and normalize by CIE Y integral.
-    constexpr float cieYIntegral = 106.856895f;
+    // PBRT PixelSensor::ToSensorRGB: average over sampled wavelengths and apply imagingRatio.
     float imagingRatio = 1.0f;
     if (rgb2specData) imagingRatio = max(1e-6f, rgb2specData[SENSOR_PARAM_BASE + 0]);
-    return float3(X, Y, Z) * (imagingRatio * (0.25f / cieYIntegral));
+    return float3(X, Y, Z) * (imagingRatio * 0.25f);
 }
 
 inline float3 sensor_rgb_to_output_rgb(float3 sensorRGB,
