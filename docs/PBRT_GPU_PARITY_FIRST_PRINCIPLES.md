@@ -403,3 +403,7 @@ Largest remaining image-impact gaps are now:
 - 2026-02-27 (rev+41): White-balance default semantics moved closer to PBRT.
   - Sensor setup now follows PBRT default behavior where non-`cie1931` sensors use `whitebalance=6500` when unspecified.
   - White-balance adaptation is applied consistently in output-matrix setup (instead of being limited to explicit `cie1931` branching).
+- 2026-02-27 (rev+42): Named sensor curve support loaded from PBRT source tables.
+  - GPU sensor setup now attempts to load non-`cie1931` sensor curves (`<sensor>_r/g/b`) directly from `pbrt-v4/src/pbrt/util/spectrum.cpp` interleaved arrays.
+  - Curves are resampled to the runtime `360..830nm` grid and uploaded through existing sensor-curve runtime parameters.
+  - This closes a major semantic gap where non-`cie1931` names previously always fell back to CIE curves.

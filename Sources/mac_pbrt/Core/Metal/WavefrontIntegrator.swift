@@ -328,7 +328,17 @@ public class WavefrontIntegrator: Integrator {
         sensorTail[14] = maxComponent.isFinite ? max(0.0, maxComponent) : 0.0
 
         if sensorName != "cie1931" {
-            print("Warning: Sensor '\(sensorName)' is not fully implemented on GPU; using cie1931 curves.")
+            if let sensorCurves = loadPBRTNamedSensorCurves(sensorName: sensorName) {
+                sensorTail[10] = 1.0
+                let base = 16
+                for i in 0..<sensorCurveCount {
+                    sensorTail[base + i] = sensorCurves.r[i]
+                    sensorTail[base + sensorCurveCount + i] = sensorCurves.g[i]
+                    sensorTail[base + 2 * sensorCurveCount + i] = sensorCurves.b[i]
+                }
+            } else {
+                print("Warning: Sensor '\(sensorName)' is not available in GPU runtime; using cie1931 curves.")
+            }
         }
 
         if let curvesPath = ProcessInfo.processInfo.environment["PBRT_SENSOR_CURVES_CSV"],
@@ -375,6 +385,118 @@ public class WavefrontIntegrator: Integrator {
         return combined.withUnsafeBytes { ptr in
             device.makeBuffer(bytes: ptr.baseAddress!, length: ptr.count, options: .storageModeShared)
         }
+    }
+
+    private struct NamedSensorCurves {
+        var r: [Float]
+        var g: [Float]
+        var b: [Float]
+    }
+
+    private static func loadPBRTNamedSensorCurves(sensorName: String) -> NamedSensorCurves? {
+        let sourceRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent() // Metal
+            .deletingLastPathComponent() // Core
+            .deletingLastPathComponent() // mac_pbrt
+            .deletingLastPathComponent() // Sources
+        let pbrtSpectrumPath = sourceRoot
+            .appendingPathComponent("pbrt-v4/src/pbrt/util/spectrum.cpp")
+            .path
+        guard let content = try? String(contentsOfFile: pbrtSpectrumPath, encoding: .utf8) else {
+            return nil
+        }
+
+        let prefix = sensorName.lowercased()
+        guard let rPairs = extractInterleavedSpectrum(named: "\(prefix)_r", in: content),
+              let gPairs = extractInterleavedSpectrum(named: "\(prefix)_g", in: content),
+              let bPairs = extractInterleavedSpectrum(named: "\(prefix)_b", in: content) else {
+            return nil
+        }
+
+        return NamedSensorCurves(
+            r: resamplePairsTo360830(pairs: rPairs),
+            g: resamplePairsTo360830(pairs: gPairs),
+            b: resamplePairsTo360830(pairs: bPairs)
+        )
+    }
+
+    private static func extractInterleavedSpectrum(named arrayName: String,
+                                                   in source: String) -> [(wavelength: Float, value: Float)]? {
+        let pattern = #"const\s+Float\s+"# + NSRegularExpression.escapedPattern(for: arrayName) + #"\[\]\s*=\s*\{([^}]*)\}\s*;"#
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.dotMatchesLineSeparators]) else {
+            return nil
+        }
+        let nsSource = source as NSString
+        let allRange = NSRange(location: 0, length: nsSource.length)
+        guard let match = regex.firstMatch(in: source, options: [], range: allRange),
+              match.numberOfRanges >= 2 else {
+            return nil
+        }
+
+        let valuesText = nsSource.substring(with: match.range(at: 1))
+        let numberPattern = #"[+-]?(?:\d+\.\d*|\d*\.\d+|\d+)(?:[eE][+-]?\d+)?"#
+        guard let numberRegex = try? NSRegularExpression(pattern: numberPattern) else {
+            return nil
+        }
+        let valuesNSString = valuesText as NSString
+        let valueRange = NSRange(location: 0, length: valuesNSString.length)
+        let matches = numberRegex.matches(in: valuesText, options: [], range: valueRange)
+        if matches.count < 2 {
+            return nil
+        }
+
+        var numbers: [Float] = []
+        numbers.reserveCapacity(matches.count)
+        for m in matches {
+            let token = valuesNSString.substring(with: m.range)
+            if let v = Float(token) {
+                numbers.append(v)
+            }
+        }
+        if numbers.count < 2 || numbers.count % 2 != 0 {
+            return nil
+        }
+
+        var pairs: [(Float, Float)] = []
+        pairs.reserveCapacity(numbers.count / 2)
+        var i = 0
+        while i + 1 < numbers.count {
+            pairs.append((numbers[i], numbers[i + 1]))
+            i += 2
+        }
+        pairs.sort { $0.0 < $1.0 }
+        return pairs
+    }
+
+    private static func resamplePairsTo360830(pairs: [(wavelength: Float, value: Float)]) -> [Float] {
+        let minWavelength = 360
+        let maxWavelength = 830
+        let count = maxWavelength - minWavelength + 1
+        guard pairs.count >= 2 else {
+            return [Float](repeating: 0, count: count)
+        }
+
+        var out = [Float](repeating: 0, count: count)
+        var seg = 0
+        for lambda in minWavelength...maxWavelength {
+            let wl = Float(lambda)
+            while seg + 1 < pairs.count - 1 && wl > pairs[seg + 1].wavelength {
+                seg += 1
+            }
+            let p0 = pairs[seg]
+            let p1 = pairs[min(seg + 1, pairs.count - 1)]
+            let v: Float
+            if wl < pairs[0].wavelength || wl > pairs[pairs.count - 1].wavelength {
+                v = 0
+            } else if abs(p1.wavelength - p0.wavelength) < 1e-6 {
+                v = p0.value
+            } else {
+                let t = (wl - p0.wavelength) / (p1.wavelength - p0.wavelength)
+                v = p0.value + (p1.value - p0.value) * t
+            }
+            out[lambda - minWavelength] = max(0, v)
+        }
+        return out
     }
     private func loadGPUTexture(tex: Texture<Spectrumf>, textures: inout [MTLTexture], textureMap: inout [String: Int32], textureLoader: MTKTextureLoader) -> Int32 {
         var targetImgTex: ImageTexture<Spectrumf>? = nil
