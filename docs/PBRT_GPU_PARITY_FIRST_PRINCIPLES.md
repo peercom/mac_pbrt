@@ -302,3 +302,7 @@ Largest remaining image-impact gaps are now:
   - Result: plastic (`type == 4`) no longer consumes coateddiffuse-only parameters (`thickness/albedo/g` payload fields), while coateddiffuse (`type == 7`) does.
   - Scope note: branch is still physically shared in code structure; this revision enforces semantic split and prevents cross-behavior leakage as prep for full dedicated layered implementation.
   - Build: Debug `xcodebuild` succeeds.
+- 2026-02-27 (rev+24): Coated-only guards simplified to explicit type checks.
+  - Shader cleanup: removed transient coated-mode flag and switched coated-only branches to direct `mat.type == 7` guards.
+  - Purpose: reduce ambiguity and prevent accidental reintroduction of plastic/coated coupling logic while keeping behavior unchanged.
+  - Build: Debug `xcodebuild` succeeds.

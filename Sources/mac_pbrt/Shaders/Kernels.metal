@@ -2405,7 +2405,6 @@ kernel void shade_surface(
         float alphay = max(0.001f, mat.roughness.y);
         
         float3 wo_l = float3(dot(wo, ss), dot(wo, ts), dot(wo, nShade));
-        bool coatedMode = (mat.type == 7);
         // CoatedDiffuse payload (PBRT params packed into fields reused only for type 7):
         // sigmaA -> layer albedo, betaM -> thickness, betaN -> g.
         float coatThickness = max(0.0f, mat.betaM);
@@ -2524,7 +2523,7 @@ kernel void shade_surface(
                 float F_i = fresnel_dielectric(abs(wi_l.z), 1.0f, mat.eta.x);
                 float F_o = fresnel_dielectric(abs(wo_l.z), 1.0f, mat.eta.x);
                 float3 f_diffuse = albedo * (1.0f - F_i) * (1.0f - F_o) * (1.0f / M_PI_F);
-                if (coatedMode && coatThickness > 0.0f) {
+                if (mat.type == 7 && coatThickness > 0.0f) {
                     float invCosI = 1.0f / max(1e-3f, abs(wi_l.z));
                     float invCosO = 1.0f / max(1e-3f, abs(wo_l.z));
                     float3 Tr = exp(-coatSigmaApprox * (coatThickness * (invCosI + invCosO)));
@@ -2777,7 +2776,7 @@ kernel void shade_surface(
             float F_i = fresnel_dielectric(abs(wi_l.z), 1.0f, mat.eta.x);
             float F_o = fresnel_dielectric(abs(wo_l.z), 1.0f, mat.eta.x);
             f_bounce = albedo * (1.0f - F_i) * (1.0f - F_o) * (1.0f / M_PI_F);
-            if (coatedMode && coatThickness > 0.0f) {
+            if (mat.type == 7 && coatThickness > 0.0f) {
                 float invCosI = 1.0f / max(1e-3f, abs(wi_l.z));
                 float invCosO = 1.0f / max(1e-3f, abs(wo_l.z));
                 float3 Tr = exp(-coatSigmaApprox * (coatThickness * (invCosI + invCosO)));
