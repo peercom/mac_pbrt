@@ -1,85 +1,99 @@
 import Foundation
 
-public struct GlbContent: Sendable {
-    public let jsonData: Data
-    public let binChunk: Data?
-}
-
 public enum GlbReaderError: LocalizedError {
+    case unreadableFile
     case invalidHeader
     case unsupportedVersion(UInt32)
-    case malformedChunk
     case missingJSONChunk
+    case malformedChunk
 
     public var errorDescription: String? {
         switch self {
+        case .unreadableFile: return "Unable to read GLB file"
         case .invalidHeader: return "Invalid GLB header"
-        case .unsupportedVersion(let version): return "Unsupported GLB version: \(version)"
-        case .malformedChunk: return "Malformed GLB chunk"
-        case .missingJSONChunk: return "Missing JSON chunk in GLB"
+        case .unsupportedVersion(let v): return "Unsupported GLB version \(v)"
+        case .missingJSONChunk: return "GLB file is missing JSON chunk"
+        case .malformedChunk: return "GLB file has malformed chunk data"
         }
     }
 }
 
-public enum GlbReader {
-    private static let magic: UInt32 = 0x46546C67 // glTF
-    private static let jsonChunkType: UInt32 = 0x4E4F534A // JSON
-    private static let binChunkType: UInt32 = 0x004E4942 // BIN\0
+public struct GlbFile: Sendable {
+    public let jsonData: Data
+    public let binChunk: Data?
+}
 
-    public static func read(url: URL) throws -> GlbContent {
-        let data = try Data(contentsOf: url)
+public enum GlbReader {
+    private static let headerLength = 12
+    private static let chunkHeaderLength = 8
+
+    private static let magic: UInt32 = 0x46546C67 // glTF
+    private static let chunkJSON: UInt32 = 0x4E4F534A // JSON
+    private static let chunkBIN: UInt32 = 0x004E4942 // BIN\0
+
+    public static func read(url: URL) throws -> GlbFile {
+        guard let data = try? Data(contentsOf: url) else {
+            throw GlbReaderError.unreadableFile
+        }
         return try read(data: data)
     }
 
-    public static func read(data: Data) throws -> GlbContent {
-        guard data.count >= 12 else { throw GlbReaderError.invalidHeader }
+    public static func read(data: Data) throws -> GlbFile {
+        guard data.count >= headerLength else {
+            throw GlbReaderError.invalidHeader
+        }
 
-        let magic = readUInt32LE(data: data, offset: 0)
-        let version = readUInt32LE(data: data, offset: 4)
-        let length = readUInt32LE(data: data, offset: 8)
+        let magicValue = try readU32(data, at: 0)
+        let version = try readU32(data, at: 4)
+        let totalLength = try readU32(data, at: 8)
 
-        guard magic == self.magic, length == data.count else {
+        guard magicValue == magic else {
             throw GlbReaderError.invalidHeader
         }
         guard version == 2 else {
             throw GlbReaderError.unsupportedVersion(version)
         }
+        guard Int(totalLength) <= data.count else {
+            throw GlbReaderError.invalidHeader
+        }
 
-        var cursor = 12
-        var jsonChunk: Data?
-        var binChunk: Data?
+        var offset = headerLength
+        var jsonData: Data?
+        var binData: Data?
 
-        while cursor + 8 <= data.count {
-            let chunkLength = Int(readUInt32LE(data: data, offset: cursor))
-            let chunkType = readUInt32LE(data: data, offset: cursor + 4)
-            cursor += 8
+        while offset + chunkHeaderLength <= Int(totalLength) {
+            let chunkLength = Int(try readU32(data, at: offset))
+            let chunkType = try readU32(data, at: offset + 4)
+            offset += chunkHeaderLength
 
-            guard chunkLength >= 0,
-                  cursor + chunkLength <= data.count else {
+            guard offset + chunkLength <= Int(totalLength) else {
                 throw GlbReaderError.malformedChunk
             }
 
-            let chunkData = data.subdata(in: cursor..<(cursor + chunkLength))
-            cursor += chunkLength
-
-            if chunkType == jsonChunkType {
-                jsonChunk = chunkData
-            } else if chunkType == binChunkType {
-                binChunk = chunkData
+            let chunk = data.subdata(in: offset..<(offset + chunkLength))
+            if chunkType == chunkJSON {
+                jsonData = chunk
+            } else if chunkType == chunkBIN {
+                binData = chunk
             }
+
+            offset += chunkLength
         }
 
-        guard let jsonChunk else {
+        guard let finalJSON = jsonData else {
             throw GlbReaderError.missingJSONChunk
         }
 
-        return GlbContent(jsonData: jsonChunk, binChunk: binChunk)
+        return GlbFile(jsonData: finalJSON, binChunk: binData)
     }
 
-    private static func readUInt32LE(data: Data, offset: Int) -> UInt32 {
-        data.withUnsafeBytes { raw in
-            let ptr = raw.baseAddress!.advanced(by: offset).assumingMemoryBound(to: UInt8.self)
-            return UInt32(ptr[0]) | (UInt32(ptr[1]) << 8) | (UInt32(ptr[2]) << 16) | (UInt32(ptr[3]) << 24)
+    private static func readU32(_ data: Data, at offset: Int) throws -> UInt32 {
+        guard offset + 4 <= data.count else {
+            throw GlbReaderError.malformedChunk
+        }
+        return data.withUnsafeBytes { raw in
+            let base = raw.baseAddress!.advanced(by: offset)
+            return UInt32(littleEndian: base.assumingMemoryBound(to: UInt32.self).pointee)
         }
     }
 }

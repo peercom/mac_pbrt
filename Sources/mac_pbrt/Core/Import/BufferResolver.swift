@@ -1,30 +1,24 @@
 import Foundation
 import simd
 
-public enum GltfBufferError: LocalizedError {
-    case invalidBufferIndex(Int)
-    case invalidBufferViewIndex(Int)
-    case bufferLengthMismatch(expected: Int, actual: Int)
-    case missingBufferURI(index: Int)
-    case missingGLBBinChunk(index: Int)
-    case invalidAccessorIndex(Int)
+public enum GltfBufferResolverError: LocalizedError {
+    case missingBuffer(Int)
+    case invalidBufferURI(String)
+    case invalidBufferView(Int)
+    case invalidAccessor(Int)
     case unsupportedAccessorType(String)
     case unsupportedComponentType(Int)
-    case sparseAccessorsUnsupported
-    case accessorOutOfBounds
+    case outOfBounds
 
     public var errorDescription: String? {
         switch self {
-        case .invalidBufferIndex(let i): return "Invalid buffer index: \(i)"
-        case .invalidBufferViewIndex(let i): return "Invalid bufferView index: \(i)"
-        case .bufferLengthMismatch(let expected, let actual): return "Buffer length mismatch, expected \(expected) bytes, got \(actual)"
-        case .missingBufferURI(let index): return "Missing URI for .gltf buffer at index \(index)"
-        case .missingGLBBinChunk(let index): return "GLB buffer \(index) references BIN chunk but no BIN chunk exists"
-        case .invalidAccessorIndex(let i): return "Invalid accessor index: \(i)"
-        case .unsupportedAccessorType(let t): return "Unsupported accessor type: \(t)"
-        case .unsupportedComponentType(let c): return "Unsupported component type: \(c)"
-        case .sparseAccessorsUnsupported: return "Sparse accessors are not supported in this importer iteration"
-        case .accessorOutOfBounds: return "Accessor reads out of bounds"
+        case .missingBuffer(let index): return "Missing buffer at index \(index)"
+        case .invalidBufferURI(let uri): return "Invalid buffer URI: \(uri)"
+        case .invalidBufferView(let index): return "Invalid bufferView index \(index)"
+        case .invalidAccessor(let index): return "Invalid accessor index \(index)"
+        case .unsupportedAccessorType(let type): return "Unsupported accessor type \(type)"
+        case .unsupportedComponentType(let type): return "Unsupported accessor component type \(type)"
+        case .outOfBounds: return "Buffer access out of bounds"
         }
     }
 }
@@ -33,337 +27,331 @@ public final class GltfBufferResolver {
     private let document: GltfDocument
     private let baseURL: URL
     private let glbBinChunk: Data?
-    private var cachedBuffers: [Int: Data] = [:]
+    private let debugLogging: Bool
+    private var buffers: [Data] = []
 
-    public init(document: GltfDocument, baseURL: URL, glbBinChunk: Data?) {
+    public init(document: GltfDocument, baseURL: URL, glbBinChunk: Data?, debugLogging: Bool = false) {
         self.document = document
         self.baseURL = baseURL
         self.glbBinChunk = glbBinChunk
+        self.debugLogging = debugLogging
     }
 
     public func loadAllBuffers(report: inout ImportReport, sourceURL: URL?) throws {
-        let count = document.buffers?.count ?? 0
-        for index in 0..<count {
-            do {
-                _ = try bufferData(at: index)
-            } catch {
-                report.error(error.localizedDescription, fileURL: sourceURL, jsonPointer: "/buffers/\(index)")
-                throw error
+        let defs = document.buffers ?? []
+        buffers = Array(repeating: Data(), count: defs.count)
+
+        for (index, buffer) in defs.enumerated() {
+            if let uri = buffer.uri {
+                if uri.hasPrefix("data:") {
+                    buffers[index] = try decodeDataURI(uri)
+                    debug("buffer[\(index)] loaded from data URI (\(buffers[index].count) bytes)")
+                } else {
+                    guard let bufferURL = resolveExternalResourceURL(uri: uri) else {
+                        report.error("Failed to resolve external buffer URI \(uri).", fileURL: sourceURL)
+                        throw GltfBufferResolverError.invalidBufferURI(uri)
+                    }
+                    debug("buffer[\(index)] resolving \(uri) -> \(bufferURL.path)")
+                    guard let data = try? Data(contentsOf: bufferURL) else {
+                        report.error("Failed to read external buffer \(uri) at \(bufferURL.path).", fileURL: sourceURL)
+                        throw GltfBufferResolverError.invalidBufferURI(uri)
+                    }
+                    buffers[index] = data
+                    debug("buffer[\(index)] loaded (\(data.count) bytes)")
+                }
+            } else if index == 0, let bin = glbBinChunk {
+                buffers[index] = bin
+                debug("buffer[\(index)] loaded from GLB BIN chunk (\(bin.count) bytes)")
+            } else {
+                report.error("Buffer \(index) has no URI and no GLB BIN chunk.", fileURL: sourceURL)
+                throw GltfBufferResolverError.missingBuffer(index)
+            }
+
+            if buffers[index].count < buffer.byteLength {
+                report.warning("Buffer \(index) byteLength exceeds loaded data size (declared \(buffer.byteLength), loaded \(buffers[index].count)).", fileURL: sourceURL)
             }
         }
     }
 
-    public func bufferData(at index: Int) throws -> Data {
-        if let data = cachedBuffers[index] {
-            return data
-        }
+    public func resolveExternalResourceURL(uri: String) -> URL? {
+        let trimmed = uri.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
 
-        guard let buffers = document.buffers, index >= 0, index < buffers.count else {
-            throw GltfBufferError.invalidBufferIndex(index)
-        }
-
-        let descriptor = buffers[index]
-        let data: Data
-
-        if let uri = descriptor.uri {
-            if uri.hasPrefix("data:") {
-                data = try decodeDataURI(uri)
-            } else {
-                let absolute = baseURL.appendingPathComponent(uri)
-                data = try Data(contentsOf: absolute)
+        if let absolute = URL(string: trimmed), absolute.scheme != nil {
+            if absolute.isFileURL {
+                return absolute
             }
-        } else {
-            guard let glbBinChunk else {
-                throw GltfBufferError.missingGLBBinChunk(index: index)
-            }
-            data = glbBinChunk
+            // Keep compatibility-first local import behavior; do not fetch remote resources.
+            return nil
         }
 
-        guard data.count >= descriptor.byteLength else {
-            throw GltfBufferError.bufferLengthMismatch(expected: descriptor.byteLength, actual: data.count)
+        if let relative = URL(string: trimmed, relativeTo: baseURL) {
+            return relative.standardizedFileURL
         }
 
-        cachedBuffers[index] = data
-        return data
+        let normalizedSeparators = trimmed.replacingOccurrences(of: "\\", with: "/")
+        let decoded = normalizedSeparators.removingPercentEncoding ?? normalizedSeparators
+        let withoutFragment = decoded.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? decoded
+        let withoutQuery = withoutFragment.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? withoutFragment
+
+        return baseURL.appendingPathComponent(withoutQuery).standardizedFileURL
+    }
+
+    private func debug(_ message: String) {
+        if debugLogging {
+            print("[glTF Resolver] \(message)")
+        }
     }
 
     public func bufferViewData(at index: Int) throws -> Data {
-        guard let bufferViews = document.bufferViews, index >= 0, index < bufferViews.count else {
-            throw GltfBufferError.invalidBufferViewIndex(index)
+        let views = document.bufferViews ?? []
+        guard index >= 0, index < views.count else {
+            throw GltfBufferResolverError.invalidBufferView(index)
         }
 
-        let view = bufferViews[index]
-        let raw = try bufferData(at: view.buffer)
+        let view = views[index]
+        guard view.buffer >= 0, view.buffer < buffers.count else {
+            throw GltfBufferResolverError.missingBuffer(view.buffer)
+        }
+
+        let data = buffers[view.buffer]
         let start = view.byteOffset ?? 0
         let end = start + view.byteLength
-
-        guard start >= 0, end <= raw.count else {
-            throw GltfBufferError.accessorOutOfBounds
+        guard start >= 0, end <= data.count else {
+            throw GltfBufferResolverError.outOfBounds
         }
-
-        return raw.subdata(in: start..<end)
-    }
-
-    public func decodeIndices(accessorIndex: Int) throws -> [UInt32] {
-        let info = try accessorInfo(index: accessorIndex)
-        guard info.type == .scalar else {
-            throw GltfBufferError.unsupportedAccessorType("indices must be SCALAR")
-        }
-
-        var output: [UInt32] = []
-        output.reserveCapacity(info.count)
-
-        for i in 0..<info.count {
-            let base = info.byteOffset + i * info.byteStride
-            let value = try readUIntComponent(from: info.viewData, offset: base, componentType: info.componentType)
-            output.append(value)
-        }
-        return output
+        return data.subdata(in: start..<end)
     }
 
     public func decodeVec2(accessorIndex: Int) throws -> [simd_float2] {
-        let info = try accessorInfo(index: accessorIndex)
-        guard info.type == .vec2 else {
-            throw GltfBufferError.unsupportedAccessorType("expected VEC2")
+        let floats = try decodeFloatArray(accessorIndex: accessorIndex, expectedType: "VEC2")
+        var out: [simd_float2] = []
+        out.reserveCapacity(floats.count / 2)
+        var i = 0
+        while i + 1 < floats.count {
+            out.append(simd_float2(floats[i], floats[i + 1]))
+            i += 2
         }
-
-        var output = [simd_float2](repeating: .zero, count: info.count)
-        for i in 0..<info.count {
-            let base = info.byteOffset + i * info.byteStride
-            output[i] = simd_float2(
-                try readFloatComponent(from: info.viewData, offset: base + info.componentSize * 0, componentType: info.componentType, normalized: info.normalized),
-                try readFloatComponent(from: info.viewData, offset: base + info.componentSize * 1, componentType: info.componentType, normalized: info.normalized)
-            )
-        }
-        return output
+        return out
     }
 
     public func decodeVec3(accessorIndex: Int) throws -> [simd_float3] {
-        let info = try accessorInfo(index: accessorIndex)
-        guard info.type == .vec3 else {
-            throw GltfBufferError.unsupportedAccessorType("expected VEC3")
+        let floats = try decodeFloatArray(accessorIndex: accessorIndex, expectedType: "VEC3")
+        var out: [simd_float3] = []
+        out.reserveCapacity(floats.count / 3)
+        var i = 0
+        while i + 2 < floats.count {
+            out.append(simd_float3(floats[i], floats[i + 1], floats[i + 2]))
+            i += 3
         }
-
-        var output = [simd_float3](repeating: .zero, count: info.count)
-        for i in 0..<info.count {
-            let base = info.byteOffset + i * info.byteStride
-            output[i] = simd_float3(
-                try readFloatComponent(from: info.viewData, offset: base + info.componentSize * 0, componentType: info.componentType, normalized: info.normalized),
-                try readFloatComponent(from: info.viewData, offset: base + info.componentSize * 1, componentType: info.componentType, normalized: info.normalized),
-                try readFloatComponent(from: info.viewData, offset: base + info.componentSize * 2, componentType: info.componentType, normalized: info.normalized)
-            )
-        }
-        return output
+        return out
     }
 
     public func decodeVec4(accessorIndex: Int) throws -> [simd_float4] {
-        let info = try accessorInfo(index: accessorIndex)
-        guard info.type == .vec4 else {
-            throw GltfBufferError.unsupportedAccessorType("expected VEC4")
+        let floats = try decodeFloatArray(accessorIndex: accessorIndex, expectedType: "VEC4")
+        var out: [simd_float4] = []
+        out.reserveCapacity(floats.count / 4)
+        var i = 0
+        while i + 3 < floats.count {
+            out.append(simd_float4(floats[i], floats[i + 1], floats[i + 2], floats[i + 3]))
+            i += 4
         }
-
-        var output = [simd_float4](repeating: .zero, count: info.count)
-        for i in 0..<info.count {
-            let base = info.byteOffset + i * info.byteStride
-            output[i] = simd_float4(
-                try readFloatComponent(from: info.viewData, offset: base + info.componentSize * 0, componentType: info.componentType, normalized: info.normalized),
-                try readFloatComponent(from: info.viewData, offset: base + info.componentSize * 1, componentType: info.componentType, normalized: info.normalized),
-                try readFloatComponent(from: info.viewData, offset: base + info.componentSize * 2, componentType: info.componentType, normalized: info.normalized),
-                try readFloatComponent(from: info.viewData, offset: base + info.componentSize * 3, componentType: info.componentType, normalized: info.normalized)
-            )
-        }
-        return output
+        return out
     }
 
-    public func decodeMat4(accessorIndex: Int) throws -> [simd_float4x4] {
-        let info = try accessorInfo(index: accessorIndex)
-        guard info.type == .mat4 else {
-            throw GltfBufferError.unsupportedAccessorType("expected MAT4")
+    public func decodeIndices(accessorIndex: Int) throws -> [UInt32] {
+        let accessor = try accessorDef(at: accessorIndex)
+        guard accessor.type == "SCALAR" else {
+            throw GltfBufferResolverError.unsupportedAccessorType(accessor.type)
         }
 
-        var output = [simd_float4x4](repeating: matrix_identity_float4x4, count: info.count)
-        for i in 0..<info.count {
-            let base = info.byteOffset + i * info.byteStride
-            var scalars = [Float](repeating: 0, count: 16)
-            for c in 0..<16 {
-                scalars[c] = try readFloatComponent(
-                    from: info.viewData,
-                    offset: base + info.componentSize * c,
-                    componentType: info.componentType,
-                    normalized: info.normalized
-                )
+        let (baseData, stride, startOffset) = try accessorDataLayout(accessor: accessor)
+        var output: [UInt32] = []
+        output.reserveCapacity(accessor.count)
+
+        for i in 0..<accessor.count {
+            let elementOffset = startOffset + i * stride
+            let value: UInt32
+            switch accessor.componentType {
+            case 5121: // UNSIGNED_BYTE
+                value = UInt32(try readUInt8(baseData, at: elementOffset))
+            case 5123: // UNSIGNED_SHORT
+                value = UInt32(try readUInt16(baseData, at: elementOffset))
+            case 5125: // UNSIGNED_INT
+                value = try readUInt32(baseData, at: elementOffset)
+            default:
+                throw GltfBufferResolverError.unsupportedComponentType(accessor.componentType)
             }
-            output[i] = simd_float4x4(
-                simd_float4(scalars[0], scalars[1], scalars[2], scalars[3]),
-                simd_float4(scalars[4], scalars[5], scalars[6], scalars[7]),
-                simd_float4(scalars[8], scalars[9], scalars[10], scalars[11]),
-                simd_float4(scalars[12], scalars[13], scalars[14], scalars[15])
-            )
+            output.append(value)
         }
 
         return output
     }
 
-    private struct AccessorInfo {
-        enum ValueType: String {
-            case scalar = "SCALAR"
-            case vec2 = "VEC2"
-            case vec3 = "VEC3"
-            case vec4 = "VEC4"
-            case mat4 = "MAT4"
+    private func decodeFloatArray(accessorIndex: Int, expectedType: String) throws -> [Float] {
+        let accessor = try accessorDef(at: accessorIndex)
+        guard accessor.type == expectedType else {
+            throw GltfBufferResolverError.unsupportedAccessorType(accessor.type)
+        }
 
-            var componentCount: Int {
-                switch self {
-                case .scalar: return 1
-                case .vec2: return 2
-                case .vec3: return 3
-                case .vec4: return 4
-                case .mat4: return 16
-                }
+        let laneCount = lanes(for: expectedType)
+        let componentSize = sizeOfComponent(accessor.componentType)
+        let (baseData, stride, startOffset) = try accessorDataLayout(accessor: accessor)
+        var output = [Float](repeating: 0, count: accessor.count * laneCount)
+
+        for i in 0..<accessor.count {
+            let elementOffset = startOffset + i * stride
+            for lane in 0..<laneCount {
+                let compOffset = elementOffset + lane * componentSize
+                output[i * laneCount + lane] = try decodeComponentAsFloat(data: baseData,
+                                                                          at: compOffset,
+                                                                          componentType: accessor.componentType,
+                                                                          normalized: accessor.normalized ?? false)
             }
         }
 
-        let count: Int
-        let componentType: Int
-        let componentSize: Int
-        let normalized: Bool
-        let type: ValueType
-        let viewData: Data
-        let byteOffset: Int
-        let byteStride: Int
+        return output
     }
 
-    private func accessorInfo(index: Int) throws -> AccessorInfo {
-        guard let accessors = document.accessors, index >= 0, index < accessors.count else {
-            throw GltfBufferError.invalidAccessorIndex(index)
+    private func accessorDataLayout(accessor: GltfAccessorDef) throws -> (data: Data, stride: Int, startOffset: Int) {
+        guard let viewIndex = accessor.bufferView else {
+            throw GltfBufferResolverError.invalidAccessor(-1)
+        }
+        let views = document.bufferViews ?? []
+        guard viewIndex >= 0, viewIndex < views.count else {
+            throw GltfBufferResolverError.invalidBufferView(viewIndex)
         }
 
-        let accessor = accessors[index]
-        if accessor.sparse != nil {
-            throw GltfBufferError.sparseAccessorsUnsupported
+        let view = views[viewIndex]
+        let data = try bufferViewData(at: viewIndex)
+
+        let laneCount = lanes(for: accessor.type)
+        let elementByteSize = laneCount * sizeOfComponent(accessor.componentType)
+        let stride = view.byteStride ?? elementByteSize
+        let startOffset = accessor.byteOffset ?? 0
+
+        if startOffset < 0 || startOffset + elementByteSize > data.count {
+            throw GltfBufferResolverError.outOfBounds
+        }
+        if stride < elementByteSize {
+            throw GltfBufferResolverError.outOfBounds
         }
 
-        guard let bufferViewIndex = accessor.bufferView else {
-            throw GltfBufferError.unsupportedAccessorType("sparse or no-bufferView accessor unsupported")
-        }
-
-        let viewData = try bufferViewData(at: bufferViewIndex)
-        guard let valueType = AccessorInfo.ValueType(rawValue: accessor.type) else {
-            throw GltfBufferError.unsupportedAccessorType(accessor.type)
-        }
-
-        let componentSize = try byteSize(componentType: accessor.componentType)
-        let elementSize = componentSize * valueType.componentCount
-
-        let view = try validatedBufferView(index: bufferViewIndex)
-        let stride = view.byteStride ?? elementSize
-        let accessorByteOffset = accessor.byteOffset ?? 0
-
-        let maxOffset = accessorByteOffset + stride * max(0, accessor.count - 1) + elementSize
-        guard maxOffset <= viewData.count else {
-            throw GltfBufferError.accessorOutOfBounds
-        }
-
-        return AccessorInfo(
-            count: accessor.count,
-            componentType: accessor.componentType,
-            componentSize: componentSize,
-            normalized: accessor.normalized ?? false,
-            type: valueType,
-            viewData: viewData,
-            byteOffset: accessorByteOffset,
-            byteStride: stride
-        )
+        return (data, stride, startOffset)
     }
 
-    private func validatedBufferView(index: Int) throws -> GltfBufferView {
-        guard let bufferViews = document.bufferViews, index >= 0, index < bufferViews.count else {
-            throw GltfBufferError.invalidBufferViewIndex(index)
+    private func decodeComponentAsFloat(data: Data,
+                                        at offset: Int,
+                                        componentType: Int,
+                                        normalized: Bool) throws -> Float {
+        switch componentType {
+        case 5126: // FLOAT
+            return try readFloat32(data, at: offset)
+        case 5120: // BYTE
+            let raw = Int8(bitPattern: try readUInt8(data, at: offset))
+            if normalized { return max(-1, Float(raw) / 127.0) }
+            return Float(raw)
+        case 5121: // UNSIGNED_BYTE
+            let raw = try readUInt8(data, at: offset)
+            if normalized { return Float(raw) / 255.0 }
+            return Float(raw)
+        case 5122: // SHORT
+            let raw = Int16(bitPattern: try readUInt16(data, at: offset))
+            if normalized { return max(-1, Float(raw) / 32767.0) }
+            return Float(raw)
+        case 5123: // UNSIGNED_SHORT
+            let raw = try readUInt16(data, at: offset)
+            if normalized { return Float(raw) / 65535.0 }
+            return Float(raw)
+        case 5125: // UNSIGNED_INT
+            let raw = try readUInt32(data, at: offset)
+            if normalized { return Float(raw) / Float(UInt32.max) }
+            return Float(raw)
+        default:
+            throw GltfBufferResolverError.unsupportedComponentType(componentType)
         }
-        return bufferViews[index]
     }
 
-    private func byteSize(componentType: Int) throws -> Int {
+    private func accessorDef(at index: Int) throws -> GltfAccessorDef {
+        let accessors = document.accessors ?? []
+        guard index >= 0, index < accessors.count else {
+            throw GltfBufferResolverError.invalidAccessor(index)
+        }
+        return accessors[index]
+    }
+
+    private func lanes(for type: String) -> Int {
+        switch type {
+        case "SCALAR": return 1
+        case "VEC2": return 2
+        case "VEC3": return 3
+        case "VEC4": return 4
+        case "MAT2": return 4
+        case "MAT3": return 9
+        case "MAT4": return 16
+        default: return 1
+        }
+    }
+
+    private func sizeOfComponent(_ componentType: Int) -> Int {
         switch componentType {
         case 5120, 5121: return 1
         case 5122, 5123: return 2
         case 5125, 5126: return 4
-        default: throw GltfBufferError.unsupportedComponentType(componentType)
+        default: return 4
         }
-    }
-
-    private func readFloatComponent(from data: Data, offset: Int, componentType: Int, normalized: Bool) throws -> Float {
-        switch componentType {
-        case 5126: // FLOAT
-            return readFloat32LE(data, offset: offset)
-        case 5120: // BYTE
-            let v = Int8(bitPattern: data[offset])
-            if normalized { return max(Float(v) / 127.0, -1.0) }
-            return Float(v)
-        case 5121: // UNSIGNED_BYTE
-            let v = data[offset]
-            if normalized { return Float(v) / 255.0 }
-            return Float(v)
-        case 5122: // SHORT
-            let raw = readUInt16LE(data, offset: offset)
-            let v = Int16(bitPattern: raw)
-            if normalized { return max(Float(v) / 32767.0, -1.0) }
-            return Float(v)
-        case 5123: // UNSIGNED_SHORT
-            let v = readUInt16LE(data, offset: offset)
-            if normalized { return Float(v) / 65535.0 }
-            return Float(v)
-        case 5125: // UNSIGNED_INT
-            let v = readUInt32LE(data, offset: offset)
-            if normalized { return Float(v) / Float(UInt32.max) }
-            return Float(v)
-        default:
-            throw GltfBufferError.unsupportedComponentType(componentType)
-        }
-    }
-
-    private func readUIntComponent(from data: Data, offset: Int, componentType: Int) throws -> UInt32 {
-        switch componentType {
-        case 5121:
-            return UInt32(data[offset])
-        case 5123:
-            return UInt32(readUInt16LE(data, offset: offset))
-        case 5125:
-            return readUInt32LE(data, offset: offset)
-        default:
-            throw GltfBufferError.unsupportedComponentType(componentType)
-        }
-    }
-
-    private func readUInt16LE(_ data: Data, offset: Int) -> UInt16 {
-        UInt16(data[offset]) | (UInt16(data[offset + 1]) << 8)
-    }
-
-    private func readUInt32LE(_ data: Data, offset: Int) -> UInt32 {
-        UInt32(data[offset]) |
-        (UInt32(data[offset + 1]) << 8) |
-        (UInt32(data[offset + 2]) << 16) |
-        (UInt32(data[offset + 3]) << 24)
-    }
-
-    private func readFloat32LE(_ data: Data, offset: Int) -> Float {
-        Float(bitPattern: readUInt32LE(data, offset: offset))
     }
 
     private func decodeDataURI(_ uri: String) throws -> Data {
         guard let comma = uri.firstIndex(of: ",") else {
-            throw GltfBufferError.missingBufferURI(index: -1)
+            throw GltfBufferResolverError.invalidBufferURI(uri)
         }
+
         let meta = uri[..<comma]
         let payload = String(uri[uri.index(after: comma)...])
 
-        if meta.contains(";base64") {
-            guard let decoded = Data(base64Encoded: payload) else {
-                throw GltfBufferError.missingBufferURI(index: -1)
-            }
-            return decoded
+        if meta.contains(";base64"), let data = Data(base64Encoded: payload) {
+            return data
         }
 
         return Data(payload.utf8)
+    }
+
+    private func readUInt8(_ data: Data, at offset: Int) throws -> UInt8 {
+        guard offset >= 0, offset + 1 <= data.count else {
+            throw GltfBufferResolverError.outOfBounds
+        }
+        return data[data.startIndex + offset]
+    }
+
+    private func readUInt16(_ data: Data, at offset: Int) throws -> UInt16 {
+        guard offset >= 0, offset + 2 <= data.count else {
+            throw GltfBufferResolverError.outOfBounds
+        }
+        return data.withUnsafeBytes { raw in
+            let ptr = raw.baseAddress!.advanced(by: offset).assumingMemoryBound(to: UInt16.self)
+            return UInt16(littleEndian: ptr.pointee)
+        }
+    }
+
+    private func readUInt32(_ data: Data, at offset: Int) throws -> UInt32 {
+        guard offset >= 0, offset + 4 <= data.count else {
+            throw GltfBufferResolverError.outOfBounds
+        }
+        return data.withUnsafeBytes { raw in
+            let ptr = raw.baseAddress!.advanced(by: offset).assumingMemoryBound(to: UInt32.self)
+            return UInt32(littleEndian: ptr.pointee)
+        }
+    }
+
+    private func readFloat32(_ data: Data, at offset: Int) throws -> Float {
+        guard offset >= 0, offset + 4 <= data.count else {
+            throw GltfBufferResolverError.outOfBounds
+        }
+        return data.withUnsafeBytes { raw in
+            let ptr = raw.baseAddress!.advanced(by: offset).assumingMemoryBound(to: UInt32.self)
+            let bits = UInt32(littleEndian: ptr.pointee)
+            return Float(bitPattern: bits)
+        }
     }
 }

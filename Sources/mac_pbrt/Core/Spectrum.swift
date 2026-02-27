@@ -91,7 +91,7 @@ extension SampledSpectrum where T == Float {
     ])
 
     private static let cieTables: (x: [Float], y: [Float], z: [Float], yIntegral: Float)? = loadCIETablesFromPBRT()
-    private static var spdFileCache: [String: Spectrumf] = [:]
+    nonisolated(unsafe) private static var spdFileCache: [String: Spectrumf] = [:]
 
     private static func loadCIETablesFromPBRT() -> (x: [Float], y: [Float], z: [Float], yIntegral: Float)? {
         let sourceRoot = URL(fileURLWithPath: #filePath)
