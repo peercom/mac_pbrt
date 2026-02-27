@@ -17,28 +17,39 @@ private func outputColorToLinearSRGB(_ rgb: simd_float3, from colorSpace: String
         return rgb
     }
 
-    // PBRT color space matrices:
+    func xyzFromxyY(_ xy: simd_float2, _ Y: Float = 1.0) -> simd_float3 {
+        let y = max(1e-6 as Float, xy.y)
+        return simd_float3((xy.x * Y) / y, Y, ((1.0 - xy.x - xy.y) * Y) / y)
+    }
+    func xyzFromRGBMatrix(r: simd_float2, g: simd_float2, b: simd_float2, w: simd_float2) -> simd_float3x3 {
+        let R = xyzFromxyY(r)
+        let G = xyzFromxyY(g)
+        let B = xyzFromxyY(b)
+        let whiteXYZ = xyzFromxyY(w)
+        let rgbPrimaries = simd_float3x3(columns: (R, G, B))
+        let c = rgbPrimaries.inverse * whiteXYZ
+        return simd_float3x3(columns: (R * c.x, G * c.y, B * c.z))
+    }
+
+    // PBRT color space definitions:
     // convert output-space RGB -> XYZ, then XYZ -> linear sRGB.
     let xyzFromRGB: simd_float3x3
     switch n {
     case "dci-p3":
-        xyzFromRGB = simd_float3x3(rows: [
-            simd_float3(0.486571, 0.265668, 0.198217),
-            simd_float3(0.228975, 0.691739, 0.079287),
-            simd_float3(0.000000, 0.045113, 1.043944)
-        ])
+        xyzFromRGB = xyzFromRGBMatrix(r: simd_float2(0.68, 0.32),
+                                      g: simd_float2(0.265, 0.690),
+                                      b: simd_float2(0.15, 0.06),
+                                      w: simd_float2(0.3127, 0.3290))
     case "rec2020":
-        xyzFromRGB = simd_float3x3(rows: [
-            simd_float3(0.636958, 0.144617, 0.168881),
-            simd_float3(0.262700, 0.677998, 0.059302),
-            simd_float3(0.000000, 0.028073, 1.060985)
-        ])
+        xyzFromRGB = xyzFromRGBMatrix(r: simd_float2(0.708, 0.292),
+                                      g: simd_float2(0.170, 0.797),
+                                      b: simd_float2(0.131, 0.046),
+                                      w: simd_float2(0.3127, 0.3290))
     case "aces2065-1":
-        xyzFromRGB = simd_float3x3(rows: [
-            simd_float3(0.952552, 0.000000, 0.000094),
-            simd_float3(0.343966, 0.728166, -0.072133),
-            simd_float3(0.000000, 0.000000, 1.008825)
-        ])
+        xyzFromRGB = xyzFromRGBMatrix(r: simd_float2(0.7347, 0.2653),
+                                      g: simd_float2(0.0, 1.0),
+                                      b: simd_float2(0.0001, -0.077),
+                                      w: simd_float2(0.32168, 0.33767))
     default:
         return rgb
     }

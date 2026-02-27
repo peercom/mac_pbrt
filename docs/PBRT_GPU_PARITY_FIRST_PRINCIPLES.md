@@ -427,3 +427,6 @@ Largest remaining image-impact gaps are now:
 - 2026-02-27 (rev+48): Preview/display path color-space handling refinement.
   - `Film` now tracks configured output color space and converts non-sRGB film RGB to linear sRGB for `makeImage()` preview/display encoding.
   - This keeps runtime output color-space semantics while avoiding display misinterpretation for non-sRGB film settings in the app UI.
+- 2026-02-27 (rev+49): Preview color-space conversion now derived from PBRT primaries/whitepoint.
+  - Replaced hardcoded output-space RGB->XYZ constants in preview conversion with matrix computation from PBRT color-space primaries/whitepoint.
+  - This reduces drift risk and keeps preview conversion consistent with the same color-space definitions used in GPU sensor/output setup.
