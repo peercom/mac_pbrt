@@ -235,7 +235,10 @@ inline float3 spectral_packet_to_sensor_rgb(float4 L,
     if (rgb2specData) {
         float maxComponent = rgb2specData[SENSOR_PARAM_BASE + SENSOR_MAX_COMPONENT_OFFSET];
         if (maxComponent > 0.0f) {
-            sensorRGB = min(sensorRGB, float3(maxComponent));
+            float m = max(sensorRGB.x, max(sensorRGB.y, sensorRGB.z));
+            if (m > maxComponent) {
+                sensorRGB *= maxComponent / max(m, 1e-8f);
+            }
         }
     }
     return sensorRGB;

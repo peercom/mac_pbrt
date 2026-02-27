@@ -397,3 +397,6 @@ Largest remaining image-impact gaps are now:
   - Parser now reads `Film` sensor parameters (`iso`, `whitebalance`, `sensor`, `maxcomponentvalue`) into scene state.
   - GPU sensor setup now consumes scene film sensor settings and uses PBRT default imaging ratio formula `exposureTime * ISO / 100` when no env override is supplied (calibration fallback removed).
   - Added CIE1931 white-balance adaptation in output-matrix setup and wired sensor max-component clamp into shader-side sensor RGB conversion.
+- 2026-02-27 (rev+40): Sensor max-component clamp semantics aligned with PBRT.
+  - Shader sensor clamp now matches PBRT `RGBFilm` behavior: scales sensor RGB uniformly by `maxComponent / max(rgb)` when needed, instead of per-channel clipping.
+  - This preserves chromaticity for bright highlights and reduces clamp-induced hue shifts.
