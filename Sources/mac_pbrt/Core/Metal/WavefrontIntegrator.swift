@@ -211,7 +211,9 @@ public class WavefrontIntegrator: Integrator {
         if let v = ProcessInfo.processInfo.environment["PBRT_SENSOR_IMAGING_RATIO"].flatMap(Float.init), v > 0 {
             imagingRatio = v
         } else {
-            let exposure = ProcessInfo.processInfo.environment["PBRT_SENSOR_EXPOSURE_TIME"].flatMap(Float.init) ?? 1.0
+            // Temporary calibration for current display path: keep default scene brightness
+            // stable while sensor/film parity work is still in progress.
+            let exposure = ProcessInfo.processInfo.environment["PBRT_SENSOR_EXPOSURE_TIME"].flatMap(Float.init) ?? (1.0 / 106.856895)
             let iso = ProcessInfo.processInfo.environment["PBRT_SENSOR_ISO"].flatMap(Float.init) ?? 100.0
             imagingRatio = max(1e-6, exposure * iso / 100.0)
         }
