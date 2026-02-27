@@ -227,8 +227,8 @@ public class PBRTParser {
         let camera = PerspectiveCamera(
             cameraToWorld: transform,
             screenWindow: screenWindow,
-            shutterOpen: 0,
-            shutterClose: 1,
+            shutterOpen: state.shutterOpen,
+            shutterClose: state.shutterClose,
             lensRadius: 0,
             focalDistance: 10,
             fov: state.fov,
@@ -254,6 +254,12 @@ public class PBRTParser {
             }
             if let medium = cameraParams["medium"] as? String {
                 state.cameraMediumName = medium
+            }
+            if let open = cameraParams["shutteropen"] as? Float {
+                state.shutterOpen = open
+            }
+            if let close = cameraParams["shutterclose"] as? Float {
+                state.shutterClose = close
             }
             
         case "Film":
