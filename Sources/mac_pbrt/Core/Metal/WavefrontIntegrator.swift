@@ -1137,7 +1137,8 @@ public class WavefrontIntegrator: Integrator {
                 cdf.reserveCapacity(gpuEmissiveTriangles.count)
                 var cumulative: Float = 0
                 for tri in gpuEmissiveTriangles {
-                    let power = max(0, tri.area) * max(tri.emission.x, max(tri.emission.y, tri.emission.z))
+                    let avgEmission = max(0, (tri.emission.x + tri.emission.y + tri.emission.z) / 3.0)
+                    let power = max(0, tri.area) * avgEmission
                     cumulative += max(1e-8, power)
                     cdf.append(cumulative)
                 }
@@ -1294,12 +1295,15 @@ public class WavefrontIntegrator: Integrator {
                     let normal = sampleIt.n.toVector().toSIMD3()
                     let areaValue = max(0.0, area.shape.area())
                     // Dedicated area-light path: color stores emitted radiance Le, coneAngles.x stores area.
+                    // coneAngles.y encodes fallback shape type for shader sampling:
+                    // 0 = generic disk approximation, 1 = sphere approximation.
+                    let fallbackShapeType: Float = (area.shape is Sphere) ? 1.0 : 0.0
                     return GPU_Light(
                         color: area.Lemit.toSIMD3(),
                         position: center,
                         direction: normal,
                         type: 6,
-                        coneAngles: simd_float2(areaValue, 0)
+                        coneAngles: simd_float2(areaValue, fallbackShapeType)
                     )
                 }
                 return nil

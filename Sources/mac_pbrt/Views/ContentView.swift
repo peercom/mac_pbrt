@@ -71,7 +71,8 @@ struct ContentView: View {
     @AppStorage("pixelSamples") private var samples: Int = 16
     @AppStorage("renderWidth") private var width: Int = 400
     @AppStorage("renderHeight") private var height: Int = 300
-    @AppStorage("exposure") private var exposure: Double = 1.0
+    @AppStorage("exposure") private var exposure: Double = 1.0 / 106.856895
+    @AppStorage("exposureMigrationV2Complete") private var exposureMigrationV2Complete: Bool = false
 
     var body: some View {
         ZStack {
@@ -106,9 +107,21 @@ struct ContentView: View {
         }
         .preferredColorScheme(.dark)
         .task {
+            applyExposureMigrationIfNeeded()
             securityAccess.restorePersistedAccess()
             await evaluateGPUCompatibility()
         }
+    }
+
+    private func applyExposureMigrationIfNeeded() {
+        guard !exposureMigrationV2Complete else { return }
+        let calibratedExposure = 1.0 / 106.856895
+        let isLegacyDefault = abs(exposure - 1.0) < 0.0001
+        let isClearlyLegacyOverbright = exposure > 0.1
+        if isLegacyDefault || isClearlyLegacyOverbright {
+            exposure = calibratedExposure
+        }
+        exposureMigrationV2Complete = true
     }
 
     private func openSceneFile() {

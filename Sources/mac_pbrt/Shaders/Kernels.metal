@@ -1082,6 +1082,61 @@ inline float light_context_pmf_at(device const float *lightPMF,
     return max(1e-8f, pBucket * (w / bucketSum));
 }
 
+inline float sample_hg_cosine(float g, float u) {
+    float gg = clamp(g, -0.99f, 0.99f);
+    if (abs(gg) < 1e-3f) return 1.0f - 2.0f * u;
+    float term = (1.0f - gg * gg) / max(1e-6f, 1.0f - gg + 2.0f * gg * u);
+    float cosTheta = (1.0f + gg * gg - term * term) / (2.0f * gg);
+    return clamp(cosTheta, -1.0f, 1.0f);
+}
+
+inline float coated_roundtrip_layer_scale(float absCosI,
+                                          float absCosO,
+                                          float thickness,
+                                          float3 coatAlbedo,
+                                          float coatG,
+                                          int maxDepth,
+                                          int nSamples,
+                                          thread RNG *rng) {
+    absCosI = max(absCosI, 1e-3f);
+    absCosO = max(absCosO, 1e-3f);
+    float baseTr = exp(-thickness * (1.0f / absCosI + 1.0f / absCosO));
+    if (thickness <= 0.0f || maxDepth <= 1 || nSamples <= 0) return baseTr;
+
+    float albedoAvg = clamp((coatAlbedo.x + coatAlbedo.y + coatAlbedo.z) * (1.0f / 3.0f), 0.0f, 0.999f);
+    if (albedoAvg <= 0.0f) return baseTr;
+
+    float msAccum = 0.0f;
+    for (int s = 0; s < nSamples; ++s) {
+        float beta = 1.0f;
+        float cosInside = absCosI;
+        float sampleMS = 0.0f;
+
+        for (int d = 0; d < maxDepth - 1; ++d) {
+            float scatterProb = 1.0f - exp(-thickness / max(cosInside, 1e-3f));
+            if (rand_float(rng) > scatterProb) break;
+
+            beta *= albedoAvg;
+            float cosTheta = abs(sample_hg_cosine(coatG, rand_float(rng)));
+            cosInside = max(1e-3f, 0.25f * cosInside + 0.75f * cosTheta);
+            sampleMS += beta * exp(-thickness / max(cosInside, 1e-3f));
+        }
+        msAccum += sampleMS;
+    }
+    float msAvg = msAccum / max(1.0f, float(nSamples));
+    float boost = 1.0f + 0.25f * msAvg;
+    return max(0.0f, baseTr * boost);
+}
+
+inline float coated_layered_uniform_mix(float thickness,
+                                        float3 coatAlbedo,
+                                        int maxDepth,
+                                        int nSamples) {
+    float albedoAvg = (coatAlbedo.x + coatAlbedo.y + coatAlbedo.z) * (1.0f / 3.0f);
+    bool activeMedium = (thickness > 0.0f) && (albedoAvg > 1e-5f) && (maxDepth > 1) && (nSamples > 0);
+    return activeMedium ? 0.1f : 0.0f;
+}
+
 struct Sample2DResult {
     float2 value;
     float pdf;
@@ -1215,6 +1270,7 @@ inline void sample_area_light(thread RNG* rng,
                               thread float3& pLightOut,
                               thread float3& nLightOut) {
     float area = max(0.0f, light.coneAngles.x);
+    int shapeType = (int)round(light.coneAngles.y); // 0: disk approx, 1: sphere approx
     if (area <= 0.0f) {
         L = float3(0.0f, 1.0f, 0.0f);
         Li = float3(0.0f);
@@ -1225,24 +1281,38 @@ inline void sample_area_light(thread RNG* rng,
         return;
     }
     
-    float3 nLight = normalize(light.direction);
-    if (length(nLight) < 1e-6f || isnan(nLight.x) || isnan(nLight.y) || isnan(nLight.z)) {
-        nLight = float3(0.0f, 1.0f, 0.0f);
+    float3 pLight;
+    float3 nLight;
+    if (shapeType == 1) {
+        // Sphere fallback: infer radius from area and sample uniformly on sphere.
+        float radius = sqrt(max(1e-8f, area) * (1.0f / (4.0f * M_PI_F)));
+        float u1 = rand_float(rng);
+        float u2 = rand_float(rng);
+        float z = 1.0f - 2.0f * u1;
+        float r = sqrt(max(0.0f, 1.0f - z * z));
+        float phi = 2.0f * M_PI_F * u2;
+        float3 d = float3(r * cos(phi), r * sin(phi), z);
+        nLight = normalize(d);
+        pLight = light.position + radius * d;
+    } else {
+        // Generic fallback: approximate emitter as a disk with matching area.
+        nLight = normalize(light.direction);
+        if (length(nLight) < 1e-6f || isnan(nLight.x) || isnan(nLight.y) || isnan(nLight.z)) {
+            nLight = float3(0.0f, 1.0f, 0.0f);
+        }
+        float3 t1 = (abs(nLight.x) > 0.1f) ? normalize(cross(float3(0, 1, 0), nLight))
+                                           : normalize(cross(float3(1, 0, 0), nLight));
+        float3 t2 = cross(nLight, t1);
+        float radius = sqrt(area / M_PI_F);
+        float u1 = rand_float(rng);
+        float u2 = rand_float(rng);
+        float rr = sqrt(u1) * radius;
+        float phi = 2.0f * M_PI_F * u2;
+        float2 d = float2(rr * cos(phi), rr * sin(phi));
+        pLight = light.position + d.x * t1 + d.y * t2;
     }
+
     nLightOut = nLight;
-    
-    float3 t1 = (abs(nLight.x) > 0.1f) ? normalize(cross(float3(0, 1, 0), nLight)) : normalize(cross(float3(1, 0, 0), nLight));
-    float3 t2 = cross(nLight, t1);
-    
-    // Approximate emitter as a disk with matching area.
-    float radius = sqrt(area / M_PI_F);
-    float u1 = rand_float(rng);
-    float u2 = rand_float(rng);
-    float r = sqrt(u1) * radius;
-    float phi = 2.0f * M_PI_F * u2;
-    float2 d = float2(r * cos(phi), r * sin(phi));
-    
-    float3 pLight = light.position + d.x * t1 + d.y * t2;
     pLightOut = pLight;
     float3 toLight = pLight - hitP;
     dist = length(toLight);
@@ -2878,6 +2948,18 @@ kernel void shade_surface(
         return;
     } else if (mat.type == 4 || mat.type == 7) { // Plastic / CoatedDiffuse (explicit split behavior)
         float3 wo = -ray.direction;
+        float4 lambdaPDFLocal = ray.lambdaPDF;
+        float etaMaterial = mat.eta.x;
+        if (mat.type == 7) {
+            float etaChromaticDelta = max(abs(mat.eta.x - mat.eta.y), abs(mat.eta.y - mat.eta.z));
+            if (etaChromaticDelta > 1e-6f) {
+                lambdaPDFLocal = terminate_secondary_wavelengths(lambdaPDFLocal);
+            }
+            etaMaterial = sample_rgb_unbounded_spectrum_runtime(mat.eta, ray.lambda.x, rgb2specData);
+            if (!isfinite(etaMaterial) || etaMaterial <= 0.0f)
+                etaMaterial = mat.eta.x;
+            etaMaterial = max(1e-4f, etaMaterial);
+        }
         float3 nShade = (dot(wo, n) >= 0.0f) ? n : -n;
         float3 ss = (abs(nShade.x) > 0.1f) ? normalize(cross(nShade, float3(0, 1, 0))) : normalize(cross(nShade, float3(1, 0, 0)));
         float3 ts = cross(nShade, ss);
@@ -2891,7 +2973,8 @@ kernel void shade_surface(
         float coatThickness = max(0.0f, mat.betaM);
         float coatG = clamp(mat.betaN, -1.0f, 1.0f);
         float3 coatAlbedo = clamp(mat.sigmaA, float3(0.0f), float3(1.0f));
-        float3 coatSigmaApprox = max(float3(0.0f), (float3(1.0f) - coatAlbedo) * (1.0f + 0.5f * coatG));
+        int coatMaxDepth = max(1, int(round(mat.hairEta)));
+        int coatNSamples = max(1, int(round(mat.alpha)));
         
         // Direct Lighting
         float3 radiance = float3(0, 0, 0);
@@ -3012,18 +3095,17 @@ kernel void shade_surface(
             float3 wi = L;
             float3 wi_l = float3(dot(wi, ss), dot(wi, ts), dot(wi, nShade));
             if (wo_l.z * wi_l.z > 0.0f) {
-                float coatProbDL = fresnel_dielectric(abs(wo_l.z), 1.0f, mat.eta.x);
+                float coatProbDL = fresnel_dielectric(abs(wo_l.z), 1.0f, etaMaterial);
                 float branchProb = clamp(coatProbDL, 0.0f, 1.0f);
                 bool useMIS = (lights[i].type == 2 || lights[i].type == 6);
                 
                 // Diffuse Lobe
-                float F_i = fresnel_dielectric(abs(wi_l.z), 1.0f, mat.eta.x);
-                float F_o = fresnel_dielectric(abs(wo_l.z), 1.0f, mat.eta.x);
+                float F_i = fresnel_dielectric(abs(wi_l.z), 1.0f, etaMaterial);
+                float F_o = fresnel_dielectric(abs(wo_l.z), 1.0f, etaMaterial);
                 float3 f_diffuse = albedo * (1.0f - F_i) * (1.0f - F_o) * (1.0f / M_PI_F);
                 if (mat.type == 7 && coatThickness > 0.0f) {
-                    float invCosI = 1.0f / max(1e-3f, abs(wi_l.z));
-                    float invCosO = 1.0f / max(1e-3f, abs(wo_l.z));
-                    float3 Tr = exp(-coatSigmaApprox * (coatThickness * (invCosI + invCosO)));
+                    float Tr = coated_roundtrip_layer_scale(abs(wi_l.z), abs(wo_l.z), coatThickness,
+                                                            coatAlbedo, coatG, coatMaxDepth, coatNSamples, &rng_dl);
                     f_diffuse *= Tr;
                 }
                 
@@ -3039,7 +3121,7 @@ kernel void shade_surface(
                     
                     float denom = 4.0f * abs(wi_l.z) * abs(wo_l.z);
                     if (denom > 1e-6f) {
-                        float F_spec = fresnel_dielectric(abs(dot(wi_l, wh_l)), 1.0f, mat.eta.x);
+                        float F_spec = fresnel_dielectric(abs(dot(wi_l, wh_l)), 1.0f, etaMaterial);
                         float D_spec = trowbridge_reitz_D(wh_l, alphax, alphay);
                         float G_spec = trowbridge_reitz_G(wo_l, wi_l, alphax, alphay);
                         f_specular = mat.k * F_spec * D_spec * G_spec / denom; // mat.k holds Ks
@@ -3050,7 +3132,19 @@ kernel void shade_surface(
                 float lightPDF = lightChoicePMF;
                 if (lights[i].type == 2) lightPDF = p_light_infinite * lightChoicePMF;
                 else if (lights[i].type == 6) lightPDF = p_light_area * lightChoicePMF;
-                float bsdfPDF = useMIS ? (p_diffuse + p_spec) : 0.0f;
+                float bsdfPDF = 0.0f;
+                if (useMIS) {
+                    float basePdf = max(0.0f, p_diffuse + p_spec);
+                    // PBRT LayeredBxDF PDF estimator blends stochastic estimate with a constant term.
+                    // Use the same structural mix for coated-diffuse NEE PDF evaluation.
+                    if (mat.type == 7) {
+                        float uniformMix = coated_layered_uniform_mix(coatThickness, coatAlbedo, coatMaxDepth, coatNSamples);
+                        const float uniformHemispherePdf = 1.0f / (4.0f * M_PI_F);
+                        bsdfPDF = uniformMix * uniformHemispherePdf + (1.0f - uniformMix) * basePdf;
+                    } else {
+                        bsdfPDF = basePdf;
+                    }
+                }
                 float4 r_u_shadow = max(ray.prevRU, float4(1e-8f)) * bsdfPDF;
                 float4 r_l_shadow = max(ray.prevRU, float4(1e-8f)) * lightPDF;
                 float3 fCosWeighted = (f_diffuse + f_specular) * cosTheta;
@@ -3126,12 +3220,12 @@ kernel void shade_surface(
                     float3 wi = L_emit;
                     float3 wi_l = float3(dot(wi, ss), dot(wi, ts), dot(wi, nShade));
                     if (wo_l.z * wi_l.z > 0.0f) {
-                        float coatProbDL = fresnel_dielectric(abs(wo_l.z), 1.0f, mat.eta.x);
+                        float coatProbDL = fresnel_dielectric(abs(wo_l.z), 1.0f, etaMaterial);
                         float branchProb = clamp(coatProbDL, 0.0f, 1.0f);
                         float p_light = p_light_emit;
                         
-                        float F_i = fresnel_dielectric(abs(wi_l.z), 1.0f, mat.eta.x);
-                        float F_o = fresnel_dielectric(abs(wo_l.z), 1.0f, mat.eta.x);
+                        float F_i = fresnel_dielectric(abs(wi_l.z), 1.0f, etaMaterial);
+                        float F_o = fresnel_dielectric(abs(wo_l.z), 1.0f, etaMaterial);
                         float3 f_diffuse = albedo * (1.0f - F_i) * (1.0f - F_o) * (1.0f / M_PI_F);
                         float p_diffuse = (1.0f - branchProb) * abs(wi_l.z) / M_PI_F;
                         float w_diffuse = p_light / max(1e-8f, p_light + p_diffuse);
@@ -3144,7 +3238,7 @@ kernel void shade_surface(
                             if (wh_l.z < 0.0f) wh_l = -wh_l;
                             float denom = 4.0f * abs(wi_l.z) * abs(wo_l.z);
                             if (denom > 1e-6f) {
-                                float F_spec = fresnel_dielectric(abs(dot(wi_l, wh_l)), 1.0f, mat.eta.x);
+                                float F_spec = fresnel_dielectric(abs(dot(wi_l, wh_l)), 1.0f, etaMaterial);
                                 float D_spec = trowbridge_reitz_D(wh_l, alphax, alphay);
                                 float G_spec = trowbridge_reitz_G(wo_l, wi_l, alphax, alphay);
                                 f_specular = mat.k * F_spec * D_spec * G_spec / denom;
@@ -3223,59 +3317,116 @@ kernel void shade_surface(
         float rnd1 = rand_float(&rng);
         float rnd2 = rand_float(&rng);
         
-        float coatProb = fresnel_dielectric(abs(wo_l.z), 1.0f, mat.eta.x);
+        float coatProb = fresnel_dielectric(abs(wo_l.z), 1.0f, etaMaterial);
         float branchProb = clamp(coatProb, 0.0f, 1.0f);
         
         float3 wi;
         float3 wi_l;
         float3 f_bounce = float3(0.0f);
         float pdf = 0.0f;
-        
-        if (rnd0 < branchProb) { // Sample Specular Coat
-            float3 wh_l = sample_trowbridge_reitz_visible_normal(wo_l, alphax, alphay, rnd1, rnd2);
-            if (wo_l.z * wh_l.z < 0.0f) wh_l = -wh_l;
-            
-            wi_l = -wo_l + 2.0f * dot(wo_l, wh_l) * wh_l;
-            if (wo_l.z * wi_l.z <= 0.0f) { rays[index].active = false; return; }
-            wi = normalize(wi_l.x * ss + wi_l.y * ts + wi_l.z * nShade);
-            
-            float F_spec = fresnel_dielectric(abs(dot(wi_l, wh_l)), 1.0f, mat.eta.x);
-            float D_spec = trowbridge_reitz_D(wh_l, alphax, alphay);
-            float G_spec = trowbridge_reitz_G(wo_l, wi_l, alphax, alphay);
-            
-            float specPdfWm = trowbridge_reitz_visible_wm_pdf(wo_l, wh_l, alphax, alphay);
-            float specPdf = specPdfWm / (4.0f * max(abs(dot(wo_l, wh_l)), 1e-6f));
-            if (specPdf <= 1e-6f || isnan(specPdf) || isinf(specPdf)) { rays[index].active = false; return; }
-            
-            float denom = 4.0f * abs(wi_l.z) * abs(wo_l.z);
-            if (denom > 1e-6f) {
-                // f_bounce for a dielectric is simply:
-                // F * D * G / (4 * cosThetaI * cosThetaO)
-                f_bounce = mat.k * F_spec * D_spec * G_spec / denom;
+        if (mat.type == 7) {
+            float uniformMix = coated_layered_uniform_mix(coatThickness, coatAlbedo, coatMaxDepth, coatNSamples);
+            const float uniformSpherePdf = 1.0f / (4.0f * M_PI_F);
+
+            if (rnd0 < uniformMix) {
+                float z = 1.0f - 2.0f * rnd1;
+                float phi = 2.0f * M_PI_F * rnd2;
+                float r = sqrt(max(0.0f, 1.0f - z * z));
+                float x = r * cos(phi);
+                float y = r * sin(phi);
+                wi_l = normalize(float3(x, y, z));
+            } else {
+                float uc = (rnd0 - uniformMix) / max(1e-6f, (1.0f - uniformMix));
+                if (uc < branchProb) {
+                    float3 wh_l = sample_trowbridge_reitz_visible_normal(wo_l, alphax, alphay, rnd1, rnd2);
+                    if (wo_l.z * wh_l.z < 0.0f) wh_l = -wh_l;
+                    wi_l = -wo_l + 2.0f * dot(wo_l, wh_l) * wh_l;
+                    if (wo_l.z * wi_l.z <= 0.0f) { rays[index].active = false; return; }
+                    wi_l = normalize(wi_l);
+                } else {
+                    float r_diff = sqrt(rnd1);
+                    float theta_diff = 2.0f * M_PI_F * rnd2;
+                    float x_diff = r_diff * cos(theta_diff);
+                    float y_diff = r_diff * sin(theta_diff);
+                    float z_diff = sqrt(max(0.0f, 1.0f - x_diff * x_diff - y_diff * y_diff));
+                    if (wo_l.z < 0.0f) z_diff = -z_diff;
+                    wi_l = normalize(float3(x_diff, y_diff, z_diff));
+                }
             }
-            pdf = branchProb * specPdf;
-        } else { // Sample Diffuse Base
-            float r_diff = sqrt(rnd1);
-            float theta_diff = 2.0f * M_PI_F * rnd2;
-            float x_diff = r_diff * cos(theta_diff);
-            float y_diff = r_diff * sin(theta_diff);
-            float z_diff = sqrt(max(0.0f, 1.0f - x_diff * x_diff - y_diff * y_diff));
-            if (wo_l.z < 0.0f) z_diff = -z_diff;
-            wi_l = normalize(float3(x_diff, y_diff, z_diff));
             wi = normalize(wi_l.x * ss + wi_l.y * ts + wi_l.z * nShade);
-            
-            float diffPdf = abs(wi_l.z) * (1.0f / M_PI_F);
-            if (diffPdf <= 1e-6f) { rays[index].active = false; return; }
-            
-            pdf = diffPdf * (1.0f - branchProb);
-            float F_i = fresnel_dielectric(abs(wi_l.z), 1.0f, mat.eta.x);
-            float F_o = fresnel_dielectric(abs(wo_l.z), 1.0f, mat.eta.x);
-            f_bounce = albedo * (1.0f - F_i) * (1.0f - F_o) * (1.0f / M_PI_F);
-            if (mat.type == 7 && coatThickness > 0.0f) {
-                float invCosI = 1.0f / max(1e-3f, abs(wi_l.z));
-                float invCosO = 1.0f / max(1e-3f, abs(wo_l.z));
-                float3 Tr = exp(-coatSigmaApprox * (coatThickness * (invCosI + invCosO)));
-                f_bounce *= Tr;
+
+            float pDiffEval = max(0.0f, (1.0f - branchProb) * abs(wi_l.z) * (1.0f / M_PI_F));
+            float3 fDiffuse = float3(0.0f);
+            if (pDiffEval > 0.0f) {
+                float F_i = fresnel_dielectric(abs(wi_l.z), 1.0f, etaMaterial);
+                float F_o = fresnel_dielectric(abs(wo_l.z), 1.0f, etaMaterial);
+                fDiffuse = albedo * (1.0f - F_i) * (1.0f - F_o) * (1.0f / M_PI_F);
+                if (coatThickness > 0.0f) {
+                    float Tr = coated_roundtrip_layer_scale(abs(wi_l.z), abs(wo_l.z), coatThickness,
+                                                            coatAlbedo, coatG, coatMaxDepth, coatNSamples, &rng);
+                    fDiffuse *= Tr;
+                }
+            }
+
+            float pSpecEval = 0.0f;
+            float3 fSpec = float3(0.0f);
+            float3 wh_eval = wo_l + wi_l;
+            if (wh_eval.x != 0.0f || wh_eval.y != 0.0f || wh_eval.z != 0.0f) {
+                wh_eval = normalize(wh_eval);
+                if (wh_eval.z < 0.0f) wh_eval = -wh_eval;
+                float specPdfWm = trowbridge_reitz_visible_wm_pdf(wo_l, wh_eval, alphax, alphay);
+                pSpecEval = branchProb * specPdfWm / (4.0f * max(abs(dot(wo_l, wh_eval)), 1e-6f));
+                float denom = 4.0f * abs(wi_l.z) * abs(wo_l.z);
+                if (denom > 1e-6f && pSpecEval > 0.0f) {
+                    float F_spec = fresnel_dielectric(abs(dot(wi_l, wh_eval)), 1.0f, etaMaterial);
+                    float D_spec = trowbridge_reitz_D(wh_eval, alphax, alphay);
+                    float G_spec = trowbridge_reitz_G(wo_l, wi_l, alphax, alphay);
+                    fSpec = mat.k * F_spec * D_spec * G_spec / denom;
+                }
+            }
+
+            f_bounce = fDiffuse + fSpec;
+            float layeredCorePdf = max(0.0f, pDiffEval + pSpecEval);
+            pdf = uniformMix * uniformSpherePdf + (1.0f - uniformMix) * layeredCorePdf;
+        } else {
+            if (rnd0 < branchProb) { // Sample Specular Coat
+                float3 wh_l = sample_trowbridge_reitz_visible_normal(wo_l, alphax, alphay, rnd1, rnd2);
+                if (wo_l.z * wh_l.z < 0.0f) wh_l = -wh_l;
+                
+                wi_l = -wo_l + 2.0f * dot(wo_l, wh_l) * wh_l;
+                if (wo_l.z * wi_l.z <= 0.0f) { rays[index].active = false; return; }
+                wi = normalize(wi_l.x * ss + wi_l.y * ts + wi_l.z * nShade);
+                
+                float F_spec = fresnel_dielectric(abs(dot(wi_l, wh_l)), 1.0f, etaMaterial);
+                float D_spec = trowbridge_reitz_D(wh_l, alphax, alphay);
+                float G_spec = trowbridge_reitz_G(wo_l, wi_l, alphax, alphay);
+                
+                float specPdfWm = trowbridge_reitz_visible_wm_pdf(wo_l, wh_l, alphax, alphay);
+                float specPdf = specPdfWm / (4.0f * max(abs(dot(wo_l, wh_l)), 1e-6f));
+                if (specPdf <= 1e-6f || isnan(specPdf) || isinf(specPdf)) { rays[index].active = false; return; }
+                
+                float denom = 4.0f * abs(wi_l.z) * abs(wo_l.z);
+                if (denom > 1e-6f) {
+                    f_bounce = mat.k * F_spec * D_spec * G_spec / denom;
+                }
+                pdf = branchProb * specPdf;
+            } else { // Sample Diffuse Base
+                float r_diff = sqrt(rnd1);
+                float theta_diff = 2.0f * M_PI_F * rnd2;
+                float x_diff = r_diff * cos(theta_diff);
+                float y_diff = r_diff * sin(theta_diff);
+                float z_diff = sqrt(max(0.0f, 1.0f - x_diff * x_diff - y_diff * y_diff));
+                if (wo_l.z < 0.0f) z_diff = -z_diff;
+                wi_l = normalize(float3(x_diff, y_diff, z_diff));
+                wi = normalize(wi_l.x * ss + wi_l.y * ts + wi_l.z * nShade);
+                
+                float diffPdf = abs(wi_l.z) * (1.0f / M_PI_F);
+                if (diffPdf <= 1e-6f) { rays[index].active = false; return; }
+                
+                pdf = diffPdf * (1.0f - branchProb);
+                float F_i = fresnel_dielectric(abs(wi_l.z), 1.0f, etaMaterial);
+                float F_o = fresnel_dielectric(abs(wo_l.z), 1.0f, etaMaterial);
+                f_bounce = albedo * (1.0f - F_i) * (1.0f - F_o) * (1.0f / M_PI_F);
             }
         }
         
@@ -3284,8 +3435,27 @@ kernel void shade_surface(
         rays[index].tMax = 1e30f;
         rays[index].lastSpecularBounce = 0;
         rays[index].throughputLambda = ray.throughputLambda;
+        rays[index].lambdaPDF = lambdaPDFLocal;
         rays[index].prevRU = ray.prevRU;
-        rays[index].prevRL = ray.prevRU / max(pdf, 1e-8f);
+        float pdfForMIS = max(pdf, 1e-8f);
+        if (mat.type == 7) {
+            float uniformMix = coated_layered_uniform_mix(coatThickness, coatAlbedo, coatMaxDepth, coatNSamples);
+            float pDiffEval = max(0.0f, (1.0f - branchProb) * abs(wi_l.z) * (1.0f / M_PI_F));
+            float pSpecEval = 0.0f;
+            float3 wh_eval = wo_l + wi_l;
+            if (wh_eval.x != 0.0f || wh_eval.y != 0.0f || wh_eval.z != 0.0f) {
+                wh_eval = normalize(wh_eval);
+                if (wh_eval.z < 0.0f) wh_eval = -wh_eval;
+                pSpecEval = branchProb *
+                            trowbridge_reitz_visible_wm_pdf(wo_l, wh_eval, alphax, alphay) /
+                            (4.0f * max(abs(dot(wo_l, wh_eval)), 1e-6f));
+            }
+            const float uniformHemispherePdf = 1.0f / (4.0f * M_PI_F);
+            float layeredPdf = uniformMix * uniformHemispherePdf +
+                               (1.0f - uniformMix) * max(0.0f, pDiffEval + pSpecEval);
+            pdfForMIS = max(layeredPdf, 1e-8f);
+        }
+        rays[index].prevRL = ray.prevRU / pdfForMIS;
         
         float3 updatedThroughput = rays[index].throughput * f_bounce * abs(wi_l.z) / pdf;
         float bounceScale = abs(wi_l.z) / max(pdf, 1e-8f);

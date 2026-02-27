@@ -30,6 +30,7 @@
 		438AC6CCCB3A2B43D7D410B1 /* Primes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21E00F26DA0A98916E6DA4B6 /* Primes.swift */; };
 		43B01F46807BF9F638D2154F /* GoniometricLight.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2276F44E3DB8E10AFA6B2E9D /* GoniometricLight.swift */; };
 		461D8C31437D26BFB52CAD58 /* QuadricIntersectTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18AEEA6F0B046EAA8F2ACDA9 /* QuadricIntersectTests.swift */; };
+		474556B2530B85FDEA48FE2F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = D6A952FC7B2BF0312DCAC43C /* Assets.xcassets */; };
 		47CFC1DFBA99FC2442D73262 /* Interaction.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13E7093ECB492756362EF05E /* Interaction.swift */; };
 		49C72812AA91B9CF0F18048A /* SceneBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0EB4DC0A40D760C523340D2 /* SceneBuilder.swift */; };
 		4EB784A9E676DC872842FAA5 /* PLYParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D161AA61456BDD257923417 /* PLYParser.swift */; };
@@ -171,6 +172,7 @@
 		D32E23C7106390AB61A3037C /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		D5961D1D5D7B2325EA936014 /* MathUtil.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MathUtil.swift; sourceTree = "<group>"; };
 		D5D3BD38A2F09679CB8ABAC4 /* GPUTypes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GPUTypes.swift; sourceTree = "<group>"; };
+		D6A952FC7B2BF0312DCAC43C /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		DD0573A0FEAAD323A42DF335 /* MetalAccelerationStructure.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetalAccelerationStructure.swift; sourceTree = "<group>"; };
 		DE8E3D685E7D884724F801D2 /* BufferResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BufferResolver.swift; sourceTree = "<group>"; };
 		E536E390A1DF6B537EBE52DA /* MicrofacetBxDF.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MicrofacetBxDF.swift; sourceTree = "<group>"; };
@@ -241,6 +243,7 @@
 			isa = PBXGroup;
 			children = (
 				1E2D430D9C2745F096B19B8F /* .keep */,
+				D6A952FC7B2BF0312DCAC43C /* Assets.xcassets */,
 				F4A94D8E5381A43B865E7A10 /* rgb2spec */,
 			);
 			path = Resources;
@@ -447,6 +450,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				474556B2530B85FDEA48FE2F /* Assets.xcassets in Resources */,
 				89E36CFE12A5057DEB1233F6 /* CIETables.metalh in Resources */,
 				CC8F081780BCC190A7B7E83E /* RGBToSpectrum_sRGBTable.metalh in Resources */,
 				3F31C1E0CA796AFB26102D3E /* srgb_coeff_f32.bin in Resources */,

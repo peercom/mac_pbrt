@@ -71,7 +71,6 @@ public class Film: @unchecked Sendable {
     public let outputColorSpaceName: String
     private var pixels: [Spectrumf]
     private var weights: [Float]
-    private let outputScale: Float
 
     public init(resolution: (x: Int, y: Int),
                 diagonal: Float,
@@ -85,8 +84,6 @@ public class Film: @unchecked Sendable {
         self.outputColorSpaceName = outputColorSpaceName.lowercased()
         self.pixels = Array(repeating: Spectrumf(constant: 0), count: resolution.x * resolution.y)
         self.weights = Array(repeating: 0.0, count: resolution.x * resolution.y)
-        self.outputScale = ProcessInfo.processInfo.environment["PBRT_FILM_SCALE"].flatMap(Float.init) ??
-                           (1.0 / 106.856895)
     }
 
     public func addSample(pFilm: Point3f, L: Spectrumf, weight: Float = 1.0) {
@@ -145,7 +142,7 @@ public class Film: @unchecked Sendable {
         pixels[y * fullResolution.x + x]
     }
 
-    public func makeImage(exposure: Float = 1.0, applyOutputScale: Bool = true) -> CGImage? {
+    public func makeImage(exposure: Float = 1.0) -> CGImage? {
         let width = fullResolution.x
         let height = fullResolution.y
         var data = [UInt8]()
@@ -153,8 +150,7 @@ public class Film: @unchecked Sendable {
         
         for (index, pixel) in pixels.enumerated() {
             let weight = weights[index]
-            let scale = applyOutputScale ? outputScale : 1.0
-            let normalizedPixel = (weight > 0 ? (pixel * (1.0 / weight)) : pixel) * scale
+            let normalizedPixel = weight > 0 ? (pixel * (1.0 / weight)) : pixel
             
             // Convert from configured film output color space to display-linear sRGB for UI preview.
             let converted = outputColorToLinearSRGB(simd_float3(normalizedPixel.values[0], normalizedPixel.values[1], normalizedPixel.values[2]),

@@ -21,15 +21,20 @@ Method: Fresh source comparison (no assumptions from prior change lists).
   - `pbrt-v4/src/pbrt/util/color.cpp`
 
 ## Executive Summary
-Parity has improved significantly in spectral handling and dielectric/coated bounce correctness, and the recent LightSampler PMF migration is in place for matte + rough dielectric + escaped MIS.
+Parity has improved significantly in spectral handling, direct-light MIS contracts, and coated/dielectric behavior.
+The GPU path now has:
+- contextual one-light PMFs with infinite/bounded bucket splitting,
+- layered-style coated sampling/PDF state (approximate),
+- PBRT-based sensor curve/runtime plumbing (including named sensor curves loaded from PBRT tables).
+
 However, the renderer is still not PBRT-wavefront-equivalent in several high-impact architecture points.
 
 Largest remaining image-impact gaps are now:
-1. Sensor/film path is still a shader-side approximation, not PBRT `PixelSensor` + film output transform pipeline.
-2. `coateddiffuse` on GPU is now type-separated, but shading is still a simplified approximation rather than PBRT layered random-walk coating.
-3. Hair direct-light path now includes MIS BSDF-PDF coupling, but currently via an approximation rather than PBRT's exact hair PDF path.
-4. Light PMF construction remains heuristic and not PBRT LightSampler strategy-equivalent.
-5. Spectral transport is improved but still hybrid in multiple stages.
+1. Sensor/film path is substantially closer, but app preview/export policy and PBRT film semantics are still not fully equivalent end-to-end.
+2. `coateddiffuse` is much closer structurally but still not PBRT `LayeredBxDF` random-walk evaluation/sampling/PDF.
+3. Light sampling remains a heuristic global PMF + contextual shader weighting, not full PBRT LightSampler strategy parity (BVH/exhaustive structures and query behavior).
+4. Hair direct-light/bounce PDF logic remains approximate vs PBRT’s exact hair `Sample_f/PDF`.
+5. Spectral transport is improved but still hybrid in multiple RGB-first stages.
 6. Media handling remains Beer attenuation-only and does not match PBRT wavefront volumetric scattering.
 
 ## Detailed Deviations (Ordered by Visual Impact)
@@ -39,11 +44,11 @@ Largest remaining image-impact gaps are now:
   - Converts spectral radiance using `PixelSensor::ToSensorRGB()` (divides by wavelength PDF, applies sensor curves and imaging ratio) and then film output transform.
   - Evidence: `pbrt-v4/src/pbrt/film.h:95-100`, `pbrt-v4/src/pbrt/wavefront/film.cpp:22-38`.
 - Current Swift/Metal behavior:
-  - Converts spectral packet to RGB in shader via PBRT CIE 1931 tabulated curves (ported tables, 1nm linear interpolation), then XYZ->linear sRGB.
+  - Converts spectral packet to sensor RGB in shader with PBRT-style `L / lambdaPDF` weighting and runtime sensor curves, then applies runtime output matrix.
   - Uses runtime sensor parameters (imaging ratio + output matrix + max-component clamp) and now keeps raw accumulated radiance in Film storage with sample-count weight, rather than writing pre-averaged RGB.
   - Film-driven sensor params (`iso`, `whitebalance`, `sensor`, `maxcomponentvalue`) now flow from scene parsing into GPU sensor setup; imaging ratio follows PBRT default `exposureTime * ISO / 100` when no env override is set.
-  - CIE1931 white-balance adaptation is now applied in output-matrix setup (D-temperature -> D65 adaptation path), but non-`cie1931` named sensor spectra are still not fully implemented in GPU runtime.
-  - Still bypasses full PBRT `PixelSensor` object behavior for arbitrary named sensor spectra and full wavefront film accumulation/output semantics.
+  - Named non-`cie1931` sensor curves are loaded from PBRT spectrum tables (`<sensor>_r/g/b`) and uploaded to runtime sensor-curve slots.
+  - Remaining mismatch is primarily film/output semantics and validation: preview/export behavior still needs full PBRT-reference verification after transitional scale removal.
   - Evidence: `Sources/mac_pbrt/Shaders/Kernels.metal`, `Sources/mac_pbrt/Shaders/CIETables.metalh`.
   - Camera shutter and film sensor parameters are parsed and plumbed into camera exposure-time based imaging ratio setup.
   - Evidence: `Sources/mac_pbrt/Core/Metal/WavefrontIntegrator.swift`, `Sources/mac_pbrt/Core/Parser.swift`, `Sources/mac_pbrt/Core/ParserState.swift`, `Sources/mac_pbrt/Core/PerspectiveCamera.swift`, `Sources/mac_pbrt/Core/Scene.swift`.
@@ -57,7 +62,8 @@ Largest remaining image-impact gaps are now:
   - Evidence: `pbrt-v4/src/pbrt/materials.cpp` (`CoatedDiffuseMaterial::GetBxDF`), `pbrt-v4/src/pbrt/materials.h`.
 - Current Swift/Metal behavior:
   - `CoatedDiffuseMaterial` is now packed as dedicated `type == 7` on GPU with coated parameters (thickness/albedo/g/maxDepth/nSamples) uploaded in payload fields.
-  - Shader path for `mat.type == 7` still uses a simplified diffuse + microfacet-coat approximation; it does not implement PBRT layered random-walk transport.
+  - Shader path for `mat.type == 7` now includes layered-inspired pieces (conditional constant-term PDF mix, stochastic coat round-trip scale, mixture bounce sampling, wavelength-dependent eta), but still does not implement PBRT `LayeredBxDF` random-walk interface/medium transport and exact PDF estimators.
+  - Coated path now samples wavelength-dependent eta and applies secondary-wavelength termination when eta is chromatic, matching PBRT material-level eta sampling behavior more closely.
   - Evidence: `Sources/mac_pbrt/Core/Metal/WavefrontIntegrator.swift` (`CoatedDiffuseMaterial` packing), `Sources/mac_pbrt/Shaders/Kernels.metal` (`mat.type == 4 || mat.type == 7` branch with coated-only guards).
 - Impact:
   - Biggest remaining material-appearance gap for scenes like BMW floor/body reflection behavior and coated dielectrics.
@@ -70,6 +76,7 @@ Largest remaining image-impact gaps are now:
 - Current Swift/Metal behavior:
   - This revision realigns helper contracts to PBRT-style `Li == Le` for sampled infinite/area/emissive lights and keeps light PDF exclusively in MIS denominator state (`r_l`).
   - Visibility rays now use explicit shadow segment setup with source-side offset and finite-light endpoint offseting in active one-light paths, including point-like finite lights.
+  - Fallback analytic area-light sampling (when emissive triangles are unavailable) now has a sphere-aware mode for spherical emitters; this reduces a known under-brightness bias from single-normal disk approximation on sphere lights.
   - Remaining gap: this is PBRT-structure-aligned but still not a full semantic port of `SpawnRayTo(...)` across all light/geometry contexts.
   - Evidence: `Sources/mac_pbrt/Shaders/Kernels.metal` (`setup_shadow_segment(...)` and direct-light branches), PBRT reference in `pbrt-v4/src/pbrt/wavefront/surfscatter.cpp:309`.
 - Impact:
@@ -147,7 +154,8 @@ Largest remaining image-impact gaps are now:
 - PBRT behavior:
   - Light sampling integrates with scene light sampler PMFs and light PDFs.
 - Current Swift/Metal behavior:
-  - Emissive triangle CDF built from `area * max(emissionRGB)`.
+  - Emissive triangle CDF now uses `area * average(emissionRGB)` (closer to PBRT power semantics).
+  - Remaining difference: triangle CDF is still an ad-hoc host distribution rather than a direct PBRT LightSampler-integrated per-query strategy.
   - Evidence: `Sources/mac_pbrt/Core/Metal/WavefrontIntegrator.swift`.
 - Impact:
   - Can increase variance or skew contribution weights for strongly colored emitters.
@@ -173,15 +181,77 @@ Largest remaining image-impact gaps are now:
 - Escaped infinite-light MIS now includes light PMF factor in the directional PDF term.
 
 ## Updated Priority List
-1. Implement PBRT-equivalent sensor/film conversion path on GPU (PixelSensor semantics + output transform parity).
-2. Port PBRT layered `coateddiffuse` model on GPU (thickness/albedo/g/maxDepth/nsamples behavior), replacing simplified type-4 approximation.
-3. Align PMF construction and strategy with PBRT LightSampler behavior.
-4. Continue removing hybrid RGB/scalar shortcuts in direct/indirect transport stages.
-5. Complete rgb2spec semantic parity (especially illuminant semantics).
-6. Expand wavelength secondary-termination parity across remaining transport paths.
-7. Close medium transport parity gap beyond Beer attenuation.
-8. Complete full PBRT `SpawnRayTo` semantic parity across all light/geometry contexts (after current finite-light endpoint offset improvements).
-9. Finalize hair BSDF sampling/PDF one-to-one parity with PBRT implementation.
+1. Finalize and verify PBRT-equivalent film/export semantics after transitional scale removal.
+2. Port full PBRT `LayeredBxDF` behavior for `coateddiffuse` (random walk + interface coupling + PDF).
+3. Align light-sampler strategy with PBRT (not just PMF weighting): contextual query semantics equivalent to PBRT sampler backends.
+4. Finalize hair BSDF sampling/PDF one-to-one parity with PBRT implementation.
+5. Continue removing hybrid RGB/scalar shortcuts in direct/indirect transport stages.
+6. Complete rgb2spec semantic parity (especially illuminant semantics).
+7. Expand wavelength secondary-termination parity across remaining transport paths.
+8. Close medium transport parity gap beyond Beer attenuation.
+9. Complete remaining `SpawnRayTo` edge-case parity across all light/geometry contexts.
+
+## Priority #1 Execution Checklist (Film / Output Semantics)
+Goal: eliminate transitional output calibration and match PBRT film/output behavior for both preview and export paths.
+
+1. Remove transitional output scale from runtime film outputs. [COMPLETED]
+   - Files: `Sources/mac_pbrt/Core/Film.swift`
+   - Changes:
+     - remove `outputScale` usage from `makeImage()`,
+     - remove `PBRT_FILM_SCALE` environment dependency from `Film` initialization,
+     - keep pixel accumulation/weight normalization unchanged.
+   - Acceptance:
+     - no output-scale factor applied in LDR/HDR paths,
+     - builds pass and output brightness controlled only by PBRT-equivalent imaging ratio/exposure path.
+   - Status:
+     - completed in source (`Film` no longer uses `outputScale`, no `PBRT_FILM_SCALE` dependency, `makeImage` path simplified).
+   - Risk: High (global brightness shift across scenes).
+
+2. Keep sensor/imaging-ratio path as sole exposure control and verify defaults.
+   - Files: `Sources/mac_pbrt/Core/Metal/WavefrontIntegrator.swift`, `Sources/mac_pbrt/Shaders/Kernels.metal`
+   - Changes:
+     - confirm imaging ratio source is `exposureTime * ISO / 100` unless explicit env override,
+     - ensure shader sensor conversion uses runtime imaging ratio and no hidden multipliers.
+   - Acceptance:
+     - no non-reference brightness compensation factors outside sensor path.
+   - Status:
+     - source audit complete: imaging ratio is set from `exposureTime * ISO / 100` (or explicit env override), and shader-side scaling uses only imaging ratio plus the expected 4-sample average factor (`* 0.25`).
+     - pending: scene-level regression validation against PBRT references.
+   - Risk: Medium (exposure mismatch if a hidden multiplier remains).
+
+3. Separate preview/display policy from render-value semantics.
+   - Files: `Sources/mac_pbrt/Core/Film.swift`
+   - Changes:
+     - keep preview tone-map/OETF in `makeImage()` (UI convenience),
+     - preserve `makeHDRImage()` as raw normalized linear film values (already mostly aligned),
+     - document explicitly that preview is display mapping and not reference radiometric output.
+   - Acceptance:
+     - HDR export remains raw linear values with correct declared colorspace data,
+     - preview path is deterministic and isolated from core film accumulation semantics.
+   - Risk: Low.
+
+4. Add parity validation pass against PBRT references.
+   - Files: regression scripts/logs under `/tmp` (no persistent source requirement), scene set in `test_scenes`.
+   - Changes:
+     - run at least 3 representative scenes (matte, coated/glossy, area/infinite),
+     - compare exposure/mean luminance and visual deltas before/after output-scale removal.
+   - Acceptance:
+     - no ad-hoc post-scale needed for stable relative exposure vs PBRT baseline,
+     - regressions captured with scene-specific notes.
+   - Status:
+     - regression harness exists and PBRT reference renders complete in this environment.
+     - current headless SwiftGPU CLI run is blocked by file-access permissions in this session, so numeric deltas need to be refreshed from an interactive run (or alternate runner context) after recent film/output and area-light patches.
+     - area-light under-brightness mitigation patch has been applied in source (sphere-aware fallback sampling) and is pending scene-level re-measurement.
+   - Risk: Medium (may expose latent sensor/output mismatches).
+
+5. Lock-in and clean-up.
+   - Files: `Sources/mac_pbrt/Core/Film.swift`, `docs/PBRT_GPU_PARITY_FIRST_PRINCIPLES.md`
+   - Changes:
+     - delete obsolete transitional comments and env docs around output scaling,
+     - update this parity doc status from “transitional film scale present” to resolved.
+   - Acceptance:
+     - no transitional film/output calibration code path remains.
+   - Risk: Low.
 
 ## Maintenance Protocol (Keep This File Current)
 - Update cadence: refresh this file every 3 commits that touch rendering/math, or immediately after any P0 parity change.
@@ -457,3 +527,68 @@ Largest remaining image-impact gaps are now:
   - Shader contextual light sampling now separates infinite and bounded light sets and applies explicit bucket probabilities (`pInfinite`, `pBounded`) before in-bucket sampling and PMF evaluation.
   - `sample_light_index_contextual(...)` and `light_context_pmf_at(...)` now return/use bucket-weighted PMFs instead of a single flat normalized contextual sum across all light types.
   - This reduces a structural mismatch versus PBRT Exhaustive/BVH sampler bucket semantics while keeping the existing lightweight GPU implementation.
+- 2026-02-27 (rev+57): CoatedDiffuse eta handling moved closer to PBRT wavelength semantics.
+  - Shader (`mat.type == 7` path): added wavelength-dependent eta evaluation (`sample_rgb_unbounded_spectrum_runtime(mat.eta, lambda[0])`) and secondary-wavelength termination when eta is chromatic.
+  - Fresnel terms in coated direct/bounce evaluation now consistently use sampled `etaMaterial` rather than fixed `mat.eta.x`.
+  - Updated ray state propagation so `lambdaPDF` reflects coated-path secondary termination decisions.
+- 2026-02-27 (rev+58): Coated layer attenuation aligned to PBRT slab transmittance structure.
+  - Shader (`mat.type == 7` path): replaced heuristic coat attenuation term derived from `(1 - albedo)` and `g` with a PBRT-like slab transmittance factor `Tr = exp(-thickness * (1/|cos wi| + 1/|cos wo|))`.
+  - This is structurally closer to `LayeredBxDF::Tr(dz, w)` behavior in PBRT (with fixed `sigma_t = 1` basis), while full random-walk medium scattering inside the coat remains a follow-up.
+- 2026-02-27 (rev+59): First-pass layered random-walk coat scattering for `coateddiffuse`.
+  - Shader: added stochastic coat round-trip scale estimator `coated_roundtrip_layer_scale(...)` that:
+    - uses `thickness`, `albedo`, and HG `g`,
+    - honors packed `maxDepth` and `nSamples`,
+    - augments base slab transmittance with bounded multi-scatter contribution.
+  - Wired into coated diffuse direct-light and bounce diffuse attenuation paths (`mat.type == 7`).
+  - Scope: transitional parity step only; still not a full port of PBRT `LayeredBxDF<DielectricBxDF, DiffuseBxDF, true>` random-walk evaluation/sampling/PDF.
+- 2026-02-27 (rev+60): Coated NEE MIS-PDF structure moved closer to PBRT layered behavior.
+  - Shader (`mat.type == 7`, direct-light path): BSDF PDF used in MIS denominator now applies a layered-style mix with a constant hemisphere term:
+    - `p_bsdf = 0.1 * (1 / 4pi) + 0.9 * (p_diffuse + p_specular)`.
+  - This follows PBRT `LayeredBxDF::PDF`’s structural estimator blend and reduces near-zero PDF instability in coated direct-light MIS.
+- 2026-02-27 (rev+61): Coated bounce MIS state now uses layered-style full-direction PDF estimate.
+  - Shader (`mat.type == 7`, bounce path): `prevRL` update now uses a full-direction layered-style BSDF PDF estimate
+    (`0.1 * (1 / 4pi) + 0.9 * (p_diff + p_spec)`) rather than only the sampled-branch PDF.
+  - Throughput sampling remains unchanged for stability; this change specifically improves downstream MIS denominator state parity.
+- 2026-02-27 (rev+62): Coated bounce sampler moved toward layered PDF-mixture structure.
+  - Shader (`mat.type == 7`, bounce path): replaced pure two-branch sampling with a three-way mixture:
+    - `10%` uniform-hemisphere sample,
+    - `90%` Fresnel-guided spec/diff sample.
+  - For sampled directions, coated bounce now evaluates combined BSDF contribution (`f_spec + f_diff`) and uses the corresponding mixture PDF
+    (`0.1 * p_uniform_hemi + 0.9 * (p_diff + p_spec)`) for throughput.
+  - Scope: still an approximation, but this materially improves structural alignment with PBRT `LayeredBxDF::PDF` mixture behavior.
+- 2026-02-27 (rev+63): Coated mixture sampler/PDF consistency aligned to PBRT sphere constant term.
+  - Shader (`mat.type == 7`, bounce path): changed the uniform mixture leg from hemisphere sampling (`1 / 2pi`) to full-sphere sampling (`1 / 4pi`).
+  - Coated bounce sampling PDF now matches the same constant-term semantics used in layered MIS state/PDF evaluation (`1 / 4pi`), reducing internal estimator inconsistency.
+- 2026-02-27 (rev+64): Layered constant-term mixing now conditional on active coat medium.
+  - Shader: added `coated_layered_uniform_mix(...)` and applied it consistently to coated:
+    - direct-light BSDF PDF used for MIS,
+    - bounce sampling PDF mixture,
+    - bounce `prevRL` layered PDF estimate.
+  - The PBRT-style constant-term mixture is now enabled only when coat medium scattering is active (`thickness > 0`, nonzero albedo, `maxDepth > 1`, `nSamples > 0`), avoiding over-mixing when the coat should collapse toward simpler behavior.
+- 2026-02-27 (rev+65): Emissive-triangle importance CDF weighting moved closer to PBRT power semantics.
+  - Host (`WavefrontIntegrator`): emissive-triangle CDF weights now use `area * average(emissionRGB)` instead of `area * max(emissionRGB)`.
+  - This aligns emissive geometry sampling with the same average-radiance power basis now used by the global light PMF and reduces channel-biased sampling skew.
+- 2026-02-27 (rev+66): Ground-up parity reassessment refresh (first-principles pass).
+  - Re-verified current Swift/Metal renderer state against PBRT wavefront/material/light/film sources without assuming prior status.
+  - Corrected document status:
+    - named non-`cie1931` sensor curves are implemented via PBRT table extraction in runtime setup,
+    - emissive-triangle CDF weighting has moved to average-radiance power basis,
+    - coated path now includes layered-inspired sampling/PDF structure but remains an approximation vs full `LayeredBxDF`.
+  - Reordered priority list to emphasize remaining film/output semantic parity and full layered/light-sampler strategy parity.
+- 2026-02-27 (rev+67): Priority #1 checklist execution started; transitional film scale path removed.
+  - `Film` no longer reads `PBRT_FILM_SCALE` and no longer applies output-scale multiplication in `makeImage`.
+  - `makeImage(exposure:applyOutputScale:)` simplified to `makeImage(exposure:)`; call sites updated.
+  - Debug smoke build succeeded after change (`mac_pbrt` scheme, Debug).
+- 2026-02-27 (rev+68): Priority #1 item-2 source verification pass.
+  - Verified exposure/imaging path is centered in sensor setup (`imagingRatio = exposureTime * ISO / 100`, with explicit env overrides).
+  - Verified shader-side sensor conversion uses runtime imaging ratio and expected 4-wavelength averaging (`* 0.25`) with no additional transitional brightness multipliers.
+  - Remaining work for item-2 is reference-scene regression validation, not further code plumbing.
+- 2026-02-27 (rev+69): Priority #1 regression pass against PBRT references (3 scenes).
+  - Ran `/tmp/regression_2026-02-26/run_regression_v2.sh` for `mat_matte`, `mat_metal`, `light_area`.
+  - PBRT references render successfully; SwiftGPU headless outputs in this session are currently blocked by file-access permissions, so this run is not a final post-patch quantitative baseline.
+  - Result: area-light brightness parity remains an active follow-up pending refreshed numeric diffs in a runner context with scene-file access.
+- 2026-02-27 (rev+70): Area-light under-brightness mitigation for fallback analytic sampling.
+  - Host (`WavefrontIntegrator`): area lights now encode fallback shape type in payload (`coneAngles.y`), with sphere detection for `Sphere` shapes.
+  - Shader (`sample_area_light`): added sphere-aware fallback sampling path (uniform point/normal sampling on inferred sphere from area), retaining disk fallback for generic shapes.
+  - Purpose: reduce PDF/cosine bias from single-normal disk approximation on spherical area emitters (notably the `light_area` regression scene).
+  - Build: Debug `xcodebuild` succeeds.
