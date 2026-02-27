@@ -2370,7 +2370,7 @@ kernel void shade_surface(
             }
             
             float3 wi = L;
-            float3 wi_l = float3(dot(wi, ss), dot(wi, ts), dot(wi, n));
+            float3 wi_l = float3(dot(wi, ss), dot(wi, ts), dot(wi, nShade));
             if (wo_l.z * wi_l.z > 0.0f) {
                 float coatProbDL = fresnel_dielectric(abs(wo_l.z), 1.0f, mat.eta.x);
                 float branchProb = clamp(coatProbDL, 0.25f, 0.75f);
@@ -2420,7 +2420,8 @@ kernel void shade_surface(
                     uint out = atomic_fetch_add_explicit(&shadowRayCount[0], 1u, memory_order_relaxed);
                             if (out < shadowQueueCapacity) {
                                 GPU_ShadowRay s;
-                                s.origin = hit.p + n * 0.005f;
+                                float sideL = (dot(L, n) >= 0.0f) ? 1.0f : -1.0f;
+                                s.origin = hit.p + n * (0.005f * sideL);
                                 s.direction = L;
                         s.maxDistance = dist - 0.002f;
                         s.pixelIndex = index;
@@ -2430,7 +2431,8 @@ kernel void shade_surface(
                             } else {
                                 atomic_fetch_add_explicit(&shadowQueueOverflowCount[0], 1u, memory_order_relaxed);
                                 raytracing::ray shadowRay;
-                        shadowRay.origin = hit.p + n * 0.005f;
+                        float sideL = (dot(L, n) >= 0.0f) ? 1.0f : -1.0f;
+                        shadowRay.origin = hit.p + n * (0.005f * sideL);
                         shadowRay.direction = L;
                         shadowRay.min_distance = 0.0f;
                         shadowRay.max_distance = dist - 0.002f;
@@ -2445,7 +2447,8 @@ kernel void shade_surface(
                     }
                 } else {
                     raytracing::ray shadowRay;
-                    shadowRay.origin = hit.p + n * 0.005f;
+                    float sideL = (dot(L, n) >= 0.0f) ? 1.0f : -1.0f;
+                    shadowRay.origin = hit.p + n * (0.005f * sideL);
                     shadowRay.direction = L;
                     shadowRay.min_distance = 0.0f;
                     shadowRay.max_distance = dist - 0.002f;
@@ -2473,7 +2476,7 @@ kernel void shade_surface(
                 sample_emissive_triangle(&rng_dl, hit.p, emissiveTriangles, emissiveTriangleCDF, emissiveTriangleCount, uPick, L_emit, Li_emit, dist_emit, p_light_emit);
                 if (p_light_emit > 0.0f && (Li_emit.x > 0.0f || Li_emit.y > 0.0f || Li_emit.z > 0.0f)) {
                     float3 wi = L_emit;
-                    float3 wi_l = float3(dot(wi, ss), dot(wi, ts), dot(wi, n));
+                    float3 wi_l = float3(dot(wi, ss), dot(wi, ts), dot(wi, nShade));
                     if (wo_l.z * wi_l.z > 0.0f) {
                         float coatProbDL = fresnel_dielectric(abs(wo_l.z), 1.0f, mat.eta.x);
                         float branchProb = clamp(coatProbDL, 0.25f, 0.75f);
@@ -2511,7 +2514,8 @@ kernel void shade_surface(
                             uint out = atomic_fetch_add_explicit(&shadowRayCount[0], 1u, memory_order_relaxed);
                             if (out < shadowQueueCapacity) {
                                 GPU_ShadowRay s;
-                                s.origin = hit.p + n * 0.005f;
+                                float sideE = (dot(L_emit, n) >= 0.0f) ? 1.0f : -1.0f;
+                                s.origin = hit.p + n * (0.005f * sideE);
                                 s.direction = L_emit;
                                 s.maxDistance = dist_emit - 0.002f;
                                 s.pixelIndex = index;
@@ -2521,7 +2525,8 @@ kernel void shade_surface(
                             } else {
                                 atomic_fetch_add_explicit(&shadowQueueOverflowCount[0], 1u, memory_order_relaxed);
                                 raytracing::ray shadowRay;
-                                shadowRay.origin = hit.p + n * 0.005f;
+                                float sideE = (dot(L_emit, n) >= 0.0f) ? 1.0f : -1.0f;
+                                shadowRay.origin = hit.p + n * (0.005f * sideE);
                                 shadowRay.direction = L_emit;
                                 shadowRay.min_distance = 0.0f;
                                 shadowRay.max_distance = dist_emit - 0.002f;
@@ -2536,7 +2541,8 @@ kernel void shade_surface(
                             }
                         } else {
                             raytracing::ray shadowRay;
-                            shadowRay.origin = hit.p + n * 0.005f;
+                            float sideE = (dot(L_emit, n) >= 0.0f) ? 1.0f : -1.0f;
+                            shadowRay.origin = hit.p + n * (0.005f * sideE);
                             shadowRay.direction = L_emit;
                             shadowRay.min_distance = 0.0f;
                             shadowRay.max_distance = dist_emit - 0.002f;
@@ -2581,7 +2587,7 @@ kernel void shade_surface(
             
             wi_l = -wo_l + 2.0f * dot(wo_l, wh_l) * wh_l;
             if (wo_l.z * wi_l.z <= 0.0f) { rays[index].active = false; return; }
-            wi = normalize(wi_l.x * ss + wi_l.y * ts + wi_l.z * n);
+            wi = normalize(wi_l.x * ss + wi_l.y * ts + wi_l.z * nShade);
             
             float F_spec = fresnel_dielectric(abs(dot(wi_l, wh_l)), 1.0f, mat.eta.x);
             float D_spec = trowbridge_reitz_D(wh_l, alphax, alphay);
@@ -2606,7 +2612,7 @@ kernel void shade_surface(
             float z_diff = sqrt(max(0.0f, 1.0f - x_diff * x_diff - y_diff * y_diff));
             if (wo_l.z < 0.0f) z_diff = -z_diff;
             wi_l = normalize(float3(x_diff, y_diff, z_diff));
-            wi = normalize(wi_l.x * ss + wi_l.y * ts + wi_l.z * n);
+            wi = normalize(wi_l.x * ss + wi_l.y * ts + wi_l.z * nShade);
             
             float diffPdf = abs(wi_l.z) * (1.0f / M_PI_F);
             if (diffPdf <= 1e-6f) { rays[index].active = false; return; }
@@ -2617,7 +2623,8 @@ kernel void shade_surface(
             f_bounce = albedo * (1.0f - F_i) * (1.0f - F_o) * (1.0f / M_PI_F);
         }
         
-        rays[index].origin = hit.p + n * 0.005f;
+        float sideBounce = (dot(wi, n) >= 0.0f) ? 1.0f : -1.0f;
+        rays[index].origin = hit.p + n * (0.005f * sideBounce);
         rays[index].direction = wi;
         rays[index].tMax = 1e30f;
         rays[index].lastSpecularBounce = 0;
