@@ -2,6 +2,15 @@ import Foundation
 import CoreGraphics
 import simd
 
+@inline(__always)
+private func linearToSRGB(_ x: Float) -> Float {
+    let v = max(0, x)
+    if v <= 0.0031308 {
+        return 12.92 * v
+    }
+    return 1.055 * pow(v, 1.0 / 2.4) - 0.055
+}
+
 public class Film: @unchecked Sendable {
     public let fullResolution: (x: Int, y: Int)
     public let diagonal: Float
@@ -98,10 +107,10 @@ public class Film: @unchecked Sendable {
             var g = 1.0 - exp(-valG * exposure)
             var b = 1.0 - exp(-valB * exposure)
             
-            // Gamma Correction (2.2)
-            r = pow(max(0, r), 1.0 / 2.2)
-            g = pow(max(0, g), 1.0 / 2.2)
-            b = pow(max(0, b), 1.0 / 2.2)
+            // PBRT-like sRGB output encoding (piecewise OETF).
+            r = linearToSRGB(r)
+            g = linearToSRGB(g)
+            b = linearToSRGB(b)
             
             data.append(UInt8(max(0, min(255, r * 255))))
             data.append(UInt8(max(0, min(255, g * 255))))

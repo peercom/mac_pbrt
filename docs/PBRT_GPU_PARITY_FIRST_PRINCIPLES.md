@@ -417,3 +417,6 @@ Largest remaining image-impact gaps are now:
 - 2026-02-27 (rev+45): HDR export path moved closer to PBRT film semantics.
   - Transitional output scale is now applied only in LDR preview/output mapping (`makeImage`).
   - `makeHDRImage` now exports raw normalized linear film values (no transitional scale), improving parity for HDR/reference comparisons.
+- 2026-02-27 (rev+46): LDR color encoding moved to sRGB OETF semantics.
+  - LDR output conversion now uses piecewise sRGB transfer (`linear -> sRGB`) instead of a simple `pow(1/2.2)` gamma approximation.
+  - This better matches PBRT color-encoding behavior for standard sRGB output paths.
