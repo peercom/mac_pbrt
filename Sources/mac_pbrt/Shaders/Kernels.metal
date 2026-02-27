@@ -2822,6 +2822,144 @@ kernel void shade_surface(
         float beta_m = max(0.01f, mat.betaM);
         float beta_n = max(0.01f, mat.betaN);
         float alpha = mat.alpha * (M_PI_F / 180.0f); // Convert alpha to radians
+
+        // PBRT parity step: hair participates in direct-light sampling (non-specular glossy).
+        float3 radiance = float3(0.0f);
+        RNG rng_dl;
+        init_rng(&rng_dl, index, sampleIndex * 3812497ULL + 55711ULL);
+        float lightChoicePMF = 1.0f;
+        uint sampledLightIndex = 0u;
+        if (lightCount > 0u) {
+            float uLight = rand_float(&rng_dl);
+            sampledLightIndex = sample_light_index_from_pmf(lightPMF, lightCount, uLight);
+            lightChoicePMF = light_pmf_at(lightPMF, lightCount, sampledLightIndex);
+        }
+
+        for (uint i = 0; i < lightCount; ++i) {
+            if (i != sampledLightIndex) continue;
+            GPU_Light light = lights[i];
+            float3 L;
+            float3 Li;
+            float dist;
+            float p_light_infinite = 1.0f;
+            float p_light_area = 0.0f;
+
+            if (light.type == 2) {
+                if (is_null_texture(envMap)) continue;
+                sample_infinite_light(&rng_dl, n, light, envMap, envMapMarginalCDF, envMapConditionalCDF, L, Li, dist, p_light_infinite);
+            } else if (light.type == 0) {
+                float3 toLight = light.position - hit.p;
+                dist = length(toLight);
+                L = toLight / dist;
+                Li = light.color / (dist * dist);
+            } else if (light.type == 6) {
+                if (emissiveTriangleCount > 0) {
+                    float uPick = rand_float(&rng_dl);
+                    sample_emissive_triangle(&rng_dl, hit.p, emissiveTriangles, emissiveTriangleCDF, emissiveTriangleCount, uPick, L, Li, dist, p_light_area);
+                } else {
+                    sample_area_light(&rng_dl, hit.p, light, L, Li, dist, p_light_area);
+                }
+            } else if (light.type == 1) {
+                L = normalize(light.direction);
+                Li = light.color;
+                dist = 1e30f;
+            } else {
+                float3 toLight = light.position - hit.p;
+                dist = length(toLight);
+                L = toLight / max(dist, 1e-6f);
+                Li = light.color / max(dist * dist, 1e-6f);
+            }
+
+            float3 wi_l_dl = float3(dot(L, vX), dot(L, vY), dot(L, vZ));
+            float sinTheta_i_dl = clamp(wi_l_dl.x, -1.0f, 1.0f);
+            float cosTheta_i_dl = sqrt(max(0.0f, 1.0f - sqr(sinTheta_i_dl)));
+            float phi_i_dl = atan2(wi_l_dl.z, wi_l_dl.y);
+            float sinTheta_t_dl = sinTheta_o / eta;
+            float cosTheta_t_dl = sqrt(max(0.0f, 1.0f - sqr(sinTheta_t_dl)));
+            float etap_dl = sqrt(max(1e-5f, sqr(eta) - sqr(sinTheta_o))) / max(cosTheta_o, 1e-5f);
+            float sinGamma_t_dl = h / etap_dl;
+            float cosGamma_t_dl = sqrt(max(0.0f, 1.0f - sqr(sinGamma_t_dl)));
+            float gamma_t_dl = asin(clamp(sinGamma_t_dl, -1.0f, 1.0f));
+            float3 T_dl = exp(-sigma_a * (2.0f * cosGamma_t_dl / max(1e-5f, cosTheta_t_dl)));
+            HairApData ap_dl = Ap(cosTheta_o, eta, h, T_dl);
+            float v_dl[4] = { sqr(0.726f * beta_m), sqr(0.25f * beta_m), sqr(0.726f * beta_m), sqr(beta_m) };
+            float shift_dl = alpha;
+            float shifted_sin_o_dl[4] = { sinTheta_o + shift_dl, sinTheta_o - shift_dl, sinTheta_o - 1.5f * shift_dl, sinTheta_o };
+
+            float3 f_hair = float3(0.0f);
+            float phi_dl = phi_i_dl - phi_o;
+            for (int order = 0; order < 4; ++order) {
+                float shifted_cos = sqrt(max(0.01f, 1.0f - sqr(shifted_sin_o_dl[order])));
+                float mp = Mp(cosTheta_i_dl, shifted_cos, sinTheta_i_dl, shifted_sin_o_dl[order], v_dl[order]);
+                float np = Np(phi_dl, order, beta_n, gamma_o, gamma_t_dl);
+                f_hair += mp * ap_dl.ap[order] * np;
+            }
+            if (!(f_hair.x > 0.0f || f_hair.y > 0.0f || f_hair.z > 0.0f)) continue;
+
+            bool useMIS = (lights[i].type == 2 || lights[i].type == 6);
+            float lightPDF = lightChoicePMF;
+            if (lights[i].type == 2) lightPDF = p_light_infinite * lightChoicePMF;
+            else if (lights[i].type == 6) lightPDF = p_light_area * lightChoicePMF;
+            float bsdfPDF = useMIS ? 0.0f : 0.0f; // Conservative: no BSDF-PDF MIS term yet for hair.
+            float4 r_u_shadow = max(ray.prevRU, float4(1e-8f)) * bsdfPDF;
+            float4 r_l_shadow = max(ray.prevRU, float4(1e-8f)) * lightPDF;
+            float3 fCosWeighted = f_hair * abs(wi_l_dl.z);
+            float3 unoccluded = spectral_direct_estimate_runtime(ray.throughputLambda, ray.lambda, ray.lambdaPDF, Li, fCosWeighted, rgb2specData);
+            float3 shadowOrigin = spawn_surface_ray_origin(hit.p, geom_n, n, L);
+            float shadowMaxDistance = max(dist - 2e-4f, 1e-4f);
+
+            bool useQueuedShadow = (enableQueuedShadowRays != 0u);
+            if (useQueuedShadow) {
+                uint out = atomic_fetch_add_explicit(&shadowRayCount[0], 1u, memory_order_relaxed);
+                if (out < shadowQueueCapacity) {
+                    GPU_ShadowRay s;
+                    s.origin = shadowOrigin;
+                    s.direction = L;
+                    s.maxDistance = shadowMaxDistance;
+                    s.pixelIndex = index;
+                    s.contribution = unoccluded;
+                    s.pad0 = 0.0f;
+                    s.r_u = r_u_shadow;
+                    s.r_l = r_l_shadow;
+                    shadowRays[out] = s;
+                } else {
+                    atomic_fetch_add_explicit(&shadowQueueOverflowCount[0], 1u, memory_order_relaxed);
+                    raytracing::ray shadowRay;
+                    shadowRay.origin = shadowOrigin;
+                    shadowRay.direction = L;
+                    shadowRay.min_distance = 0.0f;
+                    shadowRay.max_distance = shadowMaxDistance;
+
+                    raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
+                    typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
+                    result = inter.intersect(shadowRay, accel, 0xFE);
+                    if (result.type == raytracing::intersection_type::none) {
+                        float denomMIS = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
+                        radiance += unoccluded / denomMIS;
+                    }
+                }
+            } else {
+                raytracing::ray shadowRay;
+                shadowRay.origin = shadowOrigin;
+                shadowRay.direction = L;
+                shadowRay.min_distance = 0.0f;
+                shadowRay.max_distance = shadowMaxDistance;
+
+                raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
+                typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
+                result = inter.intersect(shadowRay, accel, 0xFE);
+                if (result.type == raytracing::intersection_type::none) {
+                    float denomMIS = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
+                    radiance += unoccluded / denomMIS;
+                }
+            }
+        }
+
+        float3 addedLight = radiance;
+        if (!isnan(addedLight.x) && !isnan(addedLight.y) && !isnan(addedLight.z) &&
+            !isinf(addedLight.x) && !isinf(addedLight.y) && !isinf(addedLight.z)) {
+            pixels[index].color += float4(addedLight, 1.0f);
+        }
         
         HairApPDF apPdf = CalcApPDF(cosTheta_o, eta, h, sigma_a);
         

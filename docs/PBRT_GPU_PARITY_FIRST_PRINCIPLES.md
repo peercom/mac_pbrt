@@ -27,7 +27,7 @@ However, the renderer is still not PBRT-wavefront-equivalent in several high-imp
 Largest remaining image-impact gaps are now:
 1. Sensor/film path is still a shader-side approximation, not PBRT `PixelSensor` + film output transform pipeline.
 2. `coateddiffuse` on GPU is still a simplified two-lobe approximation, not PBRT layered random-walk coating.
-3. Hair path still lacks PBRT-style direct-light (NEE) sampling.
+3. Hair direct-light path is now present, but still uses conservative MIS (`bsdfPDF=0`) rather than PBRT hair PDF coupling.
 4. Light PMF construction remains heuristic and not PBRT LightSampler strategy-equivalent.
 5. Spectral transport is improved but still hybrid in multiple stages.
 6. Media handling remains Beer attenuation-only and does not match PBRT wavefront volumetric scattering.
@@ -77,10 +77,11 @@ Largest remaining image-impact gaps are now:
   - Hair is `GlossyReflection` and still participates in the generic non-specular direct-light sampling path.
   - Evidence: `pbrt-v4/src/pbrt/bxdfs.h:946`, `pbrt-v4/src/pbrt/wavefront/surfscatter.cpp:263-315`.
 - Current Swift/Metal behavior:
-  - Hair branch only samples indirect bounce; there is no direct-light shadow-ray enqueue path in the hair case.
-  - Evidence: `Sources/mac_pbrt/Shaders/Kernels.metal:2803-2899`.
+  - Hair branch now includes one-light PMF NEE, queues shadow rays, and accumulates direct lighting.
+  - Remaining gap: MIS uses `bsdfPDF = 0` (light-sampling-only weighting) pending faithful PBRT hair PDF term integration.
+  - Evidence: `Sources/mac_pbrt/Shaders/Kernels.metal` hair branch direct-light section (`mat.type == 6`).
 - Impact:
-  - Under-lit hair and different convergence/noise characteristics versus PBRT.
+  - Major under-lighting gap reduced; residual variance mismatch remains due to incomplete hair MIS coupling.
 
 ### P0-5. Light PMF Construction Is Heuristic, Not PBRT LightSampler Strategy
 - PBRT behavior:
@@ -165,7 +166,7 @@ Largest remaining image-impact gaps are now:
 ## Updated Priority List
 1. Implement PBRT-equivalent sensor/film conversion path on GPU (PixelSensor semantics + output transform parity).
 2. Port PBRT layered `coateddiffuse` model on GPU (thickness/albedo/g/maxDepth/nsamples behavior), replacing simplified type-4 approximation.
-3. Add PBRT-style hair direct-light (NEE) integration with PMF-consistent MIS.
+3. Integrate PBRT hair BSDF PDF into direct-light MIS (`bsdfPDF`) instead of conservative zero term.
 4. Align PMF construction and strategy with PBRT LightSampler behavior.
 5. Complete full PBRT `SpawnRayTo`-equivalent two-ended shadow ray offseting (source + sampled-light endpoint) where geometry data is available.
 6. Continue removing hybrid RGB/scalar shortcuts in direct/indirect transport stages.
@@ -344,4 +345,9 @@ Largest remaining image-impact gaps are now:
     - emissive triangles (`sample_emissive_triangle`).
   - Direct-light branches (`matte`, `rough dielectric`, `metal`, `plastic/coated`) now spawn visibility rays from per-light directional source offsets (`spawn_surface_ray_origin(..., L)`) instead of reusing LightSampleContext-style origins.
   - This restores PBRT-aligned estimator structure (`Ld = beta * Le`, PDFs only in `r_u/r_l` denominator state) while keeping current queue architecture.
+  - Build: Debug `xcodebuild` succeeds.
+- 2026-02-27 (rev+29): Added hair direct-light NEE path in GPU wavefront shader.
+  - Shader (`mat.type == 6`): added one-light PMF-based direct-light sampling, shadow-ray queue integration, and direct contribution accumulation for hair.
+  - Uses existing hair scattering helpers (`Mp/Np/Ap`) for directional response evaluation at sampled light directions.
+  - Current limitation: conservative MIS uses `bsdfPDF = 0` for hair direct-light denominator state; PBRT hair-PDF coupling remains a follow-up item.
   - Build: Debug `xcodebuild` succeeds.
