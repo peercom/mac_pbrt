@@ -19,6 +19,9 @@ public final class MetalContext: Sendable {
         #if SWIFT_PACKAGE
         if let lib = try? device.makeDefaultLibrary(bundle: Bundle.module) {
             self.library = lib
+        } else if let url = Bundle.module.url(forResource: "default", withExtension: "metallib"),
+                  let lib = try? device.makeLibrary(URL: url) {
+            self.library = lib
         } else if let lib = try? device.makeLibrary(filepath: "default.metallib") {
             self.library = lib
         } else {
@@ -26,6 +29,9 @@ public final class MetalContext: Sendable {
         }
         #else
         if let lib = device.makeDefaultLibrary() {
+            self.library = lib
+        } else if let url = Bundle.main.url(forResource: "default", withExtension: "metallib"),
+                  let lib = try? device.makeLibrary(URL: url) {
             self.library = lib
         } else if let lib = try? device.makeLibrary(filepath: "default.metallib") {
             self.library = lib
@@ -40,7 +46,8 @@ public final class MetalContext: Sendable {
             fatalError("Metal Error: Library is nil.")
         }
         guard let function = library.makeFunction(name: functionName) else {
-            fatalError("Metal Error: Function \(functionName) not found in library.")
+            let available = library.functionNames.sorted().joined(separator: ", ")
+            fatalError("Metal Error: Function \(functionName) not found in library. Available: [\(available)]")
         }
         do {
             return try device.makeComputePipelineState(function: function)

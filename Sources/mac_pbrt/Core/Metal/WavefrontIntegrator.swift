@@ -674,7 +674,8 @@ public class WavefrontIntegrator: Integrator {
         }
     }
     
-    public func render(scene: PBRTScene, progress: ((Double) -> Void)?) {
+    public func render(scene: PBRTScene, progress: ((Double) -> Void)?, shouldCancel: (() -> Bool)? = nil) {
+        if shouldCancel?() == true { return }
         let res = film.fullResolution
         let nPixels = res.x * res.y
         let worldBounds = scene.worldBound()
@@ -697,6 +698,7 @@ public class WavefrontIntegrator: Integrator {
         
         // 1. Build Acceleration Structure if needed
         if ias == nil {
+            if shouldCancel?() == true { return }
             var allVertices: [Point3f] = []
             var allNormals: [Normal3f] = []
             var allIndices: [UInt32] = []
@@ -1052,6 +1054,7 @@ public class WavefrontIntegrator: Integrator {
         }
         
         guard let accel = ias, let vBuf = vertexBuffer, let nBuf = normalBuffer, let iBuf = indexBuffer, let uvBuf = uvBuffer, let matBuf = materialBuffer, let instBuf = instanceDataBuffer, let emissiveTriBuf = emissiveTriangleBuffer, let emissiveCDFBuf = emissiveTriangleCDFBuffer, let emissivePrimMapBuf = emissivePrimitiveToLightIndexBuffer else { return }
+        if shouldCancel?() == true { return }
 
         // 2. Allocate buffers
         let rayBufferSize = nPixels * MemoryLayout<GPU_Ray>.stride
@@ -1111,7 +1114,9 @@ public class WavefrontIntegrator: Integrator {
         }
         
         for s in 0..<totalSamples {
+            if shouldCancel?() == true { return }
             autoreleasepool {
+                if shouldCancel?() == true { return }
                 var resValue = simd_uint2(UInt32(res.x), UInt32(res.y))
                 var sampleIdx = UInt32(s)
 
@@ -1138,6 +1143,7 @@ public class WavefrontIntegrator: Integrator {
                 }
 
                 for bounce in 0..<maxDepth {
+                    if shouldCancel?() == true { return }
                     let commandBuffer = context.commandQueue.makeCommandBuffer()!
                     let prepassBlit = commandBuffer.makeBlitCommandEncoder()!
                     prepassBlit.fill(buffer: shadowRayCountBuffer, range: 0..<MemoryLayout<UInt32>.stride, value: 0)
@@ -1381,6 +1387,11 @@ public class WavefrontIntegrator: Integrator {
                     accumulateEncoder.dispatchThreads(shadowThreads, threadsPerThreadgroup: accumulateThreadgroup)
                     accumulateEncoder.endEncoding()
 
+                    if shouldCancel?() == true {
+                        commandBuffer.commit()
+                        commandBuffer.waitUntilCompleted()
+                        return
+                    }
                     commandBuffer.commit()
                     commandBuffer.waitUntilCompleted()
 
@@ -1410,6 +1421,7 @@ public class WavefrontIntegrator: Integrator {
 
                 // Read back to Film for live preview (throttle readbacks for performance?)
                 // We'll read back every sample for simplicity and real-time accuracy since UI updates are throttled inside ContentView anyway.
+                if shouldCancel?() == true { return }
                 readBackToFilm(pixelBuffer: pixelBuffer, res: res, currentSamples: s + 1)
                 
                 progress?(Double(s + 1) / Double(totalSamples))

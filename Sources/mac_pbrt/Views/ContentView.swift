@@ -1,41 +1,75 @@
 import SwiftUI
 import UniformTypeIdentifiers
+import simd
+import Darwin.Mach
 
 extension Notification.Name {
     static let loadSceneNotification = Notification.Name("LoadSceneNotification")
     static let saveImageNotification = Notification.Name("SaveImageNotification")
 }
 
+private struct SceneStats: Sendable {
+    let sceneName: String
+    let objectCount: Int
+    let meshCount: Int
+    let instanceCount: Int
+    let triangleCount: Int
+    let vertexCount: Int
+    let lightCount: Int
+    let environmentLightCount: Int
+    let areaLightCount: Int
+    let namedMediumCount: Int
+    let worldSize: (x: Float, y: Float, z: Float)
+    let estimatedGeometryBytes: UInt64
+}
+
+private struct PrimitiveStats: Sendable {
+    var objectCount: Int = 0
+    var meshCount: Int = 0
+    var instanceCount: Int = 0
+    var triangleCount: Int = 0
+    var vertexCount: Int = 0
+    var areaLightCount: Int = 0
+    var estimatedGeometryBytes: UInt64 = 0
+}
+
 struct ContentView: View {
     @State private var isRendering = false
     @State private var progress: Double = 0.0
-    @State private var currentStep: String = ""
+    @State private var currentStep: String = "Idle"
     @State private var renderedImage: NSImage?
     @State private var currentFilm: Film?
-    
+
+    @State private var showAbout = false
+    @State private var loadedSceneURL: URL?
+    @State private var sceneStats: SceneStats?
+
+    // Runtime state (effective renderer state, not just form inputs)
+    @State private var activeSceneName: String = "Demo Scene"
+    @State private var activeEngine: String = "CPU"
+    @State private var activeResolution: (x: Int, y: Int) = (400, 300)
+    @State private var activeSamples: Int = 16
+    @State private var activeMaxDepth: Int = 5
+    @State private var renderStartTime: Date?
+    @State private var appResidentMemoryBytes: UInt64 = 0
+    @State private var estimatedRendererMemoryBytes: UInt64 = 0
+    @State private var renderCancellation: RenderCancellationToken?
+
     @AppStorage("pixelSamples") private var samples: Int = 16
     @AppStorage("renderWidth") private var width: Int = 400
     @AppStorage("renderHeight") private var height: Int = 300
     @AppStorage("renderEngine") private var engineKey: String = "CPU"
     @AppStorage("exposure") private var exposure: Double = 1.0
-    
-    @State private var showAbout = false
-    @State private var loadedSceneURL: URL?
-    
+
     var body: some View {
         ZStack {
-            // Background gradient
             LinearGradient(colors: [.black, Color(white: 0.1)], startPoint: .topLeading, endPoint: .bottomTrailing)
                 .ignoresSafeArea()
 
-            VStack(spacing: 20) {
-                // Header
+            VStack(spacing: 16) {
                 headerView
-
-                // Main Render Area
                 renderAreaView
-
-                // Controls
+                    .frame(maxHeight: .infinity)
                 controlsView
             }
             .padding()
@@ -51,39 +85,69 @@ struct ContentView: View {
         }
         .preferredColorScheme(.dark)
     }
-    
+
     private func openSceneFile() {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         panel.allowedContentTypes = [.data, .plainText]
-        
+
         if panel.runModal() == .OK, let url = panel.url {
-            self.loadedSceneURL = url
-            self.renderedImage = nil
-            self.progress = 0.0
-            self.currentStep = "Loaded \(url.lastPathComponent)"
+            loadedSceneURL = url
+            renderedImage = nil
+            progress = 0.0
+            currentStep = "Loaded \(url.lastPathComponent), analyzing scene..."
+            activeSceneName = url.lastPathComponent
+            analyzeSceneForStats(url: url, resolution: (x: width, y: height))
         }
     }
-    
+
+    private func analyzeSceneForStats(url: URL, resolution: (x: Int, y: Int)) {
+        Task.detached(priority: .userInitiated) {
+            do {
+                let parsed = try parseScene(url: url, resolution: resolution)
+                let stats = buildSceneStats(scene: parsed.scene, sceneName: url.lastPathComponent)
+                await MainActor.run {
+                    self.sceneStats = stats
+                    self.activeResolution = parsed.resolution
+                    self.activeSamples = self.samples
+                    self.activeEngine = self.engineKey
+                    self.activeMaxDepth = parsed.scene.maxDepth
+                    self.appResidentMemoryBytes = currentResidentMemoryBytes()
+                    self.estimatedRendererMemoryBytes = estimateRendererMemoryBytes(
+                        isGPU: self.engineKey == "GPU",
+                        resolution: parsed.resolution
+                    )
+                    self.currentStep = "Scene analyzed"
+                }
+            } catch {
+                await MainActor.run {
+                    self.sceneStats = nil
+                    self.currentStep = "Scene analysis failed: \(error.localizedDescription)"
+                    self.appResidentMemoryBytes = currentResidentMemoryBytes()
+                }
+            }
+        }
+    }
+
     private func saveImageToFile() {
         guard let image = renderedImage,
               let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
             print("No image to save")
             return
         }
-        
+
         let bitmapRep = NSBitmapImageRep(cgImage: cgImage)
         guard let pngData = bitmapRep.representation(using: .png, properties: [:]) else {
             print("Failed to convert image to PNG data")
             return
         }
-        
+
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "Render.png"
         panel.allowedContentTypes = [.png]
         panel.canCreateDirectories = true
-        
+
         let formatView = NSView(frame: NSRect(x: 0, y: 0, width: 220, height: 30))
         let formatLabel = NSTextField(labelWithString: "Format:")
         formatLabel.isEditable = false
@@ -94,16 +158,14 @@ struct ContentView: View {
         formatPopup.addItems(withTitles: ["PNG Image", "OpenEXR Image"])
         formatView.addSubview(formatLabel)
         formatView.addSubview(formatPopup)
-        
+
         let accessoryWrapper = SavePanelDelegateWrapper(panel: panel)
         formatPopup.target = accessoryWrapper
         formatPopup.action = #selector(SavePanelDelegateWrapper.formatChanged(_:))
-        
+
         panel.accessoryView = formatView
-        var retainedWrapper: SavePanelDelegateWrapper? = accessoryWrapper
-        
+
         if panel.runModal() == .OK, let url = panel.url {
-            retainedWrapper = nil
             let ext = url.pathExtension.lowercased()
             do {
                 if ext == "exr" {
@@ -142,14 +204,14 @@ struct ContentView: View {
                     .foregroundStyle(.gray)
             }
             Spacer()
-            
+
             Button(action: { showAbout.toggle() }) {
                 Image(systemName: "info.circle")
                     .font(.title2)
                     .foregroundStyle(.secondary)
             }
             .buttonStyle(.plain)
-            
+
             Circle()
                 .fill(isRendering ? Color.green : Color.gray)
                 .frame(width: 12, height: 12)
@@ -158,6 +220,18 @@ struct ContentView: View {
     }
 
     var renderAreaView: some View {
+        GeometryReader { geometry in
+            HStack(spacing: 14) {
+                previewPane
+                    .frame(width: geometry.size.width * 0.75, height: geometry.size.height)
+
+                statsPane
+                    .frame(width: geometry.size.width * 0.25, height: geometry.size.height)
+            }
+        }
+    }
+
+    private var previewPane: some View {
         RoundedRectangle(cornerRadius: 16)
             .fill(.ultraThinMaterial)
             .overlay {
@@ -169,8 +243,15 @@ struct ContentView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                         .padding(8)
                 } else {
-                    Text("Ready to Render")
-                        .foregroundStyle(.secondary)
+                    VStack(spacing: 8) {
+                        Text("Ready to Render")
+                            .foregroundStyle(.secondary)
+                        if let url = loadedSceneURL {
+                            Text(url.lastPathComponent)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                 }
             }
             .background {
@@ -179,10 +260,84 @@ struct ContentView: View {
             }
     }
 
+    private var statsPane: some View {
+        RoundedRectangle(cornerRadius: 16)
+            .fill(.ultraThinMaterial)
+            .overlay {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Scene Stats")
+                            .font(.headline)
+                            .foregroundStyle(.white)
+
+                        statRow("Scene", activeSceneName)
+                        statRow("Engine", activeEngine)
+                        statRow("Resolution", "\(activeResolution.x) x \(activeResolution.y)")
+                        statRow("Samples/Pixel", "\(activeSamples)")
+                        statRow("Max Depth", "\(activeMaxDepth)")
+                        statRow("Progress", String(format: "%.1f%%", progress * 100.0))
+                        statRow("Status", currentStep)
+
+                        if let start = renderStartTime, isRendering {
+                            statRow("Elapsed", elapsedString(since: start))
+                        }
+
+                        Divider().overlay(.white.opacity(0.15))
+
+                        if let stats = sceneStats {
+                            statRow("Objects", "\(stats.objectCount)")
+                            statRow("Meshes", "\(stats.meshCount)")
+                            statRow("Instances", "\(stats.instanceCount)")
+                            statRow("Triangles", "\(stats.triangleCount)")
+                            statRow("Vertices", "\(stats.vertexCount)")
+                            statRow("Lights", "\(stats.lightCount) (env \(stats.environmentLightCount), area \(stats.areaLightCount))")
+                            statRow("Media", "\(stats.namedMediumCount)")
+                            statRow(
+                                "World Size",
+                                String(
+                                    format: "%.2f x %.2f x %.2f",
+                                    stats.worldSize.x,
+                                    stats.worldSize.y,
+                                    stats.worldSize.z
+                                )
+                            )
+                            statRow("Scene Geometry", formatBytes(stats.estimatedGeometryBytes))
+                        } else {
+                            Text("Load a scene to view detailed stats.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+
+                        Divider().overlay(.white.opacity(0.15))
+
+                        statRow("Renderer Memory", formatBytes(estimatedRendererMemoryBytes))
+                        statRow("App Memory", formatBytes(appResidentMemoryBytes))
+                    }
+                    .padding(12)
+                }
+            }
+            .background {
+                RoundedRectangle(cornerRadius: 16)
+                    .stroke(.white.opacity(0.1), lineWidth: 1)
+            }
+    }
+
+    private func statRow(_ title: String, _ value: String) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 8)
+            Text(value)
+                .font(.caption)
+                .foregroundStyle(.white)
+                .multilineTextAlignment(.trailing)
+        }
+    }
+
     var controlsView: some View {
         VStack(spacing: 12) {
             HStack(spacing: 20) {
-                // Resolution
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Resolution")
                         .font(.caption2)
@@ -190,15 +345,16 @@ struct ContentView: View {
                     HStack {
                         TextField("W", value: $width, format: .number)
                             .textFieldStyle(.roundedBorder)
-                            .frame(width: 60)
-                        Text("×")
+                            .frame(width: 70)
+                            .disabled(isRendering)
+                        Text("x")
                         TextField("H", value: $height, format: .number)
                             .textFieldStyle(.roundedBorder)
-                            .frame(width: 60)
+                            .frame(width: 70)
+                            .disabled(isRendering)
                     }
                 }
 
-                // Samples
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Samples")
                         .font(.caption2)
@@ -206,13 +362,14 @@ struct ContentView: View {
                     HStack {
                         TextField("", value: $samples, format: .number)
                             .textFieldStyle(.roundedBorder)
-                            .frame(width: 60)
+                            .frame(width: 70)
+                            .disabled(isRendering)
                         Stepper("", value: $samples, in: 1...8192, step: 16)
                             .labelsHidden()
+                            .disabled(isRendering)
                     }
                 }
 
-                // Engine
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Engine")
                         .font(.caption2)
@@ -222,14 +379,16 @@ struct ContentView: View {
                         Text("GPU (Metal)").tag("GPU")
                     }
                     .pickerStyle(.segmented)
-                    .frame(width: 150)
+                    .frame(width: 170)
+                    .disabled(isRendering)
                 }
-                
+
                 Spacer()
-                
+
                 Button(action: {
                     if isRendering {
-                        isRendering = false
+                        renderCancellation?.cancel()
+                        currentStep = "Cancelling..."
                     } else {
                         startRender()
                     }
@@ -258,210 +417,368 @@ struct ContentView: View {
     }
 
     func startRender() {
+        let cancellationToken = RenderCancellationToken()
+        renderCancellation = cancellationToken
         isRendering = true
         progress = 0
         currentStep = "Parsing Scene..."
-        // We do *not* clear the previous renderedImage here, so it remains visible as the background until the new render updates it.
-        
-        // Capture state values before entering detached task
+        renderStartTime = Date()
+
         let currentWidth = width
         let currentHeight = height
         let currentSamples = samples
         let isGPU = (engineKey == "GPU")
         let currentExposure = Float(exposure)
         let customSceneURL = loadedSceneURL
-        
+
         Task.detached(priority: .userInitiated) {
-            // 1. Setup Scene & Camera
             var scene: PBRTScene
             var camera: Camera
             var res = (x: currentWidth, y: currentHeight)
-
             let samplesPerPixel = currentSamples
-            
-            if let targetURL = customSceneURL {
-                do {
-                    let lexer = try PBRTLexer(contentsOf: targetURL)
-                    let parser = PBRTParser(lexer: lexer, overrideResolution: res)
-                    if let parsed = parser.parse() {
-                        scene = parsed.scene
-                        camera = parsed.camera
-                        // Use the parsed film resolution so camera coordinates match the film
-                        if let perspCamera = parsed.camera as? PerspectiveCamera {
-                            res = perspCamera.fullResolution
-                        }
-                    } else {
-                        fatalError("Failed to parse scene")
-                    }
-                } catch {
-                    fatalError("Could not load scene file: \(error)")
+
+            do {
+                if let targetURL = customSceneURL {
+                    let parsed = try parseScene(url: targetURL, resolution: res)
+                    scene = parsed.scene
+                    camera = parsed.camera
+                    res = parsed.resolution
+                } else {
+                    let fallback = buildFallbackScene(resolution: res)
+                    scene = fallback.scene
+                    camera = fallback.camera
+                    res = fallback.resolution
                 }
-            } else {
-                // Hardcoded fallback
-                let identity = Transform()
-                let greyMatte = MatteMaterial(kd: ConstantTexture(value: Spectrumf(values: [0.5, 0.5, 0.5, 1.0])), sigma: ConstantTexture(value: 0.0))
-                let redMatte = MatteMaterial(kd: ConstantTexture(value: Spectrumf(values: [0.8, 0.2, 0.2, 1.0])), sigma: ConstantTexture(value: 0.0))
-                let greenMatte = MatteMaterial(kd: ConstantTexture(value: Spectrumf(values: [0.2, 0.8, 0.2, 1.0])), sigma: ConstantTexture(value: 0.0))
-                let mirror = MirrorMaterial(kr: ConstantTexture(value: Spectrumf(values: [0.9, 0.9, 0.9, 1.0])))
-                
-                let floorTransform = Transform(Matrix4x4([
-                    [1, 0, 0, 0], [0, 1, 0, -101], [0, 0, 1, 0], [0, 0, 0, 1]
-                ]))
-                let floorSphere = Sphere(objectToWorld: floorTransform, worldToObject: floorTransform.inverse(), reverseOrientation: false, radius: 100.0, zMin: -100, zMax: 100, phiMax: 360)
-                
-                let mirrorSphere = Sphere(objectToWorld: identity, worldToObject: identity, reverseOrientation: false, radius: 1.0, zMin: -1, zMax: 1, phiMax: 360)
-                
-                let leftTransform = Transform(Matrix4x4([[1, 0, 0, -2.5], [0, 1, 0, -0.5], [0, 0, 1, 1], [0, 0, 0, 1]]))
-                let rightTransform = Transform(Matrix4x4([[1, 0, 0, 2.5], [0, 1, 0, -0.5], [0, 0, 1, 1], [0, 0, 0, 1]]))
-                
-                let leftSphere = Sphere(objectToWorld: leftTransform, worldToObject: leftTransform.inverse(), reverseOrientation: false, radius: 0.5, zMin: -0.5, zMax: 0.5, phiMax: 360)
-                let rightSphere = Sphere(objectToWorld: rightTransform, worldToObject: rightTransform.inverse(), reverseOrientation: false, radius: 0.5, zMin: -0.5, zMax: 0.5, phiMax: 360)
-                
-                let primitives: [Primitive] = [
-                    GeometricPrimitive(shape: floorSphere, material: greyMatte),
-                    GeometricPrimitive(shape: mirrorSphere, material: mirror),
-                    GeometricPrimitive(shape: leftSphere, material: redMatte),
-                    GeometricPrimitive(shape: rightSphere, material: greenMatte)
-                ]
-                let aggregate = SimpleAggregate(primitives: primitives)
-                
-                let light1 = PointLight(pLight: Point3f(5, 10, -5), i: Spectrumf(values: [500, 500, 500, 1.0]))
-                let light2 = PointLight(pLight: Point3f(-5, 5, -5), i: Spectrumf(values: [100, 100, 100, 1.0]))
-                
-                scene = PBRTScene(aggregate: aggregate, lights: [light1, light2])
-                
-                let cameraToWorld = Transform(Matrix4x4([[1, 0, 0, 0], [0, 0.9659, -0.2588, 1.5], [0, 0.2588, 0.9659, -5], [0, 0, 0, 1]]))
-                let screenWindow = Bounds3f(Point3f(-1, -0.75, 0), Point3f(1, 0.75, 0))
-                
-                camera = PerspectiveCamera(
-                    cameraToWorld: cameraToWorld,
-                    screenWindow: screenWindow,
-                    shutterOpen: 0,
-                    shutterClose: 1,
-                    lensRadius: 0,
-                    focalDistance: 10,
-                    fov: 60,
-                    fullResolution: res
-                )
+            } catch {
+                await MainActor.run {
+                    self.isRendering = false
+                    self.renderCancellation = nil
+                    self.currentStep = "Scene parse failed: \(error.localizedDescription)"
+                }
+                return
             }
             
-            Task { @MainActor in
-                self.currentStep = "Building Acceleration Structures..."
+            if cancellationToken.isCancelled() {
+                await MainActor.run {
+                    self.isRendering = false
+                    self.renderCancellation = nil
+                    self.currentStep = "Cancelled"
+                    self.appResidentMemoryBytes = currentResidentMemoryBytes()
+                }
+                return
             }
-            
-            // 3. Setup Film & Sampler
+
+            let stats = buildSceneStats(scene: scene, sceneName: customSceneURL?.lastPathComponent ?? "Demo Scene")
+            let sceneMaxDepth = scene.maxDepth
+
+            await MainActor.run {
+                self.sceneStats = stats
+                self.activeSceneName = stats.sceneName
+                self.activeEngine = isGPU ? "GPU (Metal)" : "CPU"
+                self.activeResolution = res
+                self.activeSamples = samplesPerPixel
+                self.activeMaxDepth = sceneMaxDepth
+                self.estimatedRendererMemoryBytes = estimateRendererMemoryBytes(isGPU: isGPU, resolution: res)
+                self.appResidentMemoryBytes = currentResidentMemoryBytes()
+                self.currentStep = "Building acceleration structures..."
+            }
+
             let film = Film(resolution: res, diagonal: 1.0, filename: "output.png", filter: scene.pixelFilter)
             let sampler = scene.sampler ?? IndependentSampler(samplesPerPixel: samplesPerPixel)
-            
-            Task { @MainActor in
+
+            await MainActor.run {
                 self.currentFilm = film
             }
-            
-            // 4. Integrator
-            let integrator: Integrator
-            if isGPU {
-                integrator = WavefrontIntegrator(camera: camera, sampler: sampler, film: film, maxDepth: scene.maxDepth)
-            } else {
-                integrator = SamplerIntegrator(camera: camera, sampler: sampler, film: film, maxDepth: scene.maxDepth)
+
+            let integrator: Integrator = isGPU
+                ? WavefrontIntegrator(camera: camera, sampler: sampler, film: film, maxDepth: scene.maxDepth)
+                : SamplerIntegrator(camera: camera, sampler: sampler, film: film, maxDepth: scene.maxDepth)
+
+            await MainActor.run {
+                self.currentStep = "Tracing rays..."
             }
-            
-            // 5. Render
-            Task { @MainActor in
-                self.currentStep = "Tracing Rays..."
-            }
-            
+
             var lastUpdateTime = Date()
             let resX = res.x
             let resY = res.y
-            
-            integrator.render(scene: scene) { p in
+
+            integrator.render(scene: scene, progress: { p in
                 let now = Date()
-                var previewImage: CGImage? = nil
-                
+                var previewImage: CGImage?
+
                 if now.timeIntervalSince(lastUpdateTime) >= 0.5 || p >= 1.0 {
-                    let centerColor = film.getPixel(x: resX / 2, y: resY / 2)
-                    let debugText = "GUI Live Preview [\(String(format: "%.1f", p * 100))%]: Center Pixel = (\(centerColor.values[0]), \(centerColor.values[1]), \(centerColor.values[2]))\n"
-                    print(debugText)
-                    if let data = debugText.data(using: .utf8) {
-                        let fileURL = URL(fileURLWithPath: "/Users/holgervonameln/Desktop/pbrt_debug.txt")
-                        if let handle = try? FileHandle(forWritingTo: fileURL) {
-                            handle.seekToEndOfFile()
-                            handle.write(data)
-                            try? handle.close()
-                        } else {
-                            try? data.write(to: fileURL)
-                        }
-                    }
-                    
                     previewImage = film.makeImage(exposure: currentExposure)
                     lastUpdateTime = now
                 }
-                
+
                 Task { @MainActor in
                     self.progress = p
+                    self.appResidentMemoryBytes = currentResidentMemoryBytes()
                     if let cgImage = previewImage {
                         self.renderedImage = NSImage(cgImage: cgImage, size: NSSize(width: resX, height: resY))
                     }
                 }
-            }
+            }, shouldCancel: {
+                cancellationToken.isCancelled()
+            })
             
-            // 6. Finalize
+            if cancellationToken.isCancelled() {
+                await MainActor.run {
+                    self.isRendering = false
+                    self.renderCancellation = nil
+                    self.currentStep = "Cancelled"
+                    self.appResidentMemoryBytes = currentResidentMemoryBytes()
+                }
+                return
+            }
+
             let outPath = UserDefaults.standard.string(forKey: "cli_out") ?? "/tmp/output.png"
             let outExt = URL(fileURLWithPath: outPath).pathExtension.lowercased()
-            
+
             if outExt == "exr" {
                 if let hdrCGImage = film.makeHDRImage() {
-                    let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: outPath) as CFURL, "com.ilm.openexr-image" as CFString, 1, nil)!
-                    CGImageDestinationAddImage(dest, hdrCGImage, nil)
-                    CGImageDestinationFinalize(dest)
-                }
-            } else {
-                if let cgImage = film.makeImage(exposure: currentExposure) {
-                    let bitmapRep = NSBitmapImageRep(cgImage: cgImage)
-                    if let pngData = bitmapRep.representation(using: .png, properties: [:]) {
-                        try? pngData.write(to: URL(fileURLWithPath: outPath))
+                    if let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: outPath) as CFURL, "com.ilm.openexr-image" as CFString, 1, nil) {
+                        CGImageDestinationAddImage(dest, hdrCGImage, nil)
+                        CGImageDestinationFinalize(dest)
                     }
+                }
+            } else if let cgImage = film.makeImage(exposure: currentExposure) {
+                let bitmapRep = NSBitmapImageRep(cgImage: cgImage)
+                if let pngData = bitmapRep.representation(using: .png, properties: [:]) {
+                    try? pngData.write(to: URL(fileURLWithPath: outPath))
                 }
             }
 
-            if let cgImage = film.makeImage(exposure: currentExposure) {
-                let nsImage = NSImage(cgImage: cgImage, size: NSSize(width: resX, height: resY))
-                await MainActor.run {
-                    self.renderedImage = nsImage
-                    self.isRendering = false
-                    self.currentStep = "Finished"
-                    self.progress = 1.0
-                    if UserDefaults.standard.string(forKey: "cli_file") != nil {
-                        exit(0)
-                    }
+            let finalImage = film.makeImage(exposure: currentExposure)
+            await MainActor.run {
+                if let cgImage = finalImage {
+                    self.renderedImage = NSImage(cgImage: cgImage, size: NSSize(width: resX, height: resY))
                 }
-            } else {
-                await MainActor.run {
-                    self.isRendering = false
-                    self.currentStep = "Finished"
-                    self.progress = 1.0
-                    if UserDefaults.standard.string(forKey: "cli_file") != nil {
-                        exit(0)
-                    }
+                self.isRendering = false
+                self.renderCancellation = nil
+                self.currentStep = "Finished"
+                self.progress = 1.0
+                self.appResidentMemoryBytes = currentResidentMemoryBytes()
+                if UserDefaults.standard.string(forKey: "cli_file") != nil {
+                    exit(0)
                 }
             }
         }
     }
+
+    private func elapsedString(since date: Date) -> String {
+        let elapsed = max(0, Date().timeIntervalSince(date))
+        let m = Int(elapsed) / 60
+        let s = Int(elapsed) % 60
+        return String(format: "%02d:%02d", m, s)
+    }
+
+    private func formatBytes(_ value: UInt64) -> String {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .binary
+        formatter.allowedUnits = [.useKB, .useMB, .useGB]
+        return formatter.string(fromByteCount: Int64(value))
+    }
+}
+
+private func parseScene(url: URL, resolution: (x: Int, y: Int)) throws -> (scene: PBRTScene, camera: Camera, resolution: (x: Int, y: Int)) {
+    let lexer = try PBRTLexer(contentsOf: url)
+    let parser = PBRTParser(lexer: lexer, overrideResolution: resolution)
+    guard let parsed = parser.parse() else {
+        throw NSError(domain: "PBRTSwift", code: 1001, userInfo: [NSLocalizedDescriptionKey: "Could not parse PBRT scene"])
+    }
+
+    var effectiveResolution = resolution
+    if let perspective = parsed.camera as? PerspectiveCamera {
+        effectiveResolution = perspective.fullResolution
+    }
+
+    return (parsed.scene, parsed.camera, effectiveResolution)
+}
+
+private func buildFallbackScene(resolution: (x: Int, y: Int)) -> (scene: PBRTScene, camera: Camera, resolution: (x: Int, y: Int)) {
+    let identity = Transform()
+    let greyMatte = MatteMaterial(kd: ConstantTexture(value: Spectrumf(values: [0.5, 0.5, 0.5, 1.0])), sigma: ConstantTexture(value: 0.0))
+    let redMatte = MatteMaterial(kd: ConstantTexture(value: Spectrumf(values: [0.8, 0.2, 0.2, 1.0])), sigma: ConstantTexture(value: 0.0))
+    let greenMatte = MatteMaterial(kd: ConstantTexture(value: Spectrumf(values: [0.2, 0.8, 0.2, 1.0])), sigma: ConstantTexture(value: 0.0))
+    let mirror = MirrorMaterial(kr: ConstantTexture(value: Spectrumf(values: [0.9, 0.9, 0.9, 1.0])))
+
+    let floorTransform = Transform(Matrix4x4([
+        [1, 0, 0, 0], [0, 1, 0, -101], [0, 0, 1, 0], [0, 0, 0, 1]
+    ]))
+    let floorSphere = Sphere(objectToWorld: floorTransform, worldToObject: floorTransform.inverse(), reverseOrientation: false, radius: 100.0, zMin: -100, zMax: 100, phiMax: 360)
+
+    let mirrorSphere = Sphere(objectToWorld: identity, worldToObject: identity, reverseOrientation: false, radius: 1.0, zMin: -1, zMax: 1, phiMax: 360)
+
+    let leftTransform = Transform(Matrix4x4([[1, 0, 0, -2.5], [0, 1, 0, -0.5], [0, 0, 1, 1], [0, 0, 0, 1]]))
+    let rightTransform = Transform(Matrix4x4([[1, 0, 0, 2.5], [0, 1, 0, -0.5], [0, 0, 1, 1], [0, 0, 0, 1]]))
+
+    let leftSphere = Sphere(objectToWorld: leftTransform, worldToObject: leftTransform.inverse(), reverseOrientation: false, radius: 0.5, zMin: -0.5, zMax: 0.5, phiMax: 360)
+    let rightSphere = Sphere(objectToWorld: rightTransform, worldToObject: rightTransform.inverse(), reverseOrientation: false, radius: 0.5, zMin: -0.5, zMax: 0.5, phiMax: 360)
+
+    let primitives: [Primitive] = [
+        GeometricPrimitive(shape: floorSphere, material: greyMatte),
+        GeometricPrimitive(shape: mirrorSphere, material: mirror),
+        GeometricPrimitive(shape: leftSphere, material: redMatte),
+        GeometricPrimitive(shape: rightSphere, material: greenMatte)
+    ]
+    let aggregate = SimpleAggregate(primitives: primitives)
+
+    let light1 = PointLight(pLight: Point3f(5, 10, -5), i: Spectrumf(values: [500, 500, 500, 1.0]))
+    let light2 = PointLight(pLight: Point3f(-5, 5, -5), i: Spectrumf(values: [100, 100, 100, 1.0]))
+
+    let scene = PBRTScene(aggregate: aggregate, lights: [light1, light2])
+
+    let cameraToWorld = Transform(Matrix4x4([[1, 0, 0, 0], [0, 0.9659, -0.2588, 1.5], [0, 0.2588, 0.9659, -5], [0, 0, 0, 1]]))
+    let screenWindow = Bounds3f(Point3f(-1, -0.75, 0), Point3f(1, 0.75, 0))
+
+    let camera = PerspectiveCamera(
+        cameraToWorld: cameraToWorld,
+        screenWindow: screenWindow,
+        shutterOpen: 0,
+        shutterClose: 1,
+        lensRadius: 0,
+        focalDistance: 10,
+        fov: 60,
+        fullResolution: resolution
+    )
+
+    return (scene, camera, resolution)
+}
+
+private func buildSceneStats(scene: PBRTScene, sceneName: String) -> SceneStats {
+    var primitiveStats = PrimitiveStats()
+    collectPrimitiveStats(primitive: scene.aggregate, into: &primitiveStats)
+
+    let bounds = scene.worldBound()
+    let size = bounds.pMax - bounds.pMin
+
+    return SceneStats(
+        sceneName: sceneName,
+        objectCount: primitiveStats.objectCount,
+        meshCount: primitiveStats.meshCount,
+        instanceCount: primitiveStats.instanceCount,
+        triangleCount: primitiveStats.triangleCount,
+        vertexCount: primitiveStats.vertexCount,
+        lightCount: scene.lights.count,
+        environmentLightCount: scene.infiniteLights.count,
+        areaLightCount: primitiveStats.areaLightCount,
+        namedMediumCount: scene.namedMedia.count,
+        worldSize: (x: size.x, y: size.y, z: size.z),
+        estimatedGeometryBytes: primitiveStats.estimatedGeometryBytes
+    )
+}
+
+private func collectPrimitiveStats(primitive: Primitive, into stats: inout PrimitiveStats) {
+    if let agg = primitive as? SimpleAggregate {
+        for child in agg.primitives {
+            collectPrimitiveStats(primitive: child, into: &stats)
+        }
+        return
+    }
+
+    if let bvh = primitive as? BVHAccel {
+        for child in bvh.primitives {
+            collectPrimitiveStats(primitive: child, into: &stats)
+        }
+        return
+    }
+
+    if let geo = primitive as? GeometricPrimitive {
+        stats.objectCount += 1
+        if geo.areaLight != nil {
+            stats.areaLightCount += 1
+        }
+        if let tri = geo.shape as? Triangle {
+            stats.triangleCount += 1
+            stats.vertexCount += 3
+            let bytes = UInt64(MemoryLayout<Point3f>.stride * tri.mesh.nVertices + MemoryLayout<Int>.stride * tri.mesh.vertexIndices.count)
+            stats.estimatedGeometryBytes += bytes
+        }
+        return
+    }
+
+    if let mesh = primitive as? MeshPrimitive {
+        stats.objectCount += 1
+        stats.meshCount += 1
+        stats.triangleCount += mesh.mesh.nTriangles
+        stats.vertexCount += mesh.mesh.nVertices
+
+        var bytes = UInt64(MemoryLayout<Point3f>.stride * mesh.mesh.p.count)
+        bytes += UInt64(MemoryLayout<Int>.stride * mesh.mesh.vertexIndices.count)
+        if let normals = mesh.mesh.n {
+            bytes += UInt64(MemoryLayout<Normal3f>.stride * normals.count)
+        }
+        if let uv = mesh.mesh.uv {
+            bytes += UInt64(MemoryLayout<(u: Float, v: Float)>.stride * uv.count)
+        }
+        stats.estimatedGeometryBytes += bytes
+        return
+    }
+
+    if let instance = primitive as? InstancePrimitive {
+        stats.objectCount += 1
+        stats.instanceCount += 1
+        var prototypeStats = PrimitiveStats()
+        collectPrimitiveStats(primitive: instance.prototype, into: &prototypeStats)
+        stats.meshCount += prototypeStats.meshCount
+        stats.triangleCount += prototypeStats.triangleCount
+        stats.vertexCount += prototypeStats.vertexCount
+        stats.areaLightCount += prototypeStats.areaLightCount
+        stats.estimatedGeometryBytes += prototypeStats.estimatedGeometryBytes
+        return
+    }
+
+    stats.objectCount += 1
+}
+
+private func estimateRendererMemoryBytes(isGPU: Bool, resolution: (x: Int, y: Int)) -> UInt64 {
+    let nPixels = max(1, resolution.x * resolution.y)
+    if isGPU {
+        let shadowMultiplier = nPixels <= 1_000_000 ? 4 : 2
+        let bytes =
+            nPixels * MemoryLayout<GPU_Ray>.stride +
+            nPixels * MemoryLayout<GPU_Intersection>.stride +
+            nPixels * MemoryLayout<GPU_FilmPixel>.stride +
+            nPixels * MemoryLayout<UInt32>.stride * 3 +
+            (nPixels * shadowMultiplier) * MemoryLayout<GPU_ShadowRay>.stride +
+            (nPixels * shadowMultiplier) * MemoryLayout<UInt32>.stride
+        return UInt64(bytes)
+    }
+
+    // CPU rough estimate: RGB float accumulation + weight + output pixel buffer
+    let bytes = nPixels * (MemoryLayout<simd_float3>.stride + MemoryLayout<Float>.stride + MemoryLayout<UInt32>.stride)
+    return UInt64(bytes)
+}
+
+private func currentResidentMemoryBytes() -> UInt64 {
+    var info = mach_task_basic_info()
+    var count = mach_msg_type_number_t(MemoryLayout<mach_task_basic_info>.size / MemoryLayout<integer_t>.size)
+    let result: kern_return_t = withUnsafeMutablePointer(to: &info) {
+        $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+            task_info(mach_task_self_, task_flavor_t(MACH_TASK_BASIC_INFO), $0, &count)
+        }
+    }
+
+    guard result == KERN_SUCCESS else {
+        return 0
+    }
+    return UInt64(info.resident_size)
 }
 
 @MainActor
 class SavePanelDelegateWrapper: NSObject {
     weak var panel: NSSavePanel?
     init(panel: NSSavePanel) { self.panel = panel }
-    
+
     @objc func formatChanged(_ sender: NSPopUpButton) {
         guard let panel = panel else { return }
         let isEXR = sender.indexOfSelectedItem == 1
         panel.allowedContentTypes = isEXR ? [UTType("com.ilm.openexr-image")!] : [.png]
-        
+
         let currentName = panel.nameFieldStringValue as NSString
         let base = currentName.deletingPathExtension
-        
+
         if !base.isEmpty {
             panel.nameFieldStringValue = base + (isEXR ? ".exr" : ".png")
         }
@@ -476,25 +793,25 @@ struct AboutView: View {
             Text("About PBRT Swift")
                 .font(.largeTitle)
                 .bold()
-            
+
             Text("This software is based on the foundational work described in:")
                 .multilineTextAlignment(.center)
-            
+
             Text("Physically Based Rendering: From Theory To Implementation")
                 .font(.headline)
                 .multilineTextAlignment(.center)
-            
+
             Text("By Matt Pharr, Wenzel Jakob, and Greg Humphreys")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
-            
+
             Divider()
-            
+
             Text("This macOS application brings the PBRT architecture to Swift and accelerates the rendering pipeline using Apple Metal.")
                 .font(.body)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal)
-            
+
             Button("Dismiss") {
                 dismiss()
             }
