@@ -1081,6 +1081,18 @@ inline int resolve_transmitted_medium(bool entering, int currentMediumIndex, int
     return currentMediumIndex;
 }
 
+inline float3 spawn_surface_ray_origin(float3 p, float3 geomN, float3 shadingN, float3 w) {
+    float3 ng = normalize(geomN);
+    if (!all(isfinite(ng)) || length(ng) < 1e-6f) {
+        ng = normalize(shadingN);
+    }
+    if (!all(isfinite(ng)) || length(ng) < 1e-6f) {
+        ng = float3(0.0f, 1.0f, 0.0f);
+    }
+    float side = (dot(w, ng) >= 0.0f) ? 1.0f : -1.0f;
+    return p + ng * (1e-4f * side);
+}
+
 kernel void intersect_rays(
     device GPU_Ray *rays [[buffer(0)]],
     device GPU_Intersection *hits [[buffer(1)]],
@@ -1552,7 +1564,7 @@ kernel void shade_surface(
         float3 wo = -ray.direction;
         float3 wi = reflect(-wo, n);
         
-        rays[index].origin = hit.p + n * 0.005f;
+        rays[index].origin = spawn_surface_ray_origin(hit.p, geom_n, n, wi);
         rays[index].direction = wi;
         rays[index].tMax = 1e30f;
         rays[index].throughput *= albedo;
@@ -1572,7 +1584,6 @@ kernel void shade_surface(
         }
         // Ray stays active
     } else if (mat.type == 2) { // Glass / Dielectric (PBRT-like smooth + rough sampling)
-        constexpr float glassRayEpsilon = 1e-4f;
         float3 wo = -ray.direction;
         float4 lambdaPDFLocal = ray.lambdaPDF;
         float etaChromaticDelta = max(abs(mat.eta.x - mat.eta.y), abs(mat.eta.y - mat.eta.z));
@@ -1901,8 +1912,7 @@ kernel void shade_surface(
             return;
         }
 
-        float side = (dot(wi, n) >= 0.0f) ? 1.0f : -1.0f;
-        rays[index].origin = hit.p + n * (glassRayEpsilon * side);
+        rays[index].origin = spawn_surface_ray_origin(hit.p, geom_n, n, wi);
         rays[index].direction = wi;
         rays[index].tMax = 1e30f;
         rays[index].throughput = updatedThroughput;
@@ -1951,7 +1961,6 @@ kernel void shade_surface(
         }
         return;
     } else if (mat.type == 5) { // ThinDielectric (PBRT ThinDielectricBxDF)
-        constexpr float thinRayEpsilon = 1e-4f;
         float3 wo = -ray.direction;
         float4 lambdaPDFLocal = ray.lambdaPDF;
         float etaChromaticDelta = max(abs(mat.eta.x - mat.eta.y), abs(mat.eta.y - mat.eta.z));
@@ -2020,8 +2029,7 @@ kernel void shade_surface(
         updatedThroughputLambda.z *= sample_rgb_unbounded_spectrum_runtime(f_bounce, ray.lambda.z, rgb2specData) * bounceScale;
         updatedThroughputLambda.w *= sample_rgb_unbounded_spectrum_runtime(f_bounce, ray.lambda.w, rgb2specData) * bounceScale;
 
-        float side = (dot(wi, n) >= 0.0f) ? 1.0f : -1.0f;
-        rays[index].origin = hit.p + n * (thinRayEpsilon * side);
+        rays[index].origin = spawn_surface_ray_origin(hit.p, geom_n, n, wi);
         rays[index].direction = wi;
         rays[index].tMax = 1e30f;
         rays[index].throughput = updatedThroughput;
@@ -2348,7 +2356,7 @@ kernel void shade_surface(
         
         float3 f_bounce = F_bounce * D_bounce * G_bounce / denom;
         
-        rays[index].origin = hit.p + n * 0.005f;
+        rays[index].origin = spawn_surface_ray_origin(hit.p, geom_n, n, wi);
         rays[index].direction = wi;
         rays[index].tMax = 1e30f;
         rays[index].lastSpecularBounce = 0;
@@ -2747,8 +2755,7 @@ kernel void shade_surface(
             f_bounce = albedo * (1.0f - F_i) * (1.0f - F_o) * (1.0f / M_PI_F);
         }
         
-        float sideBounce = (dot(wi, n) >= 0.0f) ? 1.0f : -1.0f;
-        rays[index].origin = hit.p + n * (0.005f * sideBounce);
+        rays[index].origin = spawn_surface_ray_origin(hit.p, geom_n, n, wi);
         rays[index].direction = wi;
         rays[index].tMax = 1e30f;
         rays[index].lastSpecularBounce = 0;
@@ -2849,7 +2856,7 @@ kernel void shade_surface(
         
         float pdf = pdf_p / (4.0f * M_PI_F); // Isotropic fallback for PDF to avoid zero division
         
-        rays[index].origin = hit.p + n * 0.005f;
+        rays[index].origin = spawn_surface_ray_origin(hit.p, geom_n, n, wi);
         rays[index].direction = wi;
         rays[index].tMax = 1e30f;
         rays[index].lastSpecularBounce = 0;
@@ -3148,7 +3155,7 @@ kernel void shade_surface(
         float3 wi_l = float3(x_diff, y_diff, z_diff);
         float3 wi = normalize(wi_l.x * ss + wi_l.y * ts + wi_l.z * n);
         
-        rays[index].origin = hit.p + n * 0.005f;
+        rays[index].origin = spawn_surface_ray_origin(hit.p, geom_n, n, wi);
         rays[index].direction = wi;
         rays[index].tMax = 1e30f;
         rays[index].lastSpecularBounce = 0;

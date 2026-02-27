@@ -259,3 +259,15 @@ Largest remaining image-impact gaps are now:
     - `shadowMaxDistance = max(dist - 2e-4, 1e-4)`.
   - Scope: active one-light direct paths only (legacy disabled emissive loops unchanged).
   - Build: Debug `xcodebuild` succeeds.
+- 2026-02-27 (rev+18): Indirect bounce spawn parity for surface paths.
+  - Shader: added `spawn_surface_ray_origin(...)` helper and switched indirect bounce ray origins to geometric-normal directional offsets (`1e-4`) instead of fixed `+ n * 0.005`.
+  - Applied in active bounce paths:
+    - mirror (`mat.type == 1`),
+    - dielectric (`mat.type == 2`),
+    - thin dielectric (`mat.type == 5`),
+    - metal (`mat.type == 3`),
+    - coated/plastic (`mat.type == 4`),
+    - hair (`mat.type == 7`),
+    - matte (`mat.type == 0`).
+  - Rationale: align closer to PBRT `SpawnRay()`-style geometric offset behavior and reduce self-hit/acne bias for glossy transport.
+  - Build: Debug `xcodebuild` succeeds.
