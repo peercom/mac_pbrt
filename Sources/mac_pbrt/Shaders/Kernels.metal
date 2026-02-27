@@ -1762,13 +1762,14 @@ kernel void shade_surface(
                 wi_l = -wo_l + 2.0f * dot(wo_l, wm) * wm;
                 if (wo_l.z * wi_l.z <= 0.0f) { rays[index].active = false; return; }
                 wi = normalize(wi_l.x * ss + wi_l.y * ts + wi_l.z * n);
-
-                float pWm = trowbridge_reitz_visible_wm_pdf(wo_l, wm, alphax, alphay);
-                pdf = pWm / (4.0f * max(abs(dot(wo_l, wm)), 1e-6f)) * (pr / sum);
-                float denom = 4.0f * max(abs(wi_l.z), 1e-6f) * max(abs(wo_l.z), 1e-6f);
-                float D = trowbridge_reitz_D(wm, alphax, alphay);
-                float G = trowbridge_reitz_G(wo_l, wi_l, alphax, alphay);
-                f_bounce = kr * float3((D * G * R) / denom);
+                float3 f_eval = float3(0.0f);
+                float pdf_eval = 0.0f;
+                if (!eval_rough_dielectric_f_pdf(wo_l, wi_l, etaMaterial, alphax, alphay, kr, kt, f_eval, pdf_eval)) {
+                    rays[index].active = false;
+                    return;
+                }
+                f_bounce = f_eval;
+                pdf = pdf_eval;
                 lastSpecularBounce = 0u;
             } else {
                 float etaRefract = etaMaterial;
@@ -1789,23 +1790,15 @@ kernel void shade_surface(
                 wi_l = normalize(wi_l);
                 if (wo_l.z * wi_l.z > 0.0f || wi_l.z == 0.0f) { rays[index].active = false; return; }
                 wi = normalize(wi_l.x * ss + wi_l.y * ts + wi_l.z * n);
-
                 etap = etaRefract;
-                float dotWiWm = dot(wi_l, wm);
-                float dotWoWm = dot(wo_l, wm);
-                float denomTerm = dotWiWm + dotWoWm / etap;
-                float denom = max(1e-8f, denomTerm * denomTerm);
-                float dwm_dwi = abs(dotWiWm) / denom;
-                float pWm = trowbridge_reitz_visible_wm_pdf(wo_l, wm, alphax, alphay);
-                pdf = pWm * dwm_dwi * (pt / sum);
-
-                float D = trowbridge_reitz_D(wm, alphax, alphay);
-                float G = trowbridge_reitz_G(wo_l, wi_l, alphax, alphay);
-                float cosProd = max(1e-8f, abs(wi_l.z) * abs(wo_l.z));
-                float ftScalar = T * D * G * abs((dotWiWm * dotWoWm) / (cosProd * denom));
-                float3 ft = kt * float3(ftScalar);
-                ft /= max(1e-8f, etap * etap); // TransportMode::Radiance scale
-                f_bounce = ft;
+                float3 f_eval = float3(0.0f);
+                float pdf_eval = 0.0f;
+                if (!eval_rough_dielectric_f_pdf(wo_l, wi_l, etaMaterial, alphax, alphay, kr, kt, f_eval, pdf_eval)) {
+                    rays[index].active = false;
+                    return;
+                }
+                f_bounce = f_eval;
+                pdf = pdf_eval;
                 isTransmission = true;
                 lastSpecularBounce = 0u;
             }
