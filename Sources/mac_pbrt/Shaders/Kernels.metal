@@ -365,6 +365,13 @@ inline float3 sample_trowbridge_reitz_visible_normal(float3 wo, float alphax, fl
     return normalize(float3(alphax * nh.x, alphay * nh.y, max(1e-6f, nh.z)));
 }
 
+#define BXDF_REFLECTION_FLAG 1u
+#define BXDF_TRANSMISSION_FLAG 2u
+
+inline bool has_spectrum_energy(float3 s) {
+    return (s.x > 0.0f) || (s.y > 0.0f) || (s.z > 0.0f);
+}
+
 inline bool eval_rough_dielectric_f_pdf(
     float3 wo,
     float3 wi,
@@ -373,6 +380,7 @@ inline bool eval_rough_dielectric_f_pdf(
     float alphay,
     float3 kr,
     float3 kt,
+    uint sampleFlags,
     thread float3 &f,
     thread float &pdf
 ) {
@@ -395,7 +403,8 @@ inline bool eval_rough_dielectric_f_pdf(
 
     float R = fresnel_dielectric(dot(wo, wm), 1.0f, etaMaterial);
     float T = 1.0f - R;
-    float pr = R, pt = T;
+    float pr = ((sampleFlags & BXDF_REFLECTION_FLAG) != 0u && has_spectrum_energy(kr)) ? R : 0.0f;
+    float pt = ((sampleFlags & BXDF_TRANSMISSION_FLAG) != 0u && has_spectrum_energy(kt)) ? T : 0.0f;
     float sum = pr + pt;
     if (sum <= 1e-7f) return false;
 
@@ -1579,7 +1588,7 @@ kernel void shade_surface(
                 float3 wi_l_dl = float3(dot(wi_dl, ss), dot(wi_dl, ts), dot(wi_dl, n));
                 float3 f_dl;
                 float p_bsdf_dl;
-                if (!eval_rough_dielectric_f_pdf(wo_l, wi_l_dl, etaMaterial, alphax, alphay, kr, kt, f_dl, p_bsdf_dl)) {
+                if (!eval_rough_dielectric_f_pdf(wo_l, wi_l_dl, etaMaterial, alphax, alphay, kr, kt, BXDF_REFLECTION_FLAG | BXDF_TRANSMISSION_FLAG, f_dl, p_bsdf_dl)) {
                     continue;
                 }
 
@@ -1650,7 +1659,7 @@ kernel void shade_surface(
                     float3 wi_l_emit = float3(dot(L_emit, ss), dot(L_emit, ts), dot(L_emit, n));
                     float3 f_emit;
                     float p_bsdf_emit;
-                    if (!eval_rough_dielectric_f_pdf(wo_l, wi_l_emit, etaMaterial, alphax, alphay, kr, kt, f_emit, p_bsdf_emit)) {
+                    if (!eval_rough_dielectric_f_pdf(wo_l, wi_l_emit, etaMaterial, alphax, alphay, kr, kt, BXDF_REFLECTION_FLAG | BXDF_TRANSMISSION_FLAG, f_emit, p_bsdf_emit)) {
                         continue;
                     }
 
@@ -1711,8 +1720,8 @@ kernel void shade_surface(
         if (effectivelySmooth) {
             float R = fresnel_dielectric(wo_l.z, 1.0f, etaMaterial);
             float T = 1.0f - R;
-            float pr = R;
-            float pt = T;
+            float pr = has_spectrum_energy(kr) ? R : 0.0f;
+            float pt = has_spectrum_energy(kt) ? T : 0.0f;
             float sum = pr + pt;
             if (sum <= 1e-7f) { rays[index].active = false; return; }
 
@@ -1753,8 +1762,8 @@ kernel void shade_surface(
             float3 wm = sample_trowbridge_reitz_visible_normal(wo_l, alphax, alphay, u1, u2);
             float R = fresnel_dielectric(dot(wo_l, wm), 1.0f, etaMaterial);
             float T = 1.0f - R;
-            float pr = R;
-            float pt = T;
+            float pr = has_spectrum_energy(kr) ? R : 0.0f;
+            float pt = has_spectrum_energy(kt) ? T : 0.0f;
             float sum = pr + pt;
             if (sum <= 1e-7f) { rays[index].active = false; return; }
 
@@ -1764,7 +1773,7 @@ kernel void shade_surface(
                 wi = normalize(wi_l.x * ss + wi_l.y * ts + wi_l.z * n);
                 float3 f_eval = float3(0.0f);
                 float pdf_eval = 0.0f;
-                if (!eval_rough_dielectric_f_pdf(wo_l, wi_l, etaMaterial, alphax, alphay, kr, kt, f_eval, pdf_eval)) {
+                if (!eval_rough_dielectric_f_pdf(wo_l, wi_l, etaMaterial, alphax, alphay, kr, kt, BXDF_REFLECTION_FLAG | BXDF_TRANSMISSION_FLAG, f_eval, pdf_eval)) {
                     rays[index].active = false;
                     return;
                 }
@@ -1793,7 +1802,7 @@ kernel void shade_surface(
                 etap = etaRefract;
                 float3 f_eval = float3(0.0f);
                 float pdf_eval = 0.0f;
-                if (!eval_rough_dielectric_f_pdf(wo_l, wi_l, etaMaterial, alphax, alphay, kr, kt, f_eval, pdf_eval)) {
+                if (!eval_rough_dielectric_f_pdf(wo_l, wi_l, etaMaterial, alphax, alphay, kr, kt, BXDF_REFLECTION_FLAG | BXDF_TRANSMISSION_FLAG, f_eval, pdf_eval)) {
                     rays[index].active = false;
                     return;
                 }
