@@ -8,6 +8,8 @@ extension Notification.Name {
     static let saveImageNotification = Notification.Name("SaveImageNotification")
 }
 
+private let incompatibleGPUMessage = "A compatible GPU is required to render scenes."
+
 private struct SceneStats: Sendable {
     let sceneName: String
     let objectCount: Int
@@ -34,8 +36,6 @@ private struct PrimitiveStats: Sendable {
 }
 
 struct ContentView: View {
-    private static let incompatibleGPUMessage = "A compatible GPU is required to render scenes."
-
     @State private var isRendering = false
     @State private var progress: Double = 0.0
     @State private var currentStep: String = "Idle"
@@ -58,6 +58,9 @@ struct ContentView: View {
     @State private var renderCancellation: RenderCancellationToken?
     @State private var isGPUCompatible: Bool = true
     @State private var gpuCompatibilityMessage: String?
+    @State private var hasSceneAssetAccess: Bool = true
+    @State private var sceneAccessMessage: String?
+    @StateObject private var securityAccess = SecurityScopedAccessController()
 
     @AppStorage("pixelSamples") private var samples: Int = 16
     @AppStorage("renderWidth") private var width: Int = 400
@@ -88,6 +91,7 @@ struct ContentView: View {
         }
         .preferredColorScheme(.dark)
         .task {
+            securityAccess.restorePersistedAccess()
             await evaluateGPUCompatibility()
         }
     }
@@ -99,12 +103,19 @@ struct ContentView: View {
         panel.allowedContentTypes = [.data, .plainText]
 
         if panel.runModal() == .OK, let url = panel.url {
+            let hasAccess = ensureSceneAssetAccess(for: url)
             loadedSceneURL = url
+            hasSceneAssetAccess = hasAccess
+            sceneAccessMessage = hasAccess ? nil : "Grant folder access for scene assets to load referenced meshes and textures."
             renderedImage = nil
             progress = 0.0
-            currentStep = "Loaded \(url.lastPathComponent), analyzing scene..."
+            currentStep = hasAccess
+                ? "Loaded \(url.lastPathComponent), analyzing scene..."
+                : "Loaded \(url.lastPathComponent). Additional folder access is required."
             activeSceneName = url.lastPathComponent
-            analyzeSceneForStats(url: url, resolution: (x: width, y: height))
+            if hasAccess {
+                analyzeSceneForStats(url: url, resolution: (x: width, y: height))
+            }
         }
     }
 
@@ -349,6 +360,12 @@ struct ContentView: View {
                     .foregroundStyle(.orange)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+            if let sceneAccessMessage {
+                Text(sceneAccessMessage)
+                    .font(.caption)
+                    .foregroundStyle(.yellow)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
 
             HStack(spacing: 20) {
                 VStack(alignment: .leading, spacing: 4) {
@@ -416,7 +433,7 @@ struct ContentView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(isRendering ? .red : .blue)
-                .disabled(width < 1 || height < 1 || !isGPUCompatible)
+                .disabled(width < 1 || height < 1 || !isGPUCompatible || (loadedSceneURL != nil && !hasSceneAssetAccess))
             }
 
         }
@@ -424,7 +441,11 @@ struct ContentView: View {
 
     func startRender() {
         guard isGPUCompatible else {
-            currentStep = Self.incompatibleGPUMessage
+            currentStep = incompatibleGPUMessage
+            return
+        }
+        if loadedSceneURL != nil && !hasSceneAssetAccess {
+            currentStep = "Grant folder access for scene assets before rendering."
             return
         }
 
@@ -507,12 +528,13 @@ struct ContentView: View {
                     ? try WavefrontIntegrator(camera: camera, sampler: sampler, film: film, maxDepth: scene.maxDepth)
                     : SamplerIntegrator(camera: camera, sampler: sampler, film: film, maxDepth: scene.maxDepth)
             } catch {
+                let message = Self.gpuSetupMessage(for: error)
                 await MainActor.run {
                     self.isRendering = false
                     self.renderCancellation = nil
                     self.isGPUCompatible = false
-                    self.gpuCompatibilityMessage = Self.incompatibleGPUMessage
-                    self.currentStep = Self.incompatibleGPUMessage
+                    self.gpuCompatibilityMessage = message
+                    self.currentStep = message
                     self.activeEngine = "Unavailable"
                     self.appResidentMemoryBytes = currentResidentMemoryBytes()
                 }
@@ -613,11 +635,138 @@ struct ContentView: View {
                 gpuCompatibilityMessage = nil
             }
         } catch {
+            let message = Self.gpuSetupMessage(for: error)
             await MainActor.run {
                 isGPUCompatible = false
-                gpuCompatibilityMessage = Self.incompatibleGPUMessage
-                currentStep = Self.incompatibleGPUMessage
+                gpuCompatibilityMessage = message
+                currentStep = message
                 activeEngine = "Unavailable"
+            }
+        }
+    }
+
+    nonisolated private static func gpuSetupMessage(for error: Error) -> String {
+        if let setupError = error as? WavefrontIntegrator.SetupError {
+            switch setupError {
+            case .metalContext(.unsupportedGPU):
+                return incompatibleGPUMessage
+            default:
+                return "GPU setup failed: \(setupError.localizedDescription)"
+            }
+        }
+        if let metalError = error as? MetalContext.Error {
+            switch metalError {
+            case .unsupportedGPU:
+                return incompatibleGPUMessage
+            default:
+                return "GPU setup failed: \(metalError.localizedDescription)"
+            }
+        }
+        return "GPU setup failed: \(error.localizedDescription)"
+    }
+
+    private func ensureSceneAssetAccess(for sceneURL: URL) -> Bool {
+        let sceneGranted = securityAccess.grantAccess(to: sceneURL) || securityAccess.hasAccess(to: sceneURL)
+        if !sceneGranted {
+            return false
+        }
+
+        let sceneFolder = sceneURL.deletingLastPathComponent()
+        if securityAccess.grantAccess(to: sceneFolder) || securityAccess.hasAccess(to: sceneFolder) {
+            return true
+        }
+
+        // Ask once for folder-level access so relative meshes/textures load under App Sandbox.
+        let folderPanel = NSOpenPanel()
+        folderPanel.allowsMultipleSelection = false
+        folderPanel.canChooseDirectories = true
+        folderPanel.canChooseFiles = false
+        folderPanel.directoryURL = sceneFolder
+        folderPanel.prompt = "Grant Access"
+        folderPanel.message = "Select the folder containing this scene's referenced assets."
+        guard folderPanel.runModal() == .OK, let folderURL = folderPanel.url else {
+            return false
+        }
+        return securityAccess.grantAccess(to: folderURL)
+    }
+}
+
+private final class SecurityScopedAccessController: ObservableObject {
+    private static let bookmarkStorageKey = "securityScopedBookmarks"
+    private var activeScopes: [URL: Int] = [:]
+    private var bookmarkDataByURL: [URL: Data] = [:]
+
+    func restorePersistedAccess() {
+        guard let bookmarkDataList = UserDefaults.standard.array(forKey: Self.bookmarkStorageKey) as? [Data] else {
+            return
+        }
+
+        var restoredDataByURL: [URL: Data] = [:]
+        for data in bookmarkDataList {
+            var isStale = false
+            guard let resolvedURL = try? URL(
+                resolvingBookmarkData: data,
+                options: [.withSecurityScope],
+                relativeTo: nil,
+                bookmarkDataIsStale: &isStale
+            ) else {
+                continue
+            }
+            let key = resolvedURL.standardizedFileURL
+            guard key.startAccessingSecurityScopedResource() else {
+                continue
+            }
+            activeScopes[key] = 1
+            if isStale, let refreshed = try? key.bookmarkData(options: [.withSecurityScope], includingResourceValuesForKeys: nil, relativeTo: nil) {
+                restoredDataByURL[key] = refreshed
+            } else {
+                restoredDataByURL[key] = data
+            }
+        }
+
+        bookmarkDataByURL = restoredDataByURL
+        persistBookmarks()
+    }
+
+    func hasAccess(to url: URL) -> Bool {
+        let key = url.standardizedFileURL
+        if activeScopes[key] != nil {
+            return true
+        }
+        for grantedURL in activeScopes.keys {
+            if key.pathComponents.starts(with: grantedURL.pathComponents) {
+                return true
+            }
+        }
+        return false
+    }
+
+    func grantAccess(to url: URL, persistBookmark: Bool = true) -> Bool {
+        let key = url.standardizedFileURL
+        if let count = activeScopes[key] {
+            activeScopes[key] = count + 1
+            return true
+        }
+        let granted = key.startAccessingSecurityScopedResource()
+        if granted {
+            activeScopes[key] = 1
+            if persistBookmark,
+               let bookmark = try? key.bookmarkData(options: [.withSecurityScope], includingResourceValuesForKeys: nil, relativeTo: nil) {
+                bookmarkDataByURL[key] = bookmark
+                persistBookmarks()
+            }
+        }
+        return granted
+    }
+
+    private func persistBookmarks() {
+        UserDefaults.standard.set(Array(bookmarkDataByURL.values), forKey: Self.bookmarkStorageKey)
+    }
+
+    deinit {
+        for (url, count) in activeScopes {
+            for _ in 0..<count {
+                url.stopAccessingSecurityScopedResource()
             }
         }
     }

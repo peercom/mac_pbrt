@@ -1,10 +1,6 @@
 import Foundation
 import simd
 
-private func loadDataFromPossiblyGzippedFile(_ url: URL) throws -> Data {
-    try Data(contentsOf: url)
-}
-
 // MARK: - Tokens
 
 public enum PBRTToken: Equatable {

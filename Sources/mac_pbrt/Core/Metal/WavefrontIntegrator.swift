@@ -1490,6 +1490,12 @@ public class WavefrontIntegrator: Integrator {
                 let idx = y * res.x + x
                 let gpuPixel = pixelPtr[idx]
                 
+                let sumColor = Spectrumf(values: [
+                    gpuPixel.color.x,
+                    gpuPixel.color.y,
+                    gpuPixel.color.z,
+                    1.0
+                ])
                 let avgColor = Spectrumf(values: [
                     gpuPixel.color.x * invW,
                     gpuPixel.color.y * invW,
@@ -1508,10 +1514,9 @@ public class WavefrontIntegrator: Integrator {
                 else if brightness > 0.2 { midPixels += 1 }
                 else { darkPixels += 1 }
                 
-                // Set pixel directly with weight 1.0 since it's already averaged
-                
-                // Set pixel directly with weight 1.0 since it's already averaged
-                film.setPixel(x: x, y: y, L: avgColor, weight: 1.0)
+                // Keep raw accumulated radiance in Film storage and use sample count as weight.
+                // This mirrors PBRT-style film semantics more closely than writing pre-averaged RGB.
+                film.setPixel(x: x, y: y, L: sumColor, weight: totalSamplesFloat)
             }
         }
         
