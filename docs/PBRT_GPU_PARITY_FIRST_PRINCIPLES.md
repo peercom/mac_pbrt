@@ -249,3 +249,13 @@ Largest remaining image-impact gaps are now:
     - max distance uses `max(dist - 2e-4, 1e-4)`.
   - Rationale: align with `SpawnRayTo` behavior and reduce self-occlusion bias on grazing glass paths.
   - Build: Debug `xcodebuild` succeeds.
+- 2026-02-27 (rev+17): Direct-light shadow spawn parity extended to metal/coated/matte.
+  - Shader: applied the same PBRT-style geometric-normal directional shadow spawn for active direct-light estimators in:
+    - metal branch (`mat.type == 3`),
+    - coated/plastic branch (`mat.type == 4`),
+    - matte branch (`mat.type == 0`).
+  - Replaced fixed `+ n * 0.005` / `dist - 0.002` constants with:
+    - `shadowOrigin = hit.p + geom_n * (1e-4 * sign(dot(L, geom_n)))`,
+    - `shadowMaxDistance = max(dist - 2e-4, 1e-4)`.
+  - Scope: active one-light direct paths only (legacy disabled emissive loops unchanged).
+  - Build: Debug `xcodebuild` succeeds.

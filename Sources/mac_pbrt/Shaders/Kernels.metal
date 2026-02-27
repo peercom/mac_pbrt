@@ -2174,14 +2174,22 @@ kernel void shade_surface(
                     float3 fCosWeighted = f_light * w_light * cosTheta;
                     float3 unoccluded = spectral_direct_estimate_runtime(ray.throughputLambda, ray.lambda, ray.lambdaPDF, Li, fCosWeighted, rgb2specData);
 
+                    float3 shadowNg = normalize(geom_n);
+                    if (!isfinite(shadowNg.x) || !isfinite(shadowNg.y) || !isfinite(shadowNg.z) || length(shadowNg) < 1e-6f) {
+                        shadowNg = n;
+                    }
+                    float shadowSide = (dot(L, shadowNg) >= 0.0f) ? 1.0f : -1.0f;
+                    float3 shadowOrigin = hit.p + shadowNg * (1e-4f * shadowSide);
+                    float shadowMaxDistance = max(dist - 2e-4f, 1e-4f);
+
                     bool useQueuedShadow = (enableQueuedShadowRays != 0u);
                     if (useQueuedShadow) {
                         uint out = atomic_fetch_add_explicit(&shadowRayCount[0], 1u, memory_order_relaxed);
                         if (out < shadowQueueCapacity) {
                             GPU_ShadowRay s;
-                            s.origin = hit.p + n * 0.005f;
+                            s.origin = shadowOrigin;
                             s.direction = L;
-                            s.maxDistance = dist - 0.002f;
+                            s.maxDistance = shadowMaxDistance;
                             s.pixelIndex = index;
                             s.contribution = unoccluded;
                             s.pad0 = 0.0f;
@@ -2189,10 +2197,10 @@ kernel void shade_surface(
                         } else {
                             atomic_fetch_add_explicit(&shadowQueueOverflowCount[0], 1u, memory_order_relaxed);
                             raytracing::ray shadowRay;
-                            shadowRay.origin = hit.p + n * 0.005f;
+                            shadowRay.origin = shadowOrigin;
                             shadowRay.direction = L;
                             shadowRay.min_distance = 0.0f;
-                            shadowRay.max_distance = dist - 0.002f;
+                            shadowRay.max_distance = shadowMaxDistance;
                             
                             raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
                             typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
@@ -2204,10 +2212,10 @@ kernel void shade_surface(
                         }
                     } else {
                         raytracing::ray shadowRay;
-                        shadowRay.origin = hit.p + n * 0.005f;
+                        shadowRay.origin = shadowOrigin;
                         shadowRay.direction = L;
                         shadowRay.min_distance = 0.0f;
-                        shadowRay.max_distance = dist - 0.002f;
+                        shadowRay.max_distance = shadowMaxDistance;
                         
                         raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
                         typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
@@ -2526,15 +2534,22 @@ kernel void shade_surface(
                 float3 fCosWeighted = (f_diffuse + f_specular) * cosTheta;
                 float3 unoccluded = spectral_direct_estimate_runtime(ray.throughputLambda, ray.lambda, ray.lambdaPDF, Li, fCosWeighted, rgb2specData);
 
+                float3 shadowNg = normalize(geom_n);
+                if (!isfinite(shadowNg.x) || !isfinite(shadowNg.y) || !isfinite(shadowNg.z) || length(shadowNg) < 1e-6f) {
+                    shadowNg = n;
+                }
+                float shadowSide = (dot(L, shadowNg) >= 0.0f) ? 1.0f : -1.0f;
+                float3 shadowOrigin = hit.p + shadowNg * (1e-4f * shadowSide);
+                float shadowMaxDistance = max(dist - 2e-4f, 1e-4f);
+
                 bool useQueuedShadow = (enableQueuedShadowRays != 0u);
                 if (useQueuedShadow) {
                     uint out = atomic_fetch_add_explicit(&shadowRayCount[0], 1u, memory_order_relaxed);
                             if (out < shadowQueueCapacity) {
                                 GPU_ShadowRay s;
-                                float sideL = (dot(L, n) >= 0.0f) ? 1.0f : -1.0f;
-                                s.origin = hit.p + n * (0.005f * sideL);
+                                s.origin = shadowOrigin;
                                 s.direction = L;
-                        s.maxDistance = dist - 0.002f;
+                        s.maxDistance = shadowMaxDistance;
                         s.pixelIndex = index;
                                 s.contribution = unoccluded;
                                 s.pad0 = 0.0f;
@@ -2542,11 +2557,10 @@ kernel void shade_surface(
                             } else {
                                 atomic_fetch_add_explicit(&shadowQueueOverflowCount[0], 1u, memory_order_relaxed);
                                 raytracing::ray shadowRay;
-                        float sideL = (dot(L, n) >= 0.0f) ? 1.0f : -1.0f;
-                        shadowRay.origin = hit.p + n * (0.005f * sideL);
+                        shadowRay.origin = shadowOrigin;
                         shadowRay.direction = L;
                         shadowRay.min_distance = 0.0f;
-                        shadowRay.max_distance = dist - 0.002f;
+                        shadowRay.max_distance = shadowMaxDistance;
                         
                         raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
                         typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
@@ -2558,11 +2572,10 @@ kernel void shade_surface(
                     }
                 } else {
                     raytracing::ray shadowRay;
-                    float sideL = (dot(L, n) >= 0.0f) ? 1.0f : -1.0f;
-                    shadowRay.origin = hit.p + n * (0.005f * sideL);
+                    shadowRay.origin = shadowOrigin;
                     shadowRay.direction = L;
                     shadowRay.min_distance = 0.0f;
-                    shadowRay.max_distance = dist - 0.002f;
+                    shadowRay.max_distance = shadowMaxDistance;
                     
                     raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
                     typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
@@ -2989,14 +3002,22 @@ kernel void shade_surface(
             float3 fCosWeighted = albedo * cosTheta * (1.0f / M_PI_F) * w_light;
             float3 unoccluded = spectral_direct_estimate_runtime(ray.throughputLambda, ray.lambda, ray.lambdaPDF, Li, fCosWeighted, rgb2specData);
 
+            float3 shadowNg = normalize(geom_n);
+            if (!isfinite(shadowNg.x) || !isfinite(shadowNg.y) || !isfinite(shadowNg.z) || length(shadowNg) < 1e-6f) {
+                shadowNg = n;
+            }
+            float shadowSide = (dot(L, shadowNg) >= 0.0f) ? 1.0f : -1.0f;
+            float3 shadowOrigin = hit.p + shadowNg * (1e-4f * shadowSide);
+            float shadowMaxDistance = max(dist - 2e-4f, 1e-4f);
+
             bool useQueuedShadow = (enableQueuedShadowRays != 0u);
             if (useQueuedShadow) {
                 uint out = atomic_fetch_add_explicit(&shadowRayCount[0], 1u, memory_order_relaxed);
                     if (out < shadowQueueCapacity) {
                         GPU_ShadowRay s;
-                        s.origin = hit.p + n * 0.005f;
+                        s.origin = shadowOrigin;
                         s.direction = L;
-                    s.maxDistance = dist - 0.002f;
+                    s.maxDistance = shadowMaxDistance;
                     s.pixelIndex = index;
                         s.contribution = unoccluded;
                         s.pad0 = 0.0f;
@@ -3005,10 +3026,10 @@ kernel void shade_surface(
                         atomic_fetch_add_explicit(&shadowQueueOverflowCount[0], 1u, memory_order_relaxed);
                         // Queue overflow fallback to inline shadow test to avoid silently dropping direct lighting.
                     raytracing::ray shadowRay;
-                    shadowRay.origin = hit.p + n * 0.005f;
+                    shadowRay.origin = shadowOrigin;
                     shadowRay.direction = L;
                     shadowRay.min_distance = 0.0f;
-                    shadowRay.max_distance = dist - 0.002f;
+                    shadowRay.max_distance = shadowMaxDistance;
                     
                     raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
                     typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
@@ -3021,10 +3042,10 @@ kernel void shade_surface(
             } else {
                 // Shadow Ray
                 raytracing::ray shadowRay;
-                shadowRay.origin = hit.p + n * 0.005f;
+                shadowRay.origin = shadowOrigin;
                 shadowRay.direction = L;
                 shadowRay.min_distance = 0.0f;
-                shadowRay.max_distance = dist - 0.002f;
+                shadowRay.max_distance = shadowMaxDistance;
                 
                 raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
                 typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
