@@ -1883,6 +1883,9 @@ kernel void shade_surface(
                     dist = length(toLight);
                     L = toLight / dist;
                     Li = light.color / (dist * dist);
+                    lightPoint = light.position;
+                    lightNormal = -L;
+                    hasLightEndpoint = true;
                 } else if (light.type == 6) {
                     if (emissiveTriangleCount > 0) {
                         // Match PBRT's single direct-light strategy: sample one emissive primitive
@@ -1913,6 +1916,9 @@ kernel void shade_surface(
                         falloff = (d * d) * (d * d);
                     }
                     Li = (light.color * falloff) / (dist * dist);
+                    lightPoint = light.position;
+                    lightNormal = -L;
+                    hasLightEndpoint = true;
                 } else if (light.type == 4) {
                     float3 toLight = light.position - hit.p;
                     dist = length(toLight);
@@ -1928,6 +1934,9 @@ kernel void shade_surface(
                         texColor = textures[light.texIndex].sample(bilinearSampler, uv);
                     }
                     Li = (light.color * texColor.xyz) / (dist * dist);
+                    lightPoint = light.position;
+                    lightNormal = -L;
+                    hasLightEndpoint = true;
                 } else if (light.type == 5) {
                     float3 toLight = light.position - hit.p;
                     dist = length(toLight);
@@ -1951,6 +1960,9 @@ kernel void shade_surface(
                             Li = (light.color * texColor.xyz) / (dist * dist);
                         }
                     }
+                    lightPoint = light.position;
+                    lightNormal = -L;
+                    hasLightEndpoint = true;
                 } else {
                     L = normalize(light.direction);
                     Li = light.color;
@@ -2319,6 +2331,12 @@ kernel void shade_surface(
                 dist = length(toLight);
                 L = toLight / dist;
                 Li = light.color / (dist * dist);
+                lightPoint = light.position;
+                lightNormal = -L;
+                hasLightEndpoint = true;
+                lightPoint = light.position;
+                lightNormal = -L;
+                hasLightEndpoint = true;
             } else if (light.type == 6) { // Diffuse area (approximate center+normal model)
                 if (emissiveTriangleCount > 0) {
                     float uPick = rand_float(&rng_dl);
@@ -2347,6 +2365,9 @@ kernel void shade_surface(
                     falloff = (d * d) * (d * d);
                 }
                 Li = (light.color * falloff) / (dist * dist);
+                lightPoint = light.position;
+                lightNormal = -L;
+                hasLightEndpoint = true;
             } else if (light.type == 4) { // Goniometric
                 float3 toLight = light.position - hit.p;
                 dist = length(toLight);
@@ -2362,6 +2383,9 @@ kernel void shade_surface(
                     texColor = textures[light.texIndex].sample(bilinearSampler, uv);
                 }
                 Li = (light.color * texColor.xyz) / (dist * dist);
+                lightPoint = light.position;
+                lightNormal = -L;
+                hasLightEndpoint = true;
             } else if (light.type == 5) { // Projection
                 float3 toLight = light.position - hit.p;
                 dist = length(toLight);
@@ -2385,6 +2409,9 @@ kernel void shade_surface(
                         Li = (light.color * texColor.xyz) / (dist * dist);
                     }
                 }
+                lightPoint = light.position;
+                lightNormal = -L;
+                hasLightEndpoint = true;
             } else {
                 L = normalize(light.direction);
                 Li = light.color;
@@ -2672,6 +2699,9 @@ kernel void shade_surface(
                 dist = length(toLight);
                 L = toLight / dist;
                 Li = light.color / (dist * dist);
+                lightPoint = light.position;
+                lightNormal = -L;
+                hasLightEndpoint = true;
             } else if (light.type == 6) { // Diffuse area (approximate center+normal model)
                 if (emissiveTriangleCount > 0) {
                     float uPick = rand_float(&rng_dl);
@@ -2700,6 +2730,9 @@ kernel void shade_surface(
                     falloff = (d * d) * (d * d);
                 }
                 Li = (light.color * falloff) / (dist * dist);
+                lightPoint = light.position;
+                lightNormal = -L;
+                hasLightEndpoint = true;
             } else if (light.type == 4) { // Goniometric
                 float3 toLight = light.position - hit.p;
                 dist = length(toLight);
@@ -2715,6 +2748,9 @@ kernel void shade_surface(
                     texColor = textures[light.texIndex].sample(bilinearSampler, uv);
                 }
                 Li = (light.color * texColor.xyz) / (dist * dist);
+                lightPoint = light.position;
+                lightNormal = -L;
+                hasLightEndpoint = true;
             } else if (light.type == 5) { // Projection
                 float3 toLight = light.position - hit.p;
                 dist = length(toLight);
@@ -2738,6 +2774,9 @@ kernel void shade_surface(
                         Li = (light.color * texColor.xyz) / (dist * dist);
                     }
                 }
+                lightPoint = light.position;
+                lightNormal = -L;
+                hasLightEndpoint = true;
             } else {
                 L = normalize(light.direction);
                 Li = light.color;
@@ -3116,6 +3155,9 @@ kernel void shade_surface(
                 dist = length(toLight);
                 L = toLight / max(dist, 1e-6f);
                 Li = light.color / max(dist * dist, 1e-6f);
+                lightPoint = light.position;
+                lightNormal = -L;
+                hasLightEndpoint = true;
             }
 
             float3 wi_l_dl = float3(dot(L, vX), dot(L, vY), dot(L, vZ));
@@ -3297,6 +3339,9 @@ kernel void shade_surface(
                 dist = length(toLight);
                 L = toLight / dist;
                 Li = light.color / (dist * dist);
+                lightPoint = light.position;
+                lightNormal = -L;
+                hasLightEndpoint = true;
             } else if (light.type == 6) { // Diffuse area (approximate center+normal model)
                 if (emissiveTriangleCount > 0) {
                     float uPick = rand_float(&rng_dl);
@@ -3329,6 +3374,9 @@ kernel void shade_surface(
                 }
                 
                 Li = (light.color * falloff) / (dist * dist);
+                lightPoint = light.position;
+                lightNormal = -L;
+                hasLightEndpoint = true;
             } else if (light.type == 4) { // Goniometric
                 float3 toLight = light.position - hit.p;
                 dist = length(toLight);
@@ -3348,6 +3396,9 @@ kernel void shade_surface(
                 }
                 
                 Li = (light.color * texColor.xyz) / (dist * dist);
+                lightPoint = light.position;
+                lightNormal = -L;
+                hasLightEndpoint = true;
             } else if (light.type == 5) { // Projection
                 float3 toLight = light.position - hit.p;
                 dist = length(toLight);
@@ -3375,6 +3426,9 @@ kernel void shade_surface(
                         Li = (light.color * texColor.xyz) / (dist * dist);
                     }
                 }
+                lightPoint = light.position;
+                lightNormal = -L;
+                hasLightEndpoint = true;
             } else {
                 L = normalize(light.direction);
                 Li = light.color;
