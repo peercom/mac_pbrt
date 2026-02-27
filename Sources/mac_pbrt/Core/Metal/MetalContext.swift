@@ -2,57 +2,88 @@ import Metal
 import Foundation
 
 public final class MetalContext: Sendable {
-    public static let shared = MetalContext()
+    public enum Error: LocalizedError {
+        case unsupportedGPU
+        case commandQueueUnavailable
+        case libraryUnavailable
+        case functionNotFound(name: String, available: String)
+        case pipelineCompileFailed(name: String, underlying: Swift.Error)
+
+        public var errorDescription: String? {
+            switch self {
+            case .unsupportedGPU:
+                return "A compatible GPU is required."
+            case .commandQueueUnavailable:
+                return "Failed to create Metal command queue."
+            case .libraryUnavailable:
+                return "Failed to load Metal shader library."
+            case .functionNotFound(let name, _):
+                return "Missing required GPU shader function: \(name)."
+            case .pipelineCompileFailed(let name, let underlying):
+                return "Failed to compile GPU shader pipeline (\(name)): \(underlying.localizedDescription)"
+            }
+        }
+    }
+
+    public static func shared() throws -> MetalContext {
+        try MetalContext()
+    }
     
     public let device: MTLDevice
     public let commandQueue: MTLCommandQueue
-    public let library: MTLLibrary?
+    public let library: MTLLibrary
     
-    private init() {
+    private init() throws {
         guard let device = MTLCreateSystemDefaultDevice() else {
-            fatalError("Metal is not supported on this device")
+            throw Error.unsupportedGPU
         }
         self.device = device
-        self.commandQueue = device.makeCommandQueue()!
+        guard let queue = device.makeCommandQueue() else {
+            throw Error.commandQueueUnavailable
+        }
+        self.commandQueue = queue
         
         // Try to load the default library
+        let loadedLibrary: MTLLibrary?
         #if SWIFT_PACKAGE
         if let lib = try? device.makeDefaultLibrary(bundle: Bundle.module) {
-            self.library = lib
+            loadedLibrary = lib
         } else if let url = Bundle.module.url(forResource: "default", withExtension: "metallib"),
                   let lib = try? device.makeLibrary(URL: url) {
-            self.library = lib
+            loadedLibrary = lib
         } else if let lib = try? device.makeLibrary(filepath: "default.metallib") {
-            self.library = lib
+            loadedLibrary = lib
         } else {
-            self.library = device.makeDefaultLibrary()
+            loadedLibrary = device.makeDefaultLibrary()
         }
         #else
         if let lib = device.makeDefaultLibrary() {
-            self.library = lib
+            loadedLibrary = lib
         } else if let url = Bundle.main.url(forResource: "default", withExtension: "metallib"),
                   let lib = try? device.makeLibrary(URL: url) {
-            self.library = lib
+            loadedLibrary = lib
         } else if let lib = try? device.makeLibrary(filepath: "default.metallib") {
-            self.library = lib
+            loadedLibrary = lib
         } else {
-            self.library = nil
+            loadedLibrary = nil
         }
         #endif
+
+        guard let loadedLibrary else {
+            throw Error.libraryUnavailable
+        }
+        self.library = loadedLibrary
     }
     
-    public func makeComputePipelineState(functionName: String) -> MTLComputePipelineState? {
-        guard let library = library else {
-            fatalError("Metal Error: Library is nil.")
-        }
+    public func makeComputePipelineState(functionName: String) throws -> MTLComputePipelineState {
         guard let function = library.makeFunction(name: functionName) else {
             let available = library.functionNames.sorted().joined(separator: ", ")
-            fatalError("Metal Error: Function \(functionName) not found in library. Available: [\(available)]")
+            throw Error.functionNotFound(name: functionName, available: available)
         }
         do {
             return try device.makeComputePipelineState(function: function)
         } catch {
-            fatalError("Metal Error compiling pipeline \(functionName): \(error)")
+            throw Error.pipelineCompileFailed(name: functionName, underlying: error)
         }
     }
 }

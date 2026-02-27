@@ -88,7 +88,13 @@ enum MainLoader {
             
             let integrator: Integrator
             if isGPU {
-                integrator = WavefrontIntegrator(camera: camera, sampler: sampler, film: film, maxDepth: scene.maxDepth)
+                do {
+                    integrator = try WavefrontIntegrator(camera: camera, sampler: sampler, film: film, maxDepth: scene.maxDepth)
+                } catch {
+                    print("A compatible GPU is required.")
+                    print("GPU setup failed: \(error.localizedDescription)")
+                    return
+                }
             } else {
                 integrator = SamplerIntegrator(camera: camera, sampler: sampler, film: film, maxDepth: scene.maxDepth)
             }

@@ -26,8 +26,8 @@ However, the renderer is still not PBRT-wavefront-equivalent in several high-imp
 
 Largest remaining image-impact gaps are now:
 1. Sensor/film path is still a shader-side approximation, not PBRT `PixelSensor` + film output transform pipeline.
-2. `coateddiffuse` on GPU is still a simplified two-lobe approximation, not PBRT layered random-walk coating.
-3. Hair direct-light path is now present, but still uses conservative MIS (`bsdfPDF=0`) rather than PBRT hair PDF coupling.
+2. `coateddiffuse` on GPU is now type-separated, but shading is still a simplified approximation rather than PBRT layered random-walk coating.
+3. Hair direct-light path now includes MIS BSDF-PDF coupling, but currently via an approximation rather than PBRT's exact hair PDF path.
 4. Light PMF construction remains heuristic and not PBRT LightSampler strategy-equivalent.
 5. Spectral transport is improved but still hybrid in multiple stages.
 6. Media handling remains Beer attenuation-only and does not match PBRT wavefront volumetric scattering.
@@ -53,33 +53,34 @@ Largest remaining image-impact gaps are now:
   - `coateddiffuse` evaluates a layered BSDF (`CoatedDiffuseBxDF`) with thickness, albedo, asymmetry `g`, max depth and samples.
   - Evidence: `pbrt-v4/src/pbrt/materials.cpp` (`CoatedDiffuseMaterial::GetBxDF`), `pbrt-v4/src/pbrt/materials.h`.
 - Current Swift/Metal behavior:
-  - `CoatedDiffuseMaterial` exists on CPU path, but GPU packing maps it to `type == 4` shared with plastic and only sends reflectance/roughness/eta-like fields.
-  - Shader `mat.type == 4` uses a simplified diffuse + microfacet-coat mixture; no layered random-walk through thickness/albedo/g parameters.
-  - Evidence: `Sources/mac_pbrt/Core/Metal/WavefrontIntegrator.swift` (coateddiffuse packed as type 4), `Sources/mac_pbrt/Shaders/Kernels.metal` (`mat.type == 4` branch).
+  - `CoatedDiffuseMaterial` is now packed as dedicated `type == 7` on GPU with coated parameters (thickness/albedo/g/maxDepth/nSamples) uploaded in payload fields.
+  - Shader path for `mat.type == 7` still uses a simplified diffuse + microfacet-coat approximation; it does not implement PBRT layered random-walk transport.
+  - Evidence: `Sources/mac_pbrt/Core/Metal/WavefrontIntegrator.swift` (`CoatedDiffuseMaterial` packing), `Sources/mac_pbrt/Shaders/Kernels.metal` (`mat.type == 4 || mat.type == 7` branch with coated-only guards).
 - Impact:
   - Biggest remaining material-appearance gap for scenes like BMW floor/body reflection behavior and coated dielectrics.
 
-### P0-3. Direct-Light Estimator: Major Contract Mismatches Closed; Residual Spawn Approximation Remains
+### P0-3. Direct-Light Estimator: Major Contract Mismatches Closed; SpawnRayTo Parity Improved but Not Full
 - PBRT behavior:
   - `LightLiSample::L` is emitted radiance `Le`, not `Le / p_light`; PDFs are carried separately and only enter via MIS denominator state (`r_u/r_l`).
   - `LightSampleContext` offset is used for light selection/sample PDFs, while visibility ray origin is spawned independently via `SpawnRayTo(w.pi, w.n, ..., ls->pLight.pi, ls->pLight.n)`.
   - Evidence: `pbrt-v4/src/pbrt/lights.h:581-604`, `pbrt-v4/src/pbrt/lights.cpp:739-761`, `pbrt-v4/src/pbrt/wavefront/surfscatter.cpp:266-310`.
 - Current Swift/Metal behavior:
   - This revision realigns helper contracts to PBRT-style `Li == Le` for sampled infinite/area/emissive lights and keeps light PDF exclusively in MIS denominator state (`r_l`).
-  - It also removes direct use of context-offset origins for visibility rays and restores per-light directional spawn offsets for queued and inline-shadow paths.
-  - Remaining gap: visibility rays are still a one-sided source offset approximation and do not yet implement full PBRT two-ended `SpawnRayTo(..., ls->pLight.n)` endpoint offsetting.
-  - Evidence: `Sources/mac_pbrt/Shaders/Kernels.metal:830-852`, `879-923`, `988-994`, direct-light branches in `mat.type == 0/2/3/4/7`.
+  - Visibility rays now use explicit shadow segment setup with source-side offset and finite-light endpoint offseting in active one-light paths.
+  - Remaining gap: this is PBRT-structure-aligned but still not a full semantic port of `SpawnRayTo(...)` across all light/geometry contexts.
+  - Evidence: `Sources/mac_pbrt/Shaders/Kernels.metal` (`setup_shadow_segment(...)` and direct-light branches), PBRT reference in `pbrt-v4/src/pbrt/wavefront/surfscatter.cpp:309`.
 - Impact:
   - Major direct-light weighting mismatch is resolved; residual differences are now mostly edge-case self-intersection/precision behavior.
 
-### P0-4. Hair Direct Lighting Missing
+### P0-4. Hair Direct Lighting Partially Parity-Aligned
 - PBRT behavior:
   - Hair is `GlossyReflection` and still participates in the generic non-specular direct-light sampling path.
   - Evidence: `pbrt-v4/src/pbrt/bxdfs.h:946`, `pbrt-v4/src/pbrt/wavefront/surfscatter.cpp:263-315`.
 - Current Swift/Metal behavior:
-  - Hair branch now includes one-light PMF NEE, queues shadow rays, and accumulates direct lighting.
-  - Remaining gap: MIS uses `bsdfPDF = 0` (light-sampling-only weighting) pending faithful PBRT hair PDF term integration.
-  - Evidence: `Sources/mac_pbrt/Shaders/Kernels.metal` hair branch direct-light section (`mat.type == 6`).
+  - Hair branch includes one-light PMF NEE, queues shadow rays, and accumulates direct lighting.
+  - MIS now includes a BSDF-PDF term using a shader-side approximation built from existing hair scattering helpers (`Ap/Mp/Np`).
+  - Remaining gap: this is not yet PBRT's exact hair PDF evaluation path.
+  - Evidence: `Sources/mac_pbrt/Shaders/Kernels.metal` hair branch direct-light section (`mat.type == 6`) and `hair_bsdf_pdf_approx(...)`.
 - Impact:
   - Major under-lighting gap reduced; residual variance mismatch remains due to incomplete hair MIS coupling.
 
@@ -166,13 +167,13 @@ Largest remaining image-impact gaps are now:
 ## Updated Priority List
 1. Implement PBRT-equivalent sensor/film conversion path on GPU (PixelSensor semantics + output transform parity).
 2. Port PBRT layered `coateddiffuse` model on GPU (thickness/albedo/g/maxDepth/nsamples behavior), replacing simplified type-4 approximation.
-3. Integrate PBRT hair BSDF PDF into direct-light MIS (`bsdfPDF`) instead of conservative zero term.
+3. Replace approximate hair BSDF PDF in direct-light MIS with PBRT-exact hair PDF evaluation path.
 4. Align PMF construction and strategy with PBRT LightSampler behavior.
-5. Complete full PBRT `SpawnRayTo`-equivalent two-ended shadow ray offseting (source + sampled-light endpoint) where geometry data is available.
-6. Continue removing hybrid RGB/scalar shortcuts in direct/indirect transport stages.
-7. Complete rgb2spec semantic parity (especially illuminant semantics).
-8. Expand wavelength secondary-termination parity across remaining transport paths.
-9. Close medium transport parity gap beyond Beer attenuation.
+5. Continue removing hybrid RGB/scalar shortcuts in direct/indirect transport stages.
+6. Complete rgb2spec semantic parity (especially illuminant semantics).
+7. Expand wavelength secondary-termination parity across remaining transport paths.
+8. Close medium transport parity gap beyond Beer attenuation.
+9. Complete full PBRT `SpawnRayTo` semantic parity across all light/geometry contexts (after current finite-light endpoint offset improvements).
 
 ## Maintenance Protocol (Keep This File Current)
 - Update cadence: refresh this file every 3 commits that touch rendering/math, or immediately after any P0 parity change.
@@ -356,3 +357,12 @@ Largest remaining image-impact gaps are now:
   - Shader (`mat.type == 6` direct-light path): replaced conservative `bsdfPDF = 0` with `bsdfPDF = hair_bsdf_pdf_approx(...)` when MIS is enabled, while keeping queue/inline denominator handling unchanged.
   - Scope note: this improves structural parity with PBRT hair MIS coupling but remains an approximation (not a full port of PBRT's exact hair PDF evaluation path).
   - Build: Debug `xcodebuild` succeeds.
+- 2026-02-27 (rev+31): Fresh first-principles parity reassessment and priority reorder.
+  - Re-verified current Swift/Metal state against PBRT wavefront/film/material references without assuming prior patches.
+  - Corrected status in this document:
+    - `CoatedDiffuseMaterial` is GPU type-separated (`type == 7`) with dedicated payload upload (still approximate shader model, not PBRT layered random walk).
+    - Hair direct-light MIS no longer uses `bsdfPDF = 0`; it uses an approximate BSDF PDF term.
+  - Shadow spawning parity step:
+    - Active one-light direct paths now use a two-ended finite-light shadow segment setup (`setup_shadow_segment`) with source and sampled-light endpoint offseting.
+    - Remaining gap is full semantic parity with PBRT `SpawnRayTo(...)` across all contexts/light types.
+  - Updated priority order to keep sensor/film and coated layered model as top visual-impact blockers.

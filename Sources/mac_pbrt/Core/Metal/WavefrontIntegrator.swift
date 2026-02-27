@@ -18,13 +18,27 @@ public class DeallocationTracker {
 }
 
 public class WavefrontIntegrator: Integrator {
+    public enum SetupError: LocalizedError {
+        case metalContext(MetalContext.Error)
+        case missingRGB2SpecBuffers
+
+        public var errorDescription: String? {
+            switch self {
+            case .metalContext(let error):
+                return error.localizedDescription
+            case .missingRGB2SpecBuffers:
+                return "Required GPU spectral data is missing."
+            }
+        }
+    }
+
     private let camera: Camera
     private let film: Film
     private let sampler: Sampler
     private let maxDepth: Int
     
     // Metal resources
-    private let context = MetalContext.shared
+    private let context: MetalContext
     private let asBuilder: MetalAccelerationStructureBuilder
     private let generateRaysPipeline: MTLComputePipelineState
     private let intersectRaysPipeline: MTLComputePipelineState
@@ -74,27 +88,58 @@ public class WavefrontIntegrator: Integrator {
     
     private var memoryTrackers: [DeallocationTracker] = []
     
-    public init(camera: Camera, sampler: Sampler, film: Film, maxDepth: Int) {
+    public static func preflightCompatibilityCheck() throws {
+        let context: MetalContext
+        do {
+            context = try MetalContext.shared()
+        } catch let error as MetalContext.Error {
+            throw SetupError.metalContext(error)
+        }
+        _ = try context.makeComputePipelineState(functionName: "generate_rays")
+        guard loadRGB2SpecBuffer(device: context.device) != nil else {
+            throw SetupError.missingRGB2SpecBuffers
+        }
+    }
+
+    public init(camera: Camera, sampler: Sampler, film: Film, maxDepth: Int) throws {
         memoryTrackers.append(DeallocationTracker("WavefrontIntegrator"))
         self.camera = camera
         self.sampler = sampler
         self.film = film
         self.maxDepth = maxDepth
+        do {
+            self.context = try MetalContext.shared()
+        } catch let error as MetalContext.Error {
+            throw SetupError.metalContext(error)
+        }
         self.asBuilder = MetalAccelerationStructureBuilder(device: context.device, commandQueue: context.commandQueue)
         
         // Setup pipelines
-        guard let genPipeline = context.makeComputePipelineState(functionName: "generate_rays"),
-              let intersectPipeline = context.makeComputePipelineState(functionName: "intersect_rays_queued"),
-              let shadePipeline = context.makeComputePipelineState(functionName: "shade_surface"),
-              let compactPipeline = context.makeComputePipelineState(functionName: "compact_active_rays"),
-              let escapedPipeline = context.makeComputePipelineState(functionName: "handle_escaped_rays_queued"),
-              let emissivePipeline = context.makeComputePipelineState(functionName: "handle_emissive_hits_queued"),
-              let compactHitsPipeline = context.makeComputePipelineState(functionName: "compact_surface_hits"),
-              let compactMediumPipeline = context.makeComputePipelineState(functionName: "compact_medium_rays"),
-              let processMediumPipeline = context.makeComputePipelineState(functionName: "process_medium_rays_queued"),
-              let traceShadowPipeline = context.makeComputePipelineState(functionName: "trace_shadow_rays_queued"),
-              let accumulateShadowPipeline = context.makeComputePipelineState(functionName: "accumulate_shadow_contributions_queued") else {
-            fatalError("Failed to create Metal pipelines")
+        let genPipeline: MTLComputePipelineState
+        let intersectPipeline: MTLComputePipelineState
+        let shadePipeline: MTLComputePipelineState
+        let compactPipeline: MTLComputePipelineState
+        let escapedPipeline: MTLComputePipelineState
+        let emissivePipeline: MTLComputePipelineState
+        let compactHitsPipeline: MTLComputePipelineState
+        let compactMediumPipeline: MTLComputePipelineState
+        let processMediumPipeline: MTLComputePipelineState
+        let traceShadowPipeline: MTLComputePipelineState
+        let accumulateShadowPipeline: MTLComputePipelineState
+        do {
+            genPipeline = try context.makeComputePipelineState(functionName: "generate_rays")
+            intersectPipeline = try context.makeComputePipelineState(functionName: "intersect_rays_queued")
+            shadePipeline = try context.makeComputePipelineState(functionName: "shade_surface")
+            compactPipeline = try context.makeComputePipelineState(functionName: "compact_active_rays")
+            escapedPipeline = try context.makeComputePipelineState(functionName: "handle_escaped_rays_queued")
+            emissivePipeline = try context.makeComputePipelineState(functionName: "handle_emissive_hits_queued")
+            compactHitsPipeline = try context.makeComputePipelineState(functionName: "compact_surface_hits")
+            compactMediumPipeline = try context.makeComputePipelineState(functionName: "compact_medium_rays")
+            processMediumPipeline = try context.makeComputePipelineState(functionName: "process_medium_rays_queued")
+            traceShadowPipeline = try context.makeComputePipelineState(functionName: "trace_shadow_rays_queued")
+            accumulateShadowPipeline = try context.makeComputePipelineState(functionName: "accumulate_shadow_contributions_queued")
+        } catch let error as MetalContext.Error {
+            throw SetupError.metalContext(error)
         }
         self.generateRaysPipeline = genPipeline
         self.intersectRaysPipeline = intersectPipeline
@@ -109,7 +154,7 @@ public class WavefrontIntegrator: Integrator {
         self.accumulateShadowContributionsPipeline = accumulateShadowPipeline
 
         guard let dataBuffer = Self.loadRGB2SpecBuffer(device: context.device) else {
-            fatalError("Failed to load runtime rgb2spec table buffers")
+            throw SetupError.missingRGB2SpecBuffers
         }
         self.rgb2specDataBuffer = dataBuffer
     }

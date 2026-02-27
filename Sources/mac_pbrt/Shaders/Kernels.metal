@@ -916,13 +916,23 @@ inline void sample_infinite_light(thread RNG* rng, float3 n, GPU_Light light, te
     dist = 1e30f;
 }
 
-inline void sample_area_light(thread RNG* rng, float3 hitP, GPU_Light light, thread float3& L, thread float3& Li, thread float& dist, thread float& p_light) {
+inline void sample_area_light(thread RNG* rng,
+                              float3 hitP,
+                              GPU_Light light,
+                              thread float3& L,
+                              thread float3& Li,
+                              thread float& dist,
+                              thread float& p_light,
+                              thread float3& pLightOut,
+                              thread float3& nLightOut) {
     float area = max(0.0f, light.coneAngles.x);
     if (area <= 0.0f) {
         L = float3(0.0f, 1.0f, 0.0f);
         Li = float3(0.0f);
         dist = 1e30f;
         p_light = 0.0f;
+        pLightOut = hitP;
+        nLightOut = float3(0.0f, 1.0f, 0.0f);
         return;
     }
     
@@ -930,6 +940,7 @@ inline void sample_area_light(thread RNG* rng, float3 hitP, GPU_Light light, thr
     if (length(nLight) < 1e-6f || isnan(nLight.x) || isnan(nLight.y) || isnan(nLight.z)) {
         nLight = float3(0.0f, 1.0f, 0.0f);
     }
+    nLightOut = nLight;
     
     float3 t1 = (abs(nLight.x) > 0.1f) ? normalize(cross(float3(0, 1, 0), nLight)) : normalize(cross(float3(1, 0, 0), nLight));
     float3 t2 = cross(nLight, t1);
@@ -943,6 +954,7 @@ inline void sample_area_light(thread RNG* rng, float3 hitP, GPU_Light light, thr
     float2 d = float2(r * cos(phi), r * sin(phi));
     
     float3 pLight = light.position + d.x * t1 + d.y * t2;
+    pLightOut = pLight;
     float3 toLight = pLight - hitP;
     dist = length(toLight);
     if (dist <= 1e-6f) {
@@ -950,6 +962,7 @@ inline void sample_area_light(thread RNG* rng, float3 hitP, GPU_Light light, thr
         Li = float3(0.0f);
         dist = 1e30f;
         p_light = 0.0f;
+        pLightOut = hitP;
         return;
     }
     
@@ -966,12 +979,36 @@ inline void sample_area_light(thread RNG* rng, float3 hitP, GPU_Light light, thr
     }
 }
 
-inline void sample_emissive_triangle(thread RNG* rng, float3 hitP, device GPU_EmissiveTriangle *emissiveTriangles, device float *emissiveTriangleCDF, uint emissiveTriangleCount, float uPick, thread float3& L, thread float3& Li, thread float& dist, thread float& p_light) {
+inline void sample_area_light(thread RNG* rng,
+                              float3 hitP,
+                              GPU_Light light,
+                              thread float3& L,
+                              thread float3& Li,
+                              thread float& dist,
+                              thread float& p_light) {
+    float3 pLightDummy, nLightDummy;
+    sample_area_light(rng, hitP, light, L, Li, dist, p_light, pLightDummy, nLightDummy);
+}
+
+inline void sample_emissive_triangle(thread RNG* rng,
+                                     float3 hitP,
+                                     device GPU_EmissiveTriangle *emissiveTriangles,
+                                     device float *emissiveTriangleCDF,
+                                     uint emissiveTriangleCount,
+                                     float uPick,
+                                     thread float3& L,
+                                     thread float3& Li,
+                                     thread float& dist,
+                                     thread float& p_light,
+                                     thread float3& pLightOut,
+                                     thread float3& nLightOut) {
     if (emissiveTriangleCount == 0) {
         L = float3(0.0f, 1.0f, 0.0f);
         Li = float3(0.0f);
         dist = 1e30f;
         p_light = 0.0f;
+        pLightOut = hitP;
+        nLightOut = float3(0.0f, 1.0f, 0.0f);
         return;
     }
     
@@ -995,6 +1032,8 @@ inline void sample_emissive_triangle(thread RNG* rng, float3 hitP, device GPU_Em
         Li = float3(0.0f);
         dist = 1e30f;
         p_light = 0.0f;
+        pLightOut = hitP;
+        nLightOut = float3(0.0f, 1.0f, 0.0f);
         return;
     }
     
@@ -1006,6 +1045,7 @@ inline void sample_emissive_triangle(thread RNG* rng, float3 hitP, device GPU_Em
     float b2 = su1 * u2;
     
     float3 pLight = tri.p0 * b0 + tri.p1 * b1 + tri.p2 * b2;
+    pLightOut = pLight;
     float3 toLight = pLight - hitP;
     dist = length(toLight);
     if (dist <= 1e-6f) {
@@ -1013,11 +1053,14 @@ inline void sample_emissive_triangle(thread RNG* rng, float3 hitP, device GPU_Em
         Li = float3(0.0f);
         dist = 1e30f;
         p_light = 0.0f;
+        pLightOut = hitP;
+        nLightOut = float3(0.0f, 1.0f, 0.0f);
         return;
     }
     L = toLight / dist;
     
     float3 nLight = normalize(cross(tri.p1 - tri.p0, tri.p2 - tri.p0));
+    nLightOut = nLight;
     float cosThetaLight = max(0.0f, dot(nLight, -L));
     if (cosThetaLight <= 0.0f) {
         Li = float3(0.0f);
@@ -1031,6 +1074,21 @@ inline void sample_emissive_triangle(thread RNG* rng, float3 hitP, device GPU_Em
     float pA = triPMF * (1.0f / tri.area);
     p_light = max(0.0f, pA * dist * dist / max(cosThetaLight, 1e-8f));
     Li = tri.emission;
+}
+
+inline void sample_emissive_triangle(thread RNG* rng,
+                                     float3 hitP,
+                                     device GPU_EmissiveTriangle *emissiveTriangles,
+                                     device float *emissiveTriangleCDF,
+                                     uint emissiveTriangleCount,
+                                     float uPick,
+                                     thread float3& L,
+                                     thread float3& Li,
+                                     thread float& dist,
+                                     thread float& p_light) {
+    float3 pLightDummy, nLightDummy;
+    sample_emissive_triangle(rng, hitP, emissiveTriangles, emissiveTriangleCDF, emissiveTriangleCount, uPick,
+                             L, Li, dist, p_light, pLightDummy, nLightDummy);
 }
 
 inline float3 clamp_firefly(float3 L, float maxLuminance) {
@@ -1131,6 +1189,37 @@ inline float3 spawn_surface_ray_origin(float3 p, float3 geomN, float3 shadingN, 
     }
     float side = (dot(w, ng) >= 0.0f) ? 1.0f : -1.0f;
     return p + ng * (1e-4f * side);
+}
+
+inline void setup_shadow_segment(float3 p,
+                                 float3 geomN,
+                                 float3 shadingN,
+                                 float3 L,
+                                 float dist,
+                                 bool hasLightEndpoint,
+                                 float3 pLight,
+                                 float3 nLight,
+                                 thread float3& shadowOrigin,
+                                 thread float3& shadowDirection,
+                                 thread float& shadowMaxDistance) {
+    shadowOrigin = spawn_surface_ray_origin(p, geomN, shadingN, L);
+    shadowDirection = normalize(L);
+    shadowMaxDistance = max(dist - 2e-4f, 1e-4f);
+    if (!hasLightEndpoint) return;
+
+    float3 ln = normalize(nLight);
+    if (!all(isfinite(ln)) || length(ln) < 1e-6f) {
+        ln = -shadowDirection;
+    }
+    float3 pLightOffset = spawn_surface_ray_origin(pLight, ln, ln, -shadowDirection);
+    float3 toLight = pLightOffset - shadowOrigin;
+    float d = length(toLight);
+    if (d <= 1e-6f) {
+        shadowMaxDistance = 1e-4f;
+        return;
+    }
+    shadowDirection = toLight / d;
+    shadowMaxDistance = max(d - 2e-4f, 1e-4f);
 }
 
 kernel void intersect_rays(
@@ -1686,6 +1775,9 @@ kernel void shade_surface(
                 float dist;
                 float p_light_infinite = 1.0f;
                 float p_light_area = 0.0f;
+                float3 lightPoint = float3(0.0f);
+                float3 lightNormal = float3(0.0f, 1.0f, 0.0f);
+                bool hasLightEndpoint = false;
 
                 if (light.type == 2) {
                     if (is_null_texture(envMap)) {
@@ -1702,10 +1794,11 @@ kernel void shade_surface(
                         // Match PBRT's single direct-light strategy: sample one emissive primitive
                         // when the chosen light is area-like, instead of running a second NEE loop.
                         float uPick = rand_float(&rng_dl);
-                        sample_emissive_triangle(&rng_dl, hit.p, emissiveTriangles, emissiveTriangleCDF, emissiveTriangleCount, uPick, L, Li, dist, p_light_area);
+                        sample_emissive_triangle(&rng_dl, hit.p, emissiveTriangles, emissiveTriangleCDF, emissiveTriangleCount, uPick, L, Li, dist, p_light_area, lightPoint, lightNormal);
                     } else {
-                        sample_area_light(&rng_dl, hit.p, light, L, Li, dist, p_light_area);
+                        sample_area_light(&rng_dl, hit.p, light, L, Li, dist, p_light_area, lightPoint, lightNormal);
                     }
+                    hasLightEndpoint = true;
                 } else if (light.type == 1) {
                     L = normalize(light.direction);
                     Li = light.color;
@@ -1787,8 +1880,11 @@ kernel void shade_surface(
 
                 float3 fCosWeighted = f_dl * absCosTheta(wi_l_dl);
                 float3 unoccluded = spectral_direct_estimate_runtime(ray.throughputLambda, ray.lambda, lambdaPDFLocal, Li, fCosWeighted, rgb2specData);
-                float shadowMaxDistance = max(dist - 2e-4f, 1e-4f);
-                float3 shadowOrigin = spawn_surface_ray_origin(hit.p, geom_n, n, L);
+                float3 shadowOrigin;
+                float3 shadowDirection;
+                float shadowMaxDistance;
+                setup_shadow_segment(hit.p, geom_n, n, L, dist, hasLightEndpoint, lightPoint, lightNormal,
+                                     shadowOrigin, shadowDirection, shadowMaxDistance);
 
                 bool useQueuedShadow = (enableQueuedShadowRays != 0u);
                 if (useQueuedShadow) {
@@ -1796,7 +1892,7 @@ kernel void shade_surface(
                     if (out < shadowQueueCapacity) {
                         GPU_ShadowRay s;
                         s.origin = shadowOrigin;
-                        s.direction = L;
+                        s.direction = shadowDirection;
                         s.maxDistance = shadowMaxDistance;
                         s.pixelIndex = index;
                         s.contribution = unoccluded;
@@ -1808,7 +1904,7 @@ kernel void shade_surface(
                         atomic_fetch_add_explicit(&shadowQueueOverflowCount[0], 1u, memory_order_relaxed);
                         raytracing::ray shadowRay;
                         shadowRay.origin = shadowOrigin;
-                        shadowRay.direction = L;
+                        shadowRay.direction = shadowDirection;
                         shadowRay.min_distance = 0.0f;
                         shadowRay.max_distance = shadowMaxDistance;
 
@@ -1823,7 +1919,7 @@ kernel void shade_surface(
                 } else {
                     raytracing::ray shadowRay;
                     shadowRay.origin = shadowOrigin;
-                    shadowRay.direction = L;
+                    shadowRay.direction = shadowDirection;
                     shadowRay.min_distance = 0.0f;
                     shadowRay.max_distance = shadowMaxDistance;
 
@@ -2113,6 +2209,9 @@ kernel void shade_surface(
             float3 Li;
             float dist;
             float p_light_area = 0.0f;
+            float3 lightPoint = float3(0.0f);
+            float3 lightNormal = float3(0.0f, 1.0f, 0.0f);
+            bool hasLightEndpoint = false;
             
             if (light.type == 2) {
                 // Align with PBRT volpath's allowIncompletePDF behavior for uniform infinite lights.
@@ -2129,10 +2228,11 @@ kernel void shade_surface(
             } else if (light.type == 6) { // Diffuse area (approximate center+normal model)
                 if (emissiveTriangleCount > 0) {
                     float uPick = rand_float(&rng_dl);
-                    sample_emissive_triangle(&rng_dl, hit.p, emissiveTriangles, emissiveTriangleCDF, emissiveTriangleCount, uPick, L, Li, dist, p_light_area);
+                    sample_emissive_triangle(&rng_dl, hit.p, emissiveTriangles, emissiveTriangleCDF, emissiveTriangleCount, uPick, L, Li, dist, p_light_area, lightPoint, lightNormal);
                 } else {
-                    sample_area_light(&rng_dl, hit.p, light, L, Li, dist, p_light_area);
+                    sample_area_light(&rng_dl, hit.p, light, L, Li, dist, p_light_area, lightPoint, lightNormal);
                 }
+                hasLightEndpoint = true;
             } else if (light.type == 1) { // Distant
                 L = normalize(light.direction);
                 Li = light.color;
@@ -2223,8 +2323,11 @@ kernel void shade_surface(
                     float3 fCosWeighted = f_light * cosTheta;
                     float3 unoccluded = spectral_direct_estimate_runtime(ray.throughputLambda, ray.lambda, ray.lambdaPDF, Li, fCosWeighted, rgb2specData);
 
-                    float shadowMaxDistance = max(dist - 2e-4f, 1e-4f);
-                    float3 shadowOrigin = spawn_surface_ray_origin(hit.p, geom_n, n, L);
+                    float3 shadowOrigin;
+                    float3 shadowDirection;
+                    float shadowMaxDistance;
+                    setup_shadow_segment(hit.p, geom_n, n, L, dist, hasLightEndpoint, lightPoint, lightNormal,
+                                         shadowOrigin, shadowDirection, shadowMaxDistance);
 
                     bool useQueuedShadow = (enableQueuedShadowRays != 0u);
                     if (useQueuedShadow) {
@@ -2232,7 +2335,7 @@ kernel void shade_surface(
                         if (out < shadowQueueCapacity) {
                             GPU_ShadowRay s;
                             s.origin = shadowOrigin;
-                            s.direction = L;
+                            s.direction = shadowDirection;
                             s.maxDistance = shadowMaxDistance;
                             s.pixelIndex = index;
                             s.contribution = unoccluded;
@@ -2244,7 +2347,7 @@ kernel void shade_surface(
                             atomic_fetch_add_explicit(&shadowQueueOverflowCount[0], 1u, memory_order_relaxed);
                             raytracing::ray shadowRay;
                             shadowRay.origin = shadowOrigin;
-                            shadowRay.direction = L;
+                            shadowRay.direction = shadowDirection;
                             shadowRay.min_distance = 0.0f;
                             shadowRay.max_distance = shadowMaxDistance;
                             
@@ -2260,7 +2363,7 @@ kernel void shade_surface(
                     } else {
                         raytracing::ray shadowRay;
                         shadowRay.origin = shadowOrigin;
-                        shadowRay.direction = L;
+                        shadowRay.direction = shadowDirection;
                         shadowRay.min_distance = 0.0f;
                         shadowRay.max_distance = shadowMaxDistance;
                         
@@ -2461,6 +2564,9 @@ kernel void shade_surface(
             float dist;
             float p_light_infinite = 1.0f;
             float p_light_area = 0.0f;
+            float3 lightPoint = float3(0.0f);
+            float3 lightNormal = float3(0.0f, 1.0f, 0.0f);
+            bool hasLightEndpoint = false;
             
             if (light.type == 2) {
                 if (is_null_texture(envMap)) {
@@ -2475,10 +2581,11 @@ kernel void shade_surface(
             } else if (light.type == 6) { // Diffuse area (approximate center+normal model)
                 if (emissiveTriangleCount > 0) {
                     float uPick = rand_float(&rng_dl);
-                    sample_emissive_triangle(&rng_dl, hit.p, emissiveTriangles, emissiveTriangleCDF, emissiveTriangleCount, uPick, L, Li, dist, p_light_area);
+                    sample_emissive_triangle(&rng_dl, hit.p, emissiveTriangles, emissiveTriangleCDF, emissiveTriangleCount, uPick, L, Li, dist, p_light_area, lightPoint, lightNormal);
                 } else {
-                    sample_area_light(&rng_dl, hit.p, light, L, Li, dist, p_light_area);
+                    sample_area_light(&rng_dl, hit.p, light, L, Li, dist, p_light_area, lightPoint, lightNormal);
                 }
+                hasLightEndpoint = true;
             } else if (light.type == 1) { // Distant
                 L = normalize(light.direction);
                 Li = light.color;
@@ -2589,8 +2696,11 @@ kernel void shade_surface(
                 float3 fCosWeighted = (f_diffuse + f_specular) * cosTheta;
                 float3 unoccluded = spectral_direct_estimate_runtime(ray.throughputLambda, ray.lambda, ray.lambdaPDF, Li, fCosWeighted, rgb2specData);
 
-                float shadowMaxDistance = max(dist - 2e-4f, 1e-4f);
-                float3 shadowOrigin = spawn_surface_ray_origin(hit.p, geom_n, n, L);
+                float3 shadowOrigin;
+                float3 shadowDirection;
+                float shadowMaxDistance;
+                setup_shadow_segment(hit.p, geom_n, n, L, dist, hasLightEndpoint, lightPoint, lightNormal,
+                                     shadowOrigin, shadowDirection, shadowMaxDistance);
 
                 bool useQueuedShadow = (enableQueuedShadowRays != 0u);
                 if (useQueuedShadow) {
@@ -2598,7 +2708,7 @@ kernel void shade_surface(
                             if (out < shadowQueueCapacity) {
                                 GPU_ShadowRay s;
                                 s.origin = shadowOrigin;
-                                s.direction = L;
+                                s.direction = shadowDirection;
                         s.maxDistance = shadowMaxDistance;
                                 s.pixelIndex = index;
                                 s.contribution = unoccluded;
@@ -2610,7 +2720,7 @@ kernel void shade_surface(
                                 atomic_fetch_add_explicit(&shadowQueueOverflowCount[0], 1u, memory_order_relaxed);
                                 raytracing::ray shadowRay;
                         shadowRay.origin = shadowOrigin;
-                        shadowRay.direction = L;
+                        shadowRay.direction = shadowDirection;
                         shadowRay.min_distance = 0.0f;
                         shadowRay.max_distance = shadowMaxDistance;
                         
@@ -2626,7 +2736,7 @@ kernel void shade_surface(
                 } else {
                     raytracing::ray shadowRay;
                     shadowRay.origin = shadowOrigin;
-                    shadowRay.direction = L;
+                    shadowRay.direction = shadowDirection;
                     shadowRay.min_distance = 0.0f;
                     shadowRay.max_distance = shadowMaxDistance;
                     
@@ -2883,6 +2993,9 @@ kernel void shade_surface(
             float dist;
             float p_light_infinite = 1.0f;
             float p_light_area = 0.0f;
+            float3 lightPoint = float3(0.0f);
+            float3 lightNormal = float3(0.0f, 1.0f, 0.0f);
+            bool hasLightEndpoint = false;
 
             if (light.type == 2) {
                 if (is_null_texture(envMap)) continue;
@@ -2895,10 +3008,11 @@ kernel void shade_surface(
             } else if (light.type == 6) {
                 if (emissiveTriangleCount > 0) {
                     float uPick = rand_float(&rng_dl);
-                    sample_emissive_triangle(&rng_dl, hit.p, emissiveTriangles, emissiveTriangleCDF, emissiveTriangleCount, uPick, L, Li, dist, p_light_area);
+                    sample_emissive_triangle(&rng_dl, hit.p, emissiveTriangles, emissiveTriangleCDF, emissiveTriangleCount, uPick, L, Li, dist, p_light_area, lightPoint, lightNormal);
                 } else {
-                    sample_area_light(&rng_dl, hit.p, light, L, Li, dist, p_light_area);
+                    sample_area_light(&rng_dl, hit.p, light, L, Li, dist, p_light_area, lightPoint, lightNormal);
                 }
+                hasLightEndpoint = true;
             } else if (light.type == 1) {
                 L = normalize(light.direction);
                 Li = light.color;
@@ -2946,8 +3060,11 @@ kernel void shade_surface(
             float4 r_l_shadow = max(ray.prevRU, float4(1e-8f)) * lightPDF;
             float3 fCosWeighted = f_hair * abs(wi_l_dl.z);
             float3 unoccluded = spectral_direct_estimate_runtime(ray.throughputLambda, ray.lambda, ray.lambdaPDF, Li, fCosWeighted, rgb2specData);
-            float3 shadowOrigin = spawn_surface_ray_origin(hit.p, geom_n, n, L);
-            float shadowMaxDistance = max(dist - 2e-4f, 1e-4f);
+            float3 shadowOrigin;
+            float3 shadowDirection;
+            float shadowMaxDistance;
+            setup_shadow_segment(hit.p, geom_n, n, L, dist, hasLightEndpoint, lightPoint, lightNormal,
+                                 shadowOrigin, shadowDirection, shadowMaxDistance);
 
             bool useQueuedShadow = (enableQueuedShadowRays != 0u);
             if (useQueuedShadow) {
@@ -2955,7 +3072,7 @@ kernel void shade_surface(
                 if (out < shadowQueueCapacity) {
                     GPU_ShadowRay s;
                     s.origin = shadowOrigin;
-                    s.direction = L;
+                    s.direction = shadowDirection;
                     s.maxDistance = shadowMaxDistance;
                     s.pixelIndex = index;
                     s.contribution = unoccluded;
@@ -2967,7 +3084,7 @@ kernel void shade_surface(
                     atomic_fetch_add_explicit(&shadowQueueOverflowCount[0], 1u, memory_order_relaxed);
                     raytracing::ray shadowRay;
                     shadowRay.origin = shadowOrigin;
-                    shadowRay.direction = L;
+                    shadowRay.direction = shadowDirection;
                     shadowRay.min_distance = 0.0f;
                     shadowRay.max_distance = shadowMaxDistance;
 
@@ -2982,7 +3099,7 @@ kernel void shade_surface(
             } else {
                 raytracing::ray shadowRay;
                 shadowRay.origin = shadowOrigin;
-                shadowRay.direction = L;
+                shadowRay.direction = shadowDirection;
                 shadowRay.min_distance = 0.0f;
                 shadowRay.max_distance = shadowMaxDistance;
 
@@ -3097,6 +3214,9 @@ kernel void shade_surface(
             float dist;
             float p_light_infinite = 1.0f;
             float p_light_area = 0.0f;
+            float3 lightPoint = float3(0.0f);
+            float3 lightNormal = float3(0.0f, 1.0f, 0.0f);
+            bool hasLightEndpoint = false;
             
             if (light.type == 2) { // Infinite / Ambient Approximation
                 if (is_null_texture(envMap)) {
@@ -3111,10 +3231,11 @@ kernel void shade_surface(
             } else if (light.type == 6) { // Diffuse area (approximate center+normal model)
                 if (emissiveTriangleCount > 0) {
                     float uPick = rand_float(&rng_dl);
-                    sample_emissive_triangle(&rng_dl, hit.p, emissiveTriangles, emissiveTriangleCDF, emissiveTriangleCount, uPick, L, Li, dist, p_light_area);
+                    sample_emissive_triangle(&rng_dl, hit.p, emissiveTriangles, emissiveTriangleCDF, emissiveTriangleCount, uPick, L, Li, dist, p_light_area, lightPoint, lightNormal);
                 } else {
-                    sample_area_light(&rng_dl, hit.p, light, L, Li, dist, p_light_area);
+                    sample_area_light(&rng_dl, hit.p, light, L, Li, dist, p_light_area, lightPoint, lightNormal);
                 }
+                hasLightEndpoint = true;
             } else if (light.type == 1) { // Distant
                 L = normalize(light.direction);
                 Li = light.color;
@@ -3202,8 +3323,11 @@ kernel void shade_surface(
             float3 fCosWeighted = albedo * cosTheta * (1.0f / M_PI_F);
             float3 unoccluded = spectral_direct_estimate_runtime(ray.throughputLambda, ray.lambda, ray.lambdaPDF, Li, fCosWeighted, rgb2specData);
 
-            float shadowMaxDistance = max(dist - 2e-4f, 1e-4f);
-            float3 shadowOrigin = spawn_surface_ray_origin(hit.p, geom_n, n, L);
+            float3 shadowOrigin;
+            float3 shadowDirection;
+            float shadowMaxDistance;
+            setup_shadow_segment(hit.p, geom_n, n, L, dist, hasLightEndpoint, lightPoint, lightNormal,
+                                 shadowOrigin, shadowDirection, shadowMaxDistance);
 
             bool useQueuedShadow = (enableQueuedShadowRays != 0u);
             if (useQueuedShadow) {
@@ -3211,7 +3335,7 @@ kernel void shade_surface(
                     if (out < shadowQueueCapacity) {
                         GPU_ShadowRay s;
                         s.origin = shadowOrigin;
-                        s.direction = L;
+                        s.direction = shadowDirection;
                     s.maxDistance = shadowMaxDistance;
                     s.pixelIndex = index;
                         s.contribution = unoccluded;
@@ -3224,7 +3348,7 @@ kernel void shade_surface(
                         // Queue overflow fallback to inline shadow test to avoid silently dropping direct lighting.
                     raytracing::ray shadowRay;
                     shadowRay.origin = shadowOrigin;
-                    shadowRay.direction = L;
+                    shadowRay.direction = shadowDirection;
                     shadowRay.min_distance = 0.0f;
                     shadowRay.max_distance = shadowMaxDistance;
                     
@@ -3241,7 +3365,7 @@ kernel void shade_surface(
                 // Shadow Ray
                 raytracing::ray shadowRay;
                 shadowRay.origin = shadowOrigin;
-                shadowRay.direction = L;
+                shadowRay.direction = shadowDirection;
                 shadowRay.min_distance = 0.0f;
                 shadowRay.max_distance = shadowMaxDistance;
                 

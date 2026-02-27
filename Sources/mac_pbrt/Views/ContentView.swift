@@ -34,6 +34,8 @@ private struct PrimitiveStats: Sendable {
 }
 
 struct ContentView: View {
+    private static let incompatibleGPUMessage = "A compatible GPU is required to render scenes."
+
     @State private var isRendering = false
     @State private var progress: Double = 0.0
     @State private var currentStep: String = "Idle"
@@ -46,7 +48,7 @@ struct ContentView: View {
 
     // Runtime state (effective renderer state, not just form inputs)
     @State private var activeSceneName: String = "Demo Scene"
-    @State private var activeEngine: String = "CPU"
+    @State private var activeEngine: String = "GPU (Metal)"
     @State private var activeResolution: (x: Int, y: Int) = (400, 300)
     @State private var activeSamples: Int = 16
     @State private var activeMaxDepth: Int = 5
@@ -54,11 +56,12 @@ struct ContentView: View {
     @State private var appResidentMemoryBytes: UInt64 = 0
     @State private var estimatedRendererMemoryBytes: UInt64 = 0
     @State private var renderCancellation: RenderCancellationToken?
+    @State private var isGPUCompatible: Bool = true
+    @State private var gpuCompatibilityMessage: String?
 
     @AppStorage("pixelSamples") private var samples: Int = 16
     @AppStorage("renderWidth") private var width: Int = 400
     @AppStorage("renderHeight") private var height: Int = 300
-    @AppStorage("renderEngine") private var engineKey: String = "CPU"
     @AppStorage("exposure") private var exposure: Double = 1.0
 
     var body: some View {
@@ -84,6 +87,9 @@ struct ContentView: View {
             }
         }
         .preferredColorScheme(.dark)
+        .task {
+            await evaluateGPUCompatibility()
+        }
     }
 
     private func openSceneFile() {
@@ -111,11 +117,11 @@ struct ContentView: View {
                     self.sceneStats = stats
                     self.activeResolution = parsed.resolution
                     self.activeSamples = self.samples
-                    self.activeEngine = self.engineKey
+                    self.activeEngine = "GPU (Metal)"
                     self.activeMaxDepth = parsed.scene.maxDepth
                     self.appResidentMemoryBytes = currentResidentMemoryBytes()
                     self.estimatedRendererMemoryBytes = estimateRendererMemoryBytes(
-                        isGPU: self.engineKey == "GPU",
+                        isGPU: true,
                         resolution: parsed.resolution
                     )
                     self.currentStep = "Scene analyzed"
@@ -337,6 +343,13 @@ struct ContentView: View {
 
     var controlsView: some View {
         VStack(spacing: 12) {
+            if let gpuCompatibilityMessage {
+                Text(gpuCompatibilityMessage)
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
             HStack(spacing: 20) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Resolution")
@@ -371,16 +384,19 @@ struct ContentView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Engine")
+                    Text("Progress")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
-                    Picker("", selection: $engineKey) {
-                        Text("CPU").tag("CPU")
-                        Text("GPU (Metal)").tag("GPU")
+                    if isRendering {
+                        ProgressView(value: progress)
+                            .tint(.blue)
+                            .frame(width: 180)
+                    } else {
+                        Text("Idle")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .frame(width: 180, alignment: .leading)
                     }
-                    .pickerStyle(.segmented)
-                    .frame(width: 170)
-                    .disabled(isRendering)
                 }
 
                 Spacer()
@@ -400,23 +416,18 @@ struct ContentView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(isRendering ? .red : .blue)
-                .disabled(width < 1 || height < 1)
+                .disabled(width < 1 || height < 1 || !isGPUCompatible)
             }
 
-            if isRendering {
-                VStack(spacing: 4) {
-                    ProgressView(value: progress)
-                        .tint(.blue)
-                    Text(currentStep)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.top, 4)
-            }
         }
     }
 
     func startRender() {
+        guard isGPUCompatible else {
+            currentStep = Self.incompatibleGPUMessage
+            return
+        }
+
         let cancellationToken = RenderCancellationToken()
         renderCancellation = cancellationToken
         isRendering = true
@@ -427,7 +438,7 @@ struct ContentView: View {
         let currentWidth = width
         let currentHeight = height
         let currentSamples = samples
-        let isGPU = (engineKey == "GPU")
+        let isGPU = true
         let currentExposure = Float(exposure)
         let customSceneURL = loadedSceneURL
 
@@ -490,9 +501,23 @@ struct ContentView: View {
                 self.currentFilm = film
             }
 
-            let integrator: Integrator = isGPU
-                ? WavefrontIntegrator(camera: camera, sampler: sampler, film: film, maxDepth: scene.maxDepth)
-                : SamplerIntegrator(camera: camera, sampler: sampler, film: film, maxDepth: scene.maxDepth)
+            let integrator: Integrator
+            do {
+                integrator = isGPU
+                    ? try WavefrontIntegrator(camera: camera, sampler: sampler, film: film, maxDepth: scene.maxDepth)
+                    : SamplerIntegrator(camera: camera, sampler: sampler, film: film, maxDepth: scene.maxDepth)
+            } catch {
+                await MainActor.run {
+                    self.isRendering = false
+                    self.renderCancellation = nil
+                    self.isGPUCompatible = false
+                    self.gpuCompatibilityMessage = Self.incompatibleGPUMessage
+                    self.currentStep = Self.incompatibleGPUMessage
+                    self.activeEngine = "Unavailable"
+                    self.appResidentMemoryBytes = currentResidentMemoryBytes()
+                }
+                return
+            }
 
             await MainActor.run {
                 self.currentStep = "Tracing rays..."
@@ -578,6 +603,23 @@ struct ContentView: View {
         formatter.countStyle = .binary
         formatter.allowedUnits = [.useKB, .useMB, .useGB]
         return formatter.string(fromByteCount: Int64(value))
+    }
+
+    private func evaluateGPUCompatibility() async {
+        do {
+            try WavefrontIntegrator.preflightCompatibilityCheck()
+            await MainActor.run {
+                isGPUCompatible = true
+                gpuCompatibilityMessage = nil
+            }
+        } catch {
+            await MainActor.run {
+                isGPUCompatible = false
+                gpuCompatibilityMessage = Self.incompatibleGPUMessage
+                currentStep = Self.incompatibleGPUMessage
+                activeEngine = "Unavailable"
+            }
+        }
     }
 }
 
