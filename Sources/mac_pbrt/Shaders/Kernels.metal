@@ -1461,7 +1461,10 @@ kernel void accumulate_shadow_contributions_queued(
     if (tid >= count) return;
     if (shadowVisibility[tid] == 0u) return;
     GPU_ShadowRay s = shadowRays[tid];
-    pixels[s.pixelIndex].color += float4(s.contribution, 1.0f);
+    float4 r_u = max(s.r_u, float4(1e-8f));
+    float4 r_l = max(s.r_l, float4(0.0f));
+    float denom = max(1e-8f, spectrum_average(r_u + r_l));
+    pixels[s.pixelIndex].color += float4(s.contribution / denom, 1.0f);
 }
 
 kernel void shade_surface(
@@ -1763,6 +1766,8 @@ kernel void shade_surface(
                         s.pixelIndex = index;
                         s.contribution = unoccluded;
                         s.pad0 = 0.0f;
+                        s.r_u = max(ray.prevRU, float4(1e-8f));
+                        s.r_l = float4(0.0f);
                         shadowRays[out] = s;
                     } else {
                         atomic_fetch_add_explicit(&shadowQueueOverflowCount[0], 1u, memory_order_relaxed);
@@ -2201,6 +2206,8 @@ kernel void shade_surface(
                             s.pixelIndex = index;
                             s.contribution = unoccluded;
                             s.pad0 = 0.0f;
+                            s.r_u = max(ray.prevRU, float4(1e-8f));
+                            s.r_l = float4(0.0f);
                             shadowRays[out] = s;
                         } else {
                             atomic_fetch_add_explicit(&shadowQueueOverflowCount[0], 1u, memory_order_relaxed);
@@ -2277,6 +2284,8 @@ kernel void shade_surface(
                                     s.pixelIndex = index;
                                     s.contribution = unoccludedEmit;
                                     s.pad0 = 0.0f;
+                                    s.r_u = max(ray.prevRU, float4(1e-8f));
+                                    s.r_l = float4(0.0f);
                                     shadowRays[out] = s;
                                 } else {
                                     atomic_fetch_add_explicit(&shadowQueueOverflowCount[0], 1u, memory_order_relaxed);
@@ -2561,6 +2570,8 @@ kernel void shade_surface(
                         s.pixelIndex = index;
                                 s.contribution = unoccluded;
                                 s.pad0 = 0.0f;
+                                s.r_u = max(ray.prevRU, float4(1e-8f));
+                                s.r_l = float4(0.0f);
                                 shadowRays[out] = s;
                             } else {
                                 atomic_fetch_add_explicit(&shadowQueueOverflowCount[0], 1u, memory_order_relaxed);
@@ -2653,6 +2664,8 @@ kernel void shade_surface(
                                 s.pixelIndex = index;
                                 s.contribution = unoccludedEmit;
                                 s.pad0 = 0.0f;
+                                s.r_u = max(ray.prevRU, float4(1e-8f));
+                                s.r_l = float4(0.0f);
                                 shadowRays[out] = s;
                             } else {
                                 atomic_fetch_add_explicit(&shadowQueueOverflowCount[0], 1u, memory_order_relaxed);
@@ -3028,6 +3041,8 @@ kernel void shade_surface(
                     s.pixelIndex = index;
                         s.contribution = unoccluded;
                         s.pad0 = 0.0f;
+                        s.r_u = max(ray.prevRU, float4(1e-8f));
+                        s.r_l = float4(0.0f);
                         shadowRays[out] = s;
                     } else {
                         atomic_fetch_add_explicit(&shadowQueueOverflowCount[0], 1u, memory_order_relaxed);
@@ -3093,6 +3108,8 @@ kernel void shade_surface(
                             sray.pixelIndex = index;
                             sray.contribution = unoccludedEmit;
                             sray.pad0 = 0.0f;
+                            sray.r_u = max(ray.prevRU, float4(1e-8f));
+                            sray.r_l = float4(0.0f);
                             shadowRays[out] = sray;
                         } else {
                             atomic_fetch_add_explicit(&shadowQueueOverflowCount[0], 1u, memory_order_relaxed);

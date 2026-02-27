@@ -11,8 +11,8 @@ typedef struct {
   bool active;
   unsigned int lastSpecularBounce;
   int mediumIndex; // -1: vacuum/none, >=0: medium slot
-  float prevRU;
-  float prevRL;
+  simd_float4 prevRU;
+  simd_float4 prevRL;
   simd_float4 throughputLambda;
   simd_float4 lambda;
   simd_float4 lambdaPDF;
@@ -86,6 +86,8 @@ typedef struct {
   unsigned int pixelIndex;
   simd_float3 contribution;
   float pad0;
+  simd_float4 r_u;
+  simd_float4 r_l;
 } GPU_ShadowRay;
 
 #endif /* ShaderTypes_h */

@@ -271,3 +271,10 @@ Largest remaining image-impact gaps are now:
     - matte (`mat.type == 0`).
   - Rationale: align closer to PBRT `SpawnRay()`-style geometric offset behavior and reduce self-hit/acne bias for glossy transport.
   - Build: Debug `xcodebuild` succeeds.
+- 2026-02-27 (rev+19): Queued-shadow accumulator now carries `r_u/r_l` state.
+  - Data model: extended `GPU_ShadowRay` payload with spectral MIS state (`r_u`, `r_l`) in both shader and Swift ABI.
+  - Host: replaced hardcoded shadow-ray stride with `MemoryLayout<GPU_ShadowRay>.stride` to keep ABI-safe buffer sizing.
+  - Shader enqueue: active direct-light queue writes now attach current `ray.prevRU` and zero `r_l`.
+  - Shader accumulate: queued shadow contribution now divides by `average(r_u + r_l)` before accumulation, matching PBRT wavefront `RecordShadowRayResult` denominator structure.
+  - Scope note: this revision establishes denominator/state plumbing; full per-sample `r_u/r_l` PDF factoring for each light type is still an open parity item.
+  - Build: Debug `xcodebuild` succeeds.
