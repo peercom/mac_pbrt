@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 #include "ShaderTypes.h"
+#include "CIETables.metalh"
 
 using namespace metal;
 
@@ -145,23 +146,15 @@ inline float sample_rgb_spectrum_runtime(float3 rgbIn,
     return sample_rgb_albedo_spectrum_runtime(rgbIn, lambda, rgb2specData);
 }
 
-inline float cie_x_approx(float lambda) {
-    float t1 = (lambda - 442.0f) * ((lambda < 442.0f) ? 0.0624f : 0.0374f);
-    float t2 = (lambda - 599.8f) * ((lambda < 599.8f) ? 0.0264f : 0.0323f);
-    float t3 = (lambda - 501.1f) * ((lambda < 501.1f) ? 0.0490f : 0.0382f);
-    return 0.362f * exp(-0.5f * t1 * t1) + 1.056f * exp(-0.5f * t2 * t2) - 0.065f * exp(-0.5f * t3 * t3);
-}
+inline float cie_table_sample(constant float *table, float lambda) {
+    if (lambda <= kCIELambdaMin) return table[0];
+    if (lambda >= kCIELambdaMax) return table[kCIESampleCount - 1];
 
-inline float cie_y_approx(float lambda) {
-    float t1 = (lambda - 568.8f) * ((lambda < 568.8f) ? 0.0213f : 0.0247f);
-    float t2 = (lambda - 530.9f) * ((lambda < 530.9f) ? 0.0613f : 0.0322f);
-    return 0.821f * exp(-0.5f * t1 * t1) + 0.286f * exp(-0.5f * t2 * t2);
-}
-
-inline float cie_z_approx(float lambda) {
-    float t1 = (lambda - 437.0f) * ((lambda < 437.0f) ? 0.0845f : 0.0278f);
-    float t2 = (lambda - 459.0f) * ((lambda < 459.0f) ? 0.0385f : 0.0725f);
-    return 1.217f * exp(-0.5f * t1 * t1) + 0.681f * exp(-0.5f * t2 * t2);
+    float x = lambda - kCIELambdaMin; // 1nm table spacing
+    int i0 = clamp(int(floor(x)), 0, kCIESampleCount - 2);
+    int i1 = i0 + 1;
+    float t = x - float(i0);
+    return mix(table[i0], table[i1], t);
 }
 
 inline float visible_wavelengths_pdf(float lambda) {
@@ -187,18 +180,18 @@ inline float3 spectral_packet_to_rgb(float4 L, float4 lambda, float4 lambdaPDF) 
     float v1 = L.y / max(lambdaPDF.y, 1e-8f);
     float v2 = L.z / max(lambdaPDF.z, 1e-8f);
     float v3 = L.w / max(lambdaPDF.w, 1e-8f);
-    X += v0 * cie_x_approx(lambda.x);
-    Y += v0 * cie_y_approx(lambda.x);
-    Z += v0 * cie_z_approx(lambda.x);
-    X += v1 * cie_x_approx(lambda.y);
-    Y += v1 * cie_y_approx(lambda.y);
-    Z += v1 * cie_z_approx(lambda.y);
-    X += v2 * cie_x_approx(lambda.z);
-    Y += v2 * cie_y_approx(lambda.z);
-    Z += v2 * cie_z_approx(lambda.z);
-    X += v3 * cie_x_approx(lambda.w);
-    Y += v3 * cie_y_approx(lambda.w);
-    Z += v3 * cie_z_approx(lambda.w);
+    X += v0 * cie_table_sample(CIE_X, lambda.x);
+    Y += v0 * cie_table_sample(CIE_Y, lambda.x);
+    Z += v0 * cie_table_sample(CIE_Z, lambda.x);
+    X += v1 * cie_table_sample(CIE_X, lambda.y);
+    Y += v1 * cie_table_sample(CIE_Y, lambda.y);
+    Z += v1 * cie_table_sample(CIE_Z, lambda.y);
+    X += v2 * cie_table_sample(CIE_X, lambda.z);
+    Y += v2 * cie_table_sample(CIE_Y, lambda.z);
+    Z += v2 * cie_table_sample(CIE_Z, lambda.z);
+    X += v3 * cie_table_sample(CIE_X, lambda.w);
+    Y += v3 * cie_table_sample(CIE_Y, lambda.w);
+    Z += v3 * cie_table_sample(CIE_Z, lambda.w);
 
     float3 rgb;
     rgb.x =  3.2406f * X - 1.5372f * Y - 0.4986f * Z;

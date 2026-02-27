@@ -1,6 +1,6 @@
 # PBRT-v4 GPU Parity Audit (First Principles)
 
-Last updated: February 26, 2026
+Last updated: February 27, 2026
 Scope: Lighting/material transport parity of Swift/Metal GPU renderer vs PBRT-v4 C++ wavefront path integrator.
 Method: Fresh source comparison (no assumptions from prior change lists).
 
@@ -36,12 +36,14 @@ Largest remaining image-impact gaps are now:
   - Converts spectral radiance using `PixelSensor::ToSensorRGB()` (divides by wavelength PDF, applies sensor curves and imaging ratio) and then film output transform.
   - Evidence: `pbrt-v4/src/pbrt/film.h:95-100`, `pbrt-v4/src/pbrt/wavefront/film.cpp:22-38`.
 - Current Swift/Metal behavior:
-  - Converts spectral packet to RGB in shader with CIE approximations + scalar calibration (`sensorScale = 0.0059`) and writes directly to film buffer.
-  - Evidence: `Sources/mac_pbrt/Shaders/Kernels.metal:128-160`.
+  - Converts spectral packet to RGB in shader via PBRT CIE 1931 tabulated curves (ported tables, 1nm linear interpolation), then XYZ->linear sRGB.
+  - Still bypasses PBRT `PixelSensor` object path (`ToSensorRGB`, `XYZFromSensorRGB`, configurable sensor model / white-balance matrix) and writes directly to film buffer.
+  - Evidence: `Sources/mac_pbrt/Shaders/Kernels.metal`, `Sources/mac_pbrt/Shaders/CIETables.metalh`.
   - Host readback averages and writes directly to film pixels, bypassing PBRT-style sensor model and camera ray weighting path.
   - Evidence: `Sources/mac_pbrt/Core/Metal/WavefrontIntegrator.swift:1160-1198`.
 - Impact:
-  - Color bias risk (including green cast), unstable brightness calibration, worse cross-scene consistency.
+  - Major approximation error from analytic CIE fits reduced.
+  - Remaining mismatch is from missing full PBRT sensor object semantics and film-side output transform handling.
 
 ### P0-2. Spectral Transport Is Still Hybrid (RGB-First in Many Terms)
 - PBRT behavior:
@@ -145,3 +147,7 @@ Largest remaining image-impact gaps are now:
   - Host packing: Glass now uploads `Kt` texture as dielectric transmission color and `Kr` in `k` for reflection color.
   - Parser/material mapping: `type "dielectric"` now follows PBRT roughness fallback semantics (`uroughness`/`vroughness` with fallback to `roughness`).
   - Build: Debug `xcodebuild` succeeds after each patch.
+- 2026-02-27 (rev+4): Sensor conversion parity step.
+  - Shader: replaced analytic CIE XYZ approximations with PBRT CIE 1931 tabulated data + 1nm linear interpolation.
+  - Added generated shader header: `Sources/mac_pbrt/Shaders/CIETables.metalh` sourced from `pbrt-v4/src/pbrt/util/spectrum.cpp`.
+  - Build: Debug `xcodebuild` succeeds.
