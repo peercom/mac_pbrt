@@ -7,8 +7,8 @@ public struct PerspectiveCamera: ProjectiveCamera {
     public let rasterToScreen: Transform
     public let screenToRaster: Transform
     public let rasterToCamera: Transform
-    public let shutterOpen: Float = 0
-    public let shutterClose: Float = 0
+    public let shutterOpen: Float
+    public let shutterClose: Float
     public let lensRadius: Float
     public let focalDistance: Float
     
@@ -22,6 +22,8 @@ public struct PerspectiveCamera: ProjectiveCamera {
                 fov: Float, fullResolution: (x: Int, y: Int), mediumName: String = "") {
         self.cameraToWorld = cameraToWorld
         self.mediumName = mediumName
+        self.shutterOpen = shutterOpen
+        self.shutterClose = shutterClose
         self.lensRadius = lensRadius
         self.focalDistance = focalDistance
         self.fullResolution = fullResolution

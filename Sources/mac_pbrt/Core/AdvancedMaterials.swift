@@ -47,16 +47,18 @@ public class GlassMaterial: Material {
     public let uRoughness: Texture<Float>
     public let vRoughness: Texture<Float>
     public let index: Texture<Float>
+    public let etaSpectrum: Texture<Spectrumf>?
     public let remapRoughness: Bool
 
     public init(kr: Texture<Spectrumf>, kt: Texture<Spectrumf>,
                 uRoughness: Texture<Float>, vRoughness: Texture<Float>,
-                index: Texture<Float>, remapRoughness: Bool) {
+                index: Texture<Float>, etaSpectrum: Texture<Spectrumf>? = nil, remapRoughness: Bool) {
         self.kr = kr
         self.kt = kt
         self.uRoughness = uRoughness
         self.vRoughness = vRoughness
         self.index = index
+        self.etaSpectrum = etaSpectrum
         self.remapRoughness = remapRoughness
     }
 

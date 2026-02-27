@@ -26,28 +26,7 @@ public class PBRTLexer {
     }
     
     public init(contentsOf url: URL) throws {
-        let isGZipped = url.pathExtension.lowercased() == "gz"
-        let data: Data
-        
-        if isGZipped {
-            let task = Process()
-            task.executableURL = URL(fileURLWithPath: "/usr/bin/gunzip")
-            task.arguments = ["-c", url.path]
-            
-            let pipe = Pipe()
-            task.standardOutput = pipe
-            
-            try task.run()
-            let outputData = pipe.fileHandleForReading.readDataToEndOfFile()
-            task.waitUntilExit()
-            
-            guard task.terminationStatus == 0 else {
-                throw NSError(domain: "PBRTLexer", code: 1, userInfo: [NSLocalizedDescriptionKey: "gunzip failed on \(url)"])
-            }
-            data = outputData
-        } else {
-            data = try Data(contentsOf: url)
-        }
+        let data = try loadDataFromPossiblyGzippedFile(url)
         
         guard let string = String(data: data, encoding: .utf8) else {
             throw NSError(domain: "PBRTLexer", code: 2, userInfo: [NSLocalizedDescriptionKey: "Could not decode text as UTF8 from \(url)"])
@@ -222,6 +201,38 @@ public class PBRTParser {
         self.builder = builder
         self.inWorldBlock = true
     }
+
+    private func spectrumFromNumericValues(_ values: [Float]) -> Spectrumf {
+        Spectrumf.fromInterleavedSpectrum(values)
+    }
+
+    private func blackbodySpectrum(temperatureKelvin: Float, scale: Float = 1.0) -> Spectrumf {
+        let T = max(1.0, temperatureKelvin)
+        var samples: [Float] = []
+        samples.reserveCapacity(((830 - 360) / 5 + 1) * 2)
+
+        // Planck law in relative units (we normalize later).
+        let c2: Float = 1.4387769e-2 // m*K
+        var maxRadiance: Float = 0
+        for lambdaNm in stride(from: 360, through: 830, by: 5) {
+            let lambdaM = Float(lambdaNm) * 1e-9
+            let l5 = pow(lambdaM, 5)
+            let exponent = c2 / max(1e-12, lambdaM * T)
+            let denom = max(1e-20, exp(exponent) - 1.0)
+            let radiance = (1.0 / l5) / denom
+            if radiance > maxRadiance { maxRadiance = radiance }
+            samples.append(Float(lambdaNm))
+            samples.append(radiance)
+        }
+
+        if maxRadiance > 0 {
+            let invMax = scale / maxRadiance
+            for i in stride(from: 1, to: samples.count, by: 2) {
+                samples[i] *= invMax
+            }
+        }
+        return Spectrumf.fromInterleavedSpectrum(samples)
+    }
     
     /// Parse all world-block directives inline — used by Include
     public func parseWorld() {
@@ -248,8 +259,8 @@ public class PBRTParser {
         let camera = PerspectiveCamera(
             cameraToWorld: transform,
             screenWindow: screenWindow,
-            shutterOpen: 0,
-            shutterClose: 1,
+            shutterOpen: state.shutterOpen,
+            shutterClose: state.shutterClose,
             lensRadius: 0,
             focalDistance: 10,
             fov: state.fov,
@@ -276,6 +287,12 @@ public class PBRTParser {
             if let medium = cameraParams["medium"] as? String {
                 state.cameraMediumName = medium
             }
+            if let open = cameraParams["shutteropen"] as? Float {
+                state.shutterOpen = open
+            }
+            if let close = cameraParams["shutterclose"] as? Float {
+                state.shutterClose = close
+            }
             
         case "Film":
             let _ = parseString() // e.g., "image"
@@ -290,6 +307,21 @@ public class PBRTParser {
                 if let y = params["yresolution"] as? Int {
                     state.filmResolution.y = y
                 }
+            }
+            if let iso = params["iso"] as? Float, iso > 0 {
+                state.filmSensorSettings.iso = iso
+            }
+            if let whiteBalance = params["whitebalance"] as? Float {
+                state.filmSensorSettings.whiteBalance = whiteBalance
+            }
+            if let sensor = params["sensor"] as? String, !sensor.isEmpty {
+                state.filmSensorSettings.sensorName = sensor.lowercased()
+            }
+            if let colorSpace = params["colorspace"] as? String, !colorSpace.isEmpty {
+                state.filmSensorSettings.outputColorSpaceName = colorSpace.lowercased()
+            }
+            if let maxComponent = params["maxcomponentvalue"] as? Float, maxComponent > 0 {
+                state.filmSensorSettings.maxComponentValue = maxComponent
             }
             
         case "LookAt":
@@ -668,13 +700,13 @@ public class PBRTParser {
                         while lexer.peekToken() != .rightBracket && lexer.peekToken() != nil {
                             vals.append(parseFloat())
                         }
-                        params[name] = vals.count == 1 ? vals[0] : vals
+                        params[name] = spectrumFromNumericValues(vals)
                     }
                 } else {
                     if case .string = lexer.peekToken() {
                         params[name] = parseString()
                     } else {
-                        params[name] = parseFloat()
+                        params[name] = Spectrumf(constant: parseFloat())
                     }
                 }
             case "blackbody":
@@ -684,16 +716,13 @@ public class PBRTParser {
                         vals.append(parseFloat())
                     }
                     if vals.count == 1 {
-                        // Just temperature. We don't have full blackbody mapping mathematically integrated, so map it roughly as pure white
-                        params[name] = Spectrumf(constant: 1.0)
+                        params[name] = blackbodySpectrum(temperatureKelvin: vals[0], scale: 1.0)
                     } else if vals.count == 2 {
-                        // Temperature and Scale (in legacy some formats)
-                        params[name] = Spectrumf(constant: vals[1])
+                        params[name] = blackbodySpectrum(temperatureKelvin: vals[0], scale: vals[1])
                     }
                 } else {
                     let temp = parseFloat()
-                    // Map blackbody loosely into white 1.0
-                    params[name] = Spectrumf(constant: 1.0)
+                    params[name] = blackbodySpectrum(temperatureKelvin: temp, scale: 1.0)
                 }
             default:
                 // Skip unhandled type values

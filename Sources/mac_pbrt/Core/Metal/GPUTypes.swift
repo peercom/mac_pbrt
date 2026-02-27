@@ -9,13 +9,14 @@ public struct GPU_Ray {
     public var active: Bool
     public var lastSpecularBounce: UInt32
     public var mediumIndex: Int32
+    public var prevSurfaceNormal: simd_float3
     public var prevRU: simd_float4
     public var prevRL: simd_float4
     public var throughputLambda: simd_float4
     public var lambda: simd_float4
     public var lambdaPDF: simd_float4
     
-    public init(origin: simd_float3, direction: simd_float3, throughput: simd_float3, tMax: Float, active: Bool, lastSpecularBounce: UInt32 = 1, mediumIndex: Int32 = -1, prevRU: simd_float4 = simd_float4(1, 1, 1, 1), prevRL: simd_float4 = simd_float4(1, 1, 1, 1), throughputLambda: simd_float4 = simd_float4(1, 1, 1, 1), lambda: simd_float4 = simd_float4(0, 0, 0, 0), lambdaPDF: simd_float4 = simd_float4(1, 1, 1, 1)) {
+    public init(origin: simd_float3, direction: simd_float3, throughput: simd_float3, tMax: Float, active: Bool, lastSpecularBounce: UInt32 = 1, mediumIndex: Int32 = -1, prevSurfaceNormal: simd_float3 = .zero, prevRU: simd_float4 = simd_float4(1, 1, 1, 1), prevRL: simd_float4 = simd_float4(1, 1, 1, 1), throughputLambda: simd_float4 = simd_float4(1, 1, 1, 1), lambda: simd_float4 = simd_float4(0, 0, 0, 0), lambdaPDF: simd_float4 = simd_float4(1, 1, 1, 1)) {
         self.origin = origin
         self.direction = direction
         self.throughput = throughput
@@ -23,6 +24,7 @@ public struct GPU_Ray {
         self.active = active
         self.lastSpecularBounce = lastSpecularBounce
         self.mediumIndex = mediumIndex
+        self.prevSurfaceNormal = prevSurfaceNormal
         self.prevRU = prevRU
         self.prevRL = prevRL
         self.throughputLambda = throughputLambda
@@ -102,19 +104,19 @@ public struct GPU_EmissiveTriangle {
     public var area: Float
     public var padding: simd_float3
     
-    public init(p0: simd_float3, p1: simd_float3, p2: simd_float3, emission: simd_float3, area: Float) {
+    public init(p0: simd_float3, p1: simd_float3, p2: simd_float3, emission: simd_float3, area: Float, padding: simd_float3 = .zero) {
         self.p0 = p0
         self.p1 = p1
         self.p2 = p2
         self.emission = emission
         self.area = area
-        self.padding = simd_float3.zero
+        self.padding = padding
     }
 }
 
 public struct GPU_Material {
     public var albedo: simd_float3
-    public var type: Int32 // 0: Matte, 1: Mirror, 2: Glass/Dielectric, 3: Metal, 4: Plastic, 5: ThinDielectric, 6: Hair
+    public var type: Int32 // 0: Matte, 1: Mirror, 2: Glass/Dielectric, 3: Metal, 4: Plastic, 5: ThinDielectric, 6: Hair, 7: CoatedDiffuse
     public var albedoTexIndex: Int32
     public var roughness: simd_float2
     public var eta: simd_float3

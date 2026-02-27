@@ -19,6 +19,11 @@ struct mac_pbrtApp: App {
                     NotificationCenter.default.post(name: .init("SaveImageNotification"), object: nil)
                 }
                 .keyboardShortcut("s", modifiers: .command)
+                
+                Button("Scene Graph Explorer...") {
+                    NotificationCenter.default.post(name: .showSceneGraphNotification, object: nil)
+                }
+                .keyboardShortcut("g", modifiers: [.command, .shift])
             }
         }
         
@@ -83,12 +88,26 @@ enum MainLoader {
             let fallbackSamples = UserDefaults.standard.integer(forKey: "pixelSamples") > 0 ? UserDefaults.standard.integer(forKey: "pixelSamples") : 16
             let samplesPerPixel = samplesOverride ?? fallbackSamples
             
-            let film = Film(resolution: res, diagonal: 1.0, filename: "output.png", filter: scene.pixelFilter)
+            let film = Film(resolution: res,
+                            diagonal: 1.0,
+                            filename: "output.png",
+                            filter: scene.pixelFilter,
+                            outputColorSpaceName: scene.filmSensorSettings.outputColorSpaceName)
             let sampler = samplesOverride != nil ? IndependentSampler(samplesPerPixel: samplesOverride!) : (scene.sampler ?? IndependentSampler(samplesPerPixel: samplesPerPixel))
             
             let integrator: Integrator
             if isGPU {
-                integrator = WavefrontIntegrator(camera: camera, sampler: sampler, film: film, maxDepth: scene.maxDepth)
+                do {
+                    integrator = try WavefrontIntegrator(camera: camera,
+                                                         sampler: sampler,
+                                                         film: film,
+                                                         maxDepth: scene.maxDepth,
+                                                         sensorSettings: scene.filmSensorSettings)
+                } catch {
+                    print("A compatible GPU is required.")
+                    print("GPU setup failed: \(error.localizedDescription)")
+                    return
+                }
             } else {
                 integrator = SamplerIntegrator(camera: camera, sampler: sampler, film: film, maxDepth: scene.maxDepth)
             }
@@ -109,7 +128,7 @@ enum MainLoader {
                     }
                 }
             } else {
-                if let cgImage = film.makeImage(exposure: 1.0) {
+                if let cgImage = film.makeImage(exposure: 1.0, applyOutputScale: false) {
                     let bitmapRep = NSBitmapImageRep(cgImage: cgImage)
                     if let pngData = bitmapRep.representation(using: .png, properties: [:]) {
                         try? pngData.write(to: URL(fileURLWithPath: outPath))

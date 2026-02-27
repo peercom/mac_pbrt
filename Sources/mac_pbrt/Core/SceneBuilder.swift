@@ -26,6 +26,15 @@ public class SceneBuilder {
     public func warnUnimplemented(_ message: String) {
         print("Warning: Unimplemented pbrt-v4 feature: \(message)")
     }
+
+    private func paramValue(_ name: String, params: [String: Any]) -> Any? {
+        let lower = name.lowercased()
+        if let v = params[name] { return v }
+        if let v = params[lower] { return v }
+        if let v = params["\(name)_ref"] { return v }
+        if let v = params["\(lower)_ref"] { return v }
+        return nil
+    }
     
     // MARK: - API Mapping Actions
     
@@ -57,9 +66,9 @@ public class SceneBuilder {
             return MirrorMaterial(kr: kr)
         } else if type == "subsurface" {
             let sigma = getFloatTexture(name: "sigma", params: params, defaultVal: 0.0)
-            if let texName = params["reflectance"] as? String, let tex = namedSpectrumTextures[texName] {
+            if let texName = paramValue("reflectance", params: params) as? String, let tex = namedSpectrumTextures[texName] {
                 return MatteMaterial(kd: tex, sigma: sigma)
-            } else if let val = params["reflectance"] as? Spectrumf {
+            } else if let val = paramValue("reflectance", params: params) as? Spectrumf {
                 return MatteMaterial(kd: ConstantTexture(value: val), sigma: sigma)
             } else {
                 let kd = getSpectrumTexture(name: "Kd", params: params, defaultVal: Spectrumf(constant: 0.5))
@@ -78,33 +87,35 @@ public class SceneBuilder {
             let uRoughness = getFloatTexture(name: "uroughness", params: params, defaultVal: 0.0)
             let vRoughness = getFloatTexture(name: "vroughness", params: params, defaultVal: 0.0)
             let index = getFloatTexture(name: "eta", params: params, defaultVal: 1.5)
+            let etaSpectrum = getSpectrumTexture(name: "eta", params: params, defaultVal: Spectrumf(constant: 1.5))
             let remap = (params["remaproughness"] as? Bool) ?? true
-            return GlassMaterial(kr: kr, kt: kt, uRoughness: uRoughness, vRoughness: vRoughness, index: index, remapRoughness: remap)
+            return GlassMaterial(kr: kr, kt: kt, uRoughness: uRoughness, vRoughness: vRoughness, index: index, etaSpectrum: etaSpectrum, remapRoughness: remap)
         } else if type == "diffuse" || type == "matte" {
             var kd = getSpectrumTexture(name: "Kd", params: params, defaultVal: Spectrumf(constant: 0.5))
-            if params["Kd"] == nil && params["kd"] == nil && params["reflectance"] != nil {
+            if paramValue("Kd", params: params) == nil && paramValue("reflectance", params: params) != nil {
                 kd = getSpectrumTexture(name: "reflectance", params: params, defaultVal: Spectrumf(constant: 0.5))
             }
             // PBRT diffuse models roughness primarily as `sigma` but sometimes `roughness`
             var sigma = getFloatTexture(name: "sigma", params: params, defaultVal: 0.0)
-            if params["sigma"] == nil && params["roughness"] != nil {
+            if paramValue("sigma", params: params) == nil && paramValue("roughness", params: params) != nil {
                 sigma = getFloatTexture(name: "roughness", params: params, defaultVal: 0.0)
             }
             return MatteMaterial(kd: kd, sigma: sigma)
         } else if type == "dielectric" {
             let eta = getFloatTexture(name: "eta", params: params, defaultVal: 1.5)
+            let etaSpectrum = getSpectrumTexture(name: "eta", params: params, defaultVal: Spectrumf(constant: 1.5))
             let remap = (params["remaproughness"] as? Bool) ?? true
             // PBRT dielectric uses U/V roughness with fallback to shared "roughness".
             // Keep this aligned with pbrt-v4 DielectricMaterial::Create().
             var uRoughness = getFloatTexture(name: "uroughness", params: params, defaultVal: 0.0)
             var vRoughness = getFloatTexture(name: "vroughness", params: params, defaultVal: 0.0)
-            if params["uroughness"] == nil && params["uRoughness"] == nil {
+            if paramValue("uroughness", params: params) == nil {
                 uRoughness = getFloatTexture(name: "roughness", params: params, defaultVal: 0.0)
             }
-            if params["vroughness"] == nil && params["vRoughness"] == nil {
+            if paramValue("vroughness", params: params) == nil {
                 vRoughness = getFloatTexture(name: "roughness", params: params, defaultVal: 0.0)
             }
-            return GlassMaterial(kr: ConstantTexture(value: Spectrumf(constant: 1.0)), kt: ConstantTexture(value: Spectrumf(constant: 1.0)), uRoughness: uRoughness, vRoughness: vRoughness, index: eta, remapRoughness: remap)
+            return GlassMaterial(kr: ConstantTexture(value: Spectrumf(constant: 1.0)), kt: ConstantTexture(value: Spectrumf(constant: 1.0)), uRoughness: uRoughness, vRoughness: vRoughness, index: eta, etaSpectrum: etaSpectrum, remapRoughness: remap)
         } else if type == "thindielectric" {
             let eta = getFloatTexture(name: "eta", params: params, defaultVal: 1.5)
             return ThinDielectricMaterial(index: eta)
@@ -118,11 +129,11 @@ public class SceneBuilder {
         } else if type == "coatedconductor" {
             // Map coatedconductor to MetalMaterial to handle metallic base
             var eta = getSpectrumTexture(name: "conductor.eta", params: params, defaultVal: Spectrumf(values: [0.15, 0.15, 0.15, 1.0]))
-            if params["conductor.eta"] == nil { eta = getSpectrumTexture(name: "eta", params: params, defaultVal: Spectrumf(values: [0.15, 0.15, 0.15, 1.0])) }
+            if paramValue("conductor.eta", params: params) == nil { eta = getSpectrumTexture(name: "eta", params: params, defaultVal: Spectrumf(values: [0.15, 0.15, 0.15, 1.0])) }
             var k = getSpectrumTexture(name: "conductor.k", params: params, defaultVal: Spectrumf(values: [3.0, 3.0, 3.0, 1.0]))
-            if params["conductor.k"] == nil { k = getSpectrumTexture(name: "k", params: params, defaultVal: Spectrumf(values: [3.0, 3.0, 3.0, 1.0])) }
+            if paramValue("conductor.k", params: params) == nil { k = getSpectrumTexture(name: "k", params: params, defaultVal: Spectrumf(values: [3.0, 3.0, 3.0, 1.0])) }
             var roughness = getFloatTexture(name: "conductor.roughness", params: params, defaultVal: 0.0)
-            if params["conductor.roughness"] == nil { roughness = getFloatTexture(name: "roughness", params: params, defaultVal: 0.0) }
+            if paramValue("conductor.roughness", params: params) == nil { roughness = getFloatTexture(name: "roughness", params: params, defaultVal: 0.0) }
             
             let remap = (params["remaproughness"] as? Bool) ?? true
             return MetalMaterial(eta: eta, k: k, uRoughness: roughness, vRoughness: roughness, remapRoughness: remap)
@@ -131,7 +142,7 @@ public class SceneBuilder {
             
             var ur = getFloatTexture(name: "uroughness", params: params, defaultVal: 0.0)
             var vr = getFloatTexture(name: "vroughness", params: params, defaultVal: 0.0)
-            if params["roughness"] != nil {
+            if paramValue("roughness", params: params) != nil {
                 ur = getFloatTexture(name: "roughness", params: params, defaultVal: 0.0)
                 vr = ur
             }
@@ -147,19 +158,19 @@ public class SceneBuilder {
             return CoatedDiffuseMaterial(reflectance: reflectance, uRoughness: ur, vRoughness: vr, thickness: thickness, eta: eta, albedo: albedo, g: g, maxDepth: maxDepth, nSamples: nSamples, remapRoughness: remap)
         } else if type == "hair" {
             var sigmaA: Texture<Spectrumf>? = nil
-            if params["sigma_a"] != nil {
+            if paramValue("sigma_a", params: params) != nil {
                 sigmaA = getSpectrumTexture(name: "sigma_a", params: params, defaultVal: Spectrumf(constant: 0.0))
             }
             var color: Texture<Spectrumf>? = nil
-            if params["color"] != nil {
+            if paramValue("color", params: params) != nil {
                 color = getSpectrumTexture(name: "color", params: params, defaultVal: Spectrumf(constant: 0.0))
             }
             var eumelanin: Texture<Float>? = nil
-            if params["eumelanin"] != nil {
+            if paramValue("eumelanin", params: params) != nil {
                 eumelanin = getFloatTexture(name: "eumelanin", params: params, defaultVal: 0.0)
             }
             var pheomelanin: Texture<Float>? = nil
-            if params["pheomelanin"] != nil {
+            if paramValue("pheomelanin", params: params) != nil {
                 pheomelanin = getFloatTexture(name: "pheomelanin", params: params, defaultVal: 0.0)
             }
             
@@ -211,32 +222,43 @@ public class SceneBuilder {
     
     private func getFloatTexture(name: String, params: [String: Any], defaultVal: Float) -> Texture<Float> {
         let lookupName = name.lowercased()
-        // PBRT parser may map things case insensitively sometimes
-        let texNameRaw = params[name] ?? params[lookupName]
+        let texNameRaw = paramValue(name, params: params)
         if let texName = texNameRaw as? String, let tex = namedFloatTextures[texName] {
             return tex
-        } else if let val = params[name] as? Float {
+        } else if let val = texNameRaw as? Float {
             return ConstantTexture(value: val)
         }
         // Sometimes roughness is specified unified, so try the unified fallback if u/v aren't found
         if lookupName == "uroughness" || lookupName == "vroughness" {
-            if let texName = params["roughness"] as? String, let tex = namedFloatTextures[texName] { return tex }
-            if let val = params["roughness"] as? Float { return ConstantTexture(value: val) }
+            let roughnessRaw = paramValue("roughness", params: params)
+            if let texName = roughnessRaw as? String, let tex = namedFloatTextures[texName] { return tex }
+            if let val = roughnessRaw as? Float { return ConstantTexture(value: val) }
         }
         return ConstantTexture(value: defaultVal)
     }
     
     private func getSpectrumTexture(name: String, params: [String: Any], defaultVal: Spectrumf) -> Texture<Spectrumf> {
-        if let texName = params[name] as? String {
+        if let texName = paramValue(name, params: params) as? String {
             if let tex = namedSpectrumTextures[texName] {
                 return tex
             }
             if let spec = Spectrumf.getNamedSpectrum(texName) {
                 return ConstantTexture(value: spec)
             }
-        } else if let val = params[name] as? Spectrumf {
+            let resolvedPath: String
+            if texName.hasPrefix("/") || texName.hasPrefix("http") {
+                resolvedPath = texName
+            } else if let b = baseURL {
+                resolvedPath = b.deletingLastPathComponent().appendingPathComponent(texName).path
+            } else {
+                resolvedPath = texName
+            }
+            if let spec = Spectrumf.loadSPDSpectrum(from: resolvedPath) {
+                return ConstantTexture(value: spec)
+            }
+        } else if let val = paramValue(name, params: params) as? Spectrumf {
             return ConstantTexture(value: val)
-        } else if let val = params[name] as? Float {
+        } else if let val = paramValue(name, params: params) as? Float {
             return ConstantTexture(value: Spectrumf(constant: val))
         }
         return ConstantTexture(value: defaultVal)
@@ -468,7 +490,19 @@ public class SceneBuilder {
             let matName = state.graphicsState.currentMaterial
             let material = namedMaterials[matName] ?? makeMaterial(type: matName, params: [:])
             
-            let meshPrim = MeshPrimitive(mesh: mesh, material: material, objectToWorld: currentTransform, worldToObject: currentTransform.inverse())
+            var areaEmission: Spectrumf? = nil
+            var areaTwoSided = false
+            if let lightParams = state.graphicsState.currentAreaLight {
+                areaEmission = (lightParams["L"] as? Spectrumf) ?? Spectrumf(constant: 400.0)
+                areaTwoSided = (lightParams["twosided"] as? Bool) ?? false
+            }
+
+            let meshPrim = MeshPrimitive(mesh: mesh,
+                                         material: material,
+                                         objectToWorld: currentTransform,
+                                         worldToObject: currentTransform.inverse(),
+                                         areaLightEmission: areaEmission,
+                                         areaLightTwoSided: areaTwoSided)
             
             if let activeInstance = activeInstanceName {
                 instancedPrimitives[activeInstance, default: []].append(meshPrim)
@@ -532,7 +566,19 @@ public class SceneBuilder {
                 let matName = state.graphicsState.currentMaterial
                 let material = namedMaterials[matName] ?? makeMaterial(type: matName, params: [:])
                 
-                let meshPrim = MeshPrimitive(mesh: mesh, material: material, objectToWorld: currentTransform, worldToObject: currentTransform.inverse())
+                var areaEmission: Spectrumf? = nil
+                var areaTwoSided = false
+                if let lightParams = state.graphicsState.currentAreaLight {
+                    areaEmission = (lightParams["L"] as? Spectrumf) ?? Spectrumf(constant: 400.0)
+                    areaTwoSided = (lightParams["twosided"] as? Bool) ?? false
+                }
+
+                let meshPrim = MeshPrimitive(mesh: mesh,
+                                             material: material,
+                                             objectToWorld: currentTransform,
+                                             worldToObject: currentTransform.inverse(),
+                                             areaLightEmission: areaEmission,
+                                             areaLightTwoSided: areaTwoSided)
                 
                 if let activeInstance = activeInstanceName {
                     instancedPrimitives[activeInstance, default: []].append(meshPrim)
@@ -574,7 +620,20 @@ public class SceneBuilder {
             let material = namedMaterials[matName] ?? makeMaterial(type: matName, params: [:])
             print("Binding PLYMesh to material: \(matName) -> \(material)")
             
-            let meshPrim = MeshPrimitive(mesh: mesh, material: material, objectToWorld: currentTransform, worldToObject: currentTransform.inverse(), insideMedium: state.graphicsState.currentInsideMedium, outsideMedium: state.graphicsState.currentOutsideMedium)
+            var areaEmission: Spectrumf? = nil
+            var areaTwoSided = false
+            if let lightParams = state.graphicsState.currentAreaLight {
+                areaEmission = (lightParams["L"] as? Spectrumf) ?? Spectrumf(constant: 400.0)
+                areaTwoSided = (lightParams["twosided"] as? Bool) ?? false
+            }
+            let meshPrim = MeshPrimitive(mesh: mesh,
+                                         material: material,
+                                         objectToWorld: currentTransform,
+                                         worldToObject: currentTransform.inverse(),
+                                         insideMedium: state.graphicsState.currentInsideMedium,
+                                         outsideMedium: state.graphicsState.currentOutsideMedium,
+                                         areaLightEmission: areaEmission,
+                                         areaLightTwoSided: areaTwoSided)
             
             if let activeInstance = activeInstanceName {
                 instancedPrimitives[activeInstance, default: []].append(meshPrim)
@@ -598,7 +657,8 @@ public class SceneBuilder {
             var areaLight: AreaLight?
             if let lightParams = state.graphicsState.currentAreaLight {
                 let L = (lightParams["L"] as? Spectrumf) ?? Spectrumf(constant: 400.0)
-                let light = DiffuseAreaLight(Lemit: L, shape: s, twoSided: false)
+                let twoSided = (lightParams["twosided"] as? Bool) ?? false
+                let light = DiffuseAreaLight(Lemit: L, shape: s, twoSided: twoSided)
                 areaLight = light
                 print("DEBUG: Attached AreaLight to shape '\(type)' with L=\(L)")
                 lights.append(light)
@@ -760,6 +820,13 @@ public class SceneBuilder {
         } else {
             aggregate = SimpleAggregate(primitives: primitives)
         }
-        return PBRTScene(aggregate: aggregate, lights: lights, namedMedia: namedMedia, sampler: sampler, pixelFilter: pixelFilter, integratorName: integratorName, maxDepth: maxDepth)
+        return PBRTScene(aggregate: aggregate,
+                         lights: lights,
+                         namedMedia: namedMedia,
+                         sampler: sampler,
+                         pixelFilter: pixelFilter,
+                         integratorName: integratorName,
+                         maxDepth: maxDepth,
+                         filmSensorSettings: state.filmSensorSettings)
     }
 }

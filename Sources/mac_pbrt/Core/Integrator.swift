@@ -1,7 +1,33 @@
 import Foundation
 
 public protocol Integrator {
-    func render(scene: PBRTScene, progress: ((Double) -> Void)?)
+    func render(scene: PBRTScene, progress: ((Double) -> Void)?, shouldCancel: (() -> Bool)?)
+}
+
+public extension Integrator {
+    func render(scene: PBRTScene, progress: ((Double) -> Void)? = nil) {
+        render(scene: scene, progress: progress, shouldCancel: nil)
+    }
+}
+
+public final class RenderCancellationToken: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+
+    public init() {}
+
+    public func cancel() {
+        lock.lock()
+        cancelled = true
+        lock.unlock()
+    }
+
+    public func isCancelled() -> Bool {
+        lock.lock()
+        let value = cancelled
+        lock.unlock()
+        return value
+    }
 }
 
 public class SamplerIntegrator: Integrator {
@@ -17,20 +43,23 @@ public class SamplerIntegrator: Integrator {
         self.maxDepth = maxDepth
     }
 
-    public func render(scene: PBRTScene, progress: ((Double) -> Void)? = nil) {
+    public func render(scene: PBRTScene, progress: ((Double) -> Void)? = nil, shouldCancel: (() -> Bool)? = nil) {
         print("Total lights in scene: \(scene.lights.count)")
         let resolution = film.fullResolution
         
         // Loop over all pixels
         for y in 0..<resolution.y {
+            if shouldCancel?() == true { return }
             // Report progress every scanline
             progress?(Double(y) / Double(resolution.y))
             
             for x in 0..<resolution.x {
+                if shouldCancel?() == true { return }
                 sampler.startPixel(p: (x, y))
                 
                 // Loop over samples per pixel
                 for _ in 0..<sampler.samplesPerPixel {
+                    if shouldCancel?() == true { return }
                     let u = sampler.get2D()
                     let pFilm = Point3f(Float(x) + u.x, Float(y) + u.y, 0)
                     let sample = CameraSample(pFilm: pFilm)

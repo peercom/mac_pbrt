@@ -2,21 +2,91 @@ import Foundation
 import CoreGraphics
 import simd
 
+@inline(__always)
+private func linearToSRGB(_ x: Float) -> Float {
+    let v = max(0, x)
+    if v <= 0.0031308 {
+        return 12.92 * v
+    }
+    return 1.055 * pow(v, 1.0 / 2.4) - 0.055
+}
+
+private func outputColorToLinearSRGB(_ rgb: simd_float3, from colorSpace: String) -> simd_float3 {
+    let n = colorSpace.lowercased()
+    if n == "srgb" || n.isEmpty {
+        return rgb
+    }
+
+    func xyzFromxyY(_ xy: simd_float2, _ Y: Float = 1.0) -> simd_float3 {
+        let y = max(1e-6 as Float, xy.y)
+        return simd_float3((xy.x * Y) / y, Y, ((1.0 - xy.x - xy.y) * Y) / y)
+    }
+    func xyzFromRGBMatrix(r: simd_float2, g: simd_float2, b: simd_float2, w: simd_float2) -> simd_float3x3 {
+        let R = xyzFromxyY(r)
+        let G = xyzFromxyY(g)
+        let B = xyzFromxyY(b)
+        let whiteXYZ = xyzFromxyY(w)
+        let rgbPrimaries = simd_float3x3(columns: (R, G, B))
+        let c = rgbPrimaries.inverse * whiteXYZ
+        return simd_float3x3(columns: (R * c.x, G * c.y, B * c.z))
+    }
+
+    // PBRT color space definitions:
+    // convert output-space RGB -> XYZ, then XYZ -> linear sRGB.
+    let xyzFromRGB: simd_float3x3
+    switch n {
+    case "dci-p3":
+        xyzFromRGB = xyzFromRGBMatrix(r: simd_float2(0.68, 0.32),
+                                      g: simd_float2(0.265, 0.690),
+                                      b: simd_float2(0.15, 0.06),
+                                      w: simd_float2(0.3127, 0.3290))
+    case "rec2020":
+        xyzFromRGB = xyzFromRGBMatrix(r: simd_float2(0.708, 0.292),
+                                      g: simd_float2(0.170, 0.797),
+                                      b: simd_float2(0.131, 0.046),
+                                      w: simd_float2(0.3127, 0.3290))
+    case "aces2065-1":
+        xyzFromRGB = xyzFromRGBMatrix(r: simd_float2(0.7347, 0.2653),
+                                      g: simd_float2(0.0, 1.0),
+                                      b: simd_float2(0.0001, -0.077),
+                                      w: simd_float2(0.32168, 0.33767))
+    default:
+        return rgb
+    }
+
+    let rgbFromXYZ_sRGB = simd_float3x3(rows: [
+        simd_float3(3.2406, -1.5372, -0.4986),
+        simd_float3(-0.9689, 1.8758, 0.0415),
+        simd_float3(0.0557, -0.2040, 1.0570)
+    ])
+    let xyz = xyzFromRGB * rgb
+    return rgbFromXYZ_sRGB * xyz
+}
+
 public class Film: @unchecked Sendable {
     public let fullResolution: (x: Int, y: Int)
     public let diagonal: Float
     public let filename: String
     public let filter: Filter?
+    public let outputColorSpaceName: String
     private var pixels: [Spectrumf]
     private var weights: [Float]
+    private let outputScale: Float
 
-    public init(resolution: (x: Int, y: Int), diagonal: Float, filename: String, filter: Filter? = nil) {
+    public init(resolution: (x: Int, y: Int),
+                diagonal: Float,
+                filename: String,
+                filter: Filter? = nil,
+                outputColorSpaceName: String = "srgb") {
         self.fullResolution = resolution
         self.diagonal = diagonal
         self.filename = filename
         self.filter = filter
+        self.outputColorSpaceName = outputColorSpaceName.lowercased()
         self.pixels = Array(repeating: Spectrumf(constant: 0), count: resolution.x * resolution.y)
         self.weights = Array(repeating: 0.0, count: resolution.x * resolution.y)
+        self.outputScale = ProcessInfo.processInfo.environment["PBRT_FILM_SCALE"].flatMap(Float.init) ??
+                           (1.0 / 106.856895)
     }
 
     public func addSample(pFilm: Point3f, L: Spectrumf, weight: Float = 1.0) {
@@ -75,7 +145,7 @@ public class Film: @unchecked Sendable {
         pixels[y * fullResolution.x + x]
     }
 
-    public func makeImage(exposure: Float = 1.0) -> CGImage? {
+    public func makeImage(exposure: Float = 1.0, applyOutputScale: Bool = true) -> CGImage? {
         let width = fullResolution.x
         let height = fullResolution.y
         var data = [UInt8]()
@@ -83,22 +153,27 @@ public class Film: @unchecked Sendable {
         
         for (index, pixel) in pixels.enumerated() {
             let weight = weights[index]
-            let normalizedPixel = weight > 0 ? (pixel * (1.0 / weight)) : pixel
+            let scale = applyOutputScale ? outputScale : 1.0
+            let normalizedPixel = (weight > 0 ? (pixel * (1.0 / weight)) : pixel) * scale
             
+            // Convert from configured film output color space to display-linear sRGB for UI preview.
+            let converted = outputColorToLinearSRGB(simd_float3(normalizedPixel.values[0], normalizedPixel.values[1], normalizedPixel.values[2]),
+                                                    from: outputColorSpaceName)
+
             // Sanitize values
-            let valR = normalizedPixel.values[0].isNaN || normalizedPixel.values[0].isInfinite ? 0.0 : normalizedPixel.values[0]
-            let valG = normalizedPixel.values[1].isNaN || normalizedPixel.values[1].isInfinite ? 0.0 : normalizedPixel.values[1]
-            let valB = normalizedPixel.values[2].isNaN || normalizedPixel.values[2].isInfinite ? 0.0 : normalizedPixel.values[2]
+            let valR = converted.x.isNaN || converted.x.isInfinite ? 0.0 : converted.x
+            let valG = converted.y.isNaN || converted.y.isInfinite ? 0.0 : converted.y
+            let valB = converted.z.isNaN || converted.z.isInfinite ? 0.0 : converted.z
             
             // Simple Exposure Tone Mapping
             var r = 1.0 - exp(-valR * exposure)
             var g = 1.0 - exp(-valG * exposure)
             var b = 1.0 - exp(-valB * exposure)
             
-            // Gamma Correction (2.2)
-            r = pow(max(0, r), 1.0 / 2.2)
-            g = pow(max(0, g), 1.0 / 2.2)
-            b = pow(max(0, b), 1.0 / 2.2)
+            // PBRT-like sRGB output encoding (piecewise OETF).
+            r = linearToSRGB(r)
+            g = linearToSRGB(g)
+            b = linearToSRGB(b)
             
             data.append(UInt8(max(0, min(255, r * 255))))
             data.append(UInt8(max(0, min(255, g * 255))))
@@ -138,12 +213,15 @@ public class Film: @unchecked Sendable {
         
         for (index, pixel) in pixels.enumerated() {
             let weight = weights[index]
+            // Keep HDR output in raw linear film space for PBRT-like export semantics.
             let normalizedPixel = weight > 0 ? (pixel * (1.0 / weight)) : pixel
+            let converted = outputColorToLinearSRGB(simd_float3(normalizedPixel.values[0], normalizedPixel.values[1], normalizedPixel.values[2]),
+                                                    from: outputColorSpaceName)
             
             // Sanitize values
-            var valR = normalizedPixel.values[0].isNaN || normalizedPixel.values[0].isInfinite ? 0.0 : normalizedPixel.values[0]
-            var valG = normalizedPixel.values[1].isNaN || normalizedPixel.values[1].isInfinite ? 0.0 : normalizedPixel.values[1]
-            var valB = normalizedPixel.values[2].isNaN || normalizedPixel.values[2].isInfinite ? 0.0 : normalizedPixel.values[2]
+            var valR = converted.x.isNaN || converted.x.isInfinite ? 0.0 : converted.x
+            var valG = converted.y.isNaN || converted.y.isInfinite ? 0.0 : converted.y
+            var valB = converted.z.isNaN || converted.z.isInfinite ? 0.0 : converted.z
             var valA: Float32 = 1.0
             
             withUnsafeBytes(of: &valR) { pixelData.append(contentsOf: $0) }

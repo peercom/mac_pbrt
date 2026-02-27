@@ -84,34 +84,151 @@ extension Spectrum where T == Float {
 }
 
 extension SampledSpectrum where T == Float {
+    private static let rgbFromXYZ_sRGB = simd_float3x3(rows: [
+        simd_float3(3.2406, -1.5372, -0.4986),
+        simd_float3(-0.9689, 1.8758, 0.0415),
+        simd_float3(0.0557, -0.2040, 1.0570)
+    ])
+
+    private static let cieTables: (x: [Float], y: [Float], z: [Float], yIntegral: Float)? = loadCIETablesFromPBRT()
+    private static var spdFileCache: [String: Spectrumf] = [:]
+
+    private static func loadCIETablesFromPBRT() -> (x: [Float], y: [Float], z: [Float], yIntegral: Float)? {
+        let sourceRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent() // Core
+            .deletingLastPathComponent() // mac_pbrt
+            .deletingLastPathComponent() // Sources
+        let pbrtSpectrumPath = sourceRoot
+            .appendingPathComponent("pbrt-v4/src/pbrt/util/spectrum.cpp")
+            .path
+        guard let content = try? String(contentsOfFile: pbrtSpectrumPath, encoding: .utf8) else {
+            return nil
+        }
+        guard let x = extractFloatArray(named: "CIE_X", in: content),
+              let y = extractFloatArray(named: "CIE_Y", in: content),
+              let z = extractFloatArray(named: "CIE_Z", in: content),
+              x.count == y.count, y.count == z.count, !x.isEmpty else {
+            return nil
+        }
+        let yIntegral = max(1e-6, y.reduce(0, +))
+        return (x, y, z, yIntegral)
+    }
+
+    private static func extractFloatArray(named arrayName: String, in source: String) -> [Float]? {
+        let pattern = #"const\s+Float\s+"# + NSRegularExpression.escapedPattern(for: arrayName) + #"\[\]\s*=\s*\{([^}]*)\}\s*;"#
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.dotMatchesLineSeparators]) else {
+            return nil
+        }
+        let nsSource = source as NSString
+        let allRange = NSRange(location: 0, length: nsSource.length)
+        guard let match = regex.firstMatch(in: source, options: [], range: allRange),
+              match.numberOfRanges >= 2 else {
+            return nil
+        }
+        let valuesText = nsSource.substring(with: match.range(at: 1))
+        let numberPattern = #"[+-]?(?:\d+\.\d*|\d*\.\d+|\d+)(?:[eE][+-]?\d+)?"#
+        guard let numberRegex = try? NSRegularExpression(pattern: numberPattern) else {
+            return nil
+        }
+        let valuesNSString = valuesText as NSString
+        let valueRange = NSRange(location: 0, length: valuesNSString.length)
+        let matches = numberRegex.matches(in: valuesText, options: [], range: valueRange)
+        var numbers: [Float] = []
+        numbers.reserveCapacity(matches.count)
+        for m in matches {
+            let token = valuesNSString.substring(with: m.range)
+            if let v = Float(token) {
+                numbers.append(v)
+            }
+        }
+        return numbers.isEmpty ? nil : numbers
+    }
+
+    private static func interpolatePairs(_ pairs: [(w: Float, v: Float)], wavelength: Float) -> Float {
+        if pairs.isEmpty { return 0 }
+        if wavelength <= pairs[0].w { return pairs[0].v }
+        if wavelength >= pairs[pairs.count - 1].w { return pairs[pairs.count - 1].v }
+        for i in 0..<(pairs.count - 1) {
+            let p0 = pairs[i]
+            let p1 = pairs[i + 1]
+            if wavelength >= p0.w && wavelength <= p1.w {
+                let t = (wavelength - p0.w) / max(1e-6, p1.w - p0.w)
+                return p0.v + t * (p1.v - p0.v)
+            }
+        }
+        return pairs[pairs.count - 1].v
+    }
+
+    public static func fromInterleavedSpectrum(_ values: [Float]) -> Spectrumf {
+        if values.isEmpty { return Spectrumf(constant: 0) }
+        if values.count == 1 { return Spectrumf(constant: values[0]) }
+        if values.count == 3 { return Spectrumf(values: [values[0], values[1], values[2], 1.0]) }
+        guard values.count % 2 == 0 else { return Spectrumf(constant: values[0]) }
+
+        var pairs: [(w: Float, v: Float)] = []
+        pairs.reserveCapacity(values.count / 2)
+        var i = 0
+        while i + 1 < values.count {
+            pairs.append((w: values[i], v: values[i + 1]))
+            i += 2
+        }
+        pairs.sort { $0.w < $1.w }
+
+        if let cie = cieTables, cie.x.count >= 471 {
+            var X: Float = 0
+            var Y: Float = 0
+            var Z: Float = 0
+            for lambda in 360...830 {
+                let s = max(0, interpolatePairs(pairs, wavelength: Float(lambda)))
+                let idx = lambda - 360
+                X += s * cie.x[idx]
+                Y += s * cie.y[idx]
+                Z += s * cie.z[idx]
+            }
+            let xyz = simd_float3(X, Y, Z) * (1.0 / cie.yIntegral)
+            let rgb = rgbFromXYZ_sRGB * xyz
+            return Spectrumf(values: [max(0, rgb.x), max(0, rgb.y), max(0, rgb.z), 1.0])
+        }
+
+        // Fallback if CIE tables are unavailable.
+        let r = interpolatePairs(pairs, wavelength: 650)
+        let g = interpolatePairs(pairs, wavelength: 550)
+        let b = interpolatePairs(pairs, wavelength: 450)
+        return Spectrumf(values: [max(0, r), max(0, g), max(0, b), 1.0])
+    }
+
     public static func getNamedSpectrum(_ name: String) -> Spectrumf? {
         guard let data = Spectra.namedSpectra[name] else { return nil }
-        
-        func interpolate(wavelength: Float) -> Float {
-            if data.isEmpty { return 0.0 }
-            if wavelength <= data[0] { return data[1] }
-            let lastW = data[data.count - 2]
-            let lastV = data[data.count - 1]
-            if wavelength >= lastW { return lastV }
-            
-            for i in stride(from: 0, to: data.count - 2, by: 2) {
-                let w0 = data[i]
-                let v0 = data[i+1]
-                let w1 = data[i+2]
-                let v1 = data[i+3]
-                if wavelength >= w0 && wavelength <= w1 {
-                    let t = (wavelength - w0) / (w1 - w0)
-                    return v0 + t * (v1 - v0)
-                }
-            }
-            return 0.0
+        return fromInterleavedSpectrum(data)
+    }
+
+    public static func loadSPDSpectrum(from path: String) -> Spectrumf? {
+        if let cached = spdFileCache[path] {
+            return cached
         }
-        
-        // Sample at typical RGB centroid wavelengths to convert physical spectrum into RGB.
-        let r = interpolate(wavelength: 650.0)
-        let g = interpolate(wavelength: 550.0)
-        let b = interpolate(wavelength: 450.0)
-        
-        return Spectrumf(values: [r, g, b, 1.0])
+        guard let content = try? String(contentsOfFile: path, encoding: .utf8) else {
+            return nil
+        }
+        let numberPattern = #"[+-]?(?:\d+\.\d*|\d*\.\d+|\d+)(?:[eE][+-]?\d+)?"#
+        guard let numberRegex = try? NSRegularExpression(pattern: numberPattern) else {
+            return nil
+        }
+        let ns = content as NSString
+        let range = NSRange(location: 0, length: ns.length)
+        let matches = numberRegex.matches(in: content, options: [], range: range)
+        var numbers: [Float] = []
+        numbers.reserveCapacity(matches.count)
+        for m in matches {
+            let token = ns.substring(with: m.range)
+            if let v = Float(token) {
+                numbers.append(v)
+            }
+        }
+        guard !numbers.isEmpty else {
+            return nil
+        }
+        let spectrum = fromInterleavedSpectrum(numbers)
+        spdFileCache[path] = spectrum
+        return spectrum
     }
 }
