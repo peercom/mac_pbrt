@@ -2264,14 +2264,15 @@ kernel void shade_surface(
         }
         return;
     } else if (mat.type == 4) { // Plastic (Coated Diffuse)
-        float3 ss = (abs(n.x) > 0.1f) ? normalize(cross(n, float3(0, 1, 0))) : normalize(cross(n, float3(1, 0, 0)));
-        float3 ts = cross(n, ss);
+        float3 wo = -ray.direction;
+        float3 nShade = (dot(wo, n) >= 0.0f) ? n : -n;
+        float3 ss = (abs(nShade.x) > 0.1f) ? normalize(cross(nShade, float3(0, 1, 0))) : normalize(cross(nShade, float3(1, 0, 0)));
+        float3 ts = cross(nShade, ss);
         
         float alphax = max(0.001f, mat.roughness.x);
         float alphay = max(0.001f, mat.roughness.y);
         
-        float3 wo = -ray.direction;
-        float3 wo_l = float3(dot(wo, ss), dot(wo, ts), dot(wo, n));
+        float3 wo_l = float3(dot(wo, ss), dot(wo, ts), dot(wo, nShade));
         
         // Direct Lighting
         float3 radiance = float3(0, 0, 0);
@@ -2410,7 +2411,7 @@ kernel void shade_surface(
                         f_specular *= w_spec;
                     }
                 }
-                float cosTheta = max(0.0f, dot(n, L));
+                float cosTheta = max(0.0f, dot(nShade, L));
                 float3 fCosWeighted = (f_diffuse + f_specular) * cosTheta;
                 float3 unoccluded = spectral_direct_estimate_runtime(ray.throughputLambda, ray.lambda, ray.lambdaPDF, Li, fCosWeighted, rgb2specData);
 
@@ -2419,7 +2420,7 @@ kernel void shade_surface(
                     uint out = atomic_fetch_add_explicit(&shadowRayCount[0], 1u, memory_order_relaxed);
                             if (out < shadowQueueCapacity) {
                                 GPU_ShadowRay s;
-                                s.origin = hit.p + n * 0.005f;
+                                s.origin = hit.p + nShade * 0.005f;
                                 s.direction = L;
                         s.maxDistance = dist - 0.002f;
                         s.pixelIndex = index;
@@ -2429,7 +2430,7 @@ kernel void shade_surface(
                             } else {
                                 atomic_fetch_add_explicit(&shadowQueueOverflowCount[0], 1u, memory_order_relaxed);
                                 raytracing::ray shadowRay;
-                        shadowRay.origin = hit.p + n * 0.005f;
+                        shadowRay.origin = hit.p + nShade * 0.005f;
                         shadowRay.direction = L;
                         shadowRay.min_distance = 0.0f;
                         shadowRay.max_distance = dist - 0.002f;
@@ -2444,7 +2445,7 @@ kernel void shade_surface(
                     }
                 } else {
                     raytracing::ray shadowRay;
-                    shadowRay.origin = hit.p + n * 0.005f;
+                    shadowRay.origin = hit.p + nShade * 0.005f;
                     shadowRay.direction = L;
                     shadowRay.min_distance = 0.0f;
                     shadowRay.max_distance = dist - 0.002f;
@@ -2501,7 +2502,7 @@ kernel void shade_surface(
                                 f_specular *= w_spec;
                             }
                         }
-                        float cosTheta = max(0.0f, dot(n, wi));
+                        float cosTheta = max(0.0f, dot(nShade, wi));
                         float3 fCosWeightedEmit = (f_diffuse + f_specular) * cosTheta;
                         float3 unoccludedEmit = spectral_direct_estimate_runtime(ray.throughputLambda, ray.lambda, ray.lambdaPDF, Li_emit, fCosWeightedEmit, rgb2specData) * invEmissiveSamples;
 
@@ -2510,7 +2511,7 @@ kernel void shade_surface(
                             uint out = atomic_fetch_add_explicit(&shadowRayCount[0], 1u, memory_order_relaxed);
                             if (out < shadowQueueCapacity) {
                                 GPU_ShadowRay s;
-                                s.origin = hit.p + n * 0.005f;
+                                s.origin = hit.p + nShade * 0.005f;
                                 s.direction = L_emit;
                                 s.maxDistance = dist_emit - 0.002f;
                                 s.pixelIndex = index;
@@ -2520,7 +2521,7 @@ kernel void shade_surface(
                             } else {
                                 atomic_fetch_add_explicit(&shadowQueueOverflowCount[0], 1u, memory_order_relaxed);
                                 raytracing::ray shadowRay;
-                                shadowRay.origin = hit.p + n * 0.005f;
+                                shadowRay.origin = hit.p + nShade * 0.005f;
                                 shadowRay.direction = L_emit;
                                 shadowRay.min_distance = 0.0f;
                                 shadowRay.max_distance = dist_emit - 0.002f;
@@ -2535,7 +2536,7 @@ kernel void shade_surface(
                             }
                         } else {
                             raytracing::ray shadowRay;
-                            shadowRay.origin = hit.p + n * 0.005f;
+                            shadowRay.origin = hit.p + nShade * 0.005f;
                             shadowRay.direction = L_emit;
                             shadowRay.min_distance = 0.0f;
                             shadowRay.max_distance = dist_emit - 0.002f;
@@ -2616,7 +2617,7 @@ kernel void shade_surface(
             f_bounce = albedo * (1.0f - F_i) * (1.0f - F_o) * (1.0f / M_PI_F);
         }
         
-        rays[index].origin = hit.p + n * 0.005f;
+        rays[index].origin = hit.p + nShade * 0.005f;
         rays[index].direction = wi;
         rays[index].tMax = 1e30f;
         rays[index].lastSpecularBounce = 0;
