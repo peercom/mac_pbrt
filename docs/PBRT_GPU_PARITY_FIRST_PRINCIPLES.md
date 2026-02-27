@@ -310,3 +310,7 @@ Largest remaining image-impact gaps are now:
   - Shader (`mat.type == 2`, rough direct-light path): replaced per-light geometric-normal side offset with a single PBRT-style mixed reflection/transmission context origin using `spawn_surface_ray_origin(..., -wo)`.
   - Reference alignment: mirrors PBRT wavefront `LightSampleContext` offset behavior for reflective+transmissive BSDFs before shadow-ray spawning.
   - Scope: affects only rough dielectric direct-light visibility ray origin; MIS/PDF math unchanged.
+- 2026-02-27 (rev+26): Extended PBRT light-sampling context offset parity to reflective branches.
+  - Shader direct-light paths for metal (`type == 3`), plastic/coated (`type == 4/7`), and matte (`type == 0`) now use a single per-hit context origin based on PBRT offset semantics (`+wo` for reflective-only BSDFs), replacing per-light-direction origin flipping.
+  - This unifies shadow-ray spawn behavior across queued and inline-shadow fallbacks and reduces divergence from PBRT `LightSampleContext` + `SpawnRayTo` usage.
+  - Build: Debug `xcodebuild` succeeds.
