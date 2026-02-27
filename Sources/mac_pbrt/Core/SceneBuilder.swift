@@ -105,6 +105,9 @@ public class SceneBuilder {
                 vRoughness = getFloatTexture(name: "roughness", params: params, defaultVal: 0.0)
             }
             return GlassMaterial(kr: ConstantTexture(value: Spectrumf(constant: 1.0)), kt: ConstantTexture(value: Spectrumf(constant: 1.0)), uRoughness: uRoughness, vRoughness: vRoughness, index: eta, remapRoughness: remap)
+        } else if type == "thindielectric" {
+            let eta = getFloatTexture(name: "eta", params: params, defaultVal: 1.5)
+            return ThinDielectricMaterial(index: eta)
         } else if type == "conductor" {
             let eta = getSpectrumTexture(name: "eta", params: params, defaultVal: Spectrumf(values: [0.15, 0.15, 0.15, 1.0]))
             let k = getSpectrumTexture(name: "k", params: params, defaultVal: Spectrumf(values: [3.0, 3.0, 3.0, 1.0]))

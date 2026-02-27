@@ -104,6 +104,25 @@ public class GlassMaterial: Material {
     }
 }
 
+/// PBRT-style thin dielectric (sheet) interface.
+public class ThinDielectricMaterial: Material {
+    public let index: Texture<Float>
+
+    public init(index: Texture<Float>) {
+        self.index = index
+    }
+
+    public func computeBSDF(si: inout SurfaceInteraction) {
+        let eta = index.evaluate(si: si)
+        let bsdf = BSDF(si: si, eta: eta)
+        // CPU path keeps behavior simple; GPU path has dedicated thin-dielectric sampling.
+        let F = MathFresnel.frDielectric(cosThetaI: 1.0, etaI: 1.0, etaT: eta)
+        bsdf.add(SpecularReflection(r: Spectrumf(constant: F)))
+        bsdf.add(SpecularTransmission(t: Spectrumf(constant: max(0.0, 1.0 - F)), etaA: 1.0, etaB: 1.0))
+        si.bsdf = bsdf
+    }
+}
+
 // MARK: - CoatedDiffuseMaterial
 
 public class CoatedDiffuseMaterial: Material {

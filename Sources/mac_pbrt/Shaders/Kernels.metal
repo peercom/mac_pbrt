@@ -1868,6 +1868,81 @@ kernel void shade_surface(
             rays[index].active = false;
         }
         return;
+    } else if (mat.type == 5) { // ThinDielectric (PBRT ThinDielectricBxDF)
+        constexpr float thinRayEpsilon = 1e-4f;
+        float3 wo = -ray.direction;
+        float etaMaterial = max(1e-4f, mat.eta.x);
+
+        float3 ss = (abs(n.x) > 0.1f) ? normalize(cross(n, float3(0, 1, 0))) : normalize(cross(n, float3(1, 0, 0)));
+        float3 ts = cross(n, ss);
+        float3 wo_l = float3(dot(wo, ss), dot(wo, ts), dot(wo, n));
+
+        RNG rng;
+        init_rng(&rng, index, sampleIndex * 3812497ULL + as_type<uint>(ray.direction.x) + as_type<uint>(ray.direction.y));
+        float uc = rand_float(&rng);
+
+        float cosWo = max(1e-6f, abs(wo_l.z));
+        float R = fresnel_dielectric(cosWo, 1.0f, etaMaterial);
+        float T = 1.0f - R;
+        if (R < 1.0f) {
+            // PBRT thin-interface multiple internal reflections between the two sides.
+            R += (T * T) * R / max(1e-8f, 1.0f - R * R);
+            T = 1.0f - R;
+        }
+
+        float pr = R;
+        float pt = T;
+        float sum = pr + pt;
+        if (sum <= 1e-7f) { rays[index].active = false; return; }
+
+        float3 wi_l;
+        float3 wi;
+        float3 f_bounce;
+        float pdf;
+
+        if (uc < (pr / sum)) {
+            wi_l = float3(-wo_l.x, -wo_l.y, wo_l.z);
+            wi = normalize(wi_l.x * ss + wi_l.y * ts + wi_l.z * n);
+            pdf = pr / sum;
+            f_bounce = float3(R / max(1e-6f, abs(wi_l.z)));
+            rays[index].lastSpecularBounce = 1u;
+            rays[index].mediumIndex = ray.mediumIndex;
+        } else {
+            // Thin dielectric transmission keeps direction through the sheet (no refraction).
+            wi = -wo;
+            wi_l = float3(dot(wi, ss), dot(wi, ts), dot(wi, n));
+            pdf = pt / sum;
+            f_bounce = float3(T / max(1e-6f, abs(wi_l.z)));
+            rays[index].lastSpecularBounce = 1u;
+            rays[index].mediumIndex = ray.mediumIndex;
+        }
+
+        if (pdf <= 1e-8f || any(isnan(f_bounce)) || any(isinf(f_bounce))) {
+            rays[index].active = false;
+            return;
+        }
+
+        float3 updatedThroughput = rays[index].throughput * f_bounce * abs(wi_l.z) / pdf;
+        float bounceScale = abs(wi_l.z) / max(pdf, 1e-8f);
+        float4 updatedThroughputLambda = ray.throughputLambda;
+        updatedThroughputLambda.x *= sample_rgb_unbounded_spectrum_runtime(f_bounce, ray.lambda.x, rgb2specData) * bounceScale;
+        updatedThroughputLambda.y *= sample_rgb_unbounded_spectrum_runtime(f_bounce, ray.lambda.y, rgb2specData) * bounceScale;
+        updatedThroughputLambda.z *= sample_rgb_unbounded_spectrum_runtime(f_bounce, ray.lambda.z, rgb2specData) * bounceScale;
+        updatedThroughputLambda.w *= sample_rgb_unbounded_spectrum_runtime(f_bounce, ray.lambda.w, rgb2specData) * bounceScale;
+
+        float side = (dot(wi, n) >= 0.0f) ? 1.0f : -1.0f;
+        rays[index].origin = hit.p + n * (thinRayEpsilon * side);
+        rays[index].direction = wi;
+        rays[index].tMax = 1e30f;
+        rays[index].throughput = updatedThroughput;
+        rays[index].throughputLambda = updatedThroughputLambda;
+        rays[index].prevRU = ray.prevRU;
+        rays[index].prevRL = 0.0f;
+
+        if (!apply_russian_roulette(&rng, pathDepth, &rays[index].throughput, &rays[index].throughputLambda, rays[index].lambdaPDF)) {
+            rays[index].active = false;
+        }
+        return;
     } else if (mat.type == 3) { // Metal
         float3 ss = (abs(n.x) > 0.1f) ? normalize(cross(n, float3(0, 1, 0))) : normalize(cross(n, float3(1, 0, 0)));
         float3 ts = cross(n, ss);

@@ -361,6 +361,11 @@ public class WavefrontIntegrator: Integrator {
                         roughness = simd_float2(ur, vr)
                         let etaVal = glass.index.evaluate(si: dummySI)
                         eta = simd_float3(etaVal, etaVal, etaVal)
+                    } else if let thin = mat as? ThinDielectricMaterial {
+                        type = 5
+                        let etaVal = thin.index.evaluate(si: dummySI)
+                        eta = simd_float3(etaVal, etaVal, etaVal)
+                        albedoColor = simd_float3(1.0, 1.0, 1.0)
                     } else if let metal = mat as? MetalMaterial {
                         type = 3
                         albedoColor = metal.eta.evaluate(si: dummySI).toSIMD3()
@@ -495,6 +500,11 @@ public class WavefrontIntegrator: Integrator {
                         roughness = simd_float2(ur, vr)
                         let etaVal = glass.index.evaluate(si: dummySI)
                         eta = simd_float3(etaVal, etaVal, etaVal)
+                    } else if let thin = mat as? ThinDielectricMaterial {
+                        type = 5
+                        let etaVal = thin.index.evaluate(si: dummySI)
+                        eta = simd_float3(etaVal, etaVal, etaVal)
+                        albedoColor = simd_float3(1.0, 1.0, 1.0)
                     } else if let metal = mat as? MetalMaterial {
                         type = 3
                         albedoColor = metal.eta.evaluate(si: dummySI).toSIMD3()
