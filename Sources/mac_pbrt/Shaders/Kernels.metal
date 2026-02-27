@@ -1761,10 +1761,6 @@ kernel void shade_surface(
             if (uc < (pr / sum)) {
                 wi_l = -wo_l + 2.0f * dot(wo_l, wm) * wm;
                 if (wo_l.z * wi_l.z <= 0.0f) { rays[index].active = false; return; }
-                if (dot(wm, wi_l) * wi_l.z < 0.0f || dot(wm, wo_l) * wo_l.z < 0.0f) {
-                    rays[index].active = false;
-                    return;
-                }
                 wi = normalize(wi_l.x * ss + wi_l.y * ts + wi_l.z * n);
 
                 float pWm = trowbridge_reitz_visible_wm_pdf(wo_l, wm, alphax, alphay);
@@ -1792,10 +1788,6 @@ kernel void shade_surface(
                 if (wi_l.x == 0.0f && wi_l.y == 0.0f && wi_l.z == 0.0f) { rays[index].active = false; return; }
                 wi_l = normalize(wi_l);
                 if (wo_l.z * wi_l.z > 0.0f || wi_l.z == 0.0f) { rays[index].active = false; return; }
-                if (dot(wm, wi_l) * wi_l.z < 0.0f || dot(wm, wo_l) * wo_l.z < 0.0f) {
-                    rays[index].active = false;
-                    return;
-                }
                 wi = normalize(wi_l.x * ss + wi_l.y * ts + wi_l.z * n);
 
                 etap = etaRefract;
