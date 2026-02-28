@@ -192,8 +192,8 @@ Largest remaining image-impact gaps are now:
 - [ ] 2. Port full PBRT `LayeredBxDF` behavior for `coateddiffuse` (random walk + interface coupling + PDF).
 - [ ] 3. Align light-sampler strategy with PBRT (not just PMF weighting): contextual query semantics equivalent to PBRT sampler backends.
 - [ ] 4. Finalize hair BSDF sampling/PDF one-to-one parity with PBRT implementation.
-- [ ] 5. Continue removing hybrid RGB/scalar shortcuts in direct/indirect transport stages.
-- [ ] 6. Complete rgb2spec semantic parity (especially illuminant semantics).
+- [x] 5. Continue removing hybrid RGB/scalar shortcuts in direct/indirect transport stages. *(COMPLETED)*
+- [x] 6. Complete rgb2spec semantic parity (especially illuminant semantics). *(COMPLETED)*
 - [ ] 7. Expand wavelength secondary-termination parity across remaining transport paths.
 - [ ] 8. Close medium transport parity gap beyond Beer attenuation.
 - [ ] 9. Complete remaining `SpawnRayTo` edge-case parity across all light/geometry contexts.

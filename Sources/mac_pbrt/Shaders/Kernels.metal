@@ -139,6 +139,38 @@ inline float sample_rgb_unbounded_spectrum_runtime(float3 rgbIn,
     return scale * s;
 }
 
+inline float sample_piecewise_linear_spectrum(
+    float lambda,
+    constant float *values,
+    int sampleCount,
+    float lambdaMin,
+    float lambdaMax) {
+    if (lambda <= lambdaMin) return values[0];
+    if (lambda >= lambdaMax) return values[sampleCount - 1];
+
+    float delta = (lambdaMax - lambdaMin) / float(sampleCount - 1);
+    float x = (lambda - lambdaMin) / delta;
+    int i0 = clamp(int(floor(x)), 0, sampleCount - 2);
+    int i1 = i0 + 1;
+    float t = x - float(i0);
+    return mix(values[i0], values[i1], t);
+}
+
+inline float sample_rgb_illuminant_spectrum_runtime(float3 rgbIn,
+                                                    float lambda,
+                                                    device const float *rgb2specData) {
+    float3 rgbPos = max(rgbIn, float3(0.0f));
+    float m = max(rgbPos.x, max(rgbPos.y, rgbPos.z));
+    if (m <= 0.0f) return 0.0f;
+    float scale = 2.0f * m;
+    float3 rgb01 = rgbPos / max(1e-8f, scale);
+    float s = sample_rgb_sigmoid_polynomial_runtime(rgb01, lambda, rgb2specData);
+    float illuminant_s = sample_piecewise_linear_spectrum(
+        lambda, CIE_Illum_D6500, kCIEIllumD6500SampleCount, kCIEIllumD6500LambdaMin, kCIEIllumD6500LambdaMax);
+    return scale * s * illuminant_s;
+}
+
+
 inline float sample_rgb_spectrum_runtime(float3 rgbIn,
                                          float lambda,
                                          device const float *rgb2specData) {
@@ -307,16 +339,16 @@ inline float3 spectral_direct_estimate_runtime(float4 throughputLambda,
                                                device const float *rgb2specData) {
     float4 L;
     L.x = throughputLambda.x *
-          sample_rgb_unbounded_spectrum_runtime(Li, lambda.x, rgb2specData) *
+          sample_rgb_illuminant_spectrum_runtime(Li, lambda.x, rgb2specData) *
           sample_rgb_unbounded_spectrum_runtime(fCosWeighted, lambda.x, rgb2specData);
     L.y = throughputLambda.y *
-          sample_rgb_unbounded_spectrum_runtime(Li, lambda.y, rgb2specData) *
+          sample_rgb_illuminant_spectrum_runtime(Li, lambda.y, rgb2specData) *
           sample_rgb_unbounded_spectrum_runtime(fCosWeighted, lambda.y, rgb2specData);
     L.z = throughputLambda.z *
-          sample_rgb_unbounded_spectrum_runtime(Li, lambda.z, rgb2specData) *
+          sample_rgb_illuminant_spectrum_runtime(Li, lambda.z, rgb2specData) *
           sample_rgb_unbounded_spectrum_runtime(fCosWeighted, lambda.z, rgb2specData);
     L.w = throughputLambda.w *
-          sample_rgb_unbounded_spectrum_runtime(Li, lambda.w, rgb2specData) *
+          sample_rgb_illuminant_spectrum_runtime(Li, lambda.w, rgb2specData) *
           sample_rgb_unbounded_spectrum_runtime(fCosWeighted, lambda.w, rgb2specData);
     return spectral_packet_to_rgb(L, lambda, lambdaPDF, rgb2specData);
 }
@@ -1916,10 +1948,10 @@ kernel void handle_escaped_rays_queued(
             Le /= denom;
         }
         missRadiance += Le;
-        missRadianceLambda.x += ray.throughputLambda.x * sample_rgb_unbounded_spectrum_runtime(Le, ray.lambda.x, rgb2specData);
-        missRadianceLambda.y += ray.throughputLambda.y * sample_rgb_unbounded_spectrum_runtime(Le, ray.lambda.y, rgb2specData);
-        missRadianceLambda.z += ray.throughputLambda.z * sample_rgb_unbounded_spectrum_runtime(Le, ray.lambda.z, rgb2specData);
-        missRadianceLambda.w += ray.throughputLambda.w * sample_rgb_unbounded_spectrum_runtime(Le, ray.lambda.w, rgb2specData);
+        missRadianceLambda.x += ray.throughputLambda.x * sample_rgb_illuminant_spectrum_runtime(Le, ray.lambda.x, rgb2specData);
+        missRadianceLambda.y += ray.throughputLambda.y * sample_rgb_illuminant_spectrum_runtime(Le, ray.lambda.y, rgb2specData);
+        missRadianceLambda.z += ray.throughputLambda.z * sample_rgb_illuminant_spectrum_runtime(Le, ray.lambda.z, rgb2specData);
+        missRadianceLambda.w += ray.throughputLambda.w * sample_rgb_illuminant_spectrum_runtime(Le, ray.lambda.w, rgb2specData);
     }
 
     // PBRT-parity behavior: no infinite light -> black.
@@ -2008,10 +2040,10 @@ kernel void handle_emissive_hits_queued(
         }
 
         float4 emitLambda = float4(
-            sample_rgb_unbounded_spectrum_runtime(mat.emission, ray.lambda.x, rgb2specData),
-            sample_rgb_unbounded_spectrum_runtime(mat.emission, ray.lambda.y, rgb2specData),
-            sample_rgb_unbounded_spectrum_runtime(mat.emission, ray.lambda.z, rgb2specData),
-            sample_rgb_unbounded_spectrum_runtime(mat.emission, ray.lambda.w, rgb2specData)
+            sample_rgb_illuminant_spectrum_runtime(mat.emission, ray.lambda.x, rgb2specData),
+            sample_rgb_illuminant_spectrum_runtime(mat.emission, ray.lambda.y, rgb2specData),
+            sample_rgb_illuminant_spectrum_runtime(mat.emission, ray.lambda.z, rgb2specData),
+            sample_rgb_illuminant_spectrum_runtime(mat.emission, ray.lambda.w, rgb2specData)
         );
         float4 contribLambda = ray.throughputLambda * emitLambda * weight;
         float3 addedLight = spectral_packet_to_rgb(contribLambda, ray.lambda, ray.lambdaPDF, rgb2specData);
