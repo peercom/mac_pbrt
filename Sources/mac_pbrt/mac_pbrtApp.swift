@@ -102,6 +102,7 @@ enum MainLoader {
             let parsedCamera: Camera
 
             if ext == "gltf" || ext == "glb" {
+                // CLI glTF path reuses the same importer as UI so diagnostics/parity stay aligned.
                 let importer = GltfImporter(url: sceneURL, targetResolution: (x: 400, y: 300), debugLogging: importDebug)
                 let imported = try importer.load()
 
@@ -123,6 +124,7 @@ enum MainLoader {
                     return
                 }
                 if importOnly {
+                    // Useful for validating asset packs and URI resolution without paying render cost.
                     print("Import-only complete.")
                     return
                 }

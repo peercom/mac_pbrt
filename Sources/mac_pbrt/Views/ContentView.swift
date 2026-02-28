@@ -572,6 +572,7 @@ struct ContentView: View {
         let customSceneURL = loadedSceneURL
 
         Task.detached(priority: .userInitiated) {
+            // Detached task keeps heavy parse/build/render work off the main actor.
             var scene: PBRTScene
             var camera: Camera
             var res = (x: currentWidth, y: currentHeight)
@@ -579,6 +580,7 @@ struct ContentView: View {
 
             do {
                 if let targetURL = customSceneURL {
+                    // Unified parse path: PBRT parser for .pbrt, glTF importer for .gltf/.glb.
                     let parsed = try parseScene(url: targetURL, resolution: res)
                     scene = parsed.scene
                     camera = parsed.camera
@@ -682,6 +684,7 @@ struct ContentView: View {
                 let now = Date()
                 var previewImage: CGImage?
 
+                // Throttle preview conversion; film->image is expensive relative to progress callbacks.
                 if now.timeIntervalSince(lastUpdateTime) >= 0.5 || p >= 1.0 {
                     previewImage = film.makeImage(exposure: currentExposure)
                     lastUpdateTime = now

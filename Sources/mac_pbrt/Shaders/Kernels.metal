@@ -904,7 +904,7 @@ inline float light_context_importance(float3 p,
                                       GPU_Light light,
                                       uint emissiveTriangleCount,
                                       float basePMF) {
-    (void)basePMF;
+    float base = max(basePMF, 0.0f);
     float ctx = 1.0f;
     switch (light.type) {
         case 0: // point
@@ -916,13 +916,12 @@ inline float light_context_importance(float3 p,
             float3 wi = toLight * rsqrt(dist2);
             float cosSurf = abs(dot(n, wi));
             ctx = max(0.0f, cosSurf / dist2);
-            break;
+            return base * max(0.0f, ctx);
         }
         case 1: // distant
             // PBRT treats distant lights like other infinite lights for
             // light-sampler bucketing; keep contextual weight neutral.
-            ctx = 1.0f;
-            break;
+            return 1.0f;
         case 6: { // area-like bucket
             if (emissiveTriangleCount > 0u) {
                 // Triangle-level importance is handled by emissiveTriangleCDF.
@@ -936,14 +935,13 @@ inline float light_context_importance(float3 p,
                 float cosLight = max(0.0f, dot(nLight, -wi));
                 ctx = max(0.0f, (cosSurf * cosLight) / dist2);
             }
-            break;
+            return base * max(0.0f, ctx);
         }
         case 2: // infinite
         default:
-            ctx = 1.0f;
-            break;
+            return 1.0f;
     }
-    return ctx;
+    return base * max(0.0f, ctx);
 }
 
 inline bool is_infinite_bucket_light(uint lightType) {
@@ -1059,7 +1057,7 @@ inline void sample_light_index_contextual(device const float *lightPMF,
     uint idx = lightCount - 1u;
     bool found = false;
     for (uint i = 0u; i < lightCount; ++i) {
-        bool isInfinite = (lights[i].type == 2);
+        bool isInfinite = is_infinite_bucket_light(lights[i].type);
         if (isInfinite != chooseInfinite) continue;
         float w = light_context_importance(p, n, lights[i], emissiveTriangleCount,
                                            light_pmf_at(lightPMF, lightCount, i));
@@ -1072,7 +1070,7 @@ inline void sample_light_index_contextual(device const float *lightPMF,
     }
     if (!found) {
         for (int i = int(lightCount) - 1; i >= 0; --i) {
-            bool isInfinite = (lights[uint(i)].type == 2);
+            bool isInfinite = is_infinite_bucket_light(lights[uint(i)].type);
             if (isInfinite == chooseInfinite) {
                 idx = uint(i);
                 break;
@@ -1480,6 +1478,108 @@ inline void sample_emissive_triangle(thread RNG* rng,
                              L, Li, dist, p_light, pLightDummy, nLightDummy);
 }
 
+inline void sample_emissive_triangle_for_light(thread RNG* rng,
+                                               float3 hitP,
+                                               device GPU_EmissiveTriangle *emissiveTriangles,
+                                               device float *emissiveTriangleCDF,
+                                               uint emissiveTriangleCount,
+                                               uint start,
+                                               uint end,
+                                               float uPick,
+                                               thread float3& L,
+                                               thread float3& Li,
+                                               thread float& dist,
+                                               thread float& p_light,
+                                               thread float3& pLightOut,
+                                               thread float3& nLightOut) {
+    if (start >= end || end > emissiveTriangleCount) {
+        L = float3(0.0f, 1.0f, 0.0f);
+        Li = float3(0.0f);
+        dist = 1e30f;
+        p_light = 0.0f;
+        pLightOut = hitP;
+        nLightOut = float3(0.0f, 1.0f, 0.0f);
+        return;
+    }
+
+    float cdfStart = (start > 0u) ? emissiveTriangleCDF[start - 1u] : 0.0f;
+    float cdfEnd = emissiveTriangleCDF[end - 1u];
+    if (!(cdfEnd > cdfStart)) {
+        L = float3(0.0f, 1.0f, 0.0f);
+        Li = float3(0.0f);
+        dist = 1e30f;
+        p_light = 0.0f;
+        pLightOut = hitP;
+        nLightOut = float3(0.0f, 1.0f, 0.0f);
+        return;
+    }
+    uPick = clamp(uPick, 0.0f, 0.99999994f);
+    float target = mix(cdfStart, cdfEnd, uPick);
+    uint first = start;
+    uint len = end - start;
+    while (len > 0) {
+        uint halfLen = len >> 1;
+        uint middle = first + halfLen;
+        if (emissiveTriangleCDF[middle] < target) {
+            first = middle + 1;
+            len -= halfLen + 1;
+        } else {
+            len = halfLen;
+        }
+    }
+    uint selected = min(first, end - 1);
+    GPU_EmissiveTriangle tri = emissiveTriangles[selected];
+    if (tri.area <= 1e-8f) {
+        L = float3(0.0f, 1.0f, 0.0f);
+        Li = float3(0.0f);
+        dist = 1e30f;
+        p_light = 0.0f;
+        pLightOut = hitP;
+        nLightOut = float3(0.0f, 1.0f, 0.0f);
+        return;
+    }
+
+    float u1 = rand_float(rng);
+    float u2 = rand_float(rng);
+    float su1 = sqrt(u1);
+    float b0 = 1.0f - su1;
+    float b1 = su1 * (1.0f - u2);
+    float b2 = su1 * u2;
+
+    float3 pLight = tri.p0 * b0 + tri.p1 * b1 + tri.p2 * b2;
+    pLightOut = pLight;
+    float3 toLight = pLight - hitP;
+    dist = length(toLight);
+    if (dist <= 1e-6f) {
+        L = float3(0.0f, 1.0f, 0.0f);
+        Li = float3(0.0f);
+        dist = 1e30f;
+        p_light = 0.0f;
+        pLightOut = hitP;
+        nLightOut = float3(0.0f, 1.0f, 0.0f);
+        return;
+    }
+    L = toLight / dist;
+
+    float3 nLight = normalize(cross(tri.p1 - tri.p0, tri.p2 - tri.p0));
+    nLightOut = nLight;
+    float cosThetaLight = emissive_triangle_cos_theta(tri, L);
+    if (cosThetaLight <= 0.0f) {
+        Li = float3(0.0f);
+        p_light = 0.0f;
+        return;
+    }
+
+    float cdfHi = emissiveTriangleCDF[selected];
+    float cdfLo = (selected > start) ? emissiveTriangleCDF[selected - 1] : cdfStart;
+    cdfHi = (cdfHi - cdfStart) / max(1e-8f, cdfEnd - cdfStart);
+    cdfLo = (cdfLo - cdfStart) / max(1e-8f, cdfEnd - cdfStart);
+    float triPMF = max(0.0f, cdfHi - cdfLo);
+    float pA = triPMF * (1.0f / tri.area);
+    p_light = max(0.0f, pA * dist * dist / max(cosThetaLight, 1e-8f));
+    Li = tri.emission;
+}
+
 inline float3 clamp_firefly(float3 L, float maxLuminance) {
     float lum = 0.2126f * L.x + 0.7152f * L.y + 0.0722f * L.z;
     if (lum > maxLuminance) {
@@ -1736,7 +1836,7 @@ kernel void handle_escaped_rays_queued(
     float4 missRadianceLambda = float4(0.0f);
     bool hasInfinite = false;
     constexpr sampler linearSampler(coord::normalized, filter::linear, address::clamp_to_edge);
-    float4 r_u = max(ray.prevRU, float4(1e-8f));
+    float4 r_u = max(ray.prevRU, float4(0.0f));
     float4 r_l = max(ray.prevRL, float4(0.0f));
 
     for (uint i = 0; i < lightCount; ++i) {
@@ -1806,6 +1906,7 @@ kernel void handle_emissive_hits_queued(
     device GPU_Light *lights [[buffer(15)]],
     constant uint &lightCount [[buffer(16)]],
     device const float *lightPMF [[buffer(17)]],
+    device int *emissiveTriangleToAreaLightIndex [[buffer(18)]],
     uint tid [[thread_position_in_grid]]
 ) {
     uint count = atomic_load_explicit(&activeRayCount[0], memory_order_relaxed);
@@ -1822,7 +1923,7 @@ kernel void handle_emissive_hits_queued(
     GPU_Material mat = materials[inst.materialIndex];
 
     if (length(mat.emission) > 0.0f) {
-        float4 r_u = max(ray.prevRU, float4(1e-8f));
+        float4 r_u = max(ray.prevRU, float4(0.0f));
         float4 r_l = max(ray.prevRL, float4(0.0f));
         float weight = 1.0f / max(1e-8f, spectrum_average(r_u));
         if (pathDepth != 0u && ray.lastSpecularBounce == 0 && emissiveTriangleCount > 0) {
@@ -1844,23 +1945,14 @@ kernel void handle_emissive_hits_queued(
             float triPMF = max(0.0f, cdfHi - cdfLo);
             float pA = triPMF / max(tri.area, 1e-8f);
             float p_l = max(0.0f, pA * dist * dist / max(cosThetaLight, 1e-8f));
-            if (lightCount > 0u) {
-                uint areaLightIndex = lightCount - 1u;
-                bool foundAreaLight = false;
-                for (uint li = 0u; li < lightCount; ++li) {
-                    if (lights[li].type == 6) {
-                        areaLightIndex = li;
-                        foundAreaLight = true;
-                        break;
-                    }
-                }
-                if (foundAreaLight) {
-                    float3 ctxN = ray.prevSurfaceNormal;
-                    float lightChoicePDF = (dot(ctxN, ctxN) > 1e-8f)
-                        ? light_context_pmf_at(lightPMF, lightCount, lights, ray.prevSurfacePoint, normalize(ctxN), emissiveTriangleCount, areaLightIndex)
-                        : light_pmf_at(lightPMF, lightCount, areaLightIndex);
-                    p_l *= lightChoicePDF;
-                }
+            int areaLightIndexInt = emissiveTriangleToAreaLightIndex[emissiveIndex];
+            if (lightCount > 0u && areaLightIndexInt >= 0 && uint(areaLightIndexInt) < lightCount) {
+                uint areaLightIndex = uint(areaLightIndexInt);
+                float3 ctxN = ray.prevSurfaceNormal;
+                float lightChoicePDF = (dot(ctxN, ctxN) > 1e-8f)
+                    ? light_context_pmf_at(lightPMF, lightCount, lights, ray.prevSurfacePoint, normalize(ctxN), emissiveTriangleCount, areaLightIndex)
+                    : light_pmf_at(lightPMF, lightCount, areaLightIndex);
+                p_l *= lightChoicePDF;
             }
             float denom = max(1e-8f, spectrum_average(r_u + r_l * p_l));
             weight = 1.0f / denom;
@@ -2004,7 +2096,7 @@ kernel void accumulate_shadow_contributions_queued(
     if (tid >= count) return;
     if (shadowVisibility[tid] == 0u) return;
     GPU_ShadowRay s = shadowRays[tid];
-    float4 r_u = max(s.r_u, float4(1e-8f));
+    float4 r_u = max(s.r_u, float4(0.0f));
     float4 r_l = max(s.r_l, float4(0.0f));
     float denom = max(1e-8f, spectrum_average(r_u + r_l));
     pixels[s.pixelIndex].color += float4(s.contribution / denom, 1.0f);
@@ -2215,7 +2307,16 @@ kernel void shade_surface(
                         // Match PBRT's single direct-light strategy: sample one emissive primitive
                         // when the chosen light is area-like, instead of running a second NEE loop.
                         float uPick = rand_float(&rng_dl);
-                        sample_emissive_triangle(&rng_dl, hit.p, emissiveTriangles, emissiveTriangleCDF, emissiveTriangleCount, uPick, L, Li, dist, p_light_area, lightPoint, lightNormal);
+                        uint rangeStart = uint(max(0.0f, floor(light.position.x + 0.5f)));
+                        uint rangeEnd = uint(max(0.0f, floor(light.position.y + 0.5f)));
+                        if (rangeStart < rangeEnd && rangeEnd <= emissiveTriangleCount) {
+                            sample_emissive_triangle_for_light(&rng_dl, hit.p, emissiveTriangles,
+                                                               emissiveTriangleCDF, emissiveTriangleCount,
+                                                               rangeStart, rangeEnd, uPick,
+                                                               L, Li, dist, p_light_area, lightPoint, lightNormal);
+                        } else {
+                            sample_emissive_triangle(&rng_dl, hit.p, emissiveTriangles, emissiveTriangleCDF, emissiveTriangleCount, uPick, L, Li, dist, p_light_area, lightPoint, lightNormal);
+                        }
                     } else {
                         sample_area_light(&rng_dl, hit.p, light, L, Li, dist, p_light_area, lightPoint, lightNormal);
                     }
@@ -2305,8 +2406,8 @@ kernel void shade_surface(
                 if (lights[i].type == 2) lightPDF = p_light_infinite * lightChoicePMF;
                 else if (lights[i].type == 6) lightPDF = p_light_area * lightChoicePMF;
                 float bsdfPDF = useMIS ? p_bsdf_dl : 0.0f;
-                float4 r_u_shadow = max(ray.prevRU, float4(1e-8f)) * bsdfPDF;
-                float4 r_l_shadow = max(ray.prevRU, float4(1e-8f)) * lightPDF;
+                float4 r_u_shadow = max(ray.prevRU, float4(0.0f)) * bsdfPDF;
+                float4 r_l_shadow = max(ray.prevRU, float4(0.0f)) * lightPDF;
 
                 float3 fCosWeighted = f_dl * absCosTheta(wi_l_dl);
                 float3 unoccluded = spectral_direct_estimate_runtime(ray.throughputLambda, ray.lambda, lambdaPDFLocal, Li, fCosWeighted, rgb2specData);
@@ -2663,7 +2764,16 @@ kernel void shade_surface(
             } else if (light.type == 6) { // Diffuse area (approximate center+normal model)
                 if (emissiveTriangleCount > 0) {
                     float uPick = rand_float(&rng_dl);
-                    sample_emissive_triangle(&rng_dl, hit.p, emissiveTriangles, emissiveTriangleCDF, emissiveTriangleCount, uPick, L, Li, dist, p_light_area, lightPoint, lightNormal);
+                    uint rangeStart = uint(max(0.0f, floor(light.position.x + 0.5f)));
+                    uint rangeEnd = uint(max(0.0f, floor(light.position.y + 0.5f)));
+                    if (rangeStart < rangeEnd && rangeEnd <= emissiveTriangleCount) {
+                        sample_emissive_triangle_for_light(&rng_dl, hit.p, emissiveTriangles,
+                                                           emissiveTriangleCDF, emissiveTriangleCount,
+                                                           rangeStart, rangeEnd, uPick,
+                                                           L, Li, dist, p_light_area, lightPoint, lightNormal);
+                    } else {
+                        sample_emissive_triangle(&rng_dl, hit.p, emissiveTriangles, emissiveTriangleCDF, emissiveTriangleCount, uPick, L, Li, dist, p_light_area, lightPoint, lightNormal);
+                    }
                 } else {
                     sample_area_light(&rng_dl, hit.p, light, L, Li, dist, p_light_area, lightPoint, lightNormal);
                 }
@@ -2762,8 +2872,8 @@ kernel void shade_surface(
                     if (lights[i].type == 2) lightPDF = p_light_infinite * lightChoicePMF;
                     else if (lights[i].type == 6) lightPDF = p_light_area * lightChoicePMF;
                     float bsdfPDF = useMIS ? p_spec : 0.0f;
-                    float4 r_u_shadow = max(ray.prevRU, float4(1e-8f)) * bsdfPDF;
-                    float4 r_l_shadow = max(ray.prevRU, float4(1e-8f)) * lightPDF;
+                    float4 r_u_shadow = max(ray.prevRU, float4(0.0f)) * bsdfPDF;
+                    float4 r_l_shadow = max(ray.prevRU, float4(0.0f)) * lightPDF;
                     float3 fCosWeighted = f_light * cosTheta;
                     float3 unoccluded = spectral_direct_estimate_runtime(ray.throughputLambda, ray.lambda, ray.lambdaPDF, Li, fCosWeighted, rgb2specData);
 
@@ -2864,7 +2974,7 @@ kernel void shade_surface(
                                     s.pixelIndex = index;
                                     s.contribution = unoccludedEmit;
                                     s.pad0 = 0.0f;
-                                    s.r_u = max(ray.prevRU, float4(1e-8f));
+                                    s.r_u = max(ray.prevRU, float4(0.0f));
                                     s.r_l = float4(0.0f);
                                     shadowRays[out] = s;
                                 } else {
@@ -3046,7 +3156,16 @@ kernel void shade_surface(
             } else if (light.type == 6) { // Diffuse area (approximate center+normal model)
                 if (emissiveTriangleCount > 0) {
                     float uPick = rand_float(&rng_dl);
-                    sample_emissive_triangle(&rng_dl, hit.p, emissiveTriangles, emissiveTriangleCDF, emissiveTriangleCount, uPick, L, Li, dist, p_light_area, lightPoint, lightNormal);
+                    uint rangeStart = uint(max(0.0f, floor(light.position.x + 0.5f)));
+                    uint rangeEnd = uint(max(0.0f, floor(light.position.y + 0.5f)));
+                    if (rangeStart < rangeEnd && rangeEnd <= emissiveTriangleCount) {
+                        sample_emissive_triangle_for_light(&rng_dl, hit.p, emissiveTriangles,
+                                                           emissiveTriangleCDF, emissiveTriangleCount,
+                                                           rangeStart, rangeEnd, uPick,
+                                                           L, Li, dist, p_light_area, lightPoint, lightNormal);
+                    } else {
+                        sample_emissive_triangle(&rng_dl, hit.p, emissiveTriangles, emissiveTriangleCDF, emissiveTriangleCount, uPick, L, Li, dist, p_light_area, lightPoint, lightNormal);
+                    }
                 } else {
                     sample_area_light(&rng_dl, hit.p, light, L, Li, dist, p_light_area, lightPoint, lightNormal);
                 }
@@ -3176,8 +3295,8 @@ kernel void shade_surface(
                         bsdfPDF = basePdf;
                     }
                 }
-                float4 r_u_shadow = max(ray.prevRU, float4(1e-8f)) * bsdfPDF;
-                float4 r_l_shadow = max(ray.prevRU, float4(1e-8f)) * lightPDF;
+                float4 r_u_shadow = max(ray.prevRU, float4(0.0f)) * bsdfPDF;
+                float4 r_l_shadow = max(ray.prevRU, float4(0.0f)) * lightPDF;
                 float3 fCosWeighted = (f_diffuse + f_specular) * cosTheta;
                 float3 unoccluded = spectral_direct_estimate_runtime(ray.throughputLambda, ray.lambda, ray.lambdaPDF, Li, fCosWeighted, rgb2specData);
 
@@ -3294,7 +3413,7 @@ kernel void shade_surface(
                                 s.pixelIndex = index;
                                 s.contribution = unoccludedEmit;
                                 s.pad0 = 0.0f;
-                                s.r_u = max(ray.prevRU, float4(1e-8f));
+                                s.r_u = max(ray.prevRU, float4(0.0f));
                                 s.r_l = float4(0.0f);
                                 shadowRays[out] = s;
                             } else {
@@ -3567,7 +3686,16 @@ kernel void shade_surface(
             } else if (light.type == 6) {
                 if (emissiveTriangleCount > 0) {
                     float uPick = rand_float(&rng_dl);
-                    sample_emissive_triangle(&rng_dl, hit.p, emissiveTriangles, emissiveTriangleCDF, emissiveTriangleCount, uPick, L, Li, dist, p_light_area, lightPoint, lightNormal);
+                    uint rangeStart = uint(max(0.0f, floor(light.position.x + 0.5f)));
+                    uint rangeEnd = uint(max(0.0f, floor(light.position.y + 0.5f)));
+                    if (rangeStart < rangeEnd && rangeEnd <= emissiveTriangleCount) {
+                        sample_emissive_triangle_for_light(&rng_dl, hit.p, emissiveTriangles,
+                                                           emissiveTriangleCDF, emissiveTriangleCount,
+                                                           rangeStart, rangeEnd, uPick,
+                                                           L, Li, dist, p_light_area, lightPoint, lightNormal);
+                    } else {
+                        sample_emissive_triangle(&rng_dl, hit.p, emissiveTriangles, emissiveTriangleCDF, emissiveTriangleCount, uPick, L, Li, dist, p_light_area, lightPoint, lightNormal);
+                    }
                 } else {
                     sample_area_light(&rng_dl, hit.p, light, L, Li, dist, p_light_area, lightPoint, lightNormal);
                 }
@@ -3596,8 +3724,8 @@ kernel void shade_surface(
             else if (lights[i].type == 6) lightPDF = p_light_area * lightChoicePMF;
             float hairPDF = hair_bsdf_pdf_approx(wo_l, wi_l_dl, h, eta, sigma_a, beta_m, beta_n, alpha);
             float bsdfPDF = useMIS ? hairPDF : 0.0f;
-            float4 r_u_shadow = max(ray.prevRU, float4(1e-8f)) * bsdfPDF;
-            float4 r_l_shadow = max(ray.prevRU, float4(1e-8f)) * lightPDF;
+            float4 r_u_shadow = max(ray.prevRU, float4(0.0f)) * bsdfPDF;
+            float4 r_l_shadow = max(ray.prevRU, float4(0.0f)) * lightPDF;
             float3 fCosWeighted = f_hair * abs(wi_l_dl.z);
             float3 unoccluded = spectral_direct_estimate_runtime(ray.throughputLambda, ray.lambda, ray.lambdaPDF, Li, fCosWeighted, rgb2specData);
             float3 shadowOrigin;
@@ -3771,7 +3899,16 @@ kernel void shade_surface(
             } else if (light.type == 6) { // Diffuse area (approximate center+normal model)
                 if (emissiveTriangleCount > 0) {
                     float uPick = rand_float(&rng_dl);
-                    sample_emissive_triangle(&rng_dl, hit.p, emissiveTriangles, emissiveTriangleCDF, emissiveTriangleCount, uPick, L, Li, dist, p_light_area, lightPoint, lightNormal);
+                    uint rangeStart = uint(max(0.0f, floor(light.position.x + 0.5f)));
+                    uint rangeEnd = uint(max(0.0f, floor(light.position.y + 0.5f)));
+                    if (rangeStart < rangeEnd && rangeEnd <= emissiveTriangleCount) {
+                        sample_emissive_triangle_for_light(&rng_dl, hit.p, emissiveTriangles,
+                                                           emissiveTriangleCDF, emissiveTriangleCount,
+                                                           rangeStart, rangeEnd, uPick,
+                                                           L, Li, dist, p_light_area, lightPoint, lightNormal);
+                    } else {
+                        sample_emissive_triangle(&rng_dl, hit.p, emissiveTriangles, emissiveTriangleCDF, emissiveTriangleCount, uPick, L, Li, dist, p_light_area, lightPoint, lightNormal);
+                    }
                 } else {
                     sample_area_light(&rng_dl, hit.p, light, L, Li, dist, p_light_area, lightPoint, lightNormal);
                 }
@@ -3867,8 +4004,8 @@ kernel void shade_surface(
             else if (lights[i].type == 6) lightPDF = p_light_area * lightChoicePMF;
             float p_bsdf = cosTheta * (1.0f / M_PI_F);
             float bsdfPDF = useMIS ? p_bsdf : 0.0f;
-            float4 r_u_shadow = max(ray.prevRU, float4(1e-8f)) * bsdfPDF;
-            float4 r_l_shadow = max(ray.prevRU, float4(1e-8f)) * lightPDF;
+            float4 r_u_shadow = max(ray.prevRU, float4(0.0f)) * bsdfPDF;
+            float4 r_l_shadow = max(ray.prevRU, float4(0.0f)) * lightPDF;
             float3 fCosWeighted = albedo * cosTheta * (1.0f / M_PI_F);
             float3 unoccluded = spectral_direct_estimate_runtime(ray.throughputLambda, ray.lambda, ray.lambdaPDF, Li, fCosWeighted, rgb2specData);
 
@@ -3958,7 +4095,7 @@ kernel void shade_surface(
                             sray.pixelIndex = index;
                             sray.contribution = unoccludedEmit;
                             sray.pad0 = 0.0f;
-                            sray.r_u = max(ray.prevRU, float4(1e-8f));
+                            sray.r_u = max(ray.prevRU, float4(0.0f));
                             sray.r_l = float4(0.0f);
                             shadowRays[out] = sray;
                         } else {

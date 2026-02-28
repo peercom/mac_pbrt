@@ -158,6 +158,7 @@ public final class GltfImporter {
         nodes.reserveCapacity(nodeDefs.count)
 
         for (idx, nodeDef) in nodeDefs.enumerated() {
+            // Preserve glTF node-local transform exactly; world transforms are expanded later.
             let transform = nodeLocalTransform(nodeDef)
             let lightIndex = parseNodeLightExtension(nodeDef)
             if lightIndex != nil && lightIndex! >= lights.count {
@@ -457,6 +458,7 @@ public final class GltfImporter {
     }
 
     private func buildPBRTScene(from rlScene: RayLoomScene) -> (PBRTScene, Camera) {
+        // Convert DAG/hierarchy into per-node world matrices once, then consume for mesh/camera/light conversion.
         let worldMatrices = computeWorldMatrices(nodes: rlScene.nodes, roots: rlScene.rootNodeIndices)
 
         var primitives: [Primitive] = []
@@ -642,6 +644,7 @@ public final class GltfImporter {
         func dfs(_ idx: Int, _ parent: simd_float4x4) {
             guard idx >= 0, idx < nodes.count else { return }
             let node = nodes[idx]
+            // glTF composes child world as parent * local (column-major convention).
             let world = simd_mul(parent, node.localTransform)
             result[idx] = world
             for child in node.children {
@@ -692,6 +695,7 @@ public final class GltfImporter {
             simd_float4(0, 0, 0, 1)
         )
 
+        // glTF TRS order is T * R * S.
         return simd_mul(simd_mul(translation, rotation), scale)
     }
 
@@ -743,6 +747,7 @@ public final class GltfImporter {
             if i0 < positions.count && i1 < positions.count && i2 < positions.count {
                 let e1 = positions[i1] - positions[i0]
                 let e2 = positions[i2] - positions[i0]
+                // Face normal weighted by triangle area (magnitude of cross product).
                 let n = simd_cross(e1, e2)
                 normals[i0] += n
                 normals[i1] += n
@@ -795,6 +800,7 @@ public final class GltfImporter {
                 let denom = (x1 * y2 - x2 * y1)
                 let r: Float = abs(denom) > 1e-8 ? (1.0 / denom) : 0
 
+                // Standard UV gradient tangent basis accumulation (MikkTSpace-style shape).
                 let sdir = (e1 * y2 - e2 * y1) * r
                 let tdir = (e2 * x1 - e1 * x2) * r
 
@@ -814,6 +820,7 @@ public final class GltfImporter {
         for idx in positions.indices {
             let n = normals[idx]
             let t = tan1[idx]
+            // Gram-Schmidt orthogonalize T against N, then encode handedness in .w.
             let tangent = simd_normalize(t - n * simd_dot(n, t))
             let handedness: Float = simd_dot(simd_cross(n, t), tan2[idx]) < 0 ? -1 : 1
             tangents[idx] = simd_float4(tangent.x, tangent.y, tangent.z, handedness)

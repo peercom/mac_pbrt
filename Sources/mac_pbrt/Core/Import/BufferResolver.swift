@@ -165,6 +165,7 @@ public final class GltfBufferResolver {
             throw GltfBufferResolverError.unsupportedAccessorType(accessor.type)
         }
 
+        // Accessors can be tightly packed or interleaved; layout is resolved once and reused per element.
         let (baseData, stride, startOffset) = try accessorDataLayout(accessor: accessor)
         var output: [UInt32] = []
         output.reserveCapacity(accessor.count)
@@ -196,6 +197,7 @@ public final class GltfBufferResolver {
 
         let laneCount = lanes(for: expectedType)
         let componentSize = sizeOfComponent(accessor.componentType)
+        // Stride comes from bufferView.byteStride when interleaved, otherwise element byte size.
         let (baseData, stride, startOffset) = try accessorDataLayout(accessor: accessor)
         var output = [Float](repeating: 0, count: accessor.count * laneCount)
 
@@ -230,6 +232,7 @@ public final class GltfBufferResolver {
         let stride = view.byteStride ?? elementByteSize
         let startOffset = accessor.byteOffset ?? 0
 
+        // Validate once here so decode loops can stay branch-light and fast.
         if startOffset < 0 || startOffset + elementByteSize > data.count {
             throw GltfBufferResolverError.outOfBounds
         }

@@ -78,6 +78,11 @@ Largest remaining image-impact gaps are now:
   - Visibility rays now use explicit shadow segment setup with source-side offset and finite-light endpoint offseting in active one-light paths, including point-like finite lights.
   - Escaped-ray and emissive-hit MIS now use an explicit stored previous-surface context point (`prevSurfacePoint`) for light-choice PMF queries instead of the spawned ray origin, matching PBRT's `prevIntrCtx.pi` semantics more closely.
   - The stored context normal for escaped/emissive MIS is now geometric normal aligned (`prevSurfaceNormal = geom_n`), matching PBRT `LightSampleContext.n` usage better than shading-normal storage.
+  - Emissive-hit MIS no longer scans for the first area light in-kernel; it now receives explicit area-light index binding from the host for deterministic light-choice PMF evaluation.
+  - Emissive-triangle area lighting now carries per-emitter identity in the synthetic area-light set (one synthetic light per emissive emitter slot), and direct-light/emissive-hit paths use emitter-specific triangle ranges and triangle-to-area-light mapping for MIS consistency.
+  - Fixed contextual light-bucket sampling logic to consistently treat distant lights as part of the infinite bucket in all selection paths (`is_infinite_bucket_light`), removing a remaining `type == 2` hard-check mismatch.
+  - Contextual bounded-light weighting now includes host power PMF in bounded-bucket importance (while infinite bucket remains count-uniform), reducing mismatch with PBRT-style power-aware light-sampler behavior.
+  - Removed non-reference `1e-8` floor on carried MIS state (`r_u/r_l`) in escaped/emissive/shadow direct-light paths; now preserves true state values (with epsilon only in final denominator guards), aligning with PBRT wavefront estimator semantics.
   - Fallback analytic area-light sampling (when emissive triangles are unavailable) now has a sphere-aware mode for spherical emitters; this reduces a known under-brightness bias from single-normal disk approximation on sphere lights.
   - Remaining gap: this is PBRT-structure-aligned but still not a full semantic port of `SpawnRayTo(...)` across all light/geometry contexts.
   - Evidence: `Sources/mac_pbrt/Shaders/Kernels.metal` (`setup_shadow_segment(...)` and direct-light branches), PBRT reference in `pbrt-v4/src/pbrt/wavefront/surfscatter.cpp:309`.
@@ -162,6 +167,61 @@ Largest remaining image-impact gaps are now:
 - Impact:
   - Can increase variance or skew contribution weights for strongly colored emitters.
 
+### P1-6. Curve and BilinearPatch Geometries Are Approximated via Tessellation
+- PBRT behavior:
+  - Evaluates `Curve` (flat, cylinder, ribbon) and `BilinearPatch` intersections intrinsically (analytically or via ray marching) inside its BVH.
+  - Evidence: `pbrt-v4/src/pbrt/shapes.h` and `shapes.cpp`.
+- Current Swift/Metal behavior:
+  - Converts `curve` and `bilinearmesh` definitions into coarse `TriangleMesh` primitives at scene build time.
+  - Evidence: `Sources/mac_pbrt/Core/SceneBuilder.swift` and `Sources/mac_pbrt/Core/Shapes/Curve.swift`.
+- Impact:
+  - Significant memory footprint increase and loss of geometric fidelity for hair-heavy scenes or high-curvature surfaces.
+
+### P2-1. Camera Model Emulation Lacks Depth of Field and Ray Differentials
+- PBRT behavior:
+  - `PerspectiveCamera` implements full PBRT camera sample generation, depth of field (lens simulation), and full ray differentials. Includes other models like `RealisticCamera` and `Orthographic`.
+  - Evidence: `pbrt-v4/src/pbrt/cameras.h` and `cameras.cpp`.
+- Current Swift/Metal behavior:
+  - `PerspectiveCamera` implements only pinhole projection. Depth of field is explicitly omitted in `generateRay`. No other cameras are available.
+  - Evidence: `Sources/mac_pbrt/Core/PerspectiveCamera.swift`.
+- Impact:
+  - Precludes physically-based lens simulations and limits scene rendering match for cinematic/non-pinhole setups.
+
+### P2-2. Legacy Shapes Retained (V3 Parity vs V4)
+- PBRT behavior:
+  - PBRT-v4 removed `Cone`, `Paraboloid`, and `Hyperboloid` from its core shape library.
+- Current Swift/Metal behavior:
+  - `SceneBuilder` and shape modules continue to support these quadrics.
+  - Evidence: `Sources/mac_pbrt/Core/Shapes/Cone.swift`, `SceneBuilder.swift`.
+- Impact:
+  - No direct negative impact on V4 parity, but represents legacy code paths not used in modern V4 scenes.
+
+### P1-7. GPU Architecture: Mega-Kernels vs Sub-Queues (AOS vs SOA)
+- PBRT behavior:
+  - The PBRT-v4 wavefront uses highly specialized Structure of Arrays (SOA) queues (e.g., `MaterialEvalWorkItem` per-Material, `MediumScatterWorkItem`, `SubsurfaceScatterWorkItem`).
+  - Evidence: `pbrt-v4/src/pbrt/wavefront/workitems.h`.
+- Current Swift/Metal behavior:
+  - Ray payloads and intersections use Array of Structures (AOS) buffers (`GPU_Ray`, `GPU_Intersection`). BSDFs are evaluated dynamically in a massive `shade_surface` mega-kernel with dynamic branching.
+  - Evidence: `Sources/mac_pbrt/Shaders/Kernels.metal`.
+- Impact:
+  - High GPU register pressure and severe warp divergence on scenes with high material heterogeneity.
+
+### P1-8. BSSRDF and Subsurface Scattering Excluded From GPU
+- PBRT behavior:
+  - Supports true Subsurface scattering by injecting probe rays, evaluating BSSRDF equations, and caching evaluations via specific wavefront queues `GetBSSRDFAndProbeRayWorkItem` and `SubsurfaceScatterWorkItem`.
+- Current Swift/Metal behavior:
+  - Absent fully. `Kernels.metal` has zero implementations for Subsurface scattering or BSSRDFs. Translucent scattering falls back to standard Matte.
+- Impact:
+  - Fails to accurately render translucency in complex organic materials (skin, wax, leaves).
+
+### P1-9. Medium Transport Lacks Volumetric Scatter (Phase Functions)
+- PBRT behavior:
+  - Executes Phase Functions, delta tracking, and full volumetric in-scattering via `MediumSampleWorkItem` and `MediumScatterWorkItem`.
+- Current Swift/Metal behavior:
+  - `process_medium_rays_queued` computes only basic transmittance via Beer's law (`exp(-sigmaT * distance)`). No phase functions are evaluated on the GPU.
+- Impact:
+  - Volumes can attenuate background objects, but cannot cast volumetric shadows, glow, or scatter light rays.
+
 ## Areas With Good/Improving Parity
 - Visible wavelength sampling function and PDF match PBRT formulas.
   - Swift/Metal: `Kernels.metal` sampling functions and PDFs.
@@ -192,6 +252,11 @@ Largest remaining image-impact gaps are now:
 7. Expand wavelength secondary-termination parity across remaining transport paths.
 8. Close medium transport parity gap beyond Beer attenuation.
 9. Complete remaining `SpawnRayTo` edge-case parity across all light/geometry contexts.
+10. Implement intrinsic ray intersection for `Curve` and `BilinearPatch` instead of tessellation.
+11. Add fully featured Camera models (Depth of Field, Ray Differentials) replacing pinhole approximation.
+12. Break up `shade_surface` mega-kernel into per-BSDF execution queues.
+13. Implement full Volumetric Scattering (Phase Functions) on the GPU.
+14. Implement BSSRDF / Subsurface scattering on the GPU.
 
 ## Priority #1 Execution Checklist (Film / Output Semantics)
 Goal: eliminate transitional output calibration and match PBRT film/output behavior for both preview and export paths.
