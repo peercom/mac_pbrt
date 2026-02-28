@@ -656,11 +656,13 @@ public class SceneBuilder {
             
             var areaLight: AreaLight?
             if let lightParams = state.graphicsState.currentAreaLight {
-                let L = (lightParams["L"] as? Spectrumf) ?? Spectrumf(constant: 400.0)
+                var L = (lightParams["L"] as? Spectrumf) ?? Spectrumf(constant: 400.0)
+                let scale = (lightParams["scale"] as? Float) ?? 1.0
+                L = L * normalizeLightPower(L, scale)
                 let twoSided = (lightParams["twosided"] as? Bool) ?? false
                 let light = DiffuseAreaLight(Lemit: L, shape: s, twoSided: twoSided)
                 areaLight = light
-                print("DEBUG: Attached AreaLight to shape '\(type)' with L=\(L)")
+                print("DEBUG: Attached AreaLight to shape '\(type)' with normalized L=\(L)")
                 lights.append(light)
             }
             
@@ -674,6 +676,18 @@ public class SceneBuilder {
         }
     }
     
+    // PBRT-v4 explicitly normalizes light sources during creation by their photometric
+    // luminance. For RGB Illuminants (like D65), this is the color-space Y
+    // luminance multiplied by the D65 integral (106.856895). Without this, our
+    // sampled D65 illuminants are ~106x too bright for basic modeled lights.
+    private func normalizeLightPower(_ spectrum: Spectrumf, _ originalScale: Float) -> Float {
+        let rgb = spectrum.toRGB()
+        // sRGB luminance weights
+        let y = 0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b
+        let photometric = max(1e-6, y * 106.856895)
+        return originalScale / photometric
+    }
+
     public func addLightSource(type: String, params: [String: Any]) {
         let currentTransform = state.graphicsState.currentTransform
         
@@ -681,14 +695,14 @@ public class SceneBuilder {
         case "point":
             var I = (params["I"] as? Spectrumf) ?? Spectrumf(constant: 1)
             let scale = (params["scale"] as? Float) ?? 1.0
-            I = I * scale
+            I = I * normalizeLightPower(I, scale)
             let from = (params["from"] as? Point3f) ?? Point3f(0, 0, 0)
             let pLight = currentTransform.apply(from)
             lights.append(PointLight(pLight: pLight, i: I))
         case "distant":
             var L = (params["L"] as? Spectrumf) ?? Spectrumf(constant: 1)
             let scale = (params["scale"] as? Float) ?? 1.0
-            L = L * scale
+            L = L * normalizeLightPower(L, scale)
             let from = (params["from"] as? Point3f) ?? Point3f(0, 0, 0)
             let to = (params["to"] as? Point3f) ?? Point3f(0, 0, 1)
             // Transform directly applying to direction in parser world space
@@ -697,7 +711,6 @@ public class SceneBuilder {
         case "infinite":
             var L = (params["L"] as? Spectrumf) ?? Spectrumf(constant: 1)
             let scale = (params["scale"] as? Float) ?? 1.0
-            L = L * scale
             var filename: String? = nil
             if let texName = params["filename"] as? String {
                 if texName.hasPrefix("/") || texName.hasPrefix("http") {
@@ -712,13 +725,14 @@ public class SceneBuilder {
                 let light = ImageInfiniteLight(lightToWorld: currentTransform, L: L, filename: fn)
                 lights.append(light)
             } else {
+                L = L * normalizeLightPower(L, scale)
                 let light = InfiniteAreaLight(lightToWorld: currentTransform, L: L, filename: nil)
                 lights.append(light)
             }
         case "spot":
             var I = (params["I"] as? Spectrumf) ?? Spectrumf(constant: 1)
             let scale = (params["scale"] as? Float) ?? 1.0
-            I = I * scale
+            I = I * normalizeLightPower(I, scale)
             let coneAngle = (params["coneangle"] as? Float) ?? 30.0
             let coneDelta = (params["conedeltaangle"] as? Float) ?? 5.0
             let from = (params["from"] as? Point3f) ?? Point3f(0, 0, 0)
@@ -742,7 +756,7 @@ public class SceneBuilder {
         case "goniometric":
             var I = (params["I"] as? Spectrumf) ?? Spectrumf(constant: 1)
             let scale = (params["scale"] as? Float) ?? 1.0
-            I = I * scale
+            I = I * normalizeLightPower(I, scale)
             var filename: String = ""
             if let texName = params["mapname"] as? String {
                 filename = texName
@@ -755,7 +769,7 @@ public class SceneBuilder {
         case "projection":
             var I = (params["I"] as? Spectrumf) ?? Spectrumf(constant: 1)
             let scale = (params["scale"] as? Float) ?? 1.0
-            I = I * scale
+            I = I * normalizeLightPower(I, scale)
             let fov = (params["fov"] as? Float) ?? 45.0
             var filename: String = ""
             if let texName = params["mapname"] as? String {
