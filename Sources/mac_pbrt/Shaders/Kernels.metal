@@ -724,27 +724,27 @@ inline HairApPDF CalcApPDF(float cosTheta_o, float eta, float h, float3 sigma_a)
     HairApData ap = Ap(cosTheta_o, eta, h, T);
     
     float sumY = 0.0f;
-    float avgAp[4];
+    float maxAp[4];
     for (int i = 0; i <= 3; ++i) {
-        float avg = (ap.ap[i].x + ap.ap[i].y + ap.ap[i].z) / 3.0f;
-        avgAp[i] = avg;
-        sumY += avg;
+        float max_val = max(max(ap.ap[i].x, ap.ap[i].y), ap.ap[i].z);
+        maxAp[i] = max_val;
+        sumY += max_val;
     }
     float invSum = sumY > 0.0f ? 1.0f / sumY : 0.0f;
     for (int i = 0; i <= 3; ++i) {
-        pdf.pdf[i] = avgAp[i] * invSum;
+        pdf.pdf[i] = maxAp[i] * invSum;
     }
     return pdf;
 }
 
-inline float hair_bsdf_pdf_approx(float3 wo_l,
-                                  float3 wi_l,
-                                  float h,
-                                  float eta,
-                                  float3 sigma_a,
-                                  float beta_m,
-                                  float beta_n,
-                                  float alpha) {
+inline float hair_bsdf_pdf(float3 wo_l,
+                           float3 wi_l,
+                           float h,
+                           float eta,
+                           float3 sigma_a,
+                           float beta_m,
+                           float beta_n,
+                           float alpha) {
     float sinTheta_o = clamp(wo_l.x, -1.0f, 1.0f);
     float cosTheta_o = sqrt(max(0.0f, 1.0f - sqr(sinTheta_o)));
     if (cosTheta_o <= 1e-5f) return 0.0f;
@@ -899,55 +899,93 @@ inline float light_pmf_at(device const float *lightPMF, uint lightCount, uint in
     return max(0.0f, lightPMF[min(index, lightCount - 1u)]);
 }
 
+inline bool is_infinite_bucket_light(uint lightType) {
+    // PBRT treats distant and infinite-area lights as "infinite lights"
+    // in LightSampler bucketing.
+    return (lightType == 1u || lightType == 2u);
+}
+
 inline float light_context_importance(float3 p,
                                       float3 n,
                                       GPU_Light light,
                                       uint emissiveTriangleCount,
                                       float basePMF) {
-    float base = max(basePMF, 0.0f);
-    float ctx = 1.0f;
-    switch (light.type) {
-        case 0: // point
-        case 3: // spot
-        case 4: // goniometric
-        case 5: { // projection
-            float3 toLight = light.position - p;
-            float dist2 = max(dot(toLight, toLight), 1e-6f);
-            float3 wi = toLight * rsqrt(dist2);
-            float cosSurf = abs(dot(n, wi));
-            ctx = max(0.0f, cosSurf / dist2);
-            return base * max(0.0f, ctx);
-        }
-        case 1: // distant
-            // PBRT treats distant lights like other infinite lights for
-            // light-sampler bucketing; keep contextual weight neutral.
-            return 1.0f;
-        case 6: { // area-like bucket
-            if (emissiveTriangleCount > 0u) {
-                // Triangle-level importance is handled by emissiveTriangleCDF.
-                ctx = 1.0f;
-            } else {
-                float3 toLight = light.position - p;
-                float dist2 = max(dot(toLight, toLight), 1e-6f);
-                float3 wi = toLight * rsqrt(dist2);
-                float cosSurf = abs(dot(n, wi));
-                float3 nLight = normalize(light.direction);
-                float cosLight = max(0.0f, dot(nLight, -wi));
-                ctx = max(0.0f, (cosSurf * cosLight) / dist2);
-            }
-            return base * max(0.0f, ctx);
-        }
-        case 2: // infinite
-        default:
-            return 1.0f;
+    float phi = light.phi;
+    if (phi <= 0.0f) return 0.0f;
+    
+    if (is_infinite_bucket_light(light.type)) {
+        return phi;
     }
-    return base * max(0.0f, ctx);
-}
 
-inline bool is_infinite_bucket_light(uint lightType) {
-    // PBRT treats distant and infinite-area lights as "infinite lights"
-    // in LightSampler bucketing.
-    return (lightType == 1u || lightType == 2u);
+    float3 pc = light.position;
+    float boundsRadius = 0.0f;
+
+    if (light.type == 6 && emissiveTriangleCount > 0u) {
+        pc = light.direction; // centroid proxy
+        boundsRadius = sqrt(max(0.0f, light.coneAngles.x) * M_1_PI_F);
+    } else if (light.type == 6) {
+        boundsRadius = sqrt(max(0.0f, light.coneAngles.x) * M_1_PI_F);
+    } else if (light.type == 3 || light.type == 5) {
+        boundsRadius = 0.01f;
+    }
+
+    float distSq = max(distance_squared(p, pc), 1e-6f);
+    distSq = max(distSq, boundsRadius * boundsRadius);
+
+    float3 wi = normalize(p - pc);
+    
+    float cosTheta_w = 1.0f;
+    if (light.type == 6 && emissiveTriangleCount > 0u) {
+        float3 proxyNormal = light.envMapSizeIntegral;
+        if (length_squared(proxyNormal) > 1e-4f) {
+            cosTheta_w = dot(normalize(proxyNormal), wi);
+        } else {
+            cosTheta_w = 1.0f; // fallback for uninitialized
+        }
+        if (light.twoSided) cosTheta_w = abs(cosTheta_w);
+    } else if (light.type != 0 && light.type != 4) {
+        cosTheta_w = dot(normalize(light.direction), wi);
+        if (light.twoSided) cosTheta_w = abs(cosTheta_w);
+    }
+    
+    float cosTheta_b = 1.0f;
+    if (distSq > boundsRadius * boundsRadius) {
+        float sinTheta_b_sq = (boundsRadius * boundsRadius) / distSq;
+        cosTheta_b = sqrt(max(0.0f, 1.0f - sinTheta_b_sq));
+    } else {
+        cosTheta_b = -1.0f; 
+    }
+    
+    float cosTheta_o = light.cosTheta_o;
+    float cosTheta_e = light.cosTheta_e;
+    
+    if (light.type == 6 && emissiveTriangleCount > 0u && length_squared(light.envMapSizeIntegral) < 1e-4f) {
+        // If normals are exactly zero (e.g. malformed or unsampled mesh in slot), fallback to sphere
+        cosTheta_o = -1.0f;
+        cosTheta_e = -1.0f;
+    }
+
+    float sinTheta_w = sqrt(max(0.0f, 1.0f - cosTheta_w * cosTheta_w));
+    float sinTheta_o = sqrt(max(0.0f, 1.0f - cosTheta_o * cosTheta_o));
+    float sinTheta_b = sqrt(max(0.0f, 1.0f - cosTheta_b * cosTheta_b));
+    
+    // Equivalent to PBRT lambda functions for clamped sub
+    float cosTheta_x = (cosTheta_w > cosTheta_o) ? 1.0f : (cosTheta_w * cosTheta_o + sinTheta_w * sinTheta_o);
+    float sinTheta_x = (cosTheta_w > cosTheta_o) ? 0.0f : (sinTheta_w * cosTheta_o - cosTheta_w * sinTheta_o);
+    float cosThetap = (cosTheta_x > cosTheta_b) ? 1.0f : (cosTheta_x * cosTheta_b + sinTheta_x * sinTheta_b);
+    
+    if (cosThetap <= cosTheta_e) return 0.0f;
+    
+    float importance = phi * cosThetap / distSq;
+    
+    if (length_squared(n) > 0.0f) {
+        float cosTheta_i = abs(dot(-wi, n));
+        float sinTheta_i = sqrt(max(0.0f, 1.0f - cosTheta_i * cosTheta_i));
+        float cosThetap_i = (cosTheta_i > cosTheta_b) ? 1.0f : (cosTheta_i * cosTheta_b + sinTheta_i * sinTheta_b);
+        importance *= cosThetap_i;
+    }
+    
+    return max(0.0f, importance);
 }
 
 inline float compute_bucket_probabilities(uint lightCount,
@@ -1677,7 +1715,9 @@ inline float3 spawn_surface_ray_origin(float3 p, float3 geomN, float3 shadingN, 
         ng = float3(0.0f, 1.0f, 0.0f);
     }
     float side = (dot(w, ng) >= 0.0f) ? 1.0f : -1.0f;
-    return p + ng * (1e-4f * side);
+    float max_coord = max(max(abs(p.x), abs(p.y)), abs(p.z));
+    float epsilon = max(max_coord * 1e-5f, 5e-5f);
+    return p + ng * (epsilon * side);
 }
 
 inline void setup_shadow_segment(float3 p,
@@ -1691,25 +1731,34 @@ inline void setup_shadow_segment(float3 p,
                                  thread float3& shadowOrigin,
                                  thread float3& shadowDirection,
                                  thread float& shadowMaxDistance) {
-    constexpr float kShadowEpsilon = 1e-4f;
     shadowOrigin = spawn_surface_ray_origin(p, geomN, shadingN, L);
-    shadowDirection = normalize(L);
-    shadowMaxDistance = max(dist * (1.0f - kShadowEpsilon), 1e-4f);
-    if (!hasLightEndpoint) return;
+    
+    if (!hasLightEndpoint) {
+        shadowDirection = normalize(L);
+        float3 pf = shadowOrigin;
+        float3 toLightInitial = p + L * dist;
+        float d = length(toLightInitial - pf);
+        shadowMaxDistance = max(d, 1e-4f);
+        return;
+    }
 
     float3 ln = normalize(nLight);
     if (!all(isfinite(ln)) || length(ln) < 1e-6f) {
-        ln = -shadowDirection;
+        ln = -L;
     }
-    float3 pLightOffset = spawn_surface_ray_origin(pLight, ln, ln, -shadowDirection);
+    
+    float3 pLightOffset = spawn_surface_ray_origin(pLight, ln, ln, -L);
     float3 toLight = pLightOffset - shadowOrigin;
     float d = length(toLight);
+    
     if (d <= 1e-6f) {
+        shadowDirection = normalize(L);
         shadowMaxDistance = 1e-4f;
         return;
     }
+    
     shadowDirection = toLight / d;
-    shadowMaxDistance = max(d * (1.0f - kShadowEpsilon), 1e-4f);
+    shadowMaxDistance = max(d, 1e-4f);
 }
 
 kernel void intersect_rays(
@@ -1974,6 +2023,11 @@ kernel void handle_emissive_hits_queued(
     }
 }
 
+// ARCHITECTURE NOTE: SOA Execution Queues
+// To avoid massive warp divergence and register pressure from a monolithic shade_surface kernel,
+// this kernel acts as a distributor. It takes the Array of Structures (AOS) ray/hit payloads
+// and compacts them into specialized execution sub-queues (SOA indices) based on material type.
+// Each material type then gets its own dedicated `shade_surface_*` kernel dispatch.
 kernel void compact_surface_hits(
     device GPU_Ray *rays [[buffer(0)]],
     device GPU_Intersection *hits [[buffer(1)]],
@@ -4531,7 +4585,7 @@ kernel void shade_surface_hair(
             float lightPDF = lightChoicePMF;
             if (lights[i].type == 2) lightPDF = p_light_infinite * lightChoicePMF;
             else if (lights[i].type == 6) lightPDF = p_light_area * lightChoicePMF;
-            float hairPDF = hair_bsdf_pdf_approx(wo_l, wi_l_dl, h, eta, sigma_a, beta_m, beta_n, alpha);
+            float hairPDF = hair_bsdf_pdf(wo_l, wi_l_dl, h, eta, sigma_a, beta_m, beta_n, alpha);
             float bsdfPDF = useMIS ? hairPDF : 0.0f;
             float4 r_u_shadow = max(ray.prevRU, float4(0.0f)) * bsdfPDF;
             float4 r_l_shadow = max(ray.prevRU, float4(0.0f)) * lightPDF;
@@ -4634,7 +4688,7 @@ kernel void shade_surface_hair(
         wi = normalize(wi_l.x * vX + wi_l.y * vY + wi_l.z * vZ);
 
         float3 f_bounce = hair_f_eval(wo_l, wi_l, h, eta, sigma_a, beta_m, beta_n, alpha);
-        float pdf = hair_bsdf_pdf_approx(wo_l, wi_l, h, eta, sigma_a, beta_m, beta_n, alpha);
+        float pdf = hair_bsdf_pdf(wo_l, wi_l, h, eta, sigma_a, beta_m, beta_n, alpha);
         if (pdf <= 1e-8f || !(f_bounce.x > 0.0f || f_bounce.y > 0.0f || f_bounce.z > 0.0f)) { rays[index].active = false; return; }
         
         rays[index].origin = spawn_surface_ray_origin(hit.p, geom_n, n, wi);

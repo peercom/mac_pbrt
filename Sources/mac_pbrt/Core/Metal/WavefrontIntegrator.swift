@@ -1201,6 +1201,7 @@ public class WavefrontIntegrator: Integrator {
             var emissiveEmitterTotalArea: [Float] = []
             var emissiveEmitterTotalPower: [simd_float3] = []
             var emissiveEmitterCentroidWeighted: [simd_float3] = []
+            var emissiveEmitterAvgNormal: [simd_float3] = []
             var emissiveEmitterRangeStart: [Int32] = []
             var emissiveEmitterRangeEnd: [Int32] = []
             var gpuEmissiveTriangles: [GPU_EmissiveTriangle] = []
@@ -1245,6 +1246,7 @@ public class WavefrontIntegrator: Integrator {
                             emissiveEmitterTotalArea.append(0)
                             emissiveEmitterTotalPower.append(simd_float3.zero)
                             emissiveEmitterCentroidWeighted.append(simd_float3.zero)
+                            emissiveEmitterAvgNormal.append(simd_float3.zero)
                             emissiveEmitterRangeStart.append(-1)
                             emissiveEmitterRangeEnd.append(-1)
                         }
@@ -1260,6 +1262,7 @@ public class WavefrontIntegrator: Integrator {
                         emissiveEmitterTotalArea[slotIndex] += area
                         emissiveEmitterTotalPower[slotIndex] += emission * area
                         emissiveEmitterCentroidWeighted[slotIndex] += ((p0 + p1 + p2) * (1.0 / 3.0)) * area
+                        emissiveEmitterAvgNormal[slotIndex] += cross(e1, e2) // Area weighted normal
                         if globalPrim >= 0 && globalPrim < emissivePrimitiveToLightIndex.count {
                             emissivePrimitiveToLightIndex[globalPrim] = emissiveIndex
                         }
@@ -1268,6 +1271,28 @@ public class WavefrontIntegrator: Integrator {
                 }
             }
             self.emissivePrimitiveCount = UInt32(emissivePrimitiveToLightIndex.count)
+            
+            var emissiveEmitterCosThetaO = [Float](repeating: 1.0, count: emissiveEmitterTotalArea.count)
+            for i in gpuEmissiveTriangles.indices {
+                let slot = Int(gpuEmissiveTriangles[i].padding.y)
+                if slot >= 0 {
+                    let avgN = emissiveEmitterAvgNormal[slot]
+                    let lenAvg = length(avgN)
+                    let avgNormal = lenAvg > 1e-8 ? avgN / lenAvg : simd_float3(0, 1, 0)
+                    
+                    let e1 = gpuEmissiveTriangles[i].p1 - gpuEmissiveTriangles[i].p0
+                    let e2 = gpuEmissiveTriangles[i].p2 - gpuEmissiveTriangles[i].p0
+                    var n = cross(e1, e2)
+                    let len = length(n)
+                    if len > 1e-8 { n /= len } else { n = simd_float3(0, 1, 0) }
+                    
+                    let cosDiff = dot(n, avgNormal)
+                    if cosDiff < emissiveEmitterCosThetaO[slot] {
+                        emissiveEmitterCosThetaO[slot] = cosDiff
+                    }
+                }
+            }
+            
             if gpuEmissiveTriangles.isEmpty {
                 let dummyTri = GPU_EmissiveTriangle(
                     p0: simd_float3.zero,
@@ -1458,7 +1483,13 @@ public class WavefrontIntegrator: Integrator {
                         position: center,
                         direction: normal,
                         type: 6,
-                        coneAngles: simd_float2(areaValue, fallbackShapeType)
+                        coneAngles: simd_float2(areaValue, fallbackShapeType),
+                        texIndex: -1,
+                        envMapSizeIntegral: .zero,
+                        phi: 0,
+                        cosTheta_o: 0,
+                        cosTheta_e: 0,
+                        twoSided: area.twoSided
                     )
                 }
                 return nil
@@ -1469,12 +1500,17 @@ public class WavefrontIntegrator: Integrator {
                     let totalArea = max(emissiveEmitterTotalArea[slot], 1e-6)
                     let avgEmission: simd_float3
                     let centroid: simd_float3
+                    let avgNormal: simd_float3
                     if emissiveEmitterTotalArea[slot] > 1e-8 {
                         avgEmission = emissiveEmitterTotalPower[slot] / emissiveEmitterTotalArea[slot]
                         centroid = emissiveEmitterCentroidWeighted[slot] / emissiveEmitterTotalArea[slot]
+                        let nStr = emissiveEmitterAvgNormal[slot]
+                        let len = length(nStr)
+                        avgNormal = len > 1e-8 ? nStr / len : simd_float3(0, 1, 0)
                     } else {
                         avgEmission = simd_float3(1, 1, 1)
                         centroid = simd_float3.zero
+                        avgNormal = simd_float3(0, 1, 0)
                     }
                     let start = max(0, emissiveEmitterRangeStart[slot])
                     let end = max(start, emissiveEmitterRangeEnd[slot])
@@ -1488,7 +1524,12 @@ public class WavefrontIntegrator: Integrator {
                             direction: centroid,
                             type: 6,
                             coneAngles: simd_float2(totalArea, 0),
-                            texIndex: Int32(slot)
+                            texIndex: Int32(slot),
+                            envMapSizeIntegral: avgNormal,
+                            phi: 0,
+                            cosTheta_o: emissiveEmitterCosThetaO[slot],
+                            cosTheta_e: 0.0, // Materials are diffuse, pi/2 bounds
+                            twoSided: (gpuEmissiveTriangles.first(where: { Int($0.padding.y) == slot })?.padding.x ?? 0.0) > 0.0
                         )
                     )
                 }
@@ -1525,9 +1566,15 @@ public class WavefrontIntegrator: Integrator {
                     max(1e-6, (c.x + c.y + c.z) / 3.0)
                 }
                 for i in gpuLights.indices {
-                    let l = gpuLights[i]
+                    var l = gpuLights[i]
                     let avg = averageComponent(l.color)
                     var w = avg
+                    
+                    if l.type != 6 {
+                        l.cosTheta_o = 1.0
+                        l.cosTheta_e = 1.0
+                    }
+
                     switch l.type {
                     case 0: // PointLight::Phi ~ 4*pi*I
                         w = (4.0 * pi) * avg
@@ -1541,6 +1588,8 @@ public class WavefrontIntegrator: Integrator {
                         let cosFalloffStart = l.coneAngles.y
                         let coneIntegral = max(1e-4, (1.0 - cosFalloffStart) + 0.5 * (cosFalloffStart - cosTotalWidth))
                         w = 2.0 * pi * coneIntegral * avg
+                        l.cosTheta_o = cosTotalWidth
+                        l.cosTheta_e = cosFalloffStart
                     case 4: // Goniometric light (point-like base)
                         w = (4.0 * pi) * avg
                     case 5: // Projection light (cone-like approximation)
@@ -1548,13 +1597,19 @@ public class WavefrontIntegrator: Integrator {
                         let cosTheta = 1.0 / sqrt(max(1e-6, 1.0 + 2.0 * t * t))
                         let solidAngleApprox = max(1e-4, 2.0 * pi * (1.0 - cosTheta))
                         w = solidAngleApprox * avg
+                        l.cosTheta_o = cosTheta
+                        l.cosTheta_e = cosTheta
                     case 6: // DiffuseAreaLight::Phi ~ pi * area * Le
                         let area = max(1e-6, l.coneAngles.x)
                         w = pi * area * avg
+                        l.cosTheta_o = 0.0
+                        l.cosTheta_e = 0.0
                     default:
                         w = avg
                     }
+                    l.phi = w
                     weights[i] = max(1e-6, w)
+                    gpuLights[i] = l
                 }
                 let sumW: Float = weights.reduce(0, +)
                 if sumW <= 0 {
@@ -1830,6 +1885,8 @@ public class WavefrontIntegrator: Integrator {
                     emissiveEncoder.endEncoding()
 
                     // Kernel B4: Compact only true surface hits for queued shading.
+                    // This acts as an adapter, transforming the Array of Structures (AOS) payload (GPU_Ray/GPU_Intersection)
+                    // into Structure of Arrays (SOA) style execution queues based on material type.
                     let compactHitsBlit = commandBuffer.makeBlitCommandEncoder()!
                     compactHitsBlit.fill(buffer: matteHitCountBuffer, range: 0..<MemoryLayout<UInt32>.stride, value: 0)
                     compactHitsBlit.fill(buffer: mirrorHitCountBuffer, range: 0..<MemoryLayout<UInt32>.stride, value: 0)
@@ -1865,6 +1922,11 @@ public class WavefrontIntegrator: Integrator {
                     let compactHitThreadgroup = MTLSize(width: compactHitTgWidth, height: 1, depth: 1)
                     compactHitsEncoder.dispatchThreads(compactHitThreads, threadsPerThreadgroup: compactHitThreadgroup)
                     compactHitsEncoder.endEncoding()
+                    
+                    // Kernel C: Execute specialized per-BSDF sub-queues
+                    // By splitting the monolithic shade_surface mega-kernel into these specialized passes, 
+                    // we avoid massive warp divergence and high register pressure. Elements in these queues 
+                    // all execute the same BSDF logic, emulating PBRT-v4's SOA wavefront architecture.
                     let shadePasses: [(MTLComputePipelineState, MTLBuffer, MTLBuffer, Int)] = [
                         (shadeSurfaceMattePipeline, matteHitIndexBuffer, matteHitCountBuffer, shadeMatteThreadsPerThreadgroupWidth),
                         (shadeSurfaceMirrorPipeline, mirrorHitIndexBuffer, mirrorHitCountBuffer, shadeMirrorThreadsPerThreadgroupWidth),

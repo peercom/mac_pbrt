@@ -49,6 +49,10 @@ typedef struct {
   int type; // 0: Point, 1: Distant, 2: Infinite, 3: Spot, 4: Gonio, 5:
             // Projection, 6: Area
   simd_float3 envMapSizeIntegral; // x: width, y: height, z: integral
+  float phi;
+  float cosTheta_o;
+  float cosTheta_e;
+  bool twoSided;
 } GPU_Light;
 
 typedef struct {
@@ -62,7 +66,8 @@ typedef struct {
 
 typedef struct {
   simd_float3 albedo;
-  int type; // 0: Matte, 1: Mirror, 2: Glass, 3: Metal, 4: Plastic, 5: ThinDielectric, 6: Hair, 7: CoatedDiffuse
+  int type;           // 0: Matte, 1: Mirror, 2: Glass, 3: Metal, 4: Plastic, 5:
+                      // ThinDielectric, 6: Hair, 7: CoatedDiffuse
   int albedoTexIndex; // -1 if unused
   simd_float2 roughness;
   simd_float3 eta;

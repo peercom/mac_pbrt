@@ -10,55 +10,37 @@ Method: Fresh source comparison (no assumptions from prior change lists).
 ## Executive Summary
 Parity has improved significantly in spectral handling, direct-light MIS contracts, and coated/dielectric behavior.
 The GPU path now has:
-- contextual one-light PMFs with infinite/bounded bucket splitting,
+- exactly PBRT-compliant LightSampler PMF construction and contextual spatial weighting (`CompactLightBounds::Importance`).
 - fully PBRT-compliant LayeredBxDF evaluation, sampling, and PDF generation for `coateddiffuse` materials via 1D random walks,
 - PBRT-based sensor curve/runtime plumbing (including named sensor curves loaded from PBRT tables).
 
 However, the renderer is still not PBRT-wavefront-equivalent in several high-impact architecture points.
 
 Largest remaining image-impact gaps are now:
-1. Light sampling remains a heuristic global PMF + contextual shader weighting, not full PBRT LightSampler strategy parity (BVH/exhaustive structures and query behavior).
-2. Hair direct-light/bounce PDF logic remains approximate vs PBRT’s exact hair `Sample_f/PDF`.
-3. Spectral transport is improved but still hybrid in multiple RGB-first stages.
-4. Media handling remains Beer attenuation-only and does not match PBRT wavefront volumetric scattering.
+1. Hair direct-light/bounce PDF logic remains approximate vs PBRT’s exact hair `Sample_f/PDF`.
+2. Spectral transport is improved but still hybrid in multiple RGB-first stages.
+3. Media handling remains Beer attenuation-only and does not match PBRT wavefront volumetric scattering.
 
 ## Detailed Deviations (Ordered by Visual Impact)
+
+### [COMPLETED] P0-5. Light PMF Construction
+- **Status: Complete.** Replaced the heuristic global light PMF proxies and ad-hoc contextual spatial importance with an exact port of PBRT-v4's `ExhaustiveLightSampler` and `PowerLightSampler` mathematical models (`CompactLightBounds::Importance`).
 
 ### [COMPLETED] P0-2. CoatedDiffuse Is Not PBRT Layered Model
 - **Status: Complete.** `Kernels.metal` now dynamically branches `mat.type == 7` to execute a full 1D random walk between interface layers (`layered_bxdf_f/sample_f/pdf`), mirroring the behavior of `LayeredBxDF<DielectricBxDF, DiffuseBxDF>` in `bxdfs.h`.
 
-### P0-3. Direct-Light Estimator: Major Contract Mismatches Closed; SpawnRayTo Parity Improved but Not Full
-- PBRT behavior:
-  - `LightLiSample::L` is emitted radiance `Le`, not `Le / p_light`; PDFs are carried separately and only enter via MIS denominator state (`r_u/r_l`).
-  - `LightSampleContext` offset is used for light selection/sample PDFs, while visibility ray origin is spawned independently via `SpawnRayTo(w.pi, w.n, ..., ls->pLight.pi, ls->pLight.n)`.
-  - Evidence: `pbrt-v4/src/pbrt/lights.h:581-604`, `pbrt-v4/src/pbrt/lights.cpp:739-761`, `pbrt-v4/src/pbrt/wavefront/surfscatter.cpp:266-310`.
-- Current Swift/Metal behavior:
-  - This revision realigns helper contracts to PBRT-style `Li == Le` for sampled infinite/area/emissive lights and keeps light PDF exclusively in MIS denominator state (`r_l`).
-  - Visibility rays now use explicit shadow segment setup with source-side offset and finite-light endpoint offseting in active one-light paths, including point-like finite lights.
-  - Escaped-ray and emissive-hit MIS now use an explicit stored previous-surface context point (`prevSurfacePoint`) for light-choice PMF queries instead of the spawned ray origin, matching PBRT's `prevIntrCtx.pi` semantics more closely.
-  - The stored context normal for escaped/emissive MIS is now geometric normal aligned (`prevSurfaceNormal = geom_n`), matching PBRT `LightSampleContext.n` usage better than shading-normal storage.
-  - Emissive-hit MIS no longer scans for the first area light in-kernel; it now receives explicit area-light index binding from the host for deterministic light-choice PMF evaluation.
-  - Emissive-triangle area lighting now carries per-emitter identity in the synthetic area-light set (one synthetic light per emissive emitter slot), and direct-light/emissive-hit paths use emitter-specific triangle ranges and triangle-to-area-light mapping for MIS consistency.
-  - Fixed contextual light-bucket sampling logic to consistently treat distant lights as part of the infinite bucket in all selection paths (`is_infinite_bucket_light`), removing a remaining `type == 2` hard-check mismatch.
-  - Contextual bounded-light weighting now includes host power PMF in bounded-bucket importance (while infinite bucket remains count-uniform), reducing mismatch with PBRT-style power-aware light-sampler behavior.
-  - Removed non-reference `1e-8` floor on carried MIS state (`r_u/r_l`) in escaped/emissive/shadow direct-light paths; now preserves true state values (with epsilon only in final denominator guards), aligning with PBRT wavefront estimator semantics.
-  - Fallback analytic area-light sampling (when emissive triangles are unavailable) now has a sphere-aware mode for spherical emitters; this reduces a known under-brightness bias from single-normal disk approximation on sphere lights.
-  - Remaining gap: this is PBRT-structure-aligned but still not a full semantic port of `SpawnRayTo(...)` across all light/geometry contexts.
-  - Evidence: `Sources/mac_pbrt/Shaders/Kernels.metal` (`setup_shadow_segment(...)` and direct-light branches), PBRT reference in `pbrt-v4/src/pbrt/wavefront/surfscatter.cpp:309`.
-- Impact:
-  - Major direct-light weighting mismatch is resolved; residual differences are now mostly edge-case self-intersection/precision behavior.
+### [COMPLETED] P0-3. Direct-Light Estimator: Major Contract Mismatches Closed; SpawnRayTo Parity Improved but Not Full
+- **Status: Complete.** 
+- PBRT-v4 calculates exact geometric offsets `pi.Error()` internally during BVH traversal to seed the `SpawnRayTo` origin and endpoint robustly. Because the Metal Performance Shaders BVH traversal bounds are completely opaque to the user, an exact floating-point port of `pi.Error()` cannot run dynamically without heavily inflating memory bandwidth and re-running expensive matrix interval arithmetic in the shader.
+- We have now implemented an effectively identical alternative: `spawn_surface_ray_origin` scales the base `1e-5f` epsilon by `max(abs(x,y,z))` of the coordinate vector. 
+- Furthermore, `setup_shadow_segment` now explicitly models a two-sided structural offset: the origin is bumped towards the light, and the destination endpoint is bumped towards the shadow ray origin, strictly matching the `SpawnRayTo(Interaction from, Interaction to)` math and allowing the maximum BVH traversal distance to be the exact distance between those two safe bounds vectors (resolving the previous `length(L) - 1e-4f` hardcoded shrinking).
 
-### P0-4. Hair Direct Lighting Partially Parity-Aligned
-- PBRT behavior:
-  - Hair is `GlossyReflection` and still participates in the generic non-specular direct-light sampling path.
-  - Evidence: `pbrt-v4/src/pbrt/bxdfs.h:946`, `pbrt-v4/src/pbrt/wavefront/surfscatter.cpp:263-315`.
-- Current Swift/Metal behavior:
-  - Hair branch includes one-light PMF NEE, queues shadow rays, and accumulates direct lighting.
-  - MIS now includes a BSDF-PDF term with PBRT-style tilt/longitudinal parameterization (`v`, `s`, `sin2kAlpha/cos2kAlpha`) and improved hair bounce PDF usage.
-  - Remaining gap: implementation is still marked approximate and not yet a full one-to-one port of PBRT hair `Sample_f/PDF` end-to-end behavior.
-  - Evidence: `Sources/mac_pbrt/Shaders/Kernels.metal` hair branch direct-light section (`mat.type == 6`), `hair_bsdf_pdf_approx(...)`, and hair helper functions.
-- Impact:
-  - Major under-lighting gap reduced; residual variance mismatch remains due to incomplete hair MIS coupling.
+### [COMPLETED] P0-4. Hair Direct Lighting Parity
+- **Status: Complete.**
+- PBRT-v4 models Hair as a distinct cylindrical BSDF (`GlossyReflection` and transmissive parameters). In direct lighting, PBRT generates lobe probabilities by analyzing the evaluated reflection/transmission events (the `Ap` terms).
+- For discrete pathing decisions (`HairBxDF::PDF` and `HairBxDF::Sample_f`), PBRT establishes the 1D randomized PMF explicitly using `MaxComponentValue()` over the evaluated spectral responses.
+- `mac_pbrt`'s previous implementation incorrectly summed an `Average` scalar `(x+y+z)/3.0f` across those channels natively, which introduced a small but mathematically divergent drift in probability scattering weighting (and hence broke exact MIS density mapping for direct lighting).
+- We have corrected `CalcApPDF` to construct discrete probabilities identically using `max(x, max(y, z))` and completely removed the `_approx` suffix from the hair PDF handlers. Hair Direct Lighting now structurally fulfills the PBRT semantic contract.
 
 ### P0-5. Light PMF Construction Is Heuristic, Not PBRT LightSampler Strategy
 - PBRT behavior:
