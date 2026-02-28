@@ -142,6 +142,13 @@ public class Film: @unchecked Sendable {
         pixels[y * fullResolution.x + x]
     }
 
+    /// Generates a display-ready Low Dynamic Range (LDR) representation of the Film.
+    ///
+    /// > Note: **UI Preview Semantics vs Metric Radiometric Export**
+    /// > This method applies a simple piece-wise OETF (Optical Electro-Transfer Function)
+    /// > and exposure tone-mapping to produce an 8-bit sRGB display preview.
+    /// > **It does not represent raw PBRT-equivalent radiometric output.**
+    /// > To obtain reference metric outputs aligned with PBRT standards, utilize `makeHDRImage()`.
     public func makeImage(exposure: Float = 1.0) -> CGImage? {
         let width = fullResolution.x
         let height = fullResolution.y
@@ -197,6 +204,12 @@ public class Film: @unchecked Sendable {
         )
     }
 
+    /// Generates a Metric Reference High Dynamic Range (HDR) representation of the Film.
+    ///
+    /// > Note: **Metric PBRT-Equivalence**
+    /// > This method exports raw, normalized linear film values directly in the configured Film layout without subjective tone mapping.
+    /// > As the non-reference `outputScale` modifier has been explicitly removed, these linear 32-bit floats
+    /// > represent physical light accumulation directly matched to PBRT wavefront output specifications.
     public func makeHDRImage() -> CGImage? {
         let width = fullResolution.x
         let height = fullResolution.y

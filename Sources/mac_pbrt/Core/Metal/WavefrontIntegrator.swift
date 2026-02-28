@@ -153,7 +153,12 @@ public class WavefrontIntegrator: Integrator {
     private let asBuilder: MetalAccelerationStructureBuilder
     private let generateRaysPipeline: MTLComputePipelineState
     private let intersectRaysPipeline: MTLComputePipelineState
-    private let shadeSurfacePipeline: MTLComputePipelineState
+    private let shadeSurfaceMattePipeline: MTLComputePipelineState
+    private let shadeSurfaceMirrorPipeline: MTLComputePipelineState
+    private let shadeSurfaceGlassPipeline: MTLComputePipelineState
+    private let shadeSurfaceMetalPipeline: MTLComputePipelineState
+    private let shadeSurfacePlasticCoatedPipeline: MTLComputePipelineState
+    private let shadeSurfaceHairPipeline: MTLComputePipelineState
     private let compactActiveRaysPipeline: MTLComputePipelineState
     private let handleEscapedRaysPipeline: MTLComputePipelineState
     private let handleEmissiveHitsPipeline: MTLComputePipelineState
@@ -244,10 +249,21 @@ public class WavefrontIntegrator: Integrator {
         let processMediumPipeline: MTLComputePipelineState
         let traceShadowPipeline: MTLComputePipelineState
         let accumulateShadowPipeline: MTLComputePipelineState
+        let shadeMattePipeline: MTLComputePipelineState
+        let shadeMirrorPipeline: MTLComputePipelineState
+        let shadeGlassPipeline: MTLComputePipelineState
+        let shadeMetalPipeline: MTLComputePipelineState
+        let shadePlasticCoatedPipeline: MTLComputePipelineState
+        let shadeHairPipeline: MTLComputePipelineState
         do {
             genPipeline = try context.makeComputePipelineState(functionName: "generate_rays")
             intersectPipeline = try context.makeComputePipelineState(functionName: "intersect_rays_queued")
-            shadePipeline = try context.makeComputePipelineState(functionName: "shade_surface")
+            shadeMattePipeline = try context.makeComputePipelineState(functionName: "shade_surface_matte")
+            shadeMirrorPipeline = try context.makeComputePipelineState(functionName: "shade_surface_mirror")
+            shadeGlassPipeline = try context.makeComputePipelineState(functionName: "shade_surface_glass")
+            shadeMetalPipeline = try context.makeComputePipelineState(functionName: "shade_surface_metal")
+            shadePlasticCoatedPipeline = try context.makeComputePipelineState(functionName: "shade_surface_plastic_coated")
+            shadeHairPipeline = try context.makeComputePipelineState(functionName: "shade_surface_hair")
             compactPipeline = try context.makeComputePipelineState(functionName: "compact_active_rays")
             escapedPipeline = try context.makeComputePipelineState(functionName: "handle_escaped_rays_queued")
             emissivePipeline = try context.makeComputePipelineState(functionName: "handle_emissive_hits_queued")
@@ -261,7 +277,12 @@ public class WavefrontIntegrator: Integrator {
         }
         self.generateRaysPipeline = genPipeline
         self.intersectRaysPipeline = intersectPipeline
-        self.shadeSurfacePipeline = shadePipeline
+        self.shadeSurfaceMattePipeline = shadeMattePipeline
+        self.shadeSurfaceMirrorPipeline = shadeMirrorPipeline
+        self.shadeSurfaceGlassPipeline = shadeGlassPipeline
+        self.shadeSurfaceMetalPipeline = shadeMetalPipeline
+        self.shadeSurfacePlasticCoatedPipeline = shadePlasticCoatedPipeline
+        self.shadeSurfaceHairPipeline = shadeHairPipeline
         self.compactActiveRaysPipeline = compactPipeline
         self.handleEscapedRaysPipeline = escapedPipeline
         self.handleEmissiveHitsPipeline = emissivePipeline
@@ -1603,7 +1624,12 @@ public class WavefrontIntegrator: Integrator {
         let escapedThreadsPerThreadgroupWidth = threadgroupWidth1D(for: handleEscapedRaysPipeline)
         let emissiveThreadsPerThreadgroupWidth = threadgroupWidth1D(for: handleEmissiveHitsPipeline)
         let intersectThreadsPerThreadgroupWidth = threadgroupWidth1D(for: intersectRaysPipeline)
-        let shadeThreadsPerThreadgroupWidth = threadgroupWidth1D(for: shadeSurfacePipeline)
+        let shadeMatteThreadsPerThreadgroupWidth = threadgroupWidth1D(for: shadeSurfaceMattePipeline)
+        let shadeMirrorThreadsPerThreadgroupWidth = threadgroupWidth1D(for: shadeSurfaceMirrorPipeline)
+        let shadeGlassThreadsPerThreadgroupWidth = threadgroupWidth1D(for: shadeSurfaceGlassPipeline)
+        let shadeMetalThreadsPerThreadgroupWidth = threadgroupWidth1D(for: shadeSurfaceMetalPipeline)
+        let shadePlasticCoatedThreadsPerThreadgroupWidth = threadgroupWidth1D(for: shadeSurfacePlasticCoatedPipeline)
+        let shadeHairThreadsPerThreadgroupWidth = threadgroupWidth1D(for: shadeSurfaceHairPipeline)
         let traceShadowThreadsPerThreadgroupWidth = threadgroupWidth1D(for: traceShadowRaysPipeline)
         let accumulateShadowThreadsPerThreadgroupWidth = threadgroupWidth1D(for: accumulateShadowContributionsPipeline)
         let threadsPerGrid = MTLSize(width: res.x, height: res.y, depth: 1)
@@ -1612,8 +1638,18 @@ public class WavefrontIntegrator: Integrator {
         let shadowRayStride = MemoryLayout<GPU_ShadowRay>.stride
         guard let activeRayIndexBuffer = context.device.makeBuffer(length: nPixels * MemoryLayout<UInt32>.stride, options: .storageModePrivate),
               let activeRayCountBuffer = context.device.makeBuffer(length: MemoryLayout<UInt32>.stride, options: .storageModeShared),
-              let surfaceHitIndexBuffer = context.device.makeBuffer(length: nPixels * MemoryLayout<UInt32>.stride, options: .storageModePrivate),
-              let surfaceHitCountBuffer = context.device.makeBuffer(length: MemoryLayout<UInt32>.stride, options: .storageModeShared),
+              let matteHitIndexBuffer = context.device.makeBuffer(length: nPixels * MemoryLayout<UInt32>.stride, options: .storageModePrivate),
+              let matteHitCountBuffer = context.device.makeBuffer(length: MemoryLayout<UInt32>.stride, options: .storageModeShared),
+              let mirrorHitIndexBuffer = context.device.makeBuffer(length: nPixels * MemoryLayout<UInt32>.stride, options: .storageModePrivate),
+              let mirrorHitCountBuffer = context.device.makeBuffer(length: MemoryLayout<UInt32>.stride, options: .storageModeShared),
+              let glassHitIndexBuffer = context.device.makeBuffer(length: nPixels * MemoryLayout<UInt32>.stride, options: .storageModePrivate),
+              let glassHitCountBuffer = context.device.makeBuffer(length: MemoryLayout<UInt32>.stride, options: .storageModeShared),
+              let metalHitIndexBuffer = context.device.makeBuffer(length: nPixels * MemoryLayout<UInt32>.stride, options: .storageModePrivate),
+              let metalHitCountBuffer = context.device.makeBuffer(length: MemoryLayout<UInt32>.stride, options: .storageModeShared),
+              let plasticCoatedHitIndexBuffer = context.device.makeBuffer(length: nPixels * MemoryLayout<UInt32>.stride, options: .storageModePrivate),
+              let plasticCoatedHitCountBuffer = context.device.makeBuffer(length: MemoryLayout<UInt32>.stride, options: .storageModeShared),
+              let hairHitIndexBuffer = context.device.makeBuffer(length: nPixels * MemoryLayout<UInt32>.stride, options: .storageModePrivate),
+              let hairHitCountBuffer = context.device.makeBuffer(length: MemoryLayout<UInt32>.stride, options: .storageModeShared),
               let mediumRayIndexBuffer = context.device.makeBuffer(length: nPixels * MemoryLayout<UInt32>.stride, options: .storageModePrivate),
               let mediumRayCountBuffer = context.device.makeBuffer(length: MemoryLayout<UInt32>.stride, options: .storageModeShared),
               let mediumDebugCountBuffer = context.device.makeBuffer(length: 8 * MemoryLayout<UInt32>.stride, options: .storageModeShared),
@@ -1795,7 +1831,12 @@ public class WavefrontIntegrator: Integrator {
 
                     // Kernel B4: Compact only true surface hits for queued shading.
                     let compactHitsBlit = commandBuffer.makeBlitCommandEncoder()!
-                    compactHitsBlit.fill(buffer: surfaceHitCountBuffer, range: 0..<MemoryLayout<UInt32>.stride, value: 0)
+                    compactHitsBlit.fill(buffer: matteHitCountBuffer, range: 0..<MemoryLayout<UInt32>.stride, value: 0)
+                    compactHitsBlit.fill(buffer: mirrorHitCountBuffer, range: 0..<MemoryLayout<UInt32>.stride, value: 0)
+                    compactHitsBlit.fill(buffer: glassHitCountBuffer, range: 0..<MemoryLayout<UInt32>.stride, value: 0)
+                    compactHitsBlit.fill(buffer: metalHitCountBuffer, range: 0..<MemoryLayout<UInt32>.stride, value: 0)
+                    compactHitsBlit.fill(buffer: plasticCoatedHitCountBuffer, range: 0..<MemoryLayout<UInt32>.stride, value: 0)
+                    compactHitsBlit.fill(buffer: hairHitCountBuffer, range: 0..<MemoryLayout<UInt32>.stride, value: 0)
                     compactHitsBlit.endEncoding()
 
                     let compactHitsEncoder = commandBuffer.makeComputeCommandEncoder()!
@@ -1804,78 +1845,101 @@ public class WavefrontIntegrator: Integrator {
                     compactHitsEncoder.setBuffer(hitBuffer, offset: 0, index: 1)
                     compactHitsEncoder.setBuffer(activeRayIndexBuffer, offset: 0, index: 2)
                     compactHitsEncoder.setBuffer(activeRayCountBuffer, offset: 0, index: 3)
-                    compactHitsEncoder.setBuffer(surfaceHitIndexBuffer, offset: 0, index: 4)
-                    compactHitsEncoder.setBuffer(surfaceHitCountBuffer, offset: 0, index: 5)
-                    compactHitsEncoder.setBytes(&activeRayQueueCapacity, length: MemoryLayout<UInt32>.size, index: 6)
+                    compactHitsEncoder.setBuffer(matBuf, offset: 0, index: 4)
+                    compactHitsEncoder.setBuffer(instBuf, offset: 0, index: 5)
+                    compactHitsEncoder.setBuffer(matteHitIndexBuffer, offset: 0, index: 6)
+                    compactHitsEncoder.setBuffer(matteHitCountBuffer, offset: 0, index: 7)
+                    compactHitsEncoder.setBuffer(mirrorHitIndexBuffer, offset: 0, index: 8)
+                    compactHitsEncoder.setBuffer(mirrorHitCountBuffer, offset: 0, index: 9)
+                    compactHitsEncoder.setBuffer(glassHitIndexBuffer, offset: 0, index: 10)
+                    compactHitsEncoder.setBuffer(glassHitCountBuffer, offset: 0, index: 11)
+                    compactHitsEncoder.setBuffer(metalHitIndexBuffer, offset: 0, index: 12)
+                    compactHitsEncoder.setBuffer(metalHitCountBuffer, offset: 0, index: 13)
+                    compactHitsEncoder.setBuffer(plasticCoatedHitIndexBuffer, offset: 0, index: 14)
+                    compactHitsEncoder.setBuffer(plasticCoatedHitCountBuffer, offset: 0, index: 15)
+                    compactHitsEncoder.setBuffer(hairHitIndexBuffer, offset: 0, index: 16)
+                    compactHitsEncoder.setBuffer(hairHitCountBuffer, offset: 0, index: 17)
+                    compactHitsEncoder.setBytes(&activeRayQueueCapacity, length: MemoryLayout<UInt32>.size, index: 18)
                     let compactHitThreads = MTLSize(width: nPixels, height: 1, depth: 1)
                     let compactHitTgWidth = max(1, min(compactHitsThreadsPerThreadgroupWidth, nPixels))
                     let compactHitThreadgroup = MTLSize(width: compactHitTgWidth, height: 1, depth: 1)
                     compactHitsEncoder.dispatchThreads(compactHitThreads, threadsPerThreadgroup: compactHitThreadgroup)
                     compactHitsEncoder.endEncoding()
+                    let shadePasses: [(MTLComputePipelineState, MTLBuffer, MTLBuffer, Int)] = [
+                        (shadeSurfaceMattePipeline, matteHitIndexBuffer, matteHitCountBuffer, shadeMatteThreadsPerThreadgroupWidth),
+                        (shadeSurfaceMirrorPipeline, mirrorHitIndexBuffer, mirrorHitCountBuffer, shadeMirrorThreadsPerThreadgroupWidth),
+                        (shadeSurfaceGlassPipeline, glassHitIndexBuffer, glassHitCountBuffer, shadeGlassThreadsPerThreadgroupWidth),
+                        (shadeSurfaceMetalPipeline, metalHitIndexBuffer, metalHitCountBuffer, shadeMetalThreadsPerThreadgroupWidth),
+                        (shadeSurfacePlasticCoatedPipeline, plasticCoatedHitIndexBuffer, plasticCoatedHitCountBuffer, shadePlasticCoatedThreadsPerThreadgroupWidth),
+                        (shadeSurfaceHairPipeline, hairHitIndexBuffer, hairHitCountBuffer, shadeHairThreadsPerThreadgroupWidth)
+                    ]
                     
-                    let shadeEncoder = commandBuffer.makeComputeCommandEncoder()!
-                    shadeEncoder.setComputePipelineState(shadeSurfacePipeline)
-                    shadeEncoder.setBuffer(rayBuffer, offset: 0, index: 0)
-                    shadeEncoder.setBuffer(hitBuffer, offset: 0, index: 1)
-                    shadeEncoder.setBuffer(pixelBuffer, offset: 0, index: 2)
-                    shadeEncoder.setBuffer(self.lightPMFBuffer ?? lightBuffer!, offset: 0, index: 3)
-                    shadeEncoder.setBuffer(vBuf, offset: 0, index: 4)
-                    shadeEncoder.setBuffer(iBuf, offset: 0, index: 5)
-                    shadeEncoder.setBuffer(nBuf, offset: 0, index: 13)
-                    shadeEncoder.setBytes(&sampleIdx, length: MemoryLayout<UInt32>.size, index: 6)
-                    shadeEncoder.setBuffer(lightBuffer!, offset: 0, index: 7)
-                    var lCount = self.gpuLightCount
-                    shadeEncoder.setBytes(&lCount, length: MemoryLayout<UInt32>.size, index: 8)
-                    shadeEncoder.setBuffer(matBuf, offset: 0, index: 9)
-                    shadeEncoder.setAccelerationStructure(accel, bufferIndex: 10)
-
-                    if #available(macOS 13.0, iOS 16.0, *) {
-                        shadeEncoder.useResources(self.primitiveAccelerationStructures, usage: .read)
-                    } else {
-                        for pas in self.primitiveAccelerationStructures {
-                            shadeEncoder.useResource(pas, usage: .read)
-                        }
-                    }
-                    if let descBuf = self.iasDescriptorBuffer {
-                        shadeEncoder.useResource(descBuf, usage: .read)
-                    }
-
-                    shadeEncoder.setBuffer(instBuf, offset: 0, index: 11)
-                    shadeEncoder.setBuffer(uvBuf, offset: 0, index: 12)
-
-                    if !self.textures.isEmpty {
-                        shadeEncoder.setTextures(self.textures, range: 0..<self.textures.count)
-                    }
-                    shadeEncoder.setTexture(self.environmentMap, index: 127)
-                    shadeEncoder.setBuffer((self.envMapCompensatedMarginalCDF ?? self.envMapMarginalCDF) ?? lightBuffer!, offset: 0, index: 14)
-                    shadeEncoder.setBuffer((self.envMapCompensatedConditionalCDF ?? self.envMapConditionalCDF) ?? lightBuffer!, offset: 0, index: 15)
-                    shadeEncoder.setBuffer(emissiveTriBuf, offset: 0, index: 16)
-                    var emissiveCount = self.emissiveTriangleCount
-                    shadeEncoder.setBytes(&emissiveCount, length: MemoryLayout<UInt32>.size, index: 17)
-                    shadeEncoder.setBuffer(emissiveCDFBuf, offset: 0, index: 18)
-                    var emissiveSamples = self.emissiveNEESamples
-                    shadeEncoder.setBytes(&emissiveSamples, length: MemoryLayout<UInt32>.size, index: 19)
-                    var pathDepth = UInt32(bounce)
-                    shadeEncoder.setBytes(&pathDepth, length: MemoryLayout<UInt32>.size, index: 20)
-                    shadeEncoder.setBuffer(surfaceHitIndexBuffer, offset: 0, index: 21)
-                    shadeEncoder.setBuffer(surfaceHitCountBuffer, offset: 0, index: 22)
-                    var surfaceHitQueueCapacity = UInt32(nPixels)
-                    shadeEncoder.setBytes(&surfaceHitQueueCapacity, length: MemoryLayout<UInt32>.size, index: 23)
-                    shadeEncoder.setBuffer(shadowRayBuffer, offset: 0, index: 24)
-                    shadeEncoder.setBuffer(shadowRayCountBuffer, offset: 0, index: 25)
-                    var enableQueuedShadowRays: UInt32 = 1
-                    shadeEncoder.setBytes(&enableQueuedShadowRays, length: MemoryLayout<UInt32>.size, index: 26)
                     var shadowCapacityValue = UInt32(shadowQueueCapacity)
-                    shadeEncoder.setBytes(&shadowCapacityValue, length: MemoryLayout<UInt32>.size, index: 27)
-                    shadeEncoder.setBuffer(shadowOverflowCountBuffer, offset: 0, index: 28)
-                    shadeEncoder.setBuffer(mediumDebugCountBuffer, offset: 0, index: 29)
-                    shadeEncoder.setBuffer(self.rgb2specDataBuffer, offset: 0, index: 30)
 
-                    let shadeThreads = MTLSize(width: nPixels, height: 1, depth: 1)
-                    let shadeTgWidth = max(1, min(shadeThreadsPerThreadgroupWidth, nPixels))
-                    let shadeThreadgroup = MTLSize(width: shadeTgWidth, height: 1, depth: 1)
-                    shadeEncoder.dispatchThreads(shadeThreads, threadsPerThreadgroup: shadeThreadgroup)
-                    shadeEncoder.endEncoding()
+                    for (shadePipeline, hitIdxBuf, hitCountBuf, tgWidth) in shadePasses {
+                        let shadeEncoder = commandBuffer.makeComputeCommandEncoder()!
+                        shadeEncoder.setComputePipelineState(shadePipeline)
+                        shadeEncoder.setBuffer(rayBuffer, offset: 0, index: 0)
+                        shadeEncoder.setBuffer(hitBuffer, offset: 0, index: 1)
+                        shadeEncoder.setBuffer(pixelBuffer, offset: 0, index: 2)
+                        shadeEncoder.setBuffer(self.lightPMFBuffer ?? lightBuffer!, offset: 0, index: 3)
+                        shadeEncoder.setBuffer(vBuf, offset: 0, index: 4)
+                        shadeEncoder.setBuffer(iBuf, offset: 0, index: 5)
+                        shadeEncoder.setBuffer(nBuf, offset: 0, index: 13)
+                        shadeEncoder.setBytes(&sampleIdx, length: MemoryLayout<UInt32>.size, index: 6)
+                        shadeEncoder.setBuffer(lightBuffer!, offset: 0, index: 7)
+                        var lCount = self.gpuLightCount
+                        shadeEncoder.setBytes(&lCount, length: MemoryLayout<UInt32>.size, index: 8)
+                        shadeEncoder.setBuffer(matBuf, offset: 0, index: 9)
+                        shadeEncoder.setAccelerationStructure(accel, bufferIndex: 10)
+
+                        if #available(macOS 13.0, iOS 16.0, *) {
+                            shadeEncoder.useResources(self.primitiveAccelerationStructures, usage: .read)
+                        } else {
+                            for pas in self.primitiveAccelerationStructures {
+                                shadeEncoder.useResource(pas, usage: .read)
+                            }
+                        }
+                        if let descBuf = self.iasDescriptorBuffer {
+                            shadeEncoder.useResource(descBuf, usage: .read)
+                        }
+
+                        shadeEncoder.setBuffer(instBuf, offset: 0, index: 11)
+                        shadeEncoder.setBuffer(uvBuf, offset: 0, index: 12)
+
+                        if !self.textures.isEmpty {
+                            shadeEncoder.setTextures(self.textures, range: 0..<self.textures.count)
+                        }
+                        shadeEncoder.setTexture(self.environmentMap, index: 127)
+                        shadeEncoder.setBuffer((self.envMapCompensatedMarginalCDF ?? self.envMapMarginalCDF) ?? lightBuffer!, offset: 0, index: 14)
+                        shadeEncoder.setBuffer((self.envMapCompensatedConditionalCDF ?? self.envMapConditionalCDF) ?? lightBuffer!, offset: 0, index: 15)
+                        shadeEncoder.setBuffer(emissiveTriBuf, offset: 0, index: 16)
+                        var emissiveCount = self.emissiveTriangleCount
+                        shadeEncoder.setBytes(&emissiveCount, length: MemoryLayout<UInt32>.size, index: 17)
+                        shadeEncoder.setBuffer(emissiveCDFBuf, offset: 0, index: 18)
+                        var emissiveSamples = self.emissiveNEESamples
+                        shadeEncoder.setBytes(&emissiveSamples, length: MemoryLayout<UInt32>.size, index: 19)
+                        var pathDepth = UInt32(bounce)
+                        shadeEncoder.setBytes(&pathDepth, length: MemoryLayout<UInt32>.size, index: 20)
+                        shadeEncoder.setBuffer(hitIdxBuf, offset: 0, index: 21)
+                        shadeEncoder.setBuffer(hitCountBuf, offset: 0, index: 22)
+                        var surfaceHitQueueCapacity = UInt32(nPixels)
+                        shadeEncoder.setBytes(&surfaceHitQueueCapacity, length: MemoryLayout<UInt32>.size, index: 23)
+                        shadeEncoder.setBuffer(shadowRayBuffer, offset: 0, index: 24)
+                        shadeEncoder.setBuffer(shadowRayCountBuffer, offset: 0, index: 25)
+                        var enableQueuedShadowRays: UInt32 = 1
+                        shadeEncoder.setBytes(&enableQueuedShadowRays, length: MemoryLayout<UInt32>.size, index: 26)
+                        shadeEncoder.setBytes(&shadowCapacityValue, length: MemoryLayout<UInt32>.size, index: 27)
+                        shadeEncoder.setBuffer(shadowOverflowCountBuffer, offset: 0, index: 28)
+                        shadeEncoder.setBuffer(mediumDebugCountBuffer, offset: 0, index: 29)
+                        shadeEncoder.setBuffer(self.rgb2specDataBuffer, offset: 0, index: 30)
+
+                        let shadeThreads = MTLSize(width: nPixels, height: 1, depth: 1)
+                        let shadeTgWidth = max(1, min(tgWidth, nPixels))
+                        let shadeThreadgroup = MTLSize(width: shadeTgWidth, height: 1, depth: 1)
+                        shadeEncoder.dispatchThreads(shadeThreads, threadsPerThreadgroup: shadeThreadgroup)
+                        shadeEncoder.endEncoding()
+                    }
 
                     // Kernel D/E: Trace queued shadow rays and accumulate visible contributions.
                     let traceEncoder = commandBuffer.makeComputeCommandEncoder()!
@@ -1911,7 +1975,14 @@ public class WavefrontIntegrator: Integrator {
                     commandBuffer.commit()
                     commandBuffer.waitUntilCompleted()
 
-                    let surfaceHitCount = surfaceHitCountBuffer.contents().load(as: UInt32.self)
+                    let matteCount = matteHitCountBuffer.contents().load(as: UInt32.self)
+                    let mirrorCount = mirrorHitCountBuffer.contents().load(as: UInt32.self)
+                    let glassCount = glassHitCountBuffer.contents().load(as: UInt32.self)
+                    let metalCount = metalHitCountBuffer.contents().load(as: UInt32.self)
+                    let plasticCoatedCount = plasticCoatedHitCountBuffer.contents().load(as: UInt32.self)
+                    let hairCount = hairHitCountBuffer.contents().load(as: UInt32.self)
+                    let surfaceHitCount = matteCount + mirrorCount + glassCount + metalCount + plasticCoatedCount + hairCount
+                    
                     let shadowOverflowCount = shadowOverflowCountBuffer.contents().load(as: UInt32.self)
                     if shadowOverflowCount > 0 {
                         print("[WavefrontIntegrator] Shadow queue overflow at bounce \(bounce): \(shadowOverflowCount) rays spilled to inline fallback.")
