@@ -592,3 +592,82 @@ Goal: eliminate transitional output calibration and match PBRT film/output behav
   - Shader (`sample_area_light`): added sphere-aware fallback sampling path (uniform point/normal sampling on inferred sphere from area), retaining disk fallback for generic shapes.
   - Purpose: reduce PDF/cosine bias from single-normal disk approximation on spherical area emitters (notably the `light_area` regression scene).
   - Build: Debug `xcodebuild` succeeds.
+- 2026-02-27 (rev+71): Shadow-segment `tMax` now uses PBRT-style relative contraction.
+  - Shader (`setup_shadow_segment`): replaced fixed world-space max-distance shrink (`dist - 2e-4`) with relative contraction (`dist * (1 - 1e-4)`), matching PBRT `SpawnRayTo` + `tMax = 1 - ShadowEpsilon` structure more closely.
+  - Applied uniformly to both infinite/endpointless and finite-endpoint shadow segments.
+  - Build: Debug `xcodebuild` succeeds (elevated toolchain run).
+- 2026-02-27 (rev+72): Contextual light-sampler bucket PMF made importance-driven.
+  - Shader (`sample_light_index_contextual`, `light_context_pmf_at`): replaced count-based infinite/bounded bucket split with context-importance bucket probabilities:
+    - `pInfinite = sumInfinite / (sumInfinite + sumBounded)`,
+    - `pBounded = 1 - pInfinite`.
+  - Keeps sampling and `pmf_at` contracts matched while moving closer to PBRT context-aware light-sampler behavior (bucket prior now follows local importance, not light counts).
+  - Build: Debug `xcodebuild` succeeds (elevated toolchain run).
+- 2026-02-27 (rev+73): Restored PBRT bucket-split semantics for contextual light sampling.
+  - Shader (`sample_light_index_contextual`, `light_context_pmf_at`): reverted infinite-vs-bounded bucket probability to PBRT style:
+    - `pInfinite = nInfinite / (nInfinite + (nBounded>0 ? 1 : 0))`.
+  - Kept bounded/infinite in-bucket selection importance-weighted via `light_context_importance(...)`.
+  - Rationale: PBRT `ExhaustiveLightSampler` / `BVHLightSampler` use count-based bucket split, not importance-sum split.
+  - Build: Debug `xcodebuild` succeeds (elevated toolchain run).
+- 2026-02-27 (rev+74): Removed non-reference epsilon floors in contextual light importance.
+  - Shader (`light_context_importance`): replaced forced nonzero floors (`max(..., 1e-6)` and `max(cosLight, 1e-3)`) with zero-clamped terms.
+  - This keeps zero-importance lights at zero in contextual PMF weighting, aligning behavior closer to PBRT light-bound importance semantics and reducing wasted low-value samples.
+  - Build: Debug `xcodebuild` succeeds (elevated toolchain run).
+- 2026-02-27 (rev+75): Coated layer transmittance fallback made deterministic (removed heuristic boost).
+  - Shader (`coated_roundtrip_layer_scale`): removed ad-hoc stochastic multi-scatter boost path and retained deterministic slab transmittance:
+    - `Tr = exp(-thickness * (1/|cos wi| + 1/|cos wo|))`.
+  - Rationale: this eliminates non-reference tuning constants from coated transport until full PBRT `LayeredBxDF` random-walk sampling/PDF is ported.
+  - Build: Debug `xcodebuild` succeeds (elevated toolchain run).
+- 2026-02-27 (rev+76): Infinite-light in-bucket selection made PBRT-uniform.
+  - Shader contextual sampler (`sample_light_index_contextual`, `light_context_pmf_at`) now samples/weights infinite lights uniformly within the infinite bucket:
+    - sample PMF: `pInfinite / nInfinite`,
+    - query PMF for infinite targets: `pInfinite / nInfinite`.
+  - Bounded-light bucket remains context-importance-weighted.
+  - Rationale: PBRT BVH/Exhaustive samplers use uniform selection across infinite lights once the infinite bucket is chosen.
+  - Build: Debug `xcodebuild` succeeds (elevated toolchain run).
+- 2026-02-27 (rev+77): Coated layered constant-term PDF mix now always-on (PBRT semantics).
+  - Shader (`coated_layered_uniform_mix`): removed conditional gating by thickness/albedo/depth/sample count and now returns constant `0.1`.
+  - Rationale: PBRT `LayeredBxDF::PDF` uses `Lerp(0.9, 1/(4pi), estimate)` unconditionally; constant-term mixture weight is not medium-activity-gated.
+  - Build: Debug `xcodebuild` succeeds (elevated toolchain run).
+- 2026-02-28 (rev+78): Contextual sampler no longer falls back to global PMF on zero-importance bounded bucket.
+  - Shader (`sample_light_index_contextual`, `light_context_pmf_at`): when contextual importance collapses to zero (total or bounded bucket), sampling now returns `PMF=0` and PMF query returns `0` instead of falling back to global light PMF.
+  - Rationale: PBRT exhaustive-style bounded sampling returns no sample when bounded importance is zero; global-PMF fallback was a non-reference behavior.
+  - Build: Debug `xcodebuild` succeeds (elevated toolchain run).
+- 2026-02-28 (rev+79): Added direct-light skip guard for zero contextual PMF samples.
+  - Shader: active one-light direct-light loops now explicitly skip evaluation when `lightChoicePMF <= 0`.
+  - Rationale: after rev+78, zero-PMF contextual samples are valid; this guard prevents non-physical fallback contribution paths (e.g., tiny MIS denominator from zero light PDF) and keeps estimator behavior consistent with “no sample”.
+  - Build: Debug `xcodebuild` succeeds (elevated toolchain run).
+- 2026-02-28 (rev+80): Coated bounce sampling aligned with PBRT `LayeredBxDF::Sample_f` structure.
+  - Shader (`mat.type == 7` bounce path): removed explicit 10% uniform-sphere sampling branch.
+  - Coated bounce now samples specular vs diffuse branches directly (Fresnel-guided), while keeping the 0.1 constant-term only in coated PDF/MIS evaluation paths.
+  - Rationale: PBRT `LayeredBxDF` uses the constant term in `PDF`, not as an explicit `Sample_f` branch.
+  - Build: Debug `xcodebuild` succeeds (elevated toolchain run).
+- 2026-02-28 (rev+81): Contextual light-sampler bucket classification now treats distant lights as infinite.
+  - Shader: added `is_infinite_bucket_light(type)` and updated contextual sampler bucket logic to classify both distant (`type==1`) and infinite-area/environment (`type==2`) lights into the infinite bucket.
+  - Infinite-bucket uniform selection/PMF now applies across both light classes.
+  - Rationale: PBRT `DistantLight` has no finite bounds and participates in the light-sampler “infinite lights” set.
+  - Build: Debug `xcodebuild` succeeds (elevated toolchain run).
+- 2026-02-28 (rev+82): Distant-light contextual importance neutralized after infinite-bucket reclassification.
+  - Shader (`light_context_importance`): for distant lights (`type==1`), contextual weight is now constant `1.0` (same as infinite environment), replacing `abs(dot(n, direction))`.
+  - Rationale: once distant lights are bucketed as infinite, applying surface-normal contextual attenuation can incorrectly drive total infinite importance to zero and suppress direct-light sampling.
+  - Build: Debug `xcodebuild` succeeds (elevated toolchain run).
+- 2026-02-28 (rev+83): Contextual PMFs now preserve exact zeros (removed epsilon flooring).
+  - Shader: contextual PMF outputs in `sample_light_index_contextual` and `light_context_pmf_at` no longer clamp to `1e-8`; they now return exact zero when appropriate.
+  - Added consistency fix: sampled bucket PMF classification now uses `is_infinite_bucket_light(...)` (so distant lights receive infinite-bucket PMF).
+  - Rationale: with explicit zero-PMF handling and skip guards in place, epsilon floor injection is a non-reference bias source.
+  - Build: Debug `xcodebuild` succeeds (elevated toolchain run).
+- 2026-02-28 (rev+84): Coated bounce now rejects zero/invalid BSDF PDFs before throughput update.
+  - Shader (`mat.type == 7` bounce path): added early-out when `pdf <= 1e-8` or non-finite before applying `throughput *= f * cos / pdf`.
+  - Rationale: PBRT `Sample_f` paths with invalid/zero PDF are discarded; this prevents divide-by-zero/infinite throughput outliers in coated transport.
+  - Build: Debug `xcodebuild` succeeds (elevated toolchain run).
+- 2026-02-28 (rev+85): Removed non-reference PMF fallback for impossible infinite target queries.
+  - Shader (`light_context_pmf_at`): when target light is in the infinite bucket but `nInfinite == 0`, PMF now returns `0` instead of falling back to global `light_pmf_at`.
+  - Rationale: fallback to base PMF in an impossible bucket state is non-reference behavior; exact-zero PMF keeps contracts consistent with contextual sampling semantics.
+  - Build: Debug `xcodebuild` succeeds (elevated toolchain run).
+- 2026-02-28 (rev+86): Removed residual epsilon floor from contextual light-importance base PMF.
+  - Shader (`light_context_importance`): base PMF contribution now uses `max(basePMF, 0)` instead of `max(basePMF, 1e-8)`.
+  - Rationale: preserve exact zero-probability lights through contextual weighting; the epsilon floor was a non-reference bias after explicit zero-PMF handling was introduced.
+  - Build: Debug `xcodebuild` succeeds (elevated toolchain run).
+- 2026-02-28 (rev+87): `light_pmf_at` zero-light behavior aligned to exact-zero PMF.
+  - Shader (`light_pmf_at`): `lightCount == 0` now returns `0` instead of `1`.
+  - Rationale: PMF for an empty light set should be zero; returning 1.0 was a non-physical fallback and could contaminate edge-case weighting paths.
+  - Build: Debug `xcodebuild` succeeds (elevated toolchain run).

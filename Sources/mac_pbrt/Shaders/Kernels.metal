@@ -893,9 +893,9 @@ inline uint sample_light_index_from_pmf(device const float *lightPMF, uint light
 }
 
 inline float light_pmf_at(device const float *lightPMF, uint lightCount, uint index) {
-    if (lightCount == 0u) return 1.0f;
+    if (lightCount == 0u) return 0.0f;
     if (!lightPMF) return 1.0f / float(lightCount);
-    return max(lightPMF[min(index, lightCount - 1u)], 1e-8f);
+    return max(0.0f, lightPMF[min(index, lightCount - 1u)]);
 }
 
 inline float light_context_importance(float3 p,
@@ -903,7 +903,7 @@ inline float light_context_importance(float3 p,
                                       GPU_Light light,
                                       uint emissiveTriangleCount,
                                       float basePMF) {
-    float base = max(basePMF, 1e-8f);
+    float base = max(basePMF, 0.0f);
     float ctx = 1.0f;
     switch (light.type) {
         case 0: // point
@@ -914,14 +914,14 @@ inline float light_context_importance(float3 p,
             float dist2 = max(dot(toLight, toLight), 1e-6f);
             float3 wi = toLight * rsqrt(dist2);
             float cosSurf = abs(dot(n, wi));
-            ctx = max(1e-6f, cosSurf / dist2);
+            ctx = max(0.0f, cosSurf / dist2);
             break;
         }
-        case 1: { // distant
-            float cosSurf = abs(dot(n, normalize(light.direction)));
-            ctx = max(1e-6f, cosSurf);
+        case 1: // distant
+            // PBRT treats distant lights like other infinite lights for
+            // light-sampler bucketing; keep contextual weight neutral.
+            ctx = 1.0f;
             break;
-        }
         case 6: { // area-like bucket
             if (emissiveTriangleCount > 0u) {
                 // Triangle-level importance is handled by emissiveTriangleCDF.
@@ -933,7 +933,7 @@ inline float light_context_importance(float3 p,
                 float cosSurf = abs(dot(n, wi));
                 float3 nLight = normalize(light.direction);
                 float cosLight = max(0.0f, dot(nLight, -wi));
-                ctx = max(1e-6f, (cosSurf * max(cosLight, 1e-3f)) / dist2);
+                ctx = max(0.0f, (cosSurf * cosLight) / dist2);
             }
             break;
         }
@@ -945,6 +945,12 @@ inline float light_context_importance(float3 p,
     return base * ctx;
 }
 
+inline bool is_infinite_bucket_light(uint lightType) {
+    // PBRT treats distant and infinite-area lights as "infinite lights"
+    // in LightSampler bucketing.
+    return (lightType == 1u || lightType == 2u);
+}
+
 inline float compute_bucket_probabilities(uint lightCount,
                                           device const GPU_Light *lights,
                                           thread uint &nInfinite,
@@ -952,13 +958,16 @@ inline float compute_bucket_probabilities(uint lightCount,
     nInfinite = 0u;
     nBounded = 0u;
     for (uint i = 0u; i < lightCount; ++i) {
-        if (lights[i].type == 2) {
+        if (is_infinite_bucket_light(lights[i].type)) {
             nInfinite += 1u;
         } else {
             nBounded += 1u;
         }
     }
-    float denom = float(nInfinite) + ((nBounded > 0u) ? 1.0f : 0.0f);
+    if (nInfinite == 0u) return 0.0f;
+    if (nBounded == 0u) return 1.0f;
+    // PBRT BVH/Exhaustive-style split: one bucket for all bounded lights.
+    float denom = float(nInfinite) + 1.0f;
     if (!(denom > 0.0f)) return 1.0f;
     return float(nInfinite) / denom;
 }
@@ -987,14 +996,14 @@ inline void sample_light_index_contextual(device const float *lightPMF,
     for (uint i = 0u; i < lightCount; ++i) {
         float w = light_context_importance(p, n, lights[i], emissiveTriangleCount,
                                            light_pmf_at(lightPMF, lightCount, i));
-        if (lights[i].type == 2) sumInfinite += w;
+        if (is_infinite_bucket_light(lights[i].type)) sumInfinite += w;
         else sumBounded += w;
     }
 
     float total = pInfinite * sumInfinite + pBounded * sumBounded;
     if (!(total > 0.0f) || !isfinite(total)) {
-        sampledIndex = sample_light_index_from_pmf(lightPMF, lightCount, u);
-        sampledPMF = light_pmf_at(lightPMF, lightCount, sampledIndex);
+        sampledIndex = 0u;
+        sampledPMF = 0.0f;
         return;
     }
 
@@ -1010,10 +1019,37 @@ inline void sample_light_index_contextual(device const float *lightPMF,
         chooseInfinite = false;
     }
 
-    float bucketSum = chooseInfinite ? sumInfinite : sumBounded;
+    if (chooseInfinite) {
+        uint nth = min((uint)(uu * float(nInfinite)), nInfinite - 1u);
+        uint seen = 0u;
+        uint idx = 0u;
+        bool found = false;
+        for (uint i = 0u; i < lightCount; ++i) {
+            if (!is_infinite_bucket_light(lights[i].type)) continue;
+            if (seen == nth) {
+                idx = i;
+                found = true;
+                break;
+            }
+            seen += 1u;
+        }
+        if (!found) {
+            for (int i = int(lightCount) - 1; i >= 0; --i) {
+                if (is_infinite_bucket_light(lights[uint(i)].type)) {
+                    idx = uint(i);
+                    break;
+                }
+            }
+        }
+        sampledIndex = idx;
+        sampledPMF = pInfinite / max(1.0f, float(nInfinite));
+        return;
+    }
+
+    float bucketSum = sumBounded;
     if (!(bucketSum > 0.0f) || !isfinite(bucketSum)) {
-        sampledIndex = sample_light_index_from_pmf(lightPMF, lightCount, u);
-        sampledPMF = light_pmf_at(lightPMF, lightCount, sampledIndex);
+        sampledIndex = 0u;
+        sampledPMF = 0.0f;
         return;
     }
 
@@ -1045,8 +1081,8 @@ inline void sample_light_index_contextual(device const float *lightPMF,
     sampledIndex = idx;
     float w = light_context_importance(p, n, lights[idx], emissiveTriangleCount,
                                        light_pmf_at(lightPMF, lightCount, idx));
-    float pBucket = (lights[idx].type == 2) ? pInfinite : pBounded;
-    sampledPMF = max(1e-8f, pBucket * (w / bucketSum));
+    float pBucket = is_infinite_bucket_light(lights[idx].type) ? pInfinite : pBounded;
+    sampledPMF = max(0.0f, pBucket * (w / bucketSum));
 }
 
 inline float light_context_pmf_at(device const float *lightPMF,
@@ -1062,24 +1098,28 @@ inline float light_context_pmf_at(device const float *lightPMF,
     uint nInfinite = 0u, nBounded = 0u;
     float pInfinite = compute_bucket_probabilities(lightCount, lights, nInfinite, nBounded);
     float pBounded = max(0.0f, 1.0f - pInfinite);
-    bool targetInfinite = (lights[targetIndex].type == 2);
+    bool targetInfinite = is_infinite_bucket_light(lights[targetIndex].type);
+
+    if (targetInfinite) {
+        if (nInfinite == 0u) return 0.0f;
+        return pInfinite / max(1.0f, float(nInfinite));
+    }
 
     float bucketSum = 0.0f;
     for (uint i = 0u; i < lightCount; ++i) {
-        bool isInfinite = (lights[i].type == 2);
-        if (isInfinite != targetInfinite) continue;
+        bool isInfinite = is_infinite_bucket_light(lights[i].type);
         float w = light_context_importance(p, n, lights[i], emissiveTriangleCount,
                                            light_pmf_at(lightPMF, lightCount, i));
+        if (isInfinite != targetInfinite) continue;
         bucketSum += w;
     }
     if (!(bucketSum > 0.0f) || !isfinite(bucketSum)) {
-        return light_pmf_at(lightPMF, lightCount, targetIndex);
+        return 0.0f;
     }
-
     float pBucket = targetInfinite ? pInfinite : pBounded;
     float w = light_context_importance(p, n, lights[targetIndex], emissiveTriangleCount,
                                        light_pmf_at(lightPMF, lightCount, targetIndex));
-    return max(1e-8f, pBucket * (w / bucketSum));
+    return max(0.0f, pBucket * (w / bucketSum));
 }
 
 inline float sample_hg_cosine(float g, float u) {
@@ -1098,43 +1138,29 @@ inline float coated_roundtrip_layer_scale(float absCosI,
                                           int maxDepth,
                                           int nSamples,
                                           thread RNG *rng) {
+    (void)coatAlbedo;
+    (void)coatG;
+    (void)maxDepth;
+    (void)nSamples;
+    (void)rng;
     absCosI = max(absCosI, 1e-3f);
     absCosO = max(absCosO, 1e-3f);
-    float baseTr = exp(-thickness * (1.0f / absCosI + 1.0f / absCosO));
-    if (thickness <= 0.0f || maxDepth <= 1 || nSamples <= 0) return baseTr;
-
-    float albedoAvg = clamp((coatAlbedo.x + coatAlbedo.y + coatAlbedo.z) * (1.0f / 3.0f), 0.0f, 0.999f);
-    if (albedoAvg <= 0.0f) return baseTr;
-
-    float msAccum = 0.0f;
-    for (int s = 0; s < nSamples; ++s) {
-        float beta = 1.0f;
-        float cosInside = absCosI;
-        float sampleMS = 0.0f;
-
-        for (int d = 0; d < maxDepth - 1; ++d) {
-            float scatterProb = 1.0f - exp(-thickness / max(cosInside, 1e-3f));
-            if (rand_float(rng) > scatterProb) break;
-
-            beta *= albedoAvg;
-            float cosTheta = abs(sample_hg_cosine(coatG, rand_float(rng)));
-            cosInside = max(1e-3f, 0.25f * cosInside + 0.75f * cosTheta);
-            sampleMS += beta * exp(-thickness / max(cosInside, 1e-3f));
-        }
-        msAccum += sampleMS;
-    }
-    float msAvg = msAccum / max(1.0f, float(nSamples));
-    float boost = 1.0f + 0.25f * msAvg;
-    return max(0.0f, baseTr * boost);
+    // Reference-aligned fallback until full PBRT LayeredBxDF random walk is ported:
+    // use deterministic slab transmittance only (no heuristic stochastic boost).
+    return exp(-thickness * (1.0f / absCosI + 1.0f / absCosO));
 }
 
 inline float coated_layered_uniform_mix(float thickness,
                                         float3 coatAlbedo,
                                         int maxDepth,
                                         int nSamples) {
-    float albedoAvg = (coatAlbedo.x + coatAlbedo.y + coatAlbedo.z) * (1.0f / 3.0f);
-    bool activeMedium = (thickness > 0.0f) && (albedoAvg > 1e-5f) && (maxDepth > 1) && (nSamples > 0);
-    return activeMedium ? 0.1f : 0.0f;
+    (void)thickness;
+    (void)coatAlbedo;
+    (void)maxDepth;
+    (void)nSamples;
+    // PBRT LayeredBxDF::PDF returns Lerp(0.9, 1/(4pi), estimatedPDF):
+    // constant-term mixture weight is always 0.1.
+    return 0.1f;
 }
 
 struct Sample2DResult {
@@ -1568,9 +1594,10 @@ inline void setup_shadow_segment(float3 p,
                                  thread float3& shadowOrigin,
                                  thread float3& shadowDirection,
                                  thread float& shadowMaxDistance) {
+    constexpr float kShadowEpsilon = 1e-4f;
     shadowOrigin = spawn_surface_ray_origin(p, geomN, shadingN, L);
     shadowDirection = normalize(L);
-    shadowMaxDistance = max(dist - 2e-4f, 1e-4f);
+    shadowMaxDistance = max(dist * (1.0f - kShadowEpsilon), 1e-4f);
     if (!hasLightEndpoint) return;
 
     float3 ln = normalize(nLight);
@@ -1585,7 +1612,7 @@ inline void setup_shadow_segment(float3 p,
         return;
     }
     shadowDirection = toLight / d;
-    shadowMaxDistance = max(d - 2e-4f, 1e-4f);
+    shadowMaxDistance = max(d * (1.0f - kShadowEpsilon), 1e-4f);
 }
 
 kernel void intersect_rays(
@@ -2160,6 +2187,7 @@ kernel void shade_surface(
 
             for (uint i = 0; i < lightCount; ++i) {
                 if (i != sampledLightIndex) continue;
+                if (lightChoicePMF <= 0.0f) continue;
                 GPU_Light light = lights[i];
                 float3 L;
                 float3 Li;
@@ -2607,6 +2635,7 @@ kernel void shade_surface(
         }
         for (uint i = 0; i < lightCount; ++i) {
             if (i != sampledLightIndex) continue;
+            if (lightChoicePMF <= 0.0f) continue;
             GPU_Light light = lights[i];
             float3 L;
             float3 Li;
@@ -2989,6 +3018,7 @@ kernel void shade_surface(
         }
         for (uint i = 0; i < lightCount; ++i) {
             if (i != sampledLightIndex) continue;
+            if (lightChoicePMF <= 0.0f) continue;
             GPU_Light light = lights[i];
             float3 L;
             float3 Li;
@@ -3325,33 +3355,22 @@ kernel void shade_surface(
         float3 f_bounce = float3(0.0f);
         float pdf = 0.0f;
         if (mat.type == 7) {
-            float uniformMix = coated_layered_uniform_mix(coatThickness, coatAlbedo, coatMaxDepth, coatNSamples);
-            const float uniformSpherePdf = 1.0f / (4.0f * M_PI_F);
-
-            if (rnd0 < uniformMix) {
-                float z = 1.0f - 2.0f * rnd1;
-                float phi = 2.0f * M_PI_F * rnd2;
-                float r = sqrt(max(0.0f, 1.0f - z * z));
-                float x = r * cos(phi);
-                float y = r * sin(phi);
-                wi_l = normalize(float3(x, y, z));
+            // PBRT LayeredBxDF::Sample_f does not include the 0.1 constant-term branch;
+            // that term is part of LayeredBxDF::PDF only.
+            if (rnd0 < branchProb) {
+                float3 wh_l = sample_trowbridge_reitz_visible_normal(wo_l, alphax, alphay, rnd1, rnd2);
+                if (wo_l.z * wh_l.z < 0.0f) wh_l = -wh_l;
+                wi_l = -wo_l + 2.0f * dot(wo_l, wh_l) * wh_l;
+                if (wo_l.z * wi_l.z <= 0.0f) { rays[index].active = false; return; }
+                wi_l = normalize(wi_l);
             } else {
-                float uc = (rnd0 - uniformMix) / max(1e-6f, (1.0f - uniformMix));
-                if (uc < branchProb) {
-                    float3 wh_l = sample_trowbridge_reitz_visible_normal(wo_l, alphax, alphay, rnd1, rnd2);
-                    if (wo_l.z * wh_l.z < 0.0f) wh_l = -wh_l;
-                    wi_l = -wo_l + 2.0f * dot(wo_l, wh_l) * wh_l;
-                    if (wo_l.z * wi_l.z <= 0.0f) { rays[index].active = false; return; }
-                    wi_l = normalize(wi_l);
-                } else {
-                    float r_diff = sqrt(rnd1);
-                    float theta_diff = 2.0f * M_PI_F * rnd2;
-                    float x_diff = r_diff * cos(theta_diff);
-                    float y_diff = r_diff * sin(theta_diff);
-                    float z_diff = sqrt(max(0.0f, 1.0f - x_diff * x_diff - y_diff * y_diff));
-                    if (wo_l.z < 0.0f) z_diff = -z_diff;
-                    wi_l = normalize(float3(x_diff, y_diff, z_diff));
-                }
+                float r_diff = sqrt(rnd1);
+                float theta_diff = 2.0f * M_PI_F * rnd2;
+                float x_diff = r_diff * cos(theta_diff);
+                float y_diff = r_diff * sin(theta_diff);
+                float z_diff = sqrt(max(0.0f, 1.0f - x_diff * x_diff - y_diff * y_diff));
+                if (wo_l.z < 0.0f) z_diff = -z_diff;
+                wi_l = normalize(float3(x_diff, y_diff, z_diff));
             }
             wi = normalize(wi_l.x * ss + wi_l.y * ts + wi_l.z * nShade);
 
@@ -3386,8 +3405,7 @@ kernel void shade_surface(
             }
 
             f_bounce = fDiffuse + fSpec;
-            float layeredCorePdf = max(0.0f, pDiffEval + pSpecEval);
-            pdf = uniformMix * uniformSpherePdf + (1.0f - uniformMix) * layeredCorePdf;
+            pdf = max(0.0f, pDiffEval + pSpecEval);
         } else {
             if (rnd0 < branchProb) { // Sample Specular Coat
                 float3 wh_l = sample_trowbridge_reitz_visible_normal(wo_l, alphax, alphay, rnd1, rnd2);
@@ -3428,6 +3446,10 @@ kernel void shade_surface(
                 float F_o = fresnel_dielectric(abs(wo_l.z), 1.0f, etaMaterial);
                 f_bounce = albedo * (1.0f - F_i) * (1.0f - F_o) * (1.0f / M_PI_F);
             }
+        }
+        if (pdf <= 1e-8f || !isfinite(pdf)) {
+            rays[index].active = false;
+            return;
         }
         
         rays[index].origin = spawn_surface_ray_origin(hit.p, geom_n, n, wi);
@@ -3517,6 +3539,7 @@ kernel void shade_surface(
 
         for (uint i = 0; i < lightCount; ++i) {
             if (i != sampledLightIndex) continue;
+            if (lightChoicePMF <= 0.0f) continue;
             GPU_Light light = lights[i];
             float3 L;
             float3 Li;
@@ -3716,6 +3739,7 @@ kernel void shade_surface(
         
         for (uint i = 0; i < lightCount; ++i) {
             if (i != sampledLightIndex) continue;
+            if (lightChoicePMF <= 0.0f) continue;
             GPU_Light light = lights[i];
             float3 L;
             float3 Li;
