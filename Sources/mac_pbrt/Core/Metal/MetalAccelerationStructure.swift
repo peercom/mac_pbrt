@@ -52,6 +52,46 @@ public class MetalAccelerationStructureBuilder {
         
         return (accelerationStructure, vertexBuffer, indexBuffer)
     }
+
+    public func buildAnalyticAccelerationStructure(bounds: Bounds3f) -> (accel: MTLAccelerationStructure, boundsBuf: MTLBuffer)? {
+        // 1. Create Bounding Box Buffer
+        let boundsArray = [
+            MTLAxisAlignedBoundingBox(min: MTLPackedFloat3Make(bounds.pMin.x, bounds.pMin.y, bounds.pMin.z),
+                                      max: MTLPackedFloat3Make(bounds.pMax.x, bounds.pMax.y, bounds.pMax.z))
+        ]
+        
+        let boundsBuffer = device.makeBuffer(bytes: boundsArray, length: MemoryLayout<MTLAxisAlignedBoundingBox>.stride, options: .storageModeShared)!
+        
+        // 2. Setup Bounding Box Descriptor
+        let geometryDescriptor = MTLAccelerationStructureBoundingBoxGeometryDescriptor()
+        geometryDescriptor.boundingBoxBuffer = boundsBuffer
+        geometryDescriptor.boundingBoxCount = 1
+        
+        // 3. Setup AS Descriptor
+        let accelDescriptor = MTLPrimitiveAccelerationStructureDescriptor()
+        accelDescriptor.geometryDescriptors = [geometryDescriptor]
+        
+        // 4. Calculate sizes and allocate
+        let sizes = device.accelerationStructureSizes(descriptor: accelDescriptor)
+        guard let accelerationStructure = device.makeAccelerationStructure(size: sizes.accelerationStructureSize) else {
+            return nil
+        }
+        
+        let scratchBuffer = device.makeBuffer(length: sizes.buildScratchBufferSize, options: .storageModePrivate)!
+        
+        // 5. Build AS on GPU
+        let commandBuffer = commandQueue.makeCommandBuffer()!
+        let commandEncoder = commandBuffer.makeAccelerationStructureCommandEncoder()!
+        commandEncoder.build(accelerationStructure: accelerationStructure, 
+                             descriptor: accelDescriptor, 
+                             scratchBuffer: scratchBuffer, 
+                             scratchBufferOffset: 0)
+        commandEncoder.endEncoding()
+        commandBuffer.commit()
+        commandBuffer.waitUntilCompleted()
+        
+        return (accelerationStructure, boundsBuffer)
+    }
     
     public func buildInstanceAccelerationStructure(instances: [(accel: MTLAccelerationStructure, transform: Transform, mask: UInt32)]) -> (ias: MTLAccelerationStructure, instanceBuffer: MTLBuffer)? {
         var descriptors: [MTLAccelerationStructureUserIDInstanceDescriptor] = []

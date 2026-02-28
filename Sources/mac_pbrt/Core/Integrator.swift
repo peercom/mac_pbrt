@@ -83,7 +83,7 @@ public class SamplerIntegrator: Integrator {
             
             var L = Spectrumf(constant: 0)
             
-            if Int(ray.o.x) == 278 { print("Integrator center ray hit! si.bsdf is: \(String(describing: si.bsdf))") }
+
             
             // If the surface has a BSDF, perform direct lighting
             if let bsdf = si.bsdf {

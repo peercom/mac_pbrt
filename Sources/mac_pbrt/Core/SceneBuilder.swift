@@ -680,12 +680,11 @@ public class SceneBuilder {
     // luminance. For RGB Illuminants (like D65), this is the color-space Y
     // luminance multiplied by the D65 integral (106.856895). Without this, our
     // sampled D65 illuminants are ~106x too bright for basic modeled lights.
+    // NOTE: In PBRT-v4 `SpectrumToPhotometric(RGBIlluminantSpectrum)` specifically ignores the 
+    // RGB amplitude and only evaluates `InnerProduct(&Spectra::Y(), &illuminant)`, which 
+    // ALWAYS equals `106.856895` for D65. Previously we mistakenly evaluated `y * 106` resulting in too dark logic.
     private func normalizeLightPower(_ spectrum: Spectrumf, _ originalScale: Float) -> Float {
-        let rgb = spectrum.toRGB()
-        // sRGB luminance weights
-        let y = 0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b
-        let photometric = max(1e-6, y * 106.856895)
-        return originalScale / photometric
+        return originalScale / 106.856895
     }
 
     public func addLightSource(type: String, params: [String: Any]) {
@@ -722,7 +721,7 @@ public class SceneBuilder {
                 }
             }
             if let fn = filename {
-                let light = ImageInfiniteLight(lightToWorld: currentTransform, L: L, filename: fn)
+                let light = ImageInfiniteLight(lightToWorld: currentTransform, L: L * normalizeLightPower(L, scale), filename: fn)
                 lights.append(light)
             } else {
                 L = L * normalizeLightPower(L, scale)

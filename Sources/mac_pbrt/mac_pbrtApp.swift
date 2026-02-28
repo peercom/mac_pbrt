@@ -148,6 +148,10 @@ enum MainLoader {
             var res = (x: 400, y: 300)
             if let perspCamera = camera as? PerspectiveCamera {
                 res = perspCamera.fullResolution
+            } else if let orthoCamera = camera as? OrthographicCamera {
+                res = orthoCamera.fullResolution
+            } else if let sphCamera = camera as? SphericalCamera {
+                res = sphCamera.fullResolution
             }
             
             // Hardcoding 16 samples for UI test CLI default match

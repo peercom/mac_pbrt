@@ -31,6 +31,15 @@ typedef struct {
 } GPU_Intersection;
 
 typedef struct {
+  simd_float4x4 cameraToWorld;
+  simd_float4x4 rasterToCamera;
+  float lensRadius;
+  float focalDistance;
+  int type; // 0 = Perspective, 1 = Orthographic, 2 = Spherical, 3 = Realistic
+  int pad0;
+} GPU_Camera;
+
+typedef struct {
   unsigned int vertexOffset;
   unsigned int indexOffset;
   int materialIndex;
@@ -85,6 +94,26 @@ typedef struct {
   int samplesPerPixel; // Not used on GPU side accumulation really anymore if we
                        // do it per sample
 } GPU_FilmPixel;
+
+typedef struct {
+  float radius;
+  float zMin;
+  float zMax;
+  float phiMax;
+  simd_float4x3 objectToWorld;
+  simd_float4x3 worldToObject;
+  int type; // 0 = Sphere, 1 = Cylinder, 2 = Disk
+  int reverseOrientation;
+  int pad0;
+  int pad1;
+} GPU_AnalyticShape;
+
+typedef struct {
+  simd_float3 sigma_a;
+  float g;
+  simd_float3 sigma_s;
+  float pad0;
+} GPU_Medium;
 
 typedef struct {
   simd_float3 origin;

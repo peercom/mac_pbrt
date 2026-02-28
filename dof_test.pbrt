@@ -1,0 +1,46 @@
+LookAt 0 1.5 5   0 1.5 0   0 1 0
+
+Camera "perspective"
+    "float lensradius" [0.2]
+    "float focaldistance" [3.8] # focus on the second sphere
+    "float fov" [45]
+
+Sampler "stratified"
+    "integer pixelsamples" [256]
+
+Film "rgb"
+    "string filename" "dof_out.png"
+    "integer xresolution" [800]
+    "integer yresolution" [600]
+
+WorldBegin
+
+LightSource "infinite"
+    "rgb L" [1 1 1]
+
+AttributeBegin
+    Material "matte" "rgb Kd" [0.8 0.2 0.2]
+    Translate -1 1 0
+    Shape "sphere" "float radius" [1]
+AttributeEnd
+
+AttributeBegin
+    Material "matte" "rgb Kd" [0.2 0.8 0.2]
+    Translate 0 1 -1.5
+    Shape "sphere" "float radius" [1]
+AttributeEnd
+
+AttributeBegin
+    Material "matte" "rgb Kd" [0.2 0.2 0.8]
+    Translate 1 1 -3.0
+    Shape "sphere" "float radius" [1]
+AttributeEnd
+
+AttributeBegin
+    Material "matte" "rgb Kd" [0.8 0.8 0.8]
+    Shape "trianglemesh"
+        "integer indices" [0 1 2 0 2 3]
+        "point3 P" [-10 0 10  10 0 10  10 0 -10  -10 0 -10]
+AttributeEnd
+
+WorldEnd

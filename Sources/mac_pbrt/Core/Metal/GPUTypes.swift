@@ -35,6 +35,66 @@ public struct GPU_Ray {
     }
 }
 
+public struct GPU_Medium {
+    public var sigma_a: simd_float3
+    public var g: Float
+    public var sigma_s: simd_float3
+    public var pad0: Float
+    
+    public init(sigma_a: simd_float3 = .zero, g: Float = 0, sigma_s: simd_float3 = .zero, pad0: Float = 0) {
+        self.sigma_a = sigma_a
+        self.g = g
+        self.sigma_s = sigma_s
+        self.pad0 = pad0
+    }
+}
+
+public struct GPU_Camera {
+    public var cameraToWorld: simd_float4x4
+    public var rasterToCamera: simd_float4x4
+    public var lensRadius: Float
+    public var focalDistance: Float
+    public var type: Int32
+    public var pad0: Int32
+    
+    public init(cameraToWorld: simd_float4x4, rasterToCamera: simd_float4x4, lensRadius: Float, focalDistance: Float, type: Int32) {
+        self.cameraToWorld = cameraToWorld
+        self.rasterToCamera = rasterToCamera
+        self.lensRadius = lensRadius
+        self.focalDistance = focalDistance
+        self.type = type
+        self.pad0 = 0
+    }
+}
+
+public struct GPU_AnalyticShape {
+    public var radius: Float
+    public var zMin: Float
+    public var zMax: Float
+    public var phiMax: Float
+    public var objectToWorld: simd_float4x3
+    public var worldToObject: simd_float4x3
+    public var type: Int32
+    public var reverseOrientation: Int32
+    public var pad0: Int32
+    public var pad1: Int32
+    
+    public init(radius: Float, zMin: Float, zMax: Float, phiMax: Float, 
+                objectToWorld: simd_float4x3, worldToObject: simd_float4x3, 
+                type: Int32, reverseOrientation: Bool) {
+        self.radius = radius
+        self.zMin = zMin
+        self.zMax = zMax
+        self.phiMax = phiMax
+        self.objectToWorld = objectToWorld
+        self.worldToObject = worldToObject
+        self.type = type
+        self.reverseOrientation = reverseOrientation ? 1 : 0
+        self.pad0 = 0
+        self.pad1 = 0
+    }
+}
+
 public struct GPU_Intersection {
     public var p: simd_float3
     public var n: simd_float3

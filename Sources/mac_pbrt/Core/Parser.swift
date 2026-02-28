@@ -256,17 +256,43 @@ public class PBRTParser {
         
         let aspectRatio = Float(state.filmResolution.x) / Float(state.filmResolution.y)
         let screenWindow = Bounds3f(Point3f(-aspectRatio, -1, 0), Point3f(aspectRatio, 1, 0))
-        let camera = PerspectiveCamera(
-            cameraToWorld: transform,
-            screenWindow: screenWindow,
-            shutterOpen: state.shutterOpen,
-            shutterClose: state.shutterClose,
-            lensRadius: 0,
-            focalDistance: 10,
-            fov: state.fov,
-            fullResolution: state.filmResolution,
-            mediumName: state.cameraMediumName
-        )
+        let camera: Camera
+        
+        print("[Parser] cameraType is: '\(state.cameraType)'")
+        
+        switch state.cameraType {
+        case "orthographic":
+            camera = OrthographicCamera(
+                cameraToWorld: transform,
+                screenWindow: screenWindow,
+                shutterOpen: state.shutterOpen,
+                shutterClose: state.shutterClose,
+                lensRadius: 0,
+                focalDistance: 10,
+                fullResolution: state.filmResolution,
+                mediumName: state.cameraMediumName
+            )
+        case "spherical":
+            camera = SphericalCamera(
+                cameraToWorld: transform,
+                shutterOpen: state.shutterOpen,
+                shutterClose: state.shutterClose,
+                fullResolution: state.filmResolution,
+                mediumName: state.cameraMediumName
+            )
+        default:
+            camera = PerspectiveCamera(
+                cameraToWorld: transform,
+                screenWindow: screenWindow,
+                shutterOpen: state.shutterOpen,
+                shutterClose: state.shutterClose,
+                lensRadius: 0,
+                focalDistance: 10,
+                fov: state.fov,
+                fullResolution: state.filmResolution,
+                mediumName: state.cameraMediumName
+            )
+        }
         
         return (builder.build(), camera)
     }

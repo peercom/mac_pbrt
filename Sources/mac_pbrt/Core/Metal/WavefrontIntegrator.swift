@@ -1,8 +1,20 @@
 import Metal
 import MetalKit
+import MetalPerformanceShaders
 import Foundation
 import Dispatch
 import simd
+
+extension simd_float4x4 {
+    func toSIMD4x3() -> simd_float4x3 {
+        return simd_float4x3(columns: (
+            simd_float3(self.columns.0[0], self.columns.0[1], self.columns.0[2]),
+            simd_float3(self.columns.1[0], self.columns.1[1], self.columns.1[2]),
+            simd_float3(self.columns.2[0], self.columns.2[1], self.columns.2[2]),
+            simd_float3(self.columns.3[0], self.columns.3[1], self.columns.3[2])
+        ))
+    }
+}
 
 private final class GlobalMetalTextureCache: @unchecked Sendable {
     private struct Entry {
@@ -172,7 +184,9 @@ public class WavefrontIntegrator: Integrator {
     private var ias: MTLAccelerationStructure?
     private var iasDescriptorBuffer: MTLBuffer?
     private var primitiveAccelerationStructures: [MTLAccelerationStructure] = []
-    private var primitiveGeometryBuffers: [(MTLBuffer, MTLBuffer)] = []
+    private var gpuAnalyticShapes: [GPU_AnalyticShape] = []
+    
+    private var primitiveGeometryBuffers: [(vBuf: MTLBuffer, iBuf: MTLBuffer)] = []
     private var vertexBuffer: MTLBuffer?
     private var normalBuffer: MTLBuffer?
     private var indexBuffer: MTLBuffer?
@@ -197,6 +211,8 @@ public class WavefrontIntegrator: Integrator {
     private var envMapCompensatedMarginalCDF: MTLBuffer?
     private var envMapCompensatedConditionalCDF: MTLBuffer?
     private var rgb2specDataBuffer: MTLBuffer?
+    public var analyticShapeBuffer: MTLBuffer?
+    public var gpuAnalyticShapeCount: UInt32 = 0
     
     struct MaterialCacheKey: Hashable {
         let matId: ObjectIdentifier
@@ -794,7 +810,7 @@ public class WavefrontIntegrator: Integrator {
             // Build PAS for this mesh directly
             guard let buildResult = asBuilder.buildPrimitiveAccelerationStructure(mesh: mesh) else { return }
             
-            primitiveGeometryBuffers.append((buildResult.vBuf, buildResult.iBuf))
+            primitiveGeometryBuffers.append((vBuf: buildResult.vBuf, iBuf: buildResult.iBuf))
             
             let vOffset = UInt32(allVertices.count)
             let iOffset = UInt32(allIndices.count)
@@ -948,37 +964,6 @@ public class WavefrontIntegrator: Integrator {
             let outsideMediumIndex = mediumNameToSlot[meshPrim.outsideMedium] ?? -1
             instances.append((accel: buildResult.accel, transform: meshPrim.objectToWorld, vertexOffset: vOffset, indexOffset: iOffset, materialIndex: matIdx, insideMediumIndex: insideMediumIndex, outsideMediumIndex: outsideMediumIndex, areaLightTwoSided: meshPrim.areaLightTwoSided))
         } else if let geo = primitive as? GeometricPrimitive {
-            let mesh = geo.shape.tesselate()
-            
-            // Build PAS for this mesh
-            // In a real PBRT, we might cache PAS for shared shapes
-            guard let buildResult = asBuilder.buildPrimitiveAccelerationStructure(mesh: mesh) else { return }
-            
-            primitiveGeometryBuffers.append((buildResult.vBuf, buildResult.iBuf))
-            
-            let vOffset = UInt32(allVertices.count)
-            let iOffset = UInt32(allIndices.count)
-            
-            allVertices.append(contentsOf: mesh.p)
-            if let meshNormals = mesh.n {
-                allNormals.append(contentsOf: meshNormals)
-            } else {
-                allNormals.append(contentsOf: [Normal3f](repeating: Normal3f(0,1,0), count: mesh.p.count))
-            }
-            allIndices.append(contentsOf: mesh.vertexIndices.map { UInt32($0) })
-            
-            if let meshUVs = mesh.uv {
-                allUVs.append(contentsOf: meshUVs.map { simd_float2($0.u, $0.v) })
-                if allUVs.count <= 3 {
-                    print("First UV: \(meshUVs[0].u), \(meshUVs[0].v)")
-                }
-            } else {
-                allUVs.append(contentsOf: [simd_float2](repeating: .zero, count: mesh.p.count))
-                if allUVs.count <= 3 {
-                    print("Missing UV, appended .zero! count: \(mesh.p.count)")
-                }
-            }
-            
             var matIdx: Int32 = -1
             if let mat = geo.material {
                 let id = ObjectIdentifier(mat)
@@ -998,7 +983,7 @@ public class WavefrontIntegrator: Integrator {
                     var albedoColor = simd_float3(0.5, 0.5, 0.5)
                     var type: Int32 = 0
                     var roughness = simd_float2(0, 0)
-                    var eta = simd_float3(1.5, 1.5, 1.5)
+                    var eta = simd_float3(0, 0, 0)
                     var k = simd_float3(0, 0, 0)
                     
                     let dummySI = SurfaceInteraction(p: Point3f(0,0,0), n: Normal3f(0,1,0), wo: Vector3f(0,1,0), uv: (0,0), dpdu: Vector3f(0,0,1), dpdv: Vector3f(1,0,0), dndu: Normal3f(0,0,0), dndv: Normal3f(0,0,0), time: 0)
@@ -1114,8 +1099,92 @@ public class WavefrontIntegrator: Integrator {
             
             let insideMediumIndex = mediumNameToSlot[geo.insideMedium] ?? -1
             let outsideMediumIndex = mediumNameToSlot[geo.outsideMedium] ?? -1
-            let geoAreaLightTwoSided = (geo.areaLight as? DiffuseAreaLight)?.twoSided ?? false
-            instances.append((accel: buildResult.accel, transform: geo.shape.objectToWorld, vertexOffset: vOffset, indexOffset: iOffset, materialIndex: matIdx, insideMediumIndex: insideMediumIndex, outsideMediumIndex: outsideMediumIndex, areaLightTwoSided: geoAreaLightTwoSided))
+            
+            if geo.shape is Sphere || geo.shape is Cylinder || geo.shape is Disk {
+                // Intercept Analytic Shapes - use Hardware Bounding Box Intersections
+                guard let buildResult = asBuilder.buildAnalyticAccelerationStructure(bounds: geo.shape.bounds()) else { return }
+                primitiveGeometryBuffers.append((vBuf: buildResult.boundsBuf, iBuf: buildResult.boundsBuf))
+                
+                var analyticType: Int32 = 0
+                var shapeRadius: Float = 0
+                var shapeZMin: Float = 0
+                var shapeZMax: Float = 0
+                var shapePhiMax: Float = 0
+                var shapeReverseOrientation = false
+                var shapeWorldToObj = matrix_identity_float4x4
+                var shapeObjToWorld = matrix_identity_float4x4
+                
+                if let sphere = geo.shape as? Sphere {
+                    analyticType = 0
+                    shapeRadius = sphere.radius
+                    shapeZMin = sphere.zMin
+                    shapeZMax = sphere.zMax
+                    shapePhiMax = sphere.phiMax
+                    shapeReverseOrientation = sphere.reverseOrientation
+                    shapeWorldToObj = sphere.worldToObject.m.toSIMD4x4()
+                    shapeObjToWorld = sphere.objectToWorld.m.toSIMD4x4()
+                } else if let cylinder = geo.shape as? Cylinder {
+                    analyticType = 1
+                    shapeRadius = cylinder.radius
+                    shapeZMin = cylinder.zMin
+                    shapeZMax = cylinder.zMax
+                    shapePhiMax = cylinder.phiMax
+                    shapeReverseOrientation = cylinder.reverseOrientation
+                    shapeWorldToObj = cylinder.worldToObject.m.toSIMD4x4()
+                    shapeObjToWorld = cylinder.objectToWorld.m.toSIMD4x4()
+                } else if let disk = geo.shape as? Disk {
+                    analyticType = 2
+                    shapeRadius = disk.radius
+                    shapeZMin = disk.innerRadius
+                    shapeZMax = disk.height
+                    shapePhiMax = disk.phiMax
+                    shapeReverseOrientation = disk.reverseOrientation
+                    shapeWorldToObj = disk.worldToObject.m.toSIMD4x4()
+                    shapeObjToWorld = disk.objectToWorld.m.toSIMD4x4()
+                }
+                
+                // Add the shape metadata for the shader intersection
+                let analyticIdx = UInt32(gpuAnalyticShapes.count)
+                
+                gpuAnalyticShapes.append(GPU_AnalyticShape(
+                    radius: shapeRadius, zMin: shapeZMin, zMax: shapeZMax, phiMax: shapePhiMax,
+                    objectToWorld: shapeObjToWorld.toSIMD4x3(),
+                    worldToObject: shapeWorldToObj.toSIMD4x3(),
+                    type: analyticType, reverseOrientation: shapeReverseOrientation
+                ))
+                
+                // For analytic shapes, encode the analytic index into the Instance UserID mask.
+                // We use vertexOffset to store this since it isn't a triangle mesh.
+                let twoSidedAreaLight = geo.areaLight != nil ? (geo.areaLight as! DiffuseAreaLight).twoSided : false
+                instances.append((accel: buildResult.accel, transform: Transform(), vertexOffset: 0x8000_0000 | analyticIdx, indexOffset: 0, materialIndex: matIdx, insideMediumIndex: insideMediumIndex, outsideMediumIndex: outsideMediumIndex, areaLightTwoSided: twoSidedAreaLight))
+            } else {
+                // Legacy execution: Tessellate other obscure shapes like Hyperboloid/Cone to TriangleMesh
+                let mesh = geo.shape.tesselate()
+                
+                guard let buildResult = asBuilder.buildPrimitiveAccelerationStructure(mesh: mesh) else { return }
+                
+                primitiveGeometryBuffers.append((vBuf: buildResult.vBuf, iBuf: buildResult.iBuf))
+                
+                let vOffset = UInt32(allVertices.count)
+                let iOffset = UInt32(allIndices.count)
+                
+                allVertices.append(contentsOf: mesh.p)
+                if let meshNormals = mesh.n {
+                    allNormals.append(contentsOf: meshNormals)
+                } else {
+                    allNormals.append(contentsOf: [Normal3f](repeating: Normal3f(0,1,0), count: mesh.p.count))
+                }
+                allIndices.append(contentsOf: mesh.vertexIndices.map { UInt32($0) })
+                
+                if let meshUVs = mesh.uv {
+                    allUVs.append(contentsOf: meshUVs.map { simd_float2($0.u, $0.v) })
+                } else {
+                    allUVs.append(contentsOf: [simd_float2](repeating: .zero, count: mesh.p.count))
+                }
+                
+                let twoSidedAreaLight = geo.areaLight != nil ? (geo.areaLight as! DiffuseAreaLight).twoSided : false
+                instances.append((accel: buildResult.accel, transform: Transform(), vertexOffset: vOffset, indexOffset: iOffset, materialIndex: matIdx, insideMediumIndex: insideMediumIndex, outsideMediumIndex: outsideMediumIndex, areaLightTwoSided: twoSidedAreaLight))
+            }
         }
     }
     
@@ -1128,14 +1197,19 @@ public class WavefrontIntegrator: Integrator {
         let sceneRadius = max(0.001, simd_length(worldDiag.toSIMD3()) * 0.5)
         let sortedHomogeneousNames = scene.namedMedia.keys.sorted().filter { scene.namedMedia[$0] is HomogeneousMedium }
         var mediumNameToSlot: [String: Int32] = [:]
-        var mediumSigmaTValues: [simd_float3] = []
-        mediumSigmaTValues.reserveCapacity(sortedHomogeneousNames.count)
+        var gpuMedia: [GPU_Medium] = []
+        gpuMedia.reserveCapacity(sortedHomogeneousNames.count)
         for (slot, name) in sortedHomogeneousNames.enumerated() {
             guard let medium = scene.namedMedia[name] as? HomogeneousMedium else { continue }
             mediumNameToSlot[name] = Int32(slot)
-            mediumSigmaTValues.append(medium.sigma_t.toSIMD3())
+            var m = GPU_Medium()
+            m.sigma_a = medium.sigma_a.toSIMD3()
+            m.sigma_s = medium.sigma_s.toSIMD3()
+            m.g = medium.g
+            m.pad0 = 0
+            gpuMedia.append(m)
         }
-        var mediumSlotCount = UInt32(mediumSigmaTValues.count)
+        var mediumSlotCount = UInt32(gpuMedia.count)
         var initialCameraMediumIndex: Int32 = -1
         if !camera.mediumName.isEmpty {
             initialCameraMediumIndex = mediumNameToSlot[camera.mediumName] ?? -1
@@ -1196,6 +1270,12 @@ public class WavefrontIntegrator: Integrator {
             }
             self.instanceDataBuffer = context.device.makeBuffer(bytes: gpuInstanceData, length: gpuInstanceData.count * MemoryLayout<GPU_InstanceData>.stride, options: .storageModeShared)
             
+            // Create analytic shape buffer
+            if !gpuAnalyticShapes.isEmpty {
+                self.analyticShapeBuffer = context.device.makeBuffer(bytes: gpuAnalyticShapes, length: gpuAnalyticShapes.count * MemoryLayout<GPU_AnalyticShape>.stride, options: .storageModeShared)
+                self.gpuAnalyticShapeCount = UInt32(gpuAnalyticShapes.count)
+            }
+            
             // Build emissive triangle sampling buffer from actual transformed geometry.
             var emissiveTriangleEmitterSlot: [Int32] = []
             var emissiveEmitterTotalArea: [Float] = []
@@ -1213,6 +1293,9 @@ public class WavefrontIntegrator: Integrator {
                 if matIdx < 0 || matIdx >= gpuMaterials.count { continue }
                 let emission = gpuMaterials[matIdx].emission
                 if length(emission) <= 0 { continue }
+                
+                // Skip analytic shapes for emissive triangle sampling
+                if (inst.vertexOffset & 0x8000_0000) != 0 { continue }
                 
                 let start = Int(inst.indexOffset)
                 let end: Int
@@ -1373,6 +1456,21 @@ public class WavefrontIntegrator: Integrator {
                         }
                     } else if let infLight = envLight as? InfiniteAreaLight {
                         let file = infLight.filename ?? ""
+                        if !file.isEmpty {
+                            do {
+                                let url = URL(fileURLWithPath: file)
+                                let options: [MTKTextureLoader.Option: Any] = [
+                                    .generateMipmaps: false,
+                                    .origin: MTKTextureLoader.Origin.bottomLeft
+                                ]
+                                self.environmentMap = try textureLoader.newTexture(URL: url, options: options)
+                                print("[WavefrontIntegrator] Loaded EXR Environment Map fallback: \(file)")
+                            } catch {
+                                print("[WavefrontIntegrator] Warning: Failed to load EXR Environment Map \(file): \(error)")
+                            }
+                        }
+                    } else if let imageLight = envLight as? ImageInfiniteLight {
+                        let file = imageLight.filename
                         do {
                             let url = URL(fileURLWithPath: file)
                             let options: [MTKTextureLoader.Option: Any] = [
@@ -1380,7 +1478,7 @@ public class WavefrontIntegrator: Integrator {
                                 .origin: MTKTextureLoader.Origin.bottomLeft
                             ]
                             self.environmentMap = try textureLoader.newTexture(URL: url, options: options)
-                            print("[WavefrontIntegrator] Loaded EXR Environment Map fallback: \(file)")
+                            print("[WavefrontIntegrator] Loaded EXR Environment Map for ImageInfiniteLight: \(file)")
                         } catch {
                             print("[WavefrontIntegrator] Warning: Failed to load EXR Environment Map \(file): \(error)")
                         }
@@ -1474,7 +1572,6 @@ public class WavefrontIntegrator: Integrator {
                     let (sampleIt, _) = area.shape.sample(u: (0.5, 0.5))
                     let normal = sampleIt.n.toVector().toSIMD3()
                     let areaValue = max(0.0, area.shape.area())
-                    // Dedicated area-light path: color stores emitted radiance Le, coneAngles.x stores area.
                     // coneAngles.y encodes fallback shape type for shader sampling:
                     // 0 = generic disk approximation, 1 = sphere approximation.
                     let fallbackShapeType: Float = (area.shape is Sphere) ? 1.0 : 0.0
@@ -1654,8 +1751,8 @@ public class WavefrontIntegrator: Integrator {
             return
         }
 
-        let mediumSigmaUpload = mediumSigmaTValues.isEmpty ? [simd_float3.zero] : mediumSigmaTValues
-        guard let mediumSigmaTBuffer = context.device.makeBuffer(bytes: mediumSigmaUpload, length: mediumSigmaUpload.count * MemoryLayout<simd_float3>.stride, options: .storageModeShared) else {
+        let mediumUpload = gpuMedia.isEmpty ? [GPU_Medium(sigma_a: .zero, g: 0, sigma_s: .zero, pad0: 0)] : gpuMedia
+        guard let mediumBuffer = context.device.makeBuffer(bytes: mediumUpload, length: mediumUpload.count * MemoryLayout<GPU_Medium>.stride, options: .storageModeShared) else {
             return
         }
         let debugMediumTransitions = (ProcessInfo.processInfo.environment["PBRT_DEBUG_MEDIUM"] == "1")
@@ -1730,13 +1827,47 @@ public class WavefrontIntegrator: Integrator {
                     genEncoder.setBytes(&resValue, length: MemoryLayout<simd_uint2>.size, index: 1)
                     genEncoder.setBytes(&sampleIdx, length: MemoryLayout<UInt32>.size, index: 2)
 
+                    var gpuCamera: GPU_Camera
                     if let pc = camera as? PerspectiveCamera {
-                        var cToW = pc.cameraToWorld.m.toSIMD4x4()
-                        var rToC = pc.rasterToCamera.m.toSIMD4x4()
-                        genEncoder.setBytes(&cToW, length: MemoryLayout<simd_float4x4>.size, index: 3)
-                        genEncoder.setBytes(&rToC, length: MemoryLayout<simd_float4x4>.size, index: 4)
+                        gpuCamera = GPU_Camera(
+                            cameraToWorld: pc.cameraToWorld.m.toSIMD4x4(),
+                            rasterToCamera: pc.rasterToCamera.m.toSIMD4x4(),
+                            lensRadius: pc.lensRadius,
+                            focalDistance: pc.focalDistance,
+                            type: 0
+                        )
+                    } else if let oc = camera as? OrthographicCamera {
+                        gpuCamera = GPU_Camera(
+                            cameraToWorld: oc.cameraToWorld.m.toSIMD4x4(),
+                            rasterToCamera: oc.rasterToCamera.m.toSIMD4x4(),
+                            lensRadius: oc.lensRadius,
+                            focalDistance: oc.focalDistance,
+                            type: 1
+                        )
+                    } else if let sc = camera as? SphericalCamera {
+                        gpuCamera = GPU_Camera(
+                            cameraToWorld: sc.cameraToWorld.m.toSIMD4x4(),
+                            rasterToCamera: matrix_identity_float4x4,
+                            lensRadius: 0,
+                            focalDistance: 1,
+                            type: 2
+                        )
+                    } else {
+                        gpuCamera = GPU_Camera(
+                            cameraToWorld: camera.cameraToWorld.m.toSIMD4x4(),
+                            rasterToCamera: matrix_identity_float4x4,
+                            lensRadius: 0,
+                            focalDistance: 1,
+                            type: 3
+                        )
                     }
-                    genEncoder.setBytes(&initialCameraMediumIndex, length: MemoryLayout<Int32>.size, index: 5)
+                    
+                    if s == 0 {
+                        print("[Debug] Sending GPU_Camera with type: \(gpuCamera.type) for sample \(s)")
+                    }
+                    
+                    genEncoder.setBytes(&gpuCamera, length: MemoryLayout<GPU_Camera>.stride, index: 3)
+                    genEncoder.setBytes(&initialCameraMediumIndex, length: MemoryLayout<Int32>.size, index: 4)
 
                     genEncoder.dispatchThreads(threadsPerGrid, threadsPerThreadgroup: generateThreadsPerThreadgroup)
                     genEncoder.endEncoding()
@@ -1787,6 +1918,13 @@ public class WavefrontIntegrator: Integrator {
                         intersectEncoder.useResource(descBuf, usage: .read)
                     }
                     
+                    if let analyticBuf = self.analyticShapeBuffer {
+                        intersectEncoder.setBuffer(analyticBuf, offset: 0, index: 6)
+                        var count = self.gpuAnalyticShapeCount
+                        intersectEncoder.setBytes(&count, length: MemoryLayout<UInt32>.size, index: 7)
+                    }
+                    intersectEncoder.setBuffer(instBuf, offset: 0, index: 8)
+                    
                     let intersectThreads = MTLSize(width: nPixels, height: 1, depth: 1)
                     let intersectTgWidth = max(1, min(intersectThreadsPerThreadgroupWidth, nPixels))
                     let intersectThreadgroup = MTLSize(width: intersectTgWidth, height: 1, depth: 1)
@@ -1816,10 +1954,30 @@ public class WavefrontIntegrator: Integrator {
                     processMediumEncoder.setBuffer(mediumRayCountBuffer, offset: 0, index: 3)
                     var mediumQueueCapacity = UInt32(nPixels)
                     processMediumEncoder.setBytes(&mediumQueueCapacity, length: MemoryLayout<UInt32>.size, index: 4)
-                    processMediumEncoder.setBuffer(mediumSigmaTBuffer, offset: 0, index: 5)
+                    processMediumEncoder.setBuffer(mediumBuffer, offset: 0, index: 5)
                     processMediumEncoder.setBytes(&mediumSlotCount, length: MemoryLayout<UInt32>.size, index: 6)
                     processMediumEncoder.setBuffer(mediumDebugCountBuffer, offset: 0, index: 7)
                     processMediumEncoder.setBuffer(self.rgb2specDataBuffer, offset: 0, index: 8)
+                    processMediumEncoder.setBuffer(lightBuffer!, offset: 0, index: 9)
+                    var lightCountMedium = self.gpuLightCount
+                    processMediumEncoder.setBytes(&lightCountMedium, length: MemoryLayout<UInt32>.size, index: 10)
+                    processMediumEncoder.setBuffer(self.lightPMFBuffer ?? lightBuffer!, offset: 0, index: 11)
+                    processMediumEncoder.setBuffer(shadowRayBuffer, offset: 0, index: 12)
+                    processMediumEncoder.setBuffer(shadowRayCountBuffer, offset: 0, index: 13)
+                    var shadowQueueCapacityMedium = UInt32(nPixels)
+                    processMediumEncoder.setBytes(&shadowQueueCapacityMedium, length: MemoryLayout<UInt32>.size, index: 14)
+                    var pathDepthMedium = UInt32(bounce)
+                    processMediumEncoder.setBytes(&pathDepthMedium, length: MemoryLayout<UInt32>.size, index: 15)
+                    processMediumEncoder.setBuffer(emissiveTriBuf, offset: 0, index: 16)
+                    processMediumEncoder.setBuffer(emissiveCDFBuf, offset: 0, index: 17)
+                    processMediumEncoder.setBuffer(emissivePrimMapBuf, offset: 0, index: 18)
+                    var emissiveTriCountMedium = self.emissiveTriangleCount
+                    processMediumEncoder.setBytes(&emissiveTriCountMedium, length: MemoryLayout<UInt32>.size, index: 19)
+                    var rngSeedMedium = UInt32(truncatingIfNeeded: UInt32(bounce * 3521))
+                    processMediumEncoder.setBytes(&rngSeedMedium, length: MemoryLayout<UInt32>.size, index: 20)
+                    processMediumEncoder.setBytes(&activeRayQueueCapacity, length: MemoryLayout<UInt32>.size, index: 21) // Active ray capacity
+                    processMediumEncoder.setBuffer(activeRayCountBuffer, offset: 0, index: 22) // Output for new active rays
+                    
                     let mediumThreads = MTLSize(width: nPixels, height: 1, depth: 1)
                     let mediumTgWidth = max(1, min(processMediumThreadsPerThreadgroupWidth, nPixels))
                     let mediumThreadgroup = MTLSize(width: mediumTgWidth, height: 1, depth: 1)
@@ -2011,6 +2169,12 @@ public class WavefrontIntegrator: Integrator {
                     traceEncoder.setBuffer(shadowRayCountBuffer, offset: 0, index: 2)
                     traceEncoder.setBytes(&shadowCapacityValue, length: MemoryLayout<UInt32>.size, index: 3)
                     traceEncoder.setAccelerationStructure(accel, bufferIndex: 4)
+                    if let analyticBuf = self.analyticShapeBuffer {
+                        traceEncoder.setBuffer(analyticBuf, offset: 0, index: 5)
+                        var count = self.gpuAnalyticShapeCount
+                        traceEncoder.setBytes(&count, length: MemoryLayout<UInt32>.size, index: 6)
+                    }
+                    traceEncoder.setBuffer(instBuf, offset: 0, index: 7)
                     let shadowThreads = MTLSize(width: shadowQueueCapacity, height: 1, depth: 1)
                     let shadowTgWidth = max(1, min(traceShadowThreadsPerThreadgroupWidth, shadowQueueCapacity))
                     let shadowThreadgroup = MTLSize(width: shadowTgWidth, height: 1, depth: 1)

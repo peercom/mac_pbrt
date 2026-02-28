@@ -1,0 +1,49 @@
+Transform [ 1.05607 0 -0.871035 0 0.405763 0.88484 0.491959 0 0.84168 -0.465846 1.01809 0 -0.5898 -1.24151 -15.176 1 ]
+
+Camera "perspective"
+	"float fov" [ 20.1084 ]
+
+Sampler "zsobol"
+	"integer pixelsamples" [ 1024 ]
+
+PixelFilter "mitchell"
+	"float B" [ 0.333333 ]
+	"float C" [ 0.333333 ]
+	"float xradius" [ 2 ]
+	"float yradius" [ 2 ]
+
+Film "rgb"
+	"string filename" [ "analytic_shapes.png" ]
+	"integer xresolution" [ 1280 ]
+	"integer yresolution" [ 720 ]
+
+WorldBegin
+
+LightSource "infinite"
+    "rgb L" [1 1 1]
+    "string filename" ["textures/sky/old_depot_2k.exr"]
+
+AttributeBegin
+    Material "coateddiffuse"
+        "rgb reflectance" [ 0.8 0.1 0.1 ]
+        "float roughness" [ 0.1 ]
+    Shape "sphere" "float radius" 2.0
+AttributeEnd
+
+AttributeBegin
+    Translate 5 0 0
+    Material "coateddiffuse"
+        "rgb reflectance" [ 0.1 0.8 0.1 ]
+        "float roughness" [ 0.1 ]
+    Shape "cylinder" "float radius" [2.0] "float zmin" [-1.0] "float zmax" [1.0]
+AttributeEnd
+
+AttributeBegin
+    Translate -5 0 0
+    Rotate 90 1 0 0
+    Material "coateddiffuse"
+        "rgb reflectance" [ 0.1 0.1 0.8 ]
+        "float roughness" [ 0.1 ]
+    Shape "disk" "float radius" [2.0]
+AttributeEnd
+

@@ -1,0 +1,43 @@
+Integrator "path" "integer maxdepth" [ 4 ]
+Transform [ -0.707106769 -0.408248305 -0.577350259 0
+            0  0.81196611 -0.577350259 0
+            0.707106769 -0.408248305 -0.577350259 0
+            0 0 10 1 ]
+
+Camera "orthographic" "float shutteropen" [ 0 ] "float shutterclose" [ 1 ] 
+Sampler "halton" "integer pixelsamples" [ 1 ]
+Film "image" "integer xresolution" [ 64 ] "integer yresolution" [ 64 ]
+
+WorldBegin
+
+AttributeBegin
+  Translate 2 2 -2
+  LightSource "point" "rgb I" [ 100 100 100 ]
+AttributeEnd
+
+AttributeBegin
+  Translate 0 0 -1
+  Material "diffuse" "rgb reflectance" [0.8 0.2 0.2]
+  Shape "sphere" "float radius" [1]
+AttributeEnd
+
+AttributeBegin
+  Translate -2 0 1
+  Material "diffuse" "rgb reflectance" [0.2 0.8 0.2]
+  Shape "cylinder" "float radius" [0.75] "float zmin" [-1] "float zmax" [1]
+AttributeEnd
+
+AttributeBegin
+  Translate 2 0 -2
+  Material "diffuse" "rgb reflectance" [0.2 0.2 0.8]
+  Shape "disk" "float radius" [1.5] "float height" [0]
+AttributeEnd
+
+AttributeBegin
+  Translate 0 -1 0
+  Rotate 90 1 0 0
+  Material "diffuse" "rgb reflectance" [0.9 0.9 0.9]
+  Shape "disk" "float radius" [10] "float height" [0]
+AttributeEnd
+
+WorldEnd

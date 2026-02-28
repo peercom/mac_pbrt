@@ -12,6 +12,11 @@ inline float sin2Theta(float3 w) { return max(0.0f, 1.0f - cos2Theta(w)); }
 inline float sinTheta(float3 w) { return sqrt(sin2Theta(w)); }
 inline float tanTheta(float3 w) { return sinTheta(w) / cosTheta(w); }
 inline float tan2Theta(float3 w) { return sin2Theta(w) / cos2Theta(w); }
+inline uint FloatToBits(float f) {
+    return as_type<uint>(f);
+}
+
+
 inline float cosPhi(float3 w) {
     float sint = sinTheta(w);
     return (sint == 0.0f) ? 1.0f : clamp(w.x / sint, -1.0f, 1.0f);
@@ -176,6 +181,24 @@ inline float sample_rgb_spectrum_runtime(float3 rgbIn,
                                          device const float *rgb2specData) {
     // Default behavior remains PBRT-like albedo semantics.
     return sample_rgb_albedo_spectrum_runtime(rgbIn, lambda, rgb2specData);
+}
+
+inline float4 sample_rgb_illuminant_spectrum_runtime(float3 rgbIn, float4 lambda, device const float *data) {
+    return float4(
+        sample_rgb_illuminant_spectrum_runtime(rgbIn, lambda.x, data),
+        sample_rgb_illuminant_spectrum_runtime(rgbIn, lambda.y, data),
+        sample_rgb_illuminant_spectrum_runtime(rgbIn, lambda.z, data),
+        sample_rgb_illuminant_spectrum_runtime(rgbIn, lambda.w, data)
+    );
+}
+
+inline float4 sample_rgb_spectrum_runtime(float3 rgbIn, float4 lambda, device const float *data) {
+    return float4(
+        sample_rgb_spectrum_runtime(rgbIn, lambda.x, data),
+        sample_rgb_spectrum_runtime(rgbIn, lambda.y, data),
+        sample_rgb_spectrum_runtime(rgbIn, lambda.z, data),
+        sample_rgb_spectrum_runtime(rgbIn, lambda.w, data)
+    );
 }
 
 #define RGB2SPEC_SCALE_COUNT 64
@@ -409,6 +432,37 @@ inline float3 fresnel_conductor(float cosThetaI, float3 etaI, float3 etaT, float
     return 0.5f * (rp + rs);
 }
 
+// HG Phase
+inline float hg_p(float3 wo, float3 wi, float g) {
+    float cosTheta = dot(wo, wi);
+    float denom = 1.0f + g * g + 2.0f * g * cosTheta;
+    return (1.0f / (4.0f * M_PI_F)) * (1.0f - g * g) / (denom * sqrt(max(1e-8f, denom)));
+}
+
+inline float3 hg_sample_p(float3 wo, float g, float2 u, thread float *pdf) {
+    float cosTheta;
+    if (abs(g) < 1e-3f) {
+        cosTheta = 1.0f - 2.0f * u.x;
+    } else {
+        float sqrTerm = (1.0f - g * g) / (1.0f + g - 2.0f * g * u.x);
+        cosTheta = -(1.0f + g * g - sqrTerm * sqrTerm) / (2.0f * g);
+    }
+    float sinTheta = sqrt(max(0.0f, 1.0f - cosTheta * cosTheta));
+    float phi = 2.0f * M_PI_F * u.y;
+    
+    float3 v1, v2;
+    if (abs(wo.x) > abs(wo.y)) {
+        v1 = normalize(float3(-wo.z, 0.0f, wo.x));
+    } else {
+        v1 = normalize(float3(0.0f, wo.z, -wo.y));
+    }
+    v2 = cross(wo, v1);
+    
+    float3 wi = sinTheta * cos(phi) * v1 + sinTheta * sin(phi) * v2 + cosTheta * wo;
+    *pdf = hg_p(wo, wi, g);
+    return wi;
+}
+
 inline float fresnel_dielectric(float cosThetaI, float etaI, float etaT) {
     cosThetaI = clamp(cosThetaI, -1.0f, 1.0f);
     bool entering = cosThetaI > 0.0f;
@@ -461,6 +515,20 @@ inline float2 sample_uniform_disk_polar(float u1, float u2) {
     float r = sqrt(u1);
     float phi = 2.0f * M_PI_F * u2;
     return float2(r * cos(phi), r * sin(phi));
+}
+
+inline float2 sample_concentric_disk(float2 u) {
+    float2 uOffset = 2.0f * u - float2(1.0f, 1.0f);
+    if (uOffset.x == 0.0f && uOffset.y == 0.0f) return float2(0.0f, 0.0f);
+    float theta, r;
+    if (abs(uOffset.x) > abs(uOffset.y)) {
+        r = uOffset.x;
+        theta = (M_PI_F / 4.0f) * (uOffset.y / uOffset.x);
+    } else {
+        r = uOffset.y;
+        theta = (M_PI_F / 2.0f) - (M_PI_F / 4.0f) * (uOffset.x / uOffset.y);
+    }
+    return r * float2(cos(theta), sin(theta));
 }
 
 inline float3 sample_trowbridge_reitz_visible_normal(float3 wo, float alphax, float alphay, float u1, float u2) {
@@ -814,9 +882,8 @@ kernel void generate_rays(
     device GPU_Ray *rays [[buffer(0)]],
     constant uint2 &resolution [[buffer(1)]],
     constant uint &sampleIndex [[buffer(2)]],
-    constant float4x4 &cameraToWorld [[buffer(3)]],
-    constant float4x4 &invProjection [[buffer(4)]],
-    constant int &initialMediumIndex [[buffer(5)]],
+    constant GPU_Camera &camera [[buffer(3)]],
+    constant int &initialMediumIndex [[buffer(4)]],
     uint2 id [[thread_position_in_grid]]
 ) {
     if (id.x >= resolution.x || id.y >= resolution.y) return;
@@ -831,15 +898,46 @@ kernel void generate_rays(
     float r1 = rand_float(&rng);
     float r2 = rand_float(&rng);
     
-    // Use rasterToCamera with pixel coordinates + jitter for anti-aliasing
     float2 jitter = float2(r1 - 0.5f, r2 - 0.5f);
     float2 pRaster = float2(id.x, id.y) + 0.5f + jitter;
-    float4 pCamera = invProjection * float4(pRaster.x, pRaster.y, 0.0f, 1.0f);
-    pCamera /= pCamera.w;
     
-    float3 origin = (cameraToWorld * float4(0, 0, 0, 1)).xyz;
-    float4 target = cameraToWorld * float4(pCamera.x, pCamera.y, pCamera.z, 1.0f);
-    float3 direction = normalize(target.xyz - origin);
+    float3 originCamera = float3(0.0f, 0.0f, 0.0f);
+    float3 dirCamera;
+    
+    if (camera.type == 0) {
+        // Perspective
+        float4 pCamera = camera.rasterToCamera * float4(pRaster.x, pRaster.y, 0.0f, 1.0f);
+        pCamera /= pCamera.w;
+        dirCamera = normalize(pCamera.xyz);
+        
+        if (camera.lensRadius > 0.0f) {
+            float2 uLens = float2(rand_float(&rng), rand_float(&rng));
+            float2 pLens = camera.lensRadius * sample_concentric_disk(uLens);
+            float ft = camera.focalDistance / dirCamera.z;
+            float3 pFocus = originCamera + dirCamera * ft;
+            originCamera = float3(pLens.x, pLens.y, 0.0f);
+            dirCamera = normalize(pFocus - originCamera);
+        }
+    } else if (camera.type == 1) {
+        // Orthographic
+        float4 pCamera = camera.rasterToCamera * float4(pRaster.x, pRaster.y, 0.0f, 1.0f);
+        originCamera = pCamera.xyz;
+        dirCamera = float3(0.0f, 0.0f, 1.0f);
+    } else if (camera.type == 2) {
+        // Spherical
+        float theta = M_PI_F * pRaster.y / float(resolution.y);
+        float phi = 2.0f * M_PI_F * pRaster.x / float(resolution.x);
+        float cosTheta, cosPhi;
+        float sinTheta = sincos(theta, cosTheta);
+        float sinPhi = sincos(phi, cosPhi);
+        dirCamera = float3(sinTheta * cosPhi, cosTheta, sinTheta * sinPhi);
+    } else {
+        // Realistic / Fallback
+        dirCamera = float3(0.0f, 0.0f, 1.0f);
+    }
+    
+    float3 origin = (camera.cameraToWorld * float4(originCamera, 1.0f)).xyz;
+    float3 direction = normalize((camera.cameraToWorld * float4(dirCamera, 0.0f)).xyz);
     
     rays[index].origin = origin;
     rays[index].direction = direction;
@@ -854,6 +952,8 @@ kernel void generate_rays(
     rays[index].prevRL = float4(1.0f);
     rays[index].throughputLambda = float4(1.0f);
 
+    // Remove debug here
+    
     // PBRT-like visible wavelength packet sampling.
     float base = rand_float(&rng);
     float u0 = fract(base + 0.00f);
@@ -1793,11 +1893,198 @@ inline void setup_shadow_segment(float3 p,
     shadowMaxDistance = max(d, 1e-4f);
 }
 
+// ---------------------------------------------------------------------------------------------------------
+// Analytic Intersection Functions
+// ---------------------------------------------------------------------------------------------------------
+
+// Solve quadratic equation A*t^2 + B*t + C = 0
+inline bool solve_quadratic(float A, float B, float C, thread float& t0, thread float& t1) {
+    float discrim = B * B - 4.0f * A * C;
+    if (discrim < 0.0f) return false;
+    float rootDiscrim = sqrt(discrim);
+    float q = (B < 0.0f) ? -0.5f * (B - rootDiscrim) : -0.5f * (B + rootDiscrim);
+    t0 = q / A;
+    t1 = C / q;
+    if (t0 > t1) {
+        float temp = t0;
+        t0 = t1;
+        t1 = temp;
+    }
+    return true;
+}
+
+inline bool analytic_intersection_eval(raytracing::ray ray,
+                                       uint userID,
+                                       device GPU_InstanceData* instanceData,
+                                       device GPU_AnalyticShape* analyticShapes,
+                                       uint numAnalyticShapes,
+                                       float minDistance,
+                                       float maxDistance,
+                                       thread float& tHitOut,
+                                       thread float2& uvOut,
+                                       thread float3& localNOut) {
+    GPU_InstanceData inst = instanceData[userID];
+    uint vOffset = inst.vertexOffset;
+    if ((vOffset & 0x80000000) == 0) return false; // Not an analytic shape
+    
+    uint shapeIndex = vOffset & 0x7FFFFFFF;
+    if (shapeIndex >= numAnalyticShapes) return false;
+    
+    device GPU_AnalyticShape& shape = analyticShapes[shapeIndex];
+    float4x4 worldToObject = float4x4(float4(shape.worldToObject[0], 0.0f),
+                                      float4(shape.worldToObject[1], 0.0f),
+                                      float4(shape.worldToObject[2], 0.0f),
+                                      float4(shape.worldToObject[3], 1.0f));
+    
+    // Transform ray to local space
+    float3 localOrigin = (worldToObject * float4(ray.origin, 1.0f)).xyz;
+    float3 localDir = (worldToObject * float4(ray.direction, 0.0f)).xyz;
+    
+    float tHit = -1.0f;
+    float3 localP = float3(0.0f);
+    float3 localN = float3(0.0f);
+    float2 uv = float2(0.0f);
+    
+    if (shape.type == 0) {
+        // --- SPHERE ---
+        float radius = shape.radius;
+        float zMin = shape.zMin;
+        float zMax = shape.zMax;
+        float phiMax = shape.phiMax;
+        
+        float dx = localDir.x, dy = localDir.y, dz = localDir.z;
+        float ox = localOrigin.x, oy = localOrigin.y, oz = localOrigin.z;
+        float a = dx * dx + dy * dy + dz * dz;
+        float b = 2.0f * (dx * ox + dy * oy + dz * oz);
+        float c = ox * ox + oy * oy + oz * oz - radius * radius;
+        
+        float t0, t1;
+        if (!solve_quadratic(a, b, c, t0, t1)) return false;
+        if (t0 > maxDistance || t1 <= 0.0f) return false;
+        float tShape = t0;
+        if (tShape <= 0.0f) {
+            tShape = t1;
+            if (tShape > maxDistance) return false;
+        }
+        
+        // Refine intersection and test clipping
+        localP = localOrigin + localDir * tShape;
+        localP *= radius / distance(localP, float3(0,0,0));
+        if (localP.x == 0.0f && localP.y == 0.0f) localP.x = 1e-5f * radius;
+        float phi = atan2(localP.y, localP.x);
+        if (phi < 0.0f) phi += 2.0f * M_PI_F;
+        
+        if ((zMin > -radius && localP.z < zMin) ||
+            (zMax < radius && localP.z > zMax) || phi > phiMax) {
+            if (tShape == t1 || t1 > maxDistance) return false;
+            tShape = t1;
+            localP = localOrigin + localDir * tShape;
+            localP *= radius / distance(localP, float3(0,0,0));
+            if (localP.x == 0.0f && localP.y == 0.0f) localP.x = 1e-5f * radius;
+            phi = atan2(localP.y, localP.x);
+            if (phi < 0.0f) phi += 2.0f * M_PI_F;
+            if ((zMin > -radius && localP.z < zMin) ||
+                (zMax < radius && localP.z > zMax) || phi > phiMax) {
+                return false;
+            }
+        }
+        tHit = tShape;
+        localN = normalize(localP);
+        float u = phi / phiMax;
+        float theta = acos(clamp(localP.z / radius, -1.0f, 1.0f));
+        float v = (theta - acos(clamp(zMin / radius, -1.0f, 1.0f))) /
+                  (acos(clamp(zMax / radius, -1.0f, 1.0f)) - acos(clamp(zMin / radius, -1.0f, 1.0f)));
+        uv = float2(u, v);
+        
+    } else if (shape.type == 1) {
+        // --- CYLINDER ---
+        float radius = shape.radius;
+        float zMin = shape.zMin;
+        float zMax = shape.zMax;
+        float phiMax = shape.phiMax;
+        
+        float dx = localDir.x, dy = localDir.y, dz = localDir.z;
+        float ox = localOrigin.x, oy = localOrigin.y, oz = localOrigin.z;
+        float a = dx * dx + dy * dy;
+        float b = 2.0f * (dx * ox + dy * oy);
+        float c = ox * ox + oy * oy - radius * radius;
+        
+        float t0, t1;
+        if (!solve_quadratic(a, b, c, t0, t1)) return false;
+        if (t0 > maxDistance || t1 <= 0.0f) return false;
+        float tShape = t0;
+        if (tShape <= 0.0f) {
+            tShape = t1;
+            if (tShape > maxDistance) return false;
+        }
+        
+        localP = localOrigin + localDir * tShape;
+        float phi = atan2(localP.y, localP.x);
+        if (phi < 0.0f) phi += 2.0f * M_PI_F;
+        
+        if (localP.z < zMin || localP.z > zMax || phi > phiMax) {
+            if (tShape == t1 || t1 > maxDistance) return false;
+            tShape = t1;
+            localP = localOrigin + localDir * tShape;
+            phi = atan2(localP.y, localP.x);
+            if (phi < 0.0f) phi += 2.0f * M_PI_F;
+            if (localP.z < zMin || localP.z > zMax || phi > phiMax) return false;
+        }
+        tHit = tShape;
+        localN = normalize(float3(localP.x, localP.y, 0.0f));
+        float u = phi / phiMax;
+        float v = (zMax - localP.z) / (zMax - zMin);
+        uv = float2(u, v);
+        
+    } else if (shape.type == 2) {
+        // --- DISK ---
+        float radius = shape.radius;
+        float innerRadius = shape.zMin;
+        float height = shape.zMax;
+        float phiMax = shape.phiMax;
+        
+        if (abs(localDir.z) < 1e-7f) return false;
+        float tShape = (height - localOrigin.z) / localDir.z;
+        if (tShape <= 0.0f || tShape > maxDistance) return false;
+        
+        localP = localOrigin + localDir * tShape;
+        float dist2 = localP.x * localP.x + localP.y * localP.y;
+        if (dist2 > radius * radius || dist2 < innerRadius * innerRadius) return false;
+        
+        float phi = atan2(localP.y, localP.x);
+        if (phi < 0.0f) phi += 2.0f * M_PI_F;
+        if (phi > phiMax) return false;
+        
+        tHit = tShape;
+        localN = normalize(float3(0.0f, 0.0f, 1.0f));
+        
+        float u = phi / phiMax;
+        float R = sqrt(dist2);
+        float v = (radius - R) / (radius - innerRadius);
+        uv = float2(u, v);
+    }
+    
+    if (tHit > minDistance && tHit < maxDistance) {
+        tHitOut = tHit;
+        uvOut = uv;
+        float3x3 w2o3x3 = float3x3(shape.worldToObject[0].xyz, shape.worldToObject[1].xyz, shape.worldToObject[2].xyz);
+        localNOut = normalize(transpose(w2o3x3) * localN);
+        if (shape.reverseOrientation) localNOut = -localNOut;
+        return true;
+    }
+    
+    return false;
+}
+
+
 kernel void intersect_rays(
     device GPU_Ray *rays [[buffer(0)]],
     device GPU_Intersection *hits [[buffer(1)]],
     constant uint2 &resolution [[buffer(2)]],
     raytracing::instance_acceleration_structure accel [[buffer(3)]],
+    device GPU_AnalyticShape *analyticShapes [[buffer(6)]],
+    constant uint &numAnalyticShapes [[buffer(7)]],
+    device GPU_InstanceData *instanceData [[buffer(8)]],
     uint2 id [[thread_position_in_grid]]
 ) {
     if (id.x >= resolution.x || id.y >= resolution.y) return;
@@ -1808,24 +2095,51 @@ kernel void intersect_rays(
     raytracing::ray ray;
     ray.origin = r.origin;
     ray.direction = r.direction;
-    // Keep traversal epsilon small to preserve near-surface specular paths.
     ray.min_distance = 1e-4f;
     ray.max_distance = r.tMax;
     
-    raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
-    typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
+    raytracing::intersection_query<raytracing::instancing, raytracing::triangle_data> q;
+    q.reset(ray, accel, 0xFF);
     
-    result = inter.intersect(ray, accel);
+    float bestAnalyticT = -1.0f;
+    float2 bestAnalyticUV = float2(0.0f);
+    float3 bestAnalyticN = float3(0.0f);
+    
+    while (q.next()) {
+        if (q.get_candidate_intersection_type() == raytracing::intersection_type::triangle) {
+            q.commit_triangle_intersection();
+        } else if (q.get_candidate_intersection_type() == raytracing::intersection_type::bounding_box) {
+            float minD = q.get_ray_min_distance();
+            float maxD = q.get_committed_distance();
+            float tHit;
+            float2 uv;
+            float3 localN;
+            if (analytic_intersection_eval(ray, q.get_candidate_instance_id(), instanceData, analyticShapes, numAnalyticShapes, minD, maxD, tHit, uv, localN)) {
+                bestAnalyticT = tHit;
+                bestAnalyticUV = uv;
+                bestAnalyticN = localN;
+                q.commit_bounding_box_intersection(tHit);
+            }
+        }
+    }
     
     GPU_Intersection hit;
-    if (result.type == raytracing::intersection_type::none) {
+    if (q.get_committed_intersection_type() == raytracing::intersection_type::none) {
         hit.materialIndex = -1;
     } else {
-        hit.materialIndex = (int)result.user_instance_id; // Read the userID passed via MTLAccelerationStructureUserIDInstanceDescriptor
-        hit.primitiveIndex = result.primitive_id;
-        hit.barycentrics = result.triangle_barycentric_coord;
-        hit.distance = result.distance;
-        hit.p = ray.origin + ray.direction * result.distance;
+        hit.materialIndex = (int)q.get_committed_user_instance_id();
+        hit.primitiveIndex = q.get_committed_primitive_id();
+        hit.distance = q.get_committed_distance();
+        hit.p = ray.origin + ray.direction * hit.distance;
+        
+        if (q.get_committed_intersection_type() == raytracing::intersection_type::triangle) {
+            hit.barycentrics = q.get_committed_triangle_barycentric_coord();
+        } else {
+            // Restore payload locally evaluated during commit phase.
+            hit.barycentrics = bestAnalyticUV;
+            hit.uv = bestAnalyticUV;
+            hit.n = bestAnalyticN;
+        }
     }
     hits[index] = hit;
 }
@@ -1852,6 +2166,9 @@ kernel void intersect_rays_queued(
     device atomic_uint *activeRayCount [[buffer(3)]],
     constant uint &activeRayQueueCapacity [[buffer(4)]],
     raytracing::instance_acceleration_structure accel [[buffer(5)]],
+    device GPU_AnalyticShape *analyticShapes [[buffer(6)]],
+    constant uint &numAnalyticShapes [[buffer(7)]],
+    device GPU_InstanceData *instanceData [[buffer(8)]],
     uint tid [[thread_position_in_grid]]
 ) {
     uint count = atomic_load_explicit(&activeRayCount[0], memory_order_relaxed);
@@ -1864,24 +2181,50 @@ kernel void intersect_rays_queued(
     raytracing::ray ray;
     ray.origin = r.origin;
     ray.direction = r.direction;
-    // Keep traversal epsilon small to preserve near-surface specular paths.
     ray.min_distance = 1e-4f;
     ray.max_distance = r.tMax;
 
-    raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
-    typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-
-    result = inter.intersect(ray, accel);
+    raytracing::intersection_query<raytracing::instancing, raytracing::triangle_data> q;
+    q.reset(ray, accel, 0xFF);
+    
+    float bestAnalyticT = -1.0f;
+    float2 bestAnalyticUV = float2(0.0f);
+    float3 bestAnalyticN = float3(0.0f);
+    
+    while (q.next()) {
+        if (q.get_candidate_intersection_type() == raytracing::intersection_type::triangle) {
+            q.commit_triangle_intersection();
+        } else if (q.get_candidate_intersection_type() == raytracing::intersection_type::bounding_box) {
+            float minD = q.get_ray_min_distance();
+            float maxD = q.get_committed_distance();
+            float tHit;
+            float2 uv;
+            float3 localN;
+            if (analytic_intersection_eval(ray, q.get_candidate_instance_id(), instanceData, analyticShapes, numAnalyticShapes, minD, maxD, tHit, uv, localN)) {
+                bestAnalyticT = tHit;
+                bestAnalyticUV = uv;
+                bestAnalyticN = localN;
+                q.commit_bounding_box_intersection(tHit);
+            }
+        }
+    }
 
     GPU_Intersection hit;
-    if (result.type == raytracing::intersection_type::none) {
+    if (q.get_committed_intersection_type() == raytracing::intersection_type::none) {
         hit.materialIndex = -1;
     } else {
-        hit.materialIndex = (int)result.user_instance_id;
-        hit.primitiveIndex = result.primitive_id;
-        hit.barycentrics = result.triangle_barycentric_coord;
-        hit.distance = result.distance;
-        hit.p = ray.origin + ray.direction * result.distance;
+        hit.materialIndex = (int)q.get_committed_user_instance_id();
+        hit.primitiveIndex = q.get_committed_primitive_id();
+        hit.distance = q.get_committed_distance();
+        hit.p = ray.origin + ray.direction * hit.distance;
+        
+        if (q.get_committed_intersection_type() == raytracing::intersection_type::triangle) {
+            hit.barycentrics = q.get_committed_triangle_barycentric_coord();
+        } else {
+            hit.barycentrics = bestAnalyticUV;
+            hit.uv = bestAnalyticUV;
+            hit.n = bestAnalyticN;
+        }
     }
     hits[index] = hit;
 }
@@ -1951,7 +2294,6 @@ kernel void handle_escaped_rays_queued(
         missRadianceLambda.x += ray.throughputLambda.x * sample_rgb_illuminant_spectrum_runtime(Le, ray.lambda.x, rgb2specData);
         missRadianceLambda.y += ray.throughputLambda.y * sample_rgb_illuminant_spectrum_runtime(Le, ray.lambda.y, rgb2specData);
         missRadianceLambda.z += ray.throughputLambda.z * sample_rgb_illuminant_spectrum_runtime(Le, ray.lambda.z, rgb2specData);
-        missRadianceLambda.w += ray.throughputLambda.w * sample_rgb_illuminant_spectrum_runtime(Le, ray.lambda.w, rgb2specData);
     }
 
     // PBRT-parity behavior: no infinite light -> black.
@@ -1959,7 +2301,13 @@ kernel void handle_escaped_rays_queued(
         missRadiance = float3(0.0f);
     }
 
+    missRadianceLambda.w += ray.throughputLambda.w * sample_rgb_illuminant_spectrum_runtime(missRadiance, ray.lambda.w, rgb2specData);
     float3 addedLight = spectral_packet_to_rgb(missRadianceLambda, ray.lambda, ray.lambdaPDF, rgb2specData);
+
+    if (hasInfinite) {
+        float fPDF = spectrum_average(ray.lambdaPDF);
+    }
+
     if (!isnan(addedLight.x) && !isnan(addedLight.y) && !isnan(addedLight.z) &&
         !isinf(addedLight.x) && !isinf(addedLight.y) && !isinf(addedLight.z)) {
         pixels[index].color += float4(addedLight, 1.0f);
@@ -2138,15 +2486,28 @@ kernel void process_medium_rays_queued(
     device uint *mediumRayIndices [[buffer(2)]],
     device atomic_uint *mediumRayCount [[buffer(3)]],
     constant uint &mediumQueueCapacity [[buffer(4)]],
-    device float3 *mediumSigmaT [[buffer(5)]],
+    device GPU_Medium *media [[buffer(5)]],
     constant uint &mediumSlotCount [[buffer(6)]],
     device atomic_uint *mediumDebugCounters [[buffer(7)]],
     device const float *rgb2specData [[buffer(8)]],
+    device const GPU_Light *lights [[buffer(9)]],
+    constant uint &lightCount [[buffer(10)]],
+    device const float *lightPMF [[buffer(11)]],
+    device GPU_ShadowRay *shadowRays [[buffer(12)]],
+    device atomic_uint *shadowRayCount [[buffer(13)]],
+    constant uint &shadowQueueCapacity [[buffer(14)]],
+    constant uint &pathDepth [[buffer(15)]],
+    device GPU_EmissiveTriangle *emissiveTriangles [[buffer(16)]],
+    device float *emissiveTriangleCDF [[buffer(17)]],
+    device uint *emissivePrimitiveToLightIndex [[buffer(18)]],
+    constant uint &emissiveTriangleCount [[buffer(19)]],
+    constant uint &rngSeedBase [[buffer(20)]],
+    constant uint &activeRayQueueCapacity [[buffer(21)]],
+    device atomic_uint *activeRayCount [[buffer(22)]],
     uint tid [[thread_position_in_grid]]
 ) {
     uint count = atomic_load_explicit(&mediumRayCount[0], memory_order_relaxed);
-    if (tid >= mediumQueueCapacity) return;
-    if (tid >= count) return;
+    if (tid >= mediumQueueCapacity || tid >= count) return;
     uint index = mediumRayIndices[tid];
     GPU_Ray ray = rays[index];
     if (!ray.active || ray.mediumIndex < 0) return;
@@ -2160,21 +2521,115 @@ kernel void process_medium_rays_queued(
         atomic_fetch_add_explicit(&mediumDebugCounters[7], 1u, memory_order_relaxed);
         return;
     }
-    float3 sigmaT = max(mediumSigmaT[ray.mediumIndex], float3(0.0f));
-    float3 Tr = exp(-sigmaT * distance);
-    ray.throughput *= Tr;
-    ray.throughputLambda.x *= sample_rgb_spectrum_runtime(Tr, ray.lambda.x, rgb2specData);
-    ray.throughputLambda.y *= sample_rgb_spectrum_runtime(Tr, ray.lambda.y, rgb2specData);
-    ray.throughputLambda.z *= sample_rgb_spectrum_runtime(Tr, ray.lambda.z, rgb2specData);
-    ray.throughputLambda.w *= sample_rgb_spectrum_runtime(Tr, ray.lambda.w, rgb2specData);
-    atomic_fetch_add_explicit(&mediumDebugCounters[6], 1u, memory_order_relaxed);
+    
+    GPU_Medium medium = media[ray.mediumIndex];
+    float3 sigma_a = max(medium.sigma_a, float3(0.0f));
+    float3 sigma_s = max(medium.sigma_s, float3(0.0f));
+    float3 sigma_t = sigma_a + sigma_s;
+    float majorant = max(sigma_t.x, max(sigma_t.y, sigma_t.z));
+    
+    RNG rng_local;
+    init_rng(&rng_local, index ^ rngSeedBase, 0x9A4F3);
 
-    if (isnan(ray.throughput.x) || isnan(ray.throughput.y) || isnan(ray.throughput.z) ||
-        isinf(ray.throughput.x) || isinf(ray.throughput.y) || isinf(ray.throughput.z) ||
-        any(isnan(ray.throughputLambda)) || any(isinf(ray.throughputLambda))) {
-        ray.active = false;
+    // If medium is essentially a vacuum, just stream through
+    if (majorant <= 1e-8f) {
+        // ... passthrough
+        return;
     }
-    rays[index] = ray;
+
+    // Homogeneous Delta-Tracking
+    float tMax = distance;
+    float t = 0.0f;
+    float3 Tr = float3(1.0f);
+    
+    // In homogeneous media with identical majorant across channels, 
+    // we can exact-sample without null-collision loops. 
+    // For spectral robustness across RGB limits, perform uniform channel tracking.
+    uint channel = min((uint)(rand_float(&rng_local) * 3.0f), 2u);
+    float sig_t_c = sigma_t[channel];
+    float tInteract = (sig_t_c > 0.0f) ? -log(max(1e-8f, 1.0f - rand_float(&rng_local))) / sig_t_c : tMax + 1.0f;
+
+    if (tInteract < tMax) {
+        // Scatter event
+        t = tInteract;
+        Tr = exp(-sigma_t * t);
+        float3 pdf = (sigma_t * Tr + Tr) / 3.0f; // Approx spectral channel uniform picking
+        float pdf_avg = max(1e-8f, (pdf.x + pdf.y + pdf.z));
+        
+        ray.throughput *= Tr * (sigma_s / pdf_avg);
+        ray.throughputLambda *= sample_rgb_spectrum_runtime(Tr * (sigma_s / pdf_avg), ray.lambda, rgb2specData);
+        
+        float3 p = ray.origin + ray.direction * t;
+        float3 wo = -ray.direction;
+        
+        // 1. Direct Illumination (NEE)
+        float uLight = rand_float(&rng_local);
+        uint sampledLightIndex = 0;
+        float lightPMF_val = 1.0f;
+        sample_light_index_contextual(lightPMF, lightCount, lights, p, float3(0,1,0), emissiveTriangleCount, uLight, sampledLightIndex, lightPMF_val);
+        
+        if (sampledLightIndex > 0 && lightPMF_val > 0.0f) {
+            uint li = sampledLightIndex - 1;
+            GPU_Light l = lights[li];
+            float3 L_dir;
+            float3 Li;
+            float lightDist;
+            float p_light;
+            float3 pLightOut;
+            float3 nLightOut;
+            
+            sample_area_light(&rng_local, p, l, L_dir, Li, lightDist, p_light, pLightOut, nLightOut);
+                              
+            if (p_light > 0.0f && any(Li > 0.0f)) {
+                float p_phase = hg_p(-wo, L_dir, medium.g);
+                float misWeight = power_heuristic(p_light * lightPMF_val, p_phase);
+                
+                // Tr to light logic
+                float3 shadowTr = exp(-sigma_t * lightDist); // Very simple homogenous shadow ray Tr approximation before BVH
+                
+                float3 Ld = ray.throughput * Li * p_phase * shadowTr * misWeight / (p_light * lightPMF_val);
+                float4 LdLambda = ray.throughputLambda * 
+                                  sample_rgb_illuminant_spectrum_runtime(Li, ray.lambda, rgb2specData) * 
+                                  sample_rgb_spectrum_runtime(shadowTr, ray.lambda, rgb2specData) * 
+                                   p_phase * misWeight / (p_light * lightPMF_val);
+                
+                uint sIdx = atomic_fetch_add_explicit(&shadowRayCount[0], 1, memory_order_relaxed);
+                if (sIdx < shadowQueueCapacity) {
+                    GPU_ShadowRay sr;
+                    sr.origin = p;
+                    sr.direction = L_dir;
+                    sr.maxDistance = lightDist * 0.999f;
+                    sr.pixelIndex = index;
+                    sr.contribution = Ld;
+                    sr.r_u = LdLambda;
+                    sr.r_l = float4(0.0f);
+                    shadowRays[sIdx] = sr;
+                }
+            }
+        }
+        
+        // 2. Next Bounce
+        float p_phase;
+        float3 wi = hg_sample_p(-wo, medium.g, float2(rand_float(&rng_local), rand_float(&rng_local)), &p_phase);
+        ray.origin = p;
+        ray.direction = wi;
+        ray.prevSurfacePoint = p;
+        // Don't modify ray.tMax, keep bouncing
+        
+        uint aIdx = atomic_fetch_add_explicit(&activeRayCount[0], 1, memory_order_relaxed);
+        if (aIdx < activeRayQueueCapacity) {
+            hits[aIdx].distance = -1.0f; // Reset hit
+            rays[aIdx] = ray;
+        }
+        
+    } else {
+        // Pass-through
+        Tr = exp(-sigma_t * tMax);
+        ray.throughput *= Tr;
+        ray.throughputLambda *= sample_rgb_spectrum_runtime(Tr, ray.lambda, rgb2specData);
+        // Continue to surface evaluation
+        rays[index] = ray;
+    }
 }
 
 kernel void trace_shadow_rays_queued(
@@ -2183,6 +2638,8 @@ kernel void trace_shadow_rays_queued(
     device atomic_uint *shadowRayCount [[buffer(2)]],
     constant uint &shadowQueueCapacity [[buffer(3)]],
     raytracing::instance_acceleration_structure accel [[buffer(4)]],
+    device GPU_AnalyticShape* analyticShapes [[buffer(5)]],
+    constant uint& numAnalyticShapes [[buffer(6)]],
     uint tid [[thread_position_in_grid]]
 ) {
     uint count = atomic_load_explicit(&shadowRayCount[0], memory_order_relaxed);
@@ -2197,8 +2654,10 @@ kernel void trace_shadow_rays_queued(
     shadowRay.max_distance = max(0.0f, s.maxDistance);
 
     raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
+    inter.force_opacity(raytracing::forced_opacity::opaque);
+    
     typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-    result = inter.intersect(shadowRay, accel, 0xFE);
+    result = inter.intersect(shadowRay, accel, 0xFF);
     shadowVisibility[tid] = (result.type == raytracing::intersection_type::none) ? 1u : 0u;
 }
 
@@ -2273,38 +2732,48 @@ kernel void shade_surface_mirror(
     // Link back to geometry and material via instanceData
     GPU_InstanceData inst = instanceData[hit.materialIndex];
     
-    // Compute geometric normal using offsets
-    uint i0 = indices[inst.indexOffset + hit.primitiveIndex * 3];
-    uint i1 = indices[inst.indexOffset + hit.primitiveIndex * 3 + 1];
-    uint i2 = indices[inst.indexOffset + hit.primitiveIndex * 3 + 2];
+    float3 geom_n;
+    float2 hit_uv;
+    float3 n;
     
-    float3 p0 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i0], 1.0f)).xyz;
-    float3 p1 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i1], 1.0f)).xyz;
-    float3 p2 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i2], 1.0f)).xyz;
-    
-    float3 cp = cross(p1 - p0, p2 - p0);
-    float3 geom_n = dot(cp, cp) > 0.0f ? normalize(cp) : float3(0, 1, 0);
-    
-    float2 uv0 = uvs[inst.vertexOffset + i0];
-    float2 uv1 = uvs[inst.vertexOffset + i1];
-    float2 uv2 = uvs[inst.vertexOffset + i2];
-    float b_u = hit.barycentrics.x;
-    float b_v = hit.barycentrics.y;
-    float b_w = 1.0f - b_u - b_v;
-    float2 hit_uv = b_w * uv0 + b_u * uv1 + b_v * uv2;
-    
-    float3 n0 = normals[inst.vertexOffset + i0];
-    float3 n1 = normals[inst.vertexOffset + i1];
-    float3 n2 = normals[inst.vertexOffset + i2];
-    float3 n_obj = b_w * n0 + b_u * n1 + b_v * n2;
-    float len_n_obj = length(n_obj);
-    if (len_n_obj > 0.0f) n_obj /= len_n_obj;
-    else n_obj = float3(0, 1, 0);
-    
-    float3x3 normalMatrix = float3x3(inst.objectToWorld[0].xyz, inst.objectToWorld[1].xyz, inst.objectToWorld[2].xyz);
-    float3 n = normalize(normalMatrix * n_obj);
-    if (length(n) < 0.1f || isnan(n.x)) { n = geom_n; }
-    if (dot(n, geom_n) < 0.0f) { n = -n; }
+    if ((inst.vertexOffset & 0x80000000) != 0) {
+        geom_n = hit.n;
+        n = hit.n;
+        hit_uv = hit.uv;
+    } else {
+        // Compute geometric normal using offsets
+        uint i0 = indices[inst.indexOffset + hit.primitiveIndex * 3];
+        uint i1 = indices[inst.indexOffset + hit.primitiveIndex * 3 + 1];
+        uint i2 = indices[inst.indexOffset + hit.primitiveIndex * 3 + 2];
+        
+        float3 p0 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i0], 1.0f)).xyz;
+        float3 p1 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i1], 1.0f)).xyz;
+        float3 p2 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i2], 1.0f)).xyz;
+        
+        float3 cp = cross(p1 - p0, p2 - p0);
+        geom_n = dot(cp, cp) > 0.0f ? normalize(cp) : float3(0, 1, 0);
+        
+        float2 uv0 = uvs[inst.vertexOffset + i0];
+        float2 uv1 = uvs[inst.vertexOffset + i1];
+        float2 uv2 = uvs[inst.vertexOffset + i2];
+        float b_u = hit.barycentrics.x;
+        float b_v = hit.barycentrics.y;
+        float b_w = 1.0f - b_u - b_v;
+        hit_uv = b_w * uv0 + b_u * uv1 + b_v * uv2;
+        
+        float3 n0 = normals[inst.vertexOffset + i0];
+        float3 n1 = normals[inst.vertexOffset + i1];
+        float3 n2 = normals[inst.vertexOffset + i2];
+        float3 n_obj = b_w * n0 + b_u * n1 + b_v * n2;
+        float len_n_obj = length(n_obj);
+        if (len_n_obj > 0.0f) n_obj /= len_n_obj;
+        else n_obj = float3(0, 1, 0);
+        
+        float3x3 normalMatrix = float3x3(inst.objectToWorld[0].xyz, inst.objectToWorld[1].xyz, inst.objectToWorld[2].xyz);
+        n = normalize(normalMatrix * n_obj);
+        if (length(n) < 0.1f || isnan(n.x)) { n = geom_n; }
+        if (dot(n, geom_n) < 0.0f) { n = -n; }
+    }
     rays[index].prevSurfacePoint = hit.p;
     rays[index].prevSurfaceNormal = geom_n;
     
@@ -2397,38 +2866,48 @@ kernel void shade_surface_glass(
     // Link back to geometry and material via instanceData
     GPU_InstanceData inst = instanceData[hit.materialIndex];
     
-    // Compute geometric normal using offsets
-    uint i0 = indices[inst.indexOffset + hit.primitiveIndex * 3];
-    uint i1 = indices[inst.indexOffset + hit.primitiveIndex * 3 + 1];
-    uint i2 = indices[inst.indexOffset + hit.primitiveIndex * 3 + 2];
+    float3 geom_n;
+    float2 hit_uv;
+    float3 n;
     
-    float3 p0 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i0], 1.0f)).xyz;
-    float3 p1 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i1], 1.0f)).xyz;
-    float3 p2 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i2], 1.0f)).xyz;
-    
-    float3 cp = cross(p1 - p0, p2 - p0);
-    float3 geom_n = dot(cp, cp) > 0.0f ? normalize(cp) : float3(0, 1, 0);
-    
-    float2 uv0 = uvs[inst.vertexOffset + i0];
-    float2 uv1 = uvs[inst.vertexOffset + i1];
-    float2 uv2 = uvs[inst.vertexOffset + i2];
-    float b_u = hit.barycentrics.x;
-    float b_v = hit.barycentrics.y;
-    float b_w = 1.0f - b_u - b_v;
-    float2 hit_uv = b_w * uv0 + b_u * uv1 + b_v * uv2;
-    
-    float3 n0 = normals[inst.vertexOffset + i0];
-    float3 n1 = normals[inst.vertexOffset + i1];
-    float3 n2 = normals[inst.vertexOffset + i2];
-    float3 n_obj = b_w * n0 + b_u * n1 + b_v * n2;
-    float len_n_obj = length(n_obj);
-    if (len_n_obj > 0.0f) n_obj /= len_n_obj;
-    else n_obj = float3(0, 1, 0);
-    
-    float3x3 normalMatrix = float3x3(inst.objectToWorld[0].xyz, inst.objectToWorld[1].xyz, inst.objectToWorld[2].xyz);
-    float3 n = normalize(normalMatrix * n_obj);
-    if (length(n) < 0.1f || isnan(n.x)) { n = geom_n; }
-    if (dot(n, geom_n) < 0.0f) { n = -n; }
+    if ((inst.vertexOffset & 0x80000000) != 0) {
+        geom_n = hit.n;
+        n = hit.n;
+        hit_uv = hit.uv;
+    } else {
+        // Compute geometric normal using offsets
+        uint i0 = indices[inst.indexOffset + hit.primitiveIndex * 3];
+        uint i1 = indices[inst.indexOffset + hit.primitiveIndex * 3 + 1];
+        uint i2 = indices[inst.indexOffset + hit.primitiveIndex * 3 + 2];
+        
+        float3 p0 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i0], 1.0f)).xyz;
+        float3 p1 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i1], 1.0f)).xyz;
+        float3 p2 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i2], 1.0f)).xyz;
+        
+        float3 cp = cross(p1 - p0, p2 - p0);
+        geom_n = dot(cp, cp) > 0.0f ? normalize(cp) : float3(0, 1, 0);
+        
+        float2 uv0 = uvs[inst.vertexOffset + i0];
+        float2 uv1 = uvs[inst.vertexOffset + i1];
+        float2 uv2 = uvs[inst.vertexOffset + i2];
+        float b_u = hit.barycentrics.x;
+        float b_v = hit.barycentrics.y;
+        float b_w = 1.0f - b_u - b_v;
+        hit_uv = b_w * uv0 + b_u * uv1 + b_v * uv2;
+        
+        float3 n0 = normals[inst.vertexOffset + i0];
+        float3 n1 = normals[inst.vertexOffset + i1];
+        float3 n2 = normals[inst.vertexOffset + i2];
+        float3 n_obj = b_w * n0 + b_u * n1 + b_v * n2;
+        float len_n_obj = length(n_obj);
+        if (len_n_obj > 0.0f) n_obj /= len_n_obj;
+        else n_obj = float3(0, 1, 0);
+        
+        float3x3 normalMatrix = float3x3(inst.objectToWorld[0].xyz, inst.objectToWorld[1].xyz, inst.objectToWorld[2].xyz);
+        n = normalize(normalMatrix * n_obj);
+        if (length(n) < 0.1f || isnan(n.x)) { n = geom_n; }
+        if (dot(n, geom_n) < 0.0f) { n = -n; }
+    }
     rays[index].prevSurfacePoint = hit.p;
     rays[index].prevSurfaceNormal = geom_n;
     
@@ -2662,7 +3141,7 @@ kernel void shade_surface_glass(
 
                         raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
                         typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-                        result = inter.intersect(shadowRay, accel, 0xFE);
+                        result = inter.intersect(shadowRay, accel, 0xFF);
                         if (result.type == raytracing::intersection_type::none) {
                             float denom = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
                             radiance += unoccluded / denom;
@@ -2677,7 +3156,7 @@ kernel void shade_surface_glass(
 
                     raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
                     typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-                    result = inter.intersect(shadowRay, accel, 0xFE);
+                    result = inter.intersect(shadowRay, accel, 0xFF);
                     if (result.type == raytracing::intersection_type::none) {
                         float denom = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
                         radiance += unoccluded / denom;
@@ -2989,38 +3468,48 @@ kernel void shade_surface_metal(
     // Link back to geometry and material via instanceData
     GPU_InstanceData inst = instanceData[hit.materialIndex];
     
-    // Compute geometric normal using offsets
-    uint i0 = indices[inst.indexOffset + hit.primitiveIndex * 3];
-    uint i1 = indices[inst.indexOffset + hit.primitiveIndex * 3 + 1];
-    uint i2 = indices[inst.indexOffset + hit.primitiveIndex * 3 + 2];
+    float3 geom_n;
+    float2 hit_uv;
+    float3 n;
     
-    float3 p0 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i0], 1.0f)).xyz;
-    float3 p1 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i1], 1.0f)).xyz;
-    float3 p2 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i2], 1.0f)).xyz;
-    
-    float3 cp = cross(p1 - p0, p2 - p0);
-    float3 geom_n = dot(cp, cp) > 0.0f ? normalize(cp) : float3(0, 1, 0);
-    
-    float2 uv0 = uvs[inst.vertexOffset + i0];
-    float2 uv1 = uvs[inst.vertexOffset + i1];
-    float2 uv2 = uvs[inst.vertexOffset + i2];
-    float b_u = hit.barycentrics.x;
-    float b_v = hit.barycentrics.y;
-    float b_w = 1.0f - b_u - b_v;
-    float2 hit_uv = b_w * uv0 + b_u * uv1 + b_v * uv2;
-    
-    float3 n0 = normals[inst.vertexOffset + i0];
-    float3 n1 = normals[inst.vertexOffset + i1];
-    float3 n2 = normals[inst.vertexOffset + i2];
-    float3 n_obj = b_w * n0 + b_u * n1 + b_v * n2;
-    float len_n_obj = length(n_obj);
-    if (len_n_obj > 0.0f) n_obj /= len_n_obj;
-    else n_obj = float3(0, 1, 0);
-    
-    float3x3 normalMatrix = float3x3(inst.objectToWorld[0].xyz, inst.objectToWorld[1].xyz, inst.objectToWorld[2].xyz);
-    float3 n = normalize(normalMatrix * n_obj);
-    if (length(n) < 0.1f || isnan(n.x)) { n = geom_n; }
-    if (dot(n, geom_n) < 0.0f) { n = -n; }
+    if ((inst.vertexOffset & 0x80000000) != 0) {
+        geom_n = hit.n;
+        n = hit.n;
+        hit_uv = hit.uv;
+    } else {
+        // Compute geometric normal using offsets
+        uint i0 = indices[inst.indexOffset + hit.primitiveIndex * 3];
+        uint i1 = indices[inst.indexOffset + hit.primitiveIndex * 3 + 1];
+        uint i2 = indices[inst.indexOffset + hit.primitiveIndex * 3 + 2];
+        
+        float3 p0 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i0], 1.0f)).xyz;
+        float3 p1 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i1], 1.0f)).xyz;
+        float3 p2 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i2], 1.0f)).xyz;
+        
+        float3 cp = cross(p1 - p0, p2 - p0);
+        geom_n = dot(cp, cp) > 0.0f ? normalize(cp) : float3(0, 1, 0);
+        
+        float2 uv0 = uvs[inst.vertexOffset + i0];
+        float2 uv1 = uvs[inst.vertexOffset + i1];
+        float2 uv2 = uvs[inst.vertexOffset + i2];
+        float b_u = hit.barycentrics.x;
+        float b_v = hit.barycentrics.y;
+        float b_w = 1.0f - b_u - b_v;
+        hit_uv = b_w * uv0 + b_u * uv1 + b_v * uv2;
+        
+        float3 n0 = normals[inst.vertexOffset + i0];
+        float3 n1 = normals[inst.vertexOffset + i1];
+        float3 n2 = normals[inst.vertexOffset + i2];
+        float3 n_obj = b_w * n0 + b_u * n1 + b_v * n2;
+        float len_n_obj = length(n_obj);
+        if (len_n_obj > 0.0f) n_obj /= len_n_obj;
+        else n_obj = float3(0, 1, 0);
+        
+        float3x3 normalMatrix = float3x3(inst.objectToWorld[0].xyz, inst.objectToWorld[1].xyz, inst.objectToWorld[2].xyz);
+        n = normalize(normalMatrix * n_obj);
+        if (length(n) < 0.1f || isnan(n.x)) { n = geom_n; }
+        if (dot(n, geom_n) < 0.0f) { n = -n; }
+    }
     rays[index].prevSurfacePoint = hit.p;
     rays[index].prevSurfaceNormal = geom_n;
     
@@ -3231,7 +3720,7 @@ kernel void shade_surface_metal(
                             
                             raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
                             typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-                            result = inter.intersect(shadowRay, accel, 0xFE);
+                            result = inter.intersect(shadowRay, accel, 0xFF);
                             
                             if (result.type == raytracing::intersection_type::none) {
                                 float denomMIS = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
@@ -3247,7 +3736,7 @@ kernel void shade_surface_metal(
                         
                         raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
                         typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-                        result = inter.intersect(shadowRay, accel, 0xFE);
+                        result = inter.intersect(shadowRay, accel, 0xFF);
                         
                         if (result.type == raytracing::intersection_type::none) {
                             float denomMIS = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
@@ -3311,7 +3800,7 @@ kernel void shade_surface_metal(
                                     
                                     raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
                                     typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-                                    result = inter.intersect(shadowRay, accel, 0xFE);
+                                    result = inter.intersect(shadowRay, accel, 0xFF);
                                     
                                     if (result.type == raytracing::intersection_type::none) {
                                         radiance += unoccludedEmit;
@@ -3326,7 +3815,7 @@ kernel void shade_surface_metal(
                                 
                                 raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
                                 typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-                                result = inter.intersect(shadowRay, accel, 0xFE);
+                                result = inter.intersect(shadowRay, accel, 0xFF);
                                 
                                 if (result.type == raytracing::intersection_type::none) {
                                     radiance += unoccludedEmit;
@@ -3422,7 +3911,8 @@ inline float power_heuristic_layered(float fPdf, float gPdf) {
     return (f * f) / max(1e-8f, f * f + g * g);
 }
 
-// HG Phase
+
+
 inline float hg_p_layered(float3 wo, float3 wi, float g) {
     float cosT = dot(wo, wi);
     float denom = 1.0f + g * g + 2.0f * g * cosT;
@@ -3880,38 +4370,48 @@ kernel void shade_surface_plastic_coated(
     // Link back to geometry and material via instanceData
     GPU_InstanceData inst = instanceData[hit.materialIndex];
     
-    // Compute geometric normal using offsets
-    uint i0 = indices[inst.indexOffset + hit.primitiveIndex * 3];
-    uint i1 = indices[inst.indexOffset + hit.primitiveIndex * 3 + 1];
-    uint i2 = indices[inst.indexOffset + hit.primitiveIndex * 3 + 2];
+    float3 geom_n;
+    float2 hit_uv;
+    float3 n;
     
-    float3 p0 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i0], 1.0f)).xyz;
-    float3 p1 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i1], 1.0f)).xyz;
-    float3 p2 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i2], 1.0f)).xyz;
-    
-    float3 cp = cross(p1 - p0, p2 - p0);
-    float3 geom_n = dot(cp, cp) > 0.0f ? normalize(cp) : float3(0, 1, 0);
-    
-    float2 uv0 = uvs[inst.vertexOffset + i0];
-    float2 uv1 = uvs[inst.vertexOffset + i1];
-    float2 uv2 = uvs[inst.vertexOffset + i2];
-    float b_u = hit.barycentrics.x;
-    float b_v = hit.barycentrics.y;
-    float b_w = 1.0f - b_u - b_v;
-    float2 hit_uv = b_w * uv0 + b_u * uv1 + b_v * uv2;
-    
-    float3 n0 = normals[inst.vertexOffset + i0];
-    float3 n1 = normals[inst.vertexOffset + i1];
-    float3 n2 = normals[inst.vertexOffset + i2];
-    float3 n_obj = b_w * n0 + b_u * n1 + b_v * n2;
-    float len_n_obj = length(n_obj);
-    if (len_n_obj > 0.0f) n_obj /= len_n_obj;
-    else n_obj = float3(0, 1, 0);
-    
-    float3x3 normalMatrix = float3x3(inst.objectToWorld[0].xyz, inst.objectToWorld[1].xyz, inst.objectToWorld[2].xyz);
-    float3 n = normalize(normalMatrix * n_obj);
-    if (length(n) < 0.1f || isnan(n.x)) { n = geom_n; }
-    if (dot(n, geom_n) < 0.0f) { n = -n; }
+    if ((inst.vertexOffset & 0x80000000) != 0) {
+        geom_n = hit.n;
+        n = hit.n;
+        hit_uv = hit.uv;
+    } else {
+        // Compute geometric normal using offsets
+        uint i0 = indices[inst.indexOffset + hit.primitiveIndex * 3];
+        uint i1 = indices[inst.indexOffset + hit.primitiveIndex * 3 + 1];
+        uint i2 = indices[inst.indexOffset + hit.primitiveIndex * 3 + 2];
+        
+        float3 p0 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i0], 1.0f)).xyz;
+        float3 p1 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i1], 1.0f)).xyz;
+        float3 p2 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i2], 1.0f)).xyz;
+        
+        float3 cp = cross(p1 - p0, p2 - p0);
+        geom_n = dot(cp, cp) > 0.0f ? normalize(cp) : float3(0, 1, 0);
+        
+        float2 uv0 = uvs[inst.vertexOffset + i0];
+        float2 uv1 = uvs[inst.vertexOffset + i1];
+        float2 uv2 = uvs[inst.vertexOffset + i2];
+        float b_u = hit.barycentrics.x;
+        float b_v = hit.barycentrics.y;
+        float b_w = 1.0f - b_u - b_v;
+        hit_uv = b_w * uv0 + b_u * uv1 + b_v * uv2;
+        
+        float3 n0 = normals[inst.vertexOffset + i0];
+        float3 n1 = normals[inst.vertexOffset + i1];
+        float3 n2 = normals[inst.vertexOffset + i2];
+        float3 n_obj = b_w * n0 + b_u * n1 + b_v * n2;
+        float len_n_obj = length(n_obj);
+        if (len_n_obj > 0.0f) n_obj /= len_n_obj;
+        else n_obj = float3(0, 1, 0);
+        
+        float3x3 normalMatrix = float3x3(inst.objectToWorld[0].xyz, inst.objectToWorld[1].xyz, inst.objectToWorld[2].xyz);
+        n = normalize(normalMatrix * n_obj);
+        if (length(n) < 0.1f || isnan(n.x)) { n = geom_n; }
+        if (dot(n, geom_n) < 0.0f) { n = -n; }
+    }
     rays[index].prevSurfacePoint = hit.p;
     rays[index].prevSurfaceNormal = geom_n;
     
@@ -4143,7 +4643,7 @@ kernel void shade_surface_plastic_coated(
                 float4 r_u_shadow = max(ray.prevRU, float4(0.0f)) * bsdfPDF;
                 float4 r_l_shadow = max(ray.prevRU, float4(0.0f)) * lightPDF;
                 float3 fCosWeighted = (f_diffuse + f_specular) * cosTheta;
-                float3 unoccluded = spectral_direct_estimate_runtime(ray.throughputLambda, ray.lambda, ray.lambdaPDF, Li, fCosWeighted, rgb2specData);
+                float3 unoccluded = spectral_direct_estimate_runtime(ray.throughputLambda, ray.lambda, lambdaPDFLocal, Li, fCosWeighted, rgb2specData);
 
                 float3 shadowOrigin;
                 float3 shadowDirection;
@@ -4175,7 +4675,7 @@ kernel void shade_surface_plastic_coated(
                         
                         raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
                         typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-                        result = inter.intersect(shadowRay, accel, 0xFE);
+                        result = inter.intersect(shadowRay, accel, 0xFF);
                         
                         if (result.type == raytracing::intersection_type::none) {
                             float denomMIS = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
@@ -4191,7 +4691,7 @@ kernel void shade_surface_plastic_coated(
                     
                     raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
                     typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-                    result = inter.intersect(shadowRay, accel, 0xFE);
+                    result = inter.intersect(shadowRay, accel, 0xFF);
                     
                     if (result.type == raytracing::intersection_type::none) {
                         float denomMIS = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
@@ -4252,7 +4752,7 @@ kernel void shade_surface_plastic_coated(
                         }
                         float cosTheta = max(0.0f, dot(nShade, wi));
                         float3 fCosWeightedEmit = (f_diffuse + f_specular) * cosTheta;
-                        float3 unoccludedEmit = spectral_direct_estimate_runtime(ray.throughputLambda, ray.lambda, ray.lambdaPDF, Li_emit, fCosWeightedEmit, rgb2specData) * invEmissiveSamples;
+                        float3 unoccludedEmit = spectral_direct_estimate_runtime(ray.throughputLambda, ray.lambda, lambdaPDFLocal, Li_emit, fCosWeightedEmit, rgb2specData) * invEmissiveSamples;
 
                         bool useQueuedShadow = (enableQueuedShadowRays != 0u);
                         if (useQueuedShadow) {
@@ -4280,7 +4780,7 @@ kernel void shade_surface_plastic_coated(
                                 
                                 raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
                                 typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-                                result = inter.intersect(shadowRay, accel, 0xFE);
+                                result = inter.intersect(shadowRay, accel, 0xFF);
                                 
                                 if (result.type == raytracing::intersection_type::none) {
                                     radiance += unoccludedEmit;
@@ -4296,7 +4796,7 @@ kernel void shade_surface_plastic_coated(
                             
                             raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
                             typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-                            result = inter.intersect(shadowRay, accel, 0xFE);
+                            result = inter.intersect(shadowRay, accel, 0xFF);
                             
                             if (result.type == raytracing::intersection_type::none) {
                                 radiance += unoccludedEmit;
@@ -4471,38 +4971,48 @@ kernel void shade_surface_hair(
     // Link back to geometry and material via instanceData
     GPU_InstanceData inst = instanceData[hit.materialIndex];
     
-    // Compute geometric normal using offsets
-    uint i0 = indices[inst.indexOffset + hit.primitiveIndex * 3];
-    uint i1 = indices[inst.indexOffset + hit.primitiveIndex * 3 + 1];
-    uint i2 = indices[inst.indexOffset + hit.primitiveIndex * 3 + 2];
+    float3 geom_n;
+    float2 hit_uv;
+    float3 n;
     
-    float3 p0 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i0], 1.0f)).xyz;
-    float3 p1 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i1], 1.0f)).xyz;
-    float3 p2 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i2], 1.0f)).xyz;
-    
-    float3 cp = cross(p1 - p0, p2 - p0);
-    float3 geom_n = dot(cp, cp) > 0.0f ? normalize(cp) : float3(0, 1, 0);
-    
-    float2 uv0 = uvs[inst.vertexOffset + i0];
-    float2 uv1 = uvs[inst.vertexOffset + i1];
-    float2 uv2 = uvs[inst.vertexOffset + i2];
-    float b_u = hit.barycentrics.x;
-    float b_v = hit.barycentrics.y;
-    float b_w = 1.0f - b_u - b_v;
-    float2 hit_uv = b_w * uv0 + b_u * uv1 + b_v * uv2;
-    
-    float3 n0 = normals[inst.vertexOffset + i0];
-    float3 n1 = normals[inst.vertexOffset + i1];
-    float3 n2 = normals[inst.vertexOffset + i2];
-    float3 n_obj = b_w * n0 + b_u * n1 + b_v * n2;
-    float len_n_obj = length(n_obj);
-    if (len_n_obj > 0.0f) n_obj /= len_n_obj;
-    else n_obj = float3(0, 1, 0);
-    
-    float3x3 normalMatrix = float3x3(inst.objectToWorld[0].xyz, inst.objectToWorld[1].xyz, inst.objectToWorld[2].xyz);
-    float3 n = normalize(normalMatrix * n_obj);
-    if (length(n) < 0.1f || isnan(n.x)) { n = geom_n; }
-    if (dot(n, geom_n) < 0.0f) { n = -n; }
+    if ((inst.vertexOffset & 0x80000000) != 0) {
+        geom_n = hit.n;
+        n = hit.n;
+        hit_uv = hit.uv;
+    } else {
+        // Compute geometric normal using offsets
+        uint i0 = indices[inst.indexOffset + hit.primitiveIndex * 3];
+        uint i1 = indices[inst.indexOffset + hit.primitiveIndex * 3 + 1];
+        uint i2 = indices[inst.indexOffset + hit.primitiveIndex * 3 + 2];
+        
+        float3 p0 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i0], 1.0f)).xyz;
+        float3 p1 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i1], 1.0f)).xyz;
+        float3 p2 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i2], 1.0f)).xyz;
+        
+        float3 cp = cross(p1 - p0, p2 - p0);
+        geom_n = dot(cp, cp) > 0.0f ? normalize(cp) : float3(0, 1, 0);
+        
+        float2 uv0 = uvs[inst.vertexOffset + i0];
+        float2 uv1 = uvs[inst.vertexOffset + i1];
+        float2 uv2 = uvs[inst.vertexOffset + i2];
+        float b_u = hit.barycentrics.x;
+        float b_v = hit.barycentrics.y;
+        float b_w = 1.0f - b_u - b_v;
+        hit_uv = b_w * uv0 + b_u * uv1 + b_v * uv2;
+        
+        float3 n0 = normals[inst.vertexOffset + i0];
+        float3 n1 = normals[inst.vertexOffset + i1];
+        float3 n2 = normals[inst.vertexOffset + i2];
+        float3 n_obj = b_w * n0 + b_u * n1 + b_v * n2;
+        float len_n_obj = length(n_obj);
+        if (len_n_obj > 0.0f) n_obj /= len_n_obj;
+        else n_obj = float3(0, 1, 0);
+        
+        float3x3 normalMatrix = float3x3(inst.objectToWorld[0].xyz, inst.objectToWorld[1].xyz, inst.objectToWorld[2].xyz);
+        n = normalize(normalMatrix * n_obj);
+        if (length(n) < 0.1f || isnan(n.x)) { n = geom_n; }
+        if (dot(n, geom_n) < 0.0f) { n = -n; }
+    }
     rays[index].prevSurfacePoint = hit.p;
     rays[index].prevSurfaceNormal = geom_n;
     
@@ -4653,7 +5163,7 @@ kernel void shade_surface_hair(
 
                     raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
                     typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-                    result = inter.intersect(shadowRay, accel, 0xFE);
+                    result = inter.intersect(shadowRay, accel, 0xFF);
                     if (result.type == raytracing::intersection_type::none) {
                         float denomMIS = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
                         radiance += unoccluded / denomMIS;
@@ -4668,7 +5178,7 @@ kernel void shade_surface_hair(
 
                 raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
                 typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-                result = inter.intersect(shadowRay, accel, 0xFE);
+                result = inter.intersect(shadowRay, accel, 0xFF);
                 if (result.type == raytracing::intersection_type::none) {
                     float denomMIS = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
                     radiance += unoccluded / denomMIS;
@@ -4805,38 +5315,48 @@ kernel void shade_surface_matte(
     // Link back to geometry and material via instanceData
     GPU_InstanceData inst = instanceData[hit.materialIndex];
     
-    // Compute geometric normal using offsets
-    uint i0 = indices[inst.indexOffset + hit.primitiveIndex * 3];
-    uint i1 = indices[inst.indexOffset + hit.primitiveIndex * 3 + 1];
-    uint i2 = indices[inst.indexOffset + hit.primitiveIndex * 3 + 2];
+    float3 geom_n;
+    float2 hit_uv;
+    float3 n;
     
-    float3 p0 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i0], 1.0f)).xyz;
-    float3 p1 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i1], 1.0f)).xyz;
-    float3 p2 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i2], 1.0f)).xyz;
-    
-    float3 cp = cross(p1 - p0, p2 - p0);
-    float3 geom_n = dot(cp, cp) > 0.0f ? normalize(cp) : float3(0, 1, 0);
-    
-    float2 uv0 = uvs[inst.vertexOffset + i0];
-    float2 uv1 = uvs[inst.vertexOffset + i1];
-    float2 uv2 = uvs[inst.vertexOffset + i2];
-    float b_u = hit.barycentrics.x;
-    float b_v = hit.barycentrics.y;
-    float b_w = 1.0f - b_u - b_v;
-    float2 hit_uv = b_w * uv0 + b_u * uv1 + b_v * uv2;
-    
-    float3 n0 = normals[inst.vertexOffset + i0];
-    float3 n1 = normals[inst.vertexOffset + i1];
-    float3 n2 = normals[inst.vertexOffset + i2];
-    float3 n_obj = b_w * n0 + b_u * n1 + b_v * n2;
-    float len_n_obj = length(n_obj);
-    if (len_n_obj > 0.0f) n_obj /= len_n_obj;
-    else n_obj = float3(0, 1, 0);
-    
-    float3x3 normalMatrix = float3x3(inst.objectToWorld[0].xyz, inst.objectToWorld[1].xyz, inst.objectToWorld[2].xyz);
-    float3 n = normalize(normalMatrix * n_obj);
-    if (length(n) < 0.1f || isnan(n.x)) { n = geom_n; }
-    if (dot(n, geom_n) < 0.0f) { n = -n; }
+    if ((inst.vertexOffset & 0x80000000) != 0) {
+        geom_n = hit.n;
+        n = hit.n;
+        hit_uv = hit.uv;
+    } else {
+        // Compute geometric normal using offsets
+        uint i0 = indices[inst.indexOffset + hit.primitiveIndex * 3];
+        uint i1 = indices[inst.indexOffset + hit.primitiveIndex * 3 + 1];
+        uint i2 = indices[inst.indexOffset + hit.primitiveIndex * 3 + 2];
+        
+        float3 p0 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i0], 1.0f)).xyz;
+        float3 p1 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i1], 1.0f)).xyz;
+        float3 p2 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i2], 1.0f)).xyz;
+        
+        float3 cp = cross(p1 - p0, p2 - p0);
+        geom_n = dot(cp, cp) > 0.0f ? normalize(cp) : float3(0, 1, 0);
+        
+        float2 uv0 = uvs[inst.vertexOffset + i0];
+        float2 uv1 = uvs[inst.vertexOffset + i1];
+        float2 uv2 = uvs[inst.vertexOffset + i2];
+        float b_u = hit.barycentrics.x;
+        float b_v = hit.barycentrics.y;
+        float b_w = 1.0f - b_u - b_v;
+        hit_uv = b_w * uv0 + b_u * uv1 + b_v * uv2;
+        
+        float3 n0 = normals[inst.vertexOffset + i0];
+        float3 n1 = normals[inst.vertexOffset + i1];
+        float3 n2 = normals[inst.vertexOffset + i2];
+        float3 n_obj = b_w * n0 + b_u * n1 + b_v * n2;
+        float len_n_obj = length(n_obj);
+        if (len_n_obj > 0.0f) n_obj /= len_n_obj;
+        else n_obj = float3(0, 1, 0);
+        
+        float3x3 normalMatrix = float3x3(inst.objectToWorld[0].xyz, inst.objectToWorld[1].xyz, inst.objectToWorld[2].xyz);
+        n = normalize(normalMatrix * n_obj);
+        if (length(n) < 0.1f || isnan(n.x)) { n = geom_n; }
+        if (dot(n, geom_n) < 0.0f) { n = -n; }
+    }
     rays[index].prevSurfacePoint = hit.p;
     rays[index].prevSurfaceNormal = geom_n;
     
@@ -5036,7 +5556,7 @@ kernel void shade_surface_matte(
                     
                     raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
                     typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-                    result = inter.intersect(shadowRay, accel, 0xFE);
+                    result = inter.intersect(shadowRay, accel, 0xFF);
                     
                     if (result.type == raytracing::intersection_type::none) {
                         float denomMIS = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
@@ -5053,7 +5573,7 @@ kernel void shade_surface_matte(
                 
                 raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
                 typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-                result = inter.intersect(shadowRay, accel, 0xFE);
+                result = inter.intersect(shadowRay, accel, 0xFF);
                 
                 if (result.type == raytracing::intersection_type::none) {
                     float denomMIS = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
@@ -5104,7 +5624,7 @@ kernel void shade_surface_matte(
                             
                             raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
                             typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-                            result = inter.intersect(shadowRay, accel, 0xFE);
+                            result = inter.intersect(shadowRay, accel, 0xFF);
                             
                             if (result.type == raytracing::intersection_type::none) {
                                 radiance += unoccludedEmit;
@@ -5119,7 +5639,7 @@ kernel void shade_surface_matte(
                         
                         raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
                         typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-                        result = inter.intersect(shadowRay, accel, 0xFE);
+                        result = inter.intersect(shadowRay, accel, 0xFF);
                         
                         if (result.type == raytracing::intersection_type::none) {
                             radiance += unoccludedEmit;

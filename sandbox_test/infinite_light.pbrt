@@ -1,0 +1,25 @@
+Integrator "path" "integer maxdepth" [ 4 ]
+Transform [ 1 0 0 0
+            0 1 0 0
+            0 0 1 0
+            0 0 0 1 ]
+
+Camera "perspective" "float fov" [ 60 ]
+Sampler "halton" "integer pixelsamples" [ 64 ]
+Film "image" "integer xresolution" [ 800 ] "integer yresolution" [ 600 ]
+
+WorldBegin
+
+AttributeBegin
+  Rotate 90 1 0 0
+  Rotate 180 0 0 1
+  LightSource "infinite" "string filename" [ "sunflowers_equiarea.exr" ] "rgb L" [ 1 1 1 ]
+AttributeEnd
+
+AttributeBegin
+  Translate 0 0 2
+  Material "metal" "rgb eta" [ 0.1 0.1 0.1 ] "rgb k" [ 1 1 1 ] "float roughness" [ 0.05 ]
+  Shape "sphere" "float radius" [ 1 ]
+AttributeEnd
+
+WorldEnd
