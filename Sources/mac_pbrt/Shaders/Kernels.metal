@@ -811,6 +811,7 @@ kernel void generate_rays(
     
     rays[index].origin = origin;
     rays[index].direction = direction;
+    rays[index].prevSurfacePoint = origin;
     rays[index].throughput = float3(1.0f, 1.0f, 1.0f);
     rays[index].tMax = 1e30f;
     rays[index].active = true;
@@ -903,7 +904,7 @@ inline float light_context_importance(float3 p,
                                       GPU_Light light,
                                       uint emissiveTriangleCount,
                                       float basePMF) {
-    float base = max(basePMF, 0.0f);
+    (void)basePMF;
     float ctx = 1.0f;
     switch (light.type) {
         case 0: // point
@@ -942,7 +943,7 @@ inline float light_context_importance(float3 p,
             ctx = 1.0f;
             break;
     }
-    return base * ctx;
+    return ctx;
 }
 
 inline bool is_infinite_bucket_light(uint lightType) {
@@ -1260,19 +1261,15 @@ inline void sample_infinite_light(thread RNG* rng, float3 n, GPU_Light light, te
         float4 texel = envMap.sample(linearSampler, uv);
         Li = texel.xyz * light.color;
     } else {
-        // Fallback Uniform Hemisphere
-        float r1 = rand_float(rng);
-        float r2 = rand_float(rng);
-        float z = r1; 
-        float r = sqrt(max(0.0f, 1.0f - z*z));
-        float phi = 2.0f * M_PI_F * r2;
-        
-        float3 L_local = float3(r * cos(phi), r * sin(phi), z);
-        float3 ss = (abs(n.x) > 0.1f) ? normalize(cross(n, float3(0, 1, 0))) : normalize(cross(n, float3(1, 0, 0)));
-        float3 ts = cross(n, ss);
-        L = normalize(L_local.x * ss + L_local.y * ts + L_local.z * n);
-        
-        p_light = 1.0f / (2.0f * M_PI_F);
+        // Fallback uniform sphere sampling for infinite lights.
+        float u1 = rand_float(rng);
+        float u2 = rand_float(rng);
+        float z = 1.0f - 2.0f * u1;
+        float r = sqrt(max(0.0f, 1.0f - z * z));
+        float phi = 2.0f * M_PI_F * u2;
+        L = float3(r * cos(phi), r * sin(phi), z);
+
+        p_light = 1.0f / (4.0f * M_PI_F);
         Li = light.color;
         
         if (!is_null_texture(envMap)) {
@@ -1763,7 +1760,7 @@ kernel void handle_escaped_rays_queued(
             float p_l = infinite_light_direction_pdf(ray.direction, light, envMap, envMapMarginalCDF, envMapConditionalCDF);
             float3 ctxN = ray.prevSurfaceNormal;
             float lightChoicePDF = (dot(ctxN, ctxN) > 1e-8f)
-                ? light_context_pmf_at(lightPMF, lightCount, lights, ray.origin, normalize(ctxN), 0u, i)
+                ? light_context_pmf_at(lightPMF, lightCount, lights, ray.prevSurfacePoint, normalize(ctxN), 0u, i)
                 : light_pmf_at(lightPMF, lightCount, i);
             p_l *= lightChoicePDF;
             float denom = max(1e-8f, spectrum_average(r_u + r_l * p_l));
@@ -1860,7 +1857,7 @@ kernel void handle_emissive_hits_queued(
                 if (foundAreaLight) {
                     float3 ctxN = ray.prevSurfaceNormal;
                     float lightChoicePDF = (dot(ctxN, ctxN) > 1e-8f)
-                        ? light_context_pmf_at(lightPMF, lightCount, lights, ray.origin, normalize(ctxN), emissiveTriangleCount, areaLightIndex)
+                        ? light_context_pmf_at(lightPMF, lightCount, lights, ray.prevSurfacePoint, normalize(ctxN), emissiveTriangleCount, areaLightIndex)
                         : light_pmf_at(lightPMF, lightCount, areaLightIndex);
                     p_l *= lightChoicePDF;
                 }
@@ -2097,7 +2094,8 @@ kernel void shade_surface(
     float3 n = normalize(normalMatrix * n_obj);
     if (length(n) < 0.1f || isnan(n.x)) { n = geom_n; }
     if (dot(n, geom_n) < 0.0f) { n = -n; }
-    rays[index].prevSurfaceNormal = n;
+    rays[index].prevSurfacePoint = hit.p;
+    rays[index].prevSurfaceNormal = geom_n;
     
     // Shading
     GPU_Material mat = materials[inst.materialIndex];
@@ -2179,9 +2177,10 @@ kernel void shade_surface(
             init_rng(&rng_dl, index, sampleIndex * 3812497ULL + 12345ULL);
             float lightChoicePMF = 1.0f;
             uint sampledLightIndex = 0u;
+            float3 lightCtxP = spawn_surface_ray_origin(hit.p, geom_n, n, -wo);
             if (lightCount > 0u) {
                 float uLight = rand_float(&rng_dl);
-                sample_light_index_contextual(lightPMF, lightCount, lights, hit.p, n, emissiveTriangleCount, uLight,
+                sample_light_index_contextual(lightPMF, lightCount, lights, lightCtxP, n, emissiveTriangleCount, uLight,
                                               sampledLightIndex, lightChoicePMF);
             }
 
@@ -2628,9 +2627,10 @@ kernel void shade_surface(
         float p_light_infinite = 1.0f;
         float lightChoicePMF = 1.0f;
         uint sampledLightIndex = 0u;
+        float3 lightCtxP = spawn_surface_ray_origin(hit.p, geom_n, n, wo);
         if (lightCount > 0u) {
             float uLight = rand_float(&rng_dl);
-            sample_light_index_contextual(lightPMF, lightCount, lights, hit.p, n, emissiveTriangleCount, uLight,
+            sample_light_index_contextual(lightPMF, lightCount, lights, lightCtxP, n, emissiveTriangleCount, uLight,
                                           sampledLightIndex, lightChoicePMF);
         }
         for (uint i = 0; i < lightCount; ++i) {
@@ -2657,9 +2657,6 @@ kernel void shade_surface(
                 dist = length(toLight);
                 L = toLight / dist;
                 Li = light.color / (dist * dist);
-                lightPoint = light.position;
-                lightNormal = -L;
-                hasLightEndpoint = true;
                 lightPoint = light.position;
                 lightNormal = -L;
                 hasLightEndpoint = true;
@@ -2987,7 +2984,8 @@ kernel void shade_surface(
             etaMaterial = sample_rgb_unbounded_spectrum_runtime(mat.eta, ray.lambda.x, rgb2specData);
             if (!isfinite(etaMaterial) || etaMaterial <= 0.0f)
                 etaMaterial = mat.eta.x;
-            etaMaterial = max(1e-4f, etaMaterial);
+            if (!isfinite(etaMaterial) || etaMaterial <= 0.0f)
+                etaMaterial = 1.0f;
         }
         float3 nShade = (dot(wo, n) >= 0.0f) ? n : -n;
         float3 ss = (abs(nShade.x) > 0.1f) ? normalize(cross(nShade, float3(0, 1, 0))) : normalize(cross(nShade, float3(1, 0, 0)));
@@ -3004,6 +3002,8 @@ kernel void shade_surface(
         float3 coatAlbedo = clamp(mat.sigmaA, float3(0.0f), float3(1.0f));
         int coatMaxDepth = max(1, int(round(mat.hairEta)));
         int coatNSamples = max(1, int(round(mat.alpha)));
+        float3 diffuseReflectance = clamp(albedo, float3(0.0f), float3(1.0f));
+        float3 specularColor = (mat.type == 7) ? float3(1.0f) : mat.k;
         
         // Direct Lighting
         float3 radiance = float3(0, 0, 0);
@@ -3011,9 +3011,10 @@ kernel void shade_surface(
         init_rng(&rng_dl, index, sampleIndex * 3812497ULL + 12345ULL);
         float lightChoicePMF = 1.0f;
         uint sampledLightIndex = 0u;
+        float3 lightCtxP = spawn_surface_ray_origin(hit.p, geom_n, n, wo);
         if (lightCount > 0u) {
             float uLight = rand_float(&rng_dl);
-            sample_light_index_contextual(lightPMF, lightCount, lights, hit.p, n, emissiveTriangleCount, uLight,
+            sample_light_index_contextual(lightPMF, lightCount, lights, lightCtxP, nShade, emissiveTriangleCount, uLight,
                                           sampledLightIndex, lightChoicePMF);
         }
         for (uint i = 0; i < lightCount; ++i) {
@@ -3132,7 +3133,7 @@ kernel void shade_surface(
                 // Diffuse Lobe
                 float F_i = fresnel_dielectric(abs(wi_l.z), 1.0f, etaMaterial);
                 float F_o = fresnel_dielectric(abs(wo_l.z), 1.0f, etaMaterial);
-                float3 f_diffuse = albedo * (1.0f - F_i) * (1.0f - F_o) * (1.0f / M_PI_F);
+                float3 f_diffuse = diffuseReflectance * (1.0f - F_i) * (1.0f - F_o) * (1.0f / M_PI_F);
                 if (mat.type == 7 && coatThickness > 0.0f) {
                     float Tr = coated_roundtrip_layer_scale(abs(wi_l.z), abs(wo_l.z), coatThickness,
                                                             coatAlbedo, coatG, coatMaxDepth, coatNSamples, &rng_dl);
@@ -3154,11 +3155,11 @@ kernel void shade_surface(
                         float F_spec = fresnel_dielectric(abs(dot(wi_l, wh_l)), 1.0f, etaMaterial);
                         float D_spec = trowbridge_reitz_D(wh_l, alphax, alphay);
                         float G_spec = trowbridge_reitz_G(wo_l, wi_l, alphax, alphay);
-                        f_specular = mat.k * F_spec * D_spec * G_spec / denom; // mat.k holds Ks
+                        f_specular = specularColor * F_spec * D_spec * G_spec / denom;
                         p_spec = branchProb * trowbridge_reitz_visible_wm_pdf(wo_l, wh_l, alphax, alphay) / (4.0f * max(abs(dot(wo_l, wh_l)), 1e-6f));
                     }
                 }
-                float cosTheta = max(0.0f, dot(nShade, L));
+                float cosTheta = abs(wi_l.z);
                 float lightPDF = lightChoicePMF;
                 if (lights[i].type == 2) lightPDF = p_light_infinite * lightChoicePMF;
                 else if (lights[i].type == 6) lightPDF = p_light_area * lightChoicePMF;
@@ -3256,7 +3257,7 @@ kernel void shade_surface(
                         
                         float F_i = fresnel_dielectric(abs(wi_l.z), 1.0f, etaMaterial);
                         float F_o = fresnel_dielectric(abs(wo_l.z), 1.0f, etaMaterial);
-                        float3 f_diffuse = albedo * (1.0f - F_i) * (1.0f - F_o) * (1.0f / M_PI_F);
+                        float3 f_diffuse = diffuseReflectance * (1.0f - F_i) * (1.0f - F_o) * (1.0f / M_PI_F);
                         float p_diffuse = (1.0f - branchProb) * abs(wi_l.z) / M_PI_F;
                         float w_diffuse = p_light / max(1e-8f, p_light + p_diffuse);
                         f_diffuse *= w_diffuse;
@@ -3271,7 +3272,7 @@ kernel void shade_surface(
                                 float F_spec = fresnel_dielectric(abs(dot(wi_l, wh_l)), 1.0f, etaMaterial);
                                 float D_spec = trowbridge_reitz_D(wh_l, alphax, alphay);
                                 float G_spec = trowbridge_reitz_G(wo_l, wi_l, alphax, alphay);
-                                f_specular = mat.k * F_spec * D_spec * G_spec / denom;
+                                f_specular = specularColor * F_spec * D_spec * G_spec / denom;
                                 float p_spec = branchProb * trowbridge_reitz_visible_wm_pdf(wo_l, wh_l, alphax, alphay) / (4.0f * max(abs(dot(wo_l, wh_l)), 1e-6f));
                                 float w_spec = p_light / max(1e-8f, p_light + p_spec);
                                 f_specular *= w_spec;
@@ -3379,7 +3380,7 @@ kernel void shade_surface(
             if (pDiffEval > 0.0f) {
                 float F_i = fresnel_dielectric(abs(wi_l.z), 1.0f, etaMaterial);
                 float F_o = fresnel_dielectric(abs(wo_l.z), 1.0f, etaMaterial);
-                fDiffuse = albedo * (1.0f - F_i) * (1.0f - F_o) * (1.0f / M_PI_F);
+                fDiffuse = diffuseReflectance * (1.0f - F_i) * (1.0f - F_o) * (1.0f / M_PI_F);
                 if (coatThickness > 0.0f) {
                     float Tr = coated_roundtrip_layer_scale(abs(wi_l.z), abs(wo_l.z), coatThickness,
                                                             coatAlbedo, coatG, coatMaxDepth, coatNSamples, &rng);
@@ -3400,7 +3401,7 @@ kernel void shade_surface(
                     float F_spec = fresnel_dielectric(abs(dot(wi_l, wh_eval)), 1.0f, etaMaterial);
                     float D_spec = trowbridge_reitz_D(wh_eval, alphax, alphay);
                     float G_spec = trowbridge_reitz_G(wo_l, wi_l, alphax, alphay);
-                    fSpec = mat.k * F_spec * D_spec * G_spec / denom;
+                    fSpec = specularColor * F_spec * D_spec * G_spec / denom;
                 }
             }
 
@@ -3425,7 +3426,7 @@ kernel void shade_surface(
                 
                 float denom = 4.0f * abs(wi_l.z) * abs(wo_l.z);
                 if (denom > 1e-6f) {
-                    f_bounce = mat.k * F_spec * D_spec * G_spec / denom;
+                    f_bounce = specularColor * F_spec * D_spec * G_spec / denom;
                 }
                 pdf = branchProb * specPdf;
             } else { // Sample Diffuse Base
@@ -3444,7 +3445,7 @@ kernel void shade_surface(
                 pdf = diffPdf * (1.0f - branchProb);
                 float F_i = fresnel_dielectric(abs(wi_l.z), 1.0f, etaMaterial);
                 float F_o = fresnel_dielectric(abs(wo_l.z), 1.0f, etaMaterial);
-                f_bounce = albedo * (1.0f - F_i) * (1.0f - F_o) * (1.0f / M_PI_F);
+                f_bounce = diffuseReflectance * (1.0f - F_i) * (1.0f - F_o) * (1.0f / M_PI_F);
             }
         }
         if (pdf <= 1e-8f || !isfinite(pdf)) {
@@ -3459,7 +3460,7 @@ kernel void shade_surface(
         rays[index].throughputLambda = ray.throughputLambda;
         rays[index].lambdaPDF = lambdaPDFLocal;
         rays[index].prevRU = ray.prevRU;
-        float pdfForMIS = max(pdf, 1e-8f);
+        float pdfForMIS = pdf;
         if (mat.type == 7) {
             float uniformMix = coated_layered_uniform_mix(coatThickness, coatAlbedo, coatMaxDepth, coatNSamples);
             float pDiffEval = max(0.0f, (1.0f - branchProb) * abs(wi_l.z) * (1.0f / M_PI_F));
@@ -3475,7 +3476,11 @@ kernel void shade_surface(
             const float uniformHemispherePdf = 1.0f / (4.0f * M_PI_F);
             float layeredPdf = uniformMix * uniformHemispherePdf +
                                (1.0f - uniformMix) * max(0.0f, pDiffEval + pSpecEval);
-            pdfForMIS = max(layeredPdf, 1e-8f);
+            pdfForMIS = layeredPdf;
+        }
+        if (!(pdfForMIS > 0.0f) || !isfinite(pdfForMIS)) {
+            rays[index].active = false;
+            return;
         }
         rays[index].prevRL = ray.prevRU / pdfForMIS;
         
@@ -3531,9 +3536,10 @@ kernel void shade_surface(
         init_rng(&rng_dl, index, sampleIndex * 3812497ULL + 55711ULL);
         float lightChoicePMF = 1.0f;
         uint sampledLightIndex = 0u;
+        float3 lightCtxP = spawn_surface_ray_origin(hit.p, geom_n, n, wo);
         if (lightCount > 0u) {
             float uLight = rand_float(&rng_dl);
-            sample_light_index_contextual(lightPMF, lightCount, lights, hit.p, n, emissiveTriangleCount, uLight,
+            sample_light_index_contextual(lightPMF, lightCount, lights, lightCtxP, n, emissiveTriangleCount, uLight,
                                           sampledLightIndex, lightChoicePMF);
         }
 
@@ -3680,11 +3686,8 @@ kernel void shade_surface(
         float3 wi_l = float3(0.0f);
         float3 wi = float3(0.0f);
         
-        float sinTheta_t = sinTheta_o / eta;
-        float cosTheta_t = sqrt(max(0.0f, 1.0f - sqr(sinTheta_t)));
         float etap = sqrt(max(1e-5f, sqr(eta) - sqr(sinTheta_o))) / cosTheta_o;
         float sinGamma_t = h / etap;
-        float cosGamma_t = sqrt(max(0.0f, 1.0f - sqr(sinGamma_t)));
         float gamma_t = asin(clamp(sinGamma_t, -1.0f, 1.0f));
         
         float dphi = (p < 3) ? (Phi(p, gamma_o, gamma_t) + SampleTrimmedLogistic(rnd2, s_hair, -M_PI_F, M_PI_F))
@@ -3731,9 +3734,11 @@ kernel void shade_surface(
         init_rng(&rng_dl, index, sampleIndex * 3812497ULL + 34567ULL);
         float lightChoicePMF = 1.0f;
         uint sampledLightIndex = 0u;
+        float3 wo = -ray.direction;
+        float3 lightCtxP = spawn_surface_ray_origin(hit.p, geom_n, n, wo);
         if (lightCount > 0u) {
             float uLight = rand_float(&rng_dl);
-            sample_light_index_contextual(lightPMF, lightCount, lights, hit.p, n, emissiveTriangleCount, uLight,
+            sample_light_index_contextual(lightPMF, lightCount, lights, lightCtxP, n, emissiveTriangleCount, uLight,
                                           sampledLightIndex, lightChoicePMF);
         }
         

@@ -1,6 +1,6 @@
 # PBRT-v4 GPU Parity Audit (First Principles)
 
-Last updated: February 27, 2026
+Last updated: February 28, 2026
 Scope: Lighting/material transport parity of Swift/Metal GPU renderer vs PBRT-v4 C++ wavefront path integrator.
 Method: Fresh source comparison (no assumptions from prior change lists).
 
@@ -76,6 +76,8 @@ Largest remaining image-impact gaps are now:
 - Current Swift/Metal behavior:
   - This revision realigns helper contracts to PBRT-style `Li == Le` for sampled infinite/area/emissive lights and keeps light PDF exclusively in MIS denominator state (`r_l`).
   - Visibility rays now use explicit shadow segment setup with source-side offset and finite-light endpoint offseting in active one-light paths, including point-like finite lights.
+  - Escaped-ray and emissive-hit MIS now use an explicit stored previous-surface context point (`prevSurfacePoint`) for light-choice PMF queries instead of the spawned ray origin, matching PBRT's `prevIntrCtx.pi` semantics more closely.
+  - The stored context normal for escaped/emissive MIS is now geometric normal aligned (`prevSurfaceNormal = geom_n`), matching PBRT `LightSampleContext.n` usage better than shading-normal storage.
   - Fallback analytic area-light sampling (when emissive triangles are unavailable) now has a sphere-aware mode for spherical emitters; this reduces a known under-brightness bias from single-normal disk approximation on sphere lights.
   - Remaining gap: this is PBRT-structure-aligned but still not a full semantic port of `SpawnRayTo(...)` across all light/geometry contexts.
   - Evidence: `Sources/mac_pbrt/Shaders/Kernels.metal` (`setup_shadow_segment(...)` and direct-light branches), PBRT reference in `pbrt-v4/src/pbrt/wavefront/surfscatter.cpp:309`.
@@ -670,4 +672,55 @@ Goal: eliminate transitional output calibration and match PBRT film/output behav
 - 2026-02-28 (rev+87): `light_pmf_at` zero-light behavior aligned to exact-zero PMF.
   - Shader (`light_pmf_at`): `lightCount == 0` now returns `0` instead of `1`.
   - Rationale: PMF for an empty light set should be zero; returning 1.0 was a non-physical fallback and could contaminate edge-case weighting paths.
+  - Build: Debug `xcodebuild` succeeds (elevated toolchain run).
+- 2026-02-28 (rev+88): Infinite-light fallback sampling moved to full-sphere semantics.
+  - Shader (`sample_infinite_light` fallback path): replaced hemisphere sampling (`1 / 2pi`) with uniform sphere sampling (`1 / 4pi`).
+  - Rationale: PBRT infinite/environment light direction sampling is sphere-domain; hemisphere fallback introduced directional/domain bias when alias-CDF sampling is unavailable.
+  - Build: Debug `xcodebuild` succeeds (elevated toolchain run).
+- 2026-02-28 (rev+89): Plastic/coated direct-light cosine factor aligned with PBRT BxDF convention.
+  - Shader (`mat.type == 4 || mat.type == 7` direct-light path): replaced `max(dot(nShade, L), 0)` with local-frame `abs(wi_l.z)` for BSDF cosine weighting.
+  - Rationale: PBRT BxDF evaluation uses `AbsCosTheta(wi)` in local shading frame; this avoids hemisphere-sign bias in two-sided/layered contexts.
+  - Build: Debug `xcodebuild` succeeds (elevated toolchain run).
+- 2026-02-28 (rev+90): Removed epsilon-floor bias from coated bounce MIS PDF state.
+  - Shader (`mat.type == 7` bounce path): `pdfForMIS` no longer clamps with `max(..., 1e-8)`; it now uses exact layered PDF and explicitly terminates on non-positive/non-finite values.
+  - Rationale: PBRT layered sampling discards invalid samples instead of injecting an epsilon PDF floor; this keeps MIS state (`prevRL`) reference-faithful.
+  - Build: Debug `xcodebuild` succeeds (elevated toolchain run).
+- 2026-02-28 (rev+91): `coateddiffuse` `g` parameter moved to texture semantics (PBRT-aligned).
+  - Swift material model: `CoatedDiffuseMaterial.g` changed from `Float` to `Texture<Float>` and is now evaluated per shading point in CPU layered BSDF path.
+  - Parser: `coateddiffuse` now reads `g` via `getFloatTexture(...)` (instead of scalar-only extraction).
+  - GPU packing: `WavefrontIntegrator` now evaluates `coatedDiffuse.g` at material-pack time before uploading to `GPU_Material.betaN`.
+  - Rationale: PBRT `CoatedDiffuseMaterial` defines `g` as a float texture; scalar-only handling was a feature-parity gap.
+  - Build: Debug `xcodebuild` succeeds (elevated toolchain run).
+- 2026-02-28 (rev+92): Clamped coated/plastic diffuse reflectance in shader to PBRT bounds.
+  - Shader (`mat.type == 4 || mat.type == 7` path): introduced local `diffuseReflectance = clamp(albedo, 0, 1)` and used it for direct/bounce diffuse terms.
+  - Rationale: PBRT clamps coated diffuse reflectance (`r`) and layer albedo to `[0,1]`; using unclamped texture values can inject non-physical energy and amplify outliers/fireflies.
+  - Build: Debug `xcodebuild` succeeds (elevated toolchain run).
+- 2026-02-28 (rev+93): Coated sampled-eta fallback aligned with PBRT material semantics.
+  - Shader (`mat.type == 7`): when sampled/supplied `eta` is invalid or non-positive after spectral evaluation, it now falls back to `1.0` (instead of flooring to `1e-4`).
+  - Rationale: PBRT `CoatedDiffuseMaterial::GetBxDF` explicitly sets `sampledEta = 1` when sampled eta is zero; using an epsilon eta can distort Fresnel and over-amplify grazing behavior.
+  - Build: Debug `xcodebuild` succeeds (elevated toolchain run).
+- 2026-02-28 (rev+94): Contextual bounded-light weighting no longer re-multiplies by global light PMF.
+  - Shader (`light_context_importance`): removed `basePMF` multiplication from contextual importance calculation; function now returns only context-driven importance proxy.
+  - Rationale: PBRT exhaustive/BVH contextual bounded sampling weights derive from light-bounds importance, while global PMF is part of separate light-sampler strategy, not an extra in-bucket multiplicative factor.
+  - Build: Debug `xcodebuild` succeeds (elevated toolchain run).
+- 2026-02-28 (rev+95): Enforced neutral dielectric coat color for `coateddiffuse` in shared plastic/coated branch.
+  - Shader (`mat.type == 4 || mat.type == 7`): introduced `specularColor = (mat.type==7 ? 1 : mat.k)` and used it for coated/plastic specular evaluation in direct and bounce paths.
+  - Rationale: PBRT `CoatedDiffuseBxDF` top interface is dielectric (achromatic Fresnel), so coated specular should be neutral rather than inheriting plastic `Ks` tint.
+  - Build: Debug `xcodebuild` succeeds (elevated toolchain run).
+- 2026-02-28 (rev+96): Coated/plastic contextual light-sampling context now uses oriented shading normal.
+  - Shader (`mat.type == 4 || mat.type == 7` direct-light path): `sample_light_index_contextual(...)` now receives `nShade` instead of `n`.
+  - Rationale: PBRT direct-light selection uses `LightSampleContext(w.pi, w.n, ns)` where context normal corresponds to oriented shading state; this improves contextual light-importance agreement in front/back-facing configurations.
+  - Build: Debug `xcodebuild` succeeds (elevated toolchain run).
+- 2026-02-28 (rev+97): Applied PBRT-style `ctx.pi` offset before contextual light selection in active glossy branches.
+  - Shader direct-light selection now computes context positions with `spawn_surface_ray_origin(...)` and uses them in `sample_light_index_contextual(...)`:
+    - rough dielectric (`mat.type == 2`): offset with `-wo` (reflective+transmissive context),
+    - metal (`mat.type == 3`): offset with `+wo` (reflective-only context),
+    - plastic/coated (`mat.type == 4 || mat.type == 7`): offset with `+wo` (reflective-only context).
+  - Rationale: PBRT updates `LightSampleContext::pi` with normal-based offset prior to light sampling; this narrows selection/PDF-context mismatch that can affect grazing reflections and self-occlusion-adjacent sampling behavior.
+  - Build: Debug `xcodebuild` succeeds (elevated toolchain run).
+- 2026-02-28 (rev+98): Extended PBRT-style `ctx.pi` offset handling to remaining active direct-light branches.
+  - Shader direct-light selection now also applies context-point offset in:
+    - hair (`mat.type == 6`): `+wo`,
+    - matte (`mat.type == 0`): `+wo`.
+  - Rationale: both are reflective-only BSDF paths in current GPU implementation; PBRT applies `ctx.pi` offset with outgoing direction before light selection for reflective-only cases.
   - Build: Debug `xcodebuild` succeeds (elevated toolchain run).

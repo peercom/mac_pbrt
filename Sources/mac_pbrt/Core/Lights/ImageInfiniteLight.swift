@@ -72,7 +72,7 @@ public class ImageInfiniteLight: EnvironmentLight {
     public let distribution: PiecewiseConstant2D
     public let compensatedDistribution: PiecewiseConstant2D
     public let resolution: simd_int2
-    public var imagePixels: [simd_float3] = []
+    public var imagePixels: [simd_float4] = []
     
     public init(lightToWorld: Transform, L: Spectrumf, filename: String) {
         self.lightToWorld = lightToWorld
@@ -101,7 +101,7 @@ public class ImageInfiniteLight: EnvironmentLight {
             let ptr = CFDataGetBytePtr(data)!
             
             filter.reserveCapacity(width * height)
-            self.imagePixels = [simd_float3](repeating: simd_float3(), count: width * height)
+            self.imagePixels = [simd_float4](repeating: simd_float4(), count: width * height)
             
             if cgImage.bitsPerComponent == 32 {
                 let floatPtr = ptr.withMemoryRebound(to: Float.self, capacity: len / 4) { $0 }
@@ -114,7 +114,7 @@ public class ImageInfiniteLight: EnvironmentLight {
                         let b = floatsPerPixel > 2 ? max(0.0, floatPtr[idx+2]) : r
                         let lum = r * 0.2126 + g * 0.7152 + b * 0.0722
                         filter.append(lum)
-                        self.imagePixels[y * width + x] = simd_float3(r, g, b)
+                        self.imagePixels[y * width + x] = simd_float4(r, g, b, 1.0)
                     }
                 }
             } else if cgImage.bitsPerComponent == 16 {
@@ -128,7 +128,7 @@ public class ImageInfiniteLight: EnvironmentLight {
                         let b = floatsPerPixel > 2 ? max(0.0, Float(halfPtr[idx+2])) : r
                         let lum = r * 0.2126 + g * 0.7152 + b * 0.0722
                         filter.append(lum)
-                        self.imagePixels[y * width + x] = simd_float3(r, g, b)
+                        self.imagePixels[y * width + x] = simd_float4(r, g, b, 1.0)
                     }
                 }
             } else {
@@ -142,14 +142,14 @@ public class ImageInfiniteLight: EnvironmentLight {
                         let b = bytesPerPixel > 2 ? Float(bytePtr[idx+2]) / 255.0 : r
                         let lum = r * 0.2126 + g * 0.7152 + b * 0.0722
                         filter.append(lum)
-                        self.imagePixels[y * width + x] = simd_float3(r, g, b)
+                        self.imagePixels[y * width + x] = simd_float4(r, g, b, 1.0)
                     }
                 }
             }
         } else {
             print("ImageInfiniteLight: Failed to load \(filename)")
             filter = [1.0]
-            self.imagePixels = [simd_float3(1, 1, 1)]
+            self.imagePixels = [simd_float4(1, 1, 1, 1)]
         }
         if filter.isEmpty {
             filter = [1.0]

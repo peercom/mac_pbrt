@@ -51,7 +51,7 @@ public final class MetalContext: Sendable {
         } else if let url = Bundle.module.url(forResource: "default", withExtension: "metallib"),
                   let lib = try? device.makeLibrary(URL: url) {
             loadedLibrary = lib
-        } else if let lib = try? device.makeLibrary(filepath: "default.metallib") {
+        } else if let lib = try? device.makeLibrary(URL: URL(fileURLWithPath: "default.metallib")) {
             loadedLibrary = lib
         } else {
             loadedLibrary = device.makeDefaultLibrary()
@@ -62,7 +62,7 @@ public final class MetalContext: Sendable {
         } else if let url = Bundle.main.url(forResource: "default", withExtension: "metallib"),
                   let lib = try? device.makeLibrary(URL: url) {
             loadedLibrary = lib
-        } else if let lib = try? device.makeLibrary(filepath: "default.metallib") {
+        } else if let lib = try? device.makeLibrary(URL: URL(fileURLWithPath: "default.metallib")) {
             loadedLibrary = lib
         } else {
             loadedLibrary = nil

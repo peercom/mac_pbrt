@@ -134,12 +134,12 @@ public class CoatedDiffuseMaterial: Material {
     public let thickness: Texture<Float>
     public let eta: Texture<Float>
     public let albedo: Texture<Spectrumf>
-    public let g: Float
+    public let g: Texture<Float>
     public let maxDepth: Int
     public let nSamples: Int
     public let remapRoughness: Bool
 
-    public init(reflectance: Texture<Spectrumf>, uRoughness: Texture<Float>, vRoughness: Texture<Float>, thickness: Texture<Float>, eta: Texture<Float>, albedo: Texture<Spectrumf>, g: Float, maxDepth: Int, nSamples: Int, remapRoughness: Bool) {
+    public init(reflectance: Texture<Spectrumf>, uRoughness: Texture<Float>, vRoughness: Texture<Float>, thickness: Texture<Float>, eta: Texture<Float>, albedo: Texture<Spectrumf>, g: Texture<Float>, maxDepth: Int, nSamples: Int, remapRoughness: Bool) {
         self.reflectance = reflectance
         self.uRoughness = uRoughness
         self.vRoughness = vRoughness
@@ -170,7 +170,8 @@ public class CoatedDiffuseMaterial: Material {
         let t = thickness.evaluate(si: si)
         let a = albedo.evaluate(si: si)
         
-        let layered = LayeredBxDF(top: top, bottom: bottom, thickness: t, albedo: a, g: g, maxDepth: maxDepth, nSamples: nSamples)
+        let gg = g.evaluate(si: si)
+        let layered = LayeredBxDF(top: top, bottom: bottom, thickness: t, albedo: a, g: gg, maxDepth: maxDepth, nSamples: nSamples)
         
         bsdf.add(layered)
         si.bsdf = bsdf

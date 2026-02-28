@@ -6,6 +6,7 @@
 typedef struct {
   simd_float3 origin;
   simd_float3 direction;
+  simd_float3 prevSurfacePoint;
   simd_float3 throughput;
   float tMax;
   bool active;

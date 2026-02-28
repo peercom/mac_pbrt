@@ -72,14 +72,12 @@ public struct LayeredBxDF: BxDF {
         }
 
         for _ in 0..<nSamples {
-            let uc1 = Float.random(in: 0..<1)
             let u1 = (x: Float.random(in: 0..<1), y: Float.random(in: 0..<1))
             
             // Sample transmission direction through entrance interface
             guard let wos = enterInterface.sample_f(wo: wo, u: u1) else { continue }
             if wos.pdf == 0 || wos.f.isBlack() || wos.wi.z == 0 { continue }
             
-            let uc2 = Float.random(in: 0..<1)
             let u2 = (x: Float.random(in: 0..<1), y: Float.random(in: 0..<1))
 
             // Sample BSDF for virtual light from wi
@@ -143,7 +141,6 @@ public struct LayeredBxDF: BxDF {
                 }
                 
                 if z == exitZ {
-                    let uc3 = Float.random(in: 0..<1)
                     let u3 = (x: Float.random(in: 0..<1), y: Float.random(in: 0..<1))
                     guard let bs = exitInterface.sample_f(wo: -w, u: u3) else { break }
                     if bs.pdf == 0 || bs.f.isBlack() || bs.wi.z == 0 { break }
@@ -159,7 +156,6 @@ public struct LayeredBxDF: BxDF {
                         fResult = fResult + beta * nonExitInterface.f(wo: -w, wi: -wis.wi) * abs(wis.wi.z) * wt * Tr(thickness, wis.wi) * wis.f / wis.pdf
                     }
                     
-                    let uc4 = Float.random(in: 0..<1)
                     let u4 = (x: Float.random(in: 0..<1), y: Float.random(in: 0..<1))
                     guard let bs = nonExitInterface.sample_f(wo: -w, u: u4) else { break }
                     if bs.pdf == 0 || bs.f.isBlack() || bs.wi.z == 0 { break }

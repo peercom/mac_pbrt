@@ -150,7 +150,7 @@ public class SceneBuilder {
             let thickness = getFloatTexture(name: "thickness", params: params, defaultVal: 0.01)
             let eta = getFloatTexture(name: "eta", params: params, defaultVal: 1.5)
             let albedo = getSpectrumTexture(name: "albedo", params: params, defaultVal: Spectrumf(constant: 0.0))
-            let g = (params["g"] as? Float) ?? 0.0
+            let g = getFloatTexture(name: "g", params: params, defaultVal: 0.0)
             let maxDepth = (params["maxdepth"] as? Int) ?? 10
             let nSamples = (params["nsamples"] as? Int) ?? 1
             let remap = (params["remaproughness"] as? Bool) ?? true

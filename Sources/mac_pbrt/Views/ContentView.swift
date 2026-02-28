@@ -621,21 +621,22 @@ struct ContentView: View {
             let stats = buildSceneStats(scene: scene, sceneName: customSceneURL?.lastPathComponent ?? "Demo Scene")
             let graphSnapshot = buildSceneGraphSnapshot(scene: scene, camera: camera, sceneName: customSceneURL?.lastPathComponent ?? "Demo Scene")
             let sceneMaxDepth = scene.maxDepth
+            let resolvedRes = res
 
             await MainActor.run {
                 self.sceneStats = stats
                 self.sceneGraphSnapshot = graphSnapshot
                 self.activeSceneName = stats.sceneName
                 self.activeEngine = isGPU ? "GPU (Metal)" : "CPU"
-                self.activeResolution = res
+                self.activeResolution = resolvedRes
                 self.activeSamples = samplesPerPixel
                 self.activeMaxDepth = sceneMaxDepth
-                self.estimatedRendererMemoryBytes = estimateRendererMemoryBytes(isGPU: isGPU, resolution: res)
+                self.estimatedRendererMemoryBytes = estimateRendererMemoryBytes(isGPU: isGPU, resolution: resolvedRes)
                 self.appResidentMemoryBytes = currentResidentMemoryBytes()
                 self.currentStep = "Building acceleration structures..."
             }
 
-            let film = Film(resolution: res,
+            let film = Film(resolution: resolvedRes,
                             diagonal: 1.0,
                             filename: "output.png",
                             filter: scene.pixelFilter,

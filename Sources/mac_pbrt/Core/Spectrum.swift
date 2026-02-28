@@ -1,5 +1,59 @@
 import Foundation
 
+public struct SampledValues<T: PBRTFloat>: MutableCollection, RandomAccessCollection {
+    public typealias Index = Int
+
+    private var c0: T
+    private var c1: T
+    private var c2: T
+    private var c3: T
+
+    public init(repeating value: T) {
+        self.c0 = value
+        self.c1 = value
+        self.c2 = value
+        self.c3 = value
+    }
+
+    public init(_ values: [T]) {
+        let v0 = values.count > 0 ? values[0] : T(0)
+        let v1 = values.count > 1 ? values[1] : v0
+        let v2 = values.count > 2 ? values[2] : v1
+        let v3 = values.count > 3 ? values[3] : T(1)
+        self.c0 = v0
+        self.c1 = v1
+        self.c2 = v2
+        self.c3 = v3
+    }
+
+    public var startIndex: Int { 0 }
+    public var endIndex: Int { 4 }
+
+    public func index(after i: Int) -> Int { i + 1 }
+    public func index(before i: Int) -> Int { i - 1 }
+
+    public subscript(position: Int) -> T {
+        get {
+            switch position {
+            case 0: return c0
+            case 1: return c1
+            case 2: return c2
+            case 3: return c3
+            default: preconditionFailure("SampledValues index out of range")
+            }
+        }
+        set {
+            switch position {
+            case 0: c0 = newValue
+            case 1: c1 = newValue
+            case 2: c2 = newValue
+            case 3: c3 = newValue
+            default: preconditionFailure("SampledValues index out of range")
+            }
+        }
+    }
+}
+
 public protocol Spectrum {
     associatedtype T: PBRTFloat
     func toRGB() -> (r: T, g: T, b: T)
@@ -7,14 +61,14 @@ public protocol Spectrum {
 
 public struct SampledSpectrum<T: PBRTFloat>: Spectrum {
     public static var nSpectralSamples: Int { 4 } // Simplified for now
-    public var values: [T]
+    public var values: SampledValues<T>
 
     public init(constant: T) {
-        self.values = Array(repeating: constant, count: Self.nSpectralSamples)
+        self.values = SampledValues(repeating: constant)
     }
 
     public init(values: [T]) {
-        self.values = values
+        self.values = SampledValues(values)
     }
 
     public func toRGB() -> (r: T, g: T, b: T) {

@@ -1,10 +1,121 @@
 import Metal
 import MetalKit
 import Foundation
+import Dispatch
 import simd
 
-nonisolated(unsafe) fileprivate var globalMetalTextureCacheQueue = DispatchQueue(label: "MetalTextureCacheQueue")
-nonisolated(unsafe) fileprivate var globalMetalTextureCache: [String: MTLTexture] = [:]
+private final class GlobalMetalTextureCache: @unchecked Sendable {
+    private struct Entry {
+        var texture: MTLTexture
+        var estimatedBytes: Int
+        var lastAccess: UInt64
+    }
+
+    static let shared = GlobalMetalTextureCache()
+
+    private let queue = DispatchQueue(label: "GlobalMetalTextureCache")
+    private var entries: [String: Entry] = [:]
+    private var currentBytes: Int = 0
+    private var accessCounter: UInt64 = 0
+    private let budgetBytes: Int
+    private var memoryPressureSource: DispatchSourceMemoryPressure?
+
+    private init() {
+        let defaultBudget = 768 * 1024 * 1024 // 768 MB
+        if let envBudgetMB = ProcessInfo.processInfo.environment["PBRT_GPU_TEXTURE_CACHE_MB"],
+           let mb = Int(envBudgetMB),
+           mb > 0 {
+            self.budgetBytes = mb * 1024 * 1024
+        } else {
+            self.budgetBytes = defaultBudget
+        }
+        setupMemoryPressureObserver()
+    }
+
+    func texture(forKey key: String) -> MTLTexture? {
+        queue.sync {
+            accessCounter &+= 1
+            guard var entry = entries[key] else { return nil }
+            entry.lastAccess = accessCounter
+            entries[key] = entry
+            return entry.texture
+        }
+    }
+
+    func insert(_ texture: MTLTexture, forKey key: String) {
+        queue.sync {
+            accessCounter &+= 1
+            let estimatedBytes = Self.estimatedTextureBytes(texture)
+            if let old = entries[key] {
+                currentBytes -= old.estimatedBytes
+            }
+            entries[key] = Entry(texture: texture, estimatedBytes: estimatedBytes, lastAccess: accessCounter)
+            currentBytes += estimatedBytes
+            trimToBudgetLocked()
+        }
+    }
+
+    func purgeAll() {
+        queue.sync {
+            entries.removeAll(keepingCapacity: false)
+            currentBytes = 0
+        }
+    }
+
+    private func setupMemoryPressureObserver() {
+        let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: queue)
+        source.setEventHandler { [weak self] in
+            guard let self else { return }
+            let event = source.data
+            if event.contains(.critical) {
+                self.entries.removeAll(keepingCapacity: false)
+                self.currentBytes = 0
+                print("[GPU Texture Cache] Purged all textures due to critical memory pressure.")
+            } else if event.contains(.warning) {
+                self.trimToBytesLocked(self.budgetBytes / 2)
+                print("[GPU Texture Cache] Trimmed to ~\(self.budgetBytes / (2 * 1024 * 1024)) MB due to memory pressure warning.")
+            }
+        }
+        source.resume()
+        memoryPressureSource = source
+    }
+
+    private func trimToBudgetLocked() {
+        trimToBytesLocked(budgetBytes)
+    }
+
+    private func trimToBytesLocked(_ maxBytes: Int) {
+        guard currentBytes > maxBytes else { return }
+        let keysByAge = entries.sorted { $0.value.lastAccess < $1.value.lastAccess }.map(\.key)
+        for key in keysByAge {
+            guard currentBytes > maxBytes else { break }
+            if let removed = entries.removeValue(forKey: key) {
+                currentBytes -= removed.estimatedBytes
+            }
+        }
+    }
+
+    private static func estimatedTextureBytes(_ texture: MTLTexture) -> Int {
+        let pixelBytes: Int
+        switch texture.pixelFormat {
+        case .rgba8Unorm, .rgba8Unorm_srgb, .bgra8Unorm, .bgra8Unorm_srgb:
+            pixelBytes = 4
+        case .rg16Float:
+            pixelBytes = 4
+        case .rgba16Float:
+            pixelBytes = 8
+        case .rgba32Float:
+            pixelBytes = 16
+        default:
+            pixelBytes = 4
+        }
+
+        let base = max(texture.width, 1) * max(texture.height, 1) * max(texture.depth, 1) * max(texture.arrayLength, 1) * pixelBytes
+        // Mip chain overhead ~= 1/3 additional memory for full chain.
+        let mipFactor = texture.mipmapLevelCount > 1 ? (4.0 / 3.0) : 1.0
+        return Int(Double(base) * mipFactor)
+    }
+}
 
 public class DeallocationTracker {
     public let name: String
@@ -571,10 +682,7 @@ public class WavefrontIntegrator: Integrator {
             return existingTexIdx
         }
         
-        var cachedTex: MTLTexture? = nil
-        globalMetalTextureCacheQueue.sync {
-            cachedTex = globalMetalTextureCache[filename]
-        }
+        let cachedTex = GlobalMetalTextureCache.shared.texture(forKey: filename)
         
         if let texMetal = cachedTex {
             let albedoTexIndex = Int32(textures.count)
@@ -591,9 +699,7 @@ public class WavefrontIntegrator: Integrator {
                     .origin: MTKTextureLoader.Origin.bottomLeft
                 ]
                 let texMetal = try textureLoader.newTexture(URL: url, options: options)
-                globalMetalTextureCacheQueue.sync {
-                    globalMetalTextureCache[filename] = texMetal
-                }
+                GlobalMetalTextureCache.shared.insert(texMetal, forKey: filename)
                 let albedoTexIndex = Int32(textures.count)
                 textures.append(texMetal)
                 textureMap[filename] = albedoTexIndex
@@ -618,7 +724,7 @@ public class WavefrontIntegrator: Integrator {
             for x in 0..<texRes {
                 let u = Float(x) / Float(texRes)
                 let v = Float(y) / Float(texRes)
-                var si = dummySI
+                let si = dummySI
                 si.uv = (u,v)
                 let c = tex.evaluate(si: si).toSIMD3()
                 ptr[y * texRes + x] = simd_float4(c.x, c.y, c.z, 1.0)
@@ -736,7 +842,7 @@ public class WavefrontIntegrator: Integrator {
                         let cdEta = coatedDiffuse.eta.evaluate(si: dummySI)
                         eta = simd_float3(cdEta, cdEta, cdEta)
                         let coatAlb = coatedDiffuse.albedo.evaluate(si: dummySI).toSIMD3()
-                        let coatG = max(-1.0, min(1.0, coatedDiffuse.g))
+                        let coatG = max(-1.0, min(1.0, coatedDiffuse.g.evaluate(si: dummySI)))
                         let coatThickness = max(0.0, coatedDiffuse.thickness.evaluate(si: dummySI))
                         let coatMaxDepth = Float(max(1, coatedDiffuse.maxDepth))
                         let coatSamples = Float(max(1, coatedDiffuse.nSamples))
@@ -903,7 +1009,7 @@ public class WavefrontIntegrator: Integrator {
                         let cdEta = coatedDiffuse.eta.evaluate(si: dummySI)
                         eta = simd_float3(cdEta, cdEta, cdEta)
                         let coatAlb = coatedDiffuse.albedo.evaluate(si: dummySI).toSIMD3()
-                        let coatG = max(-1.0, min(1.0, coatedDiffuse.g))
+                        let coatG = max(-1.0, min(1.0, coatedDiffuse.g.evaluate(si: dummySI)))
                         let coatThickness = max(0.0, coatedDiffuse.thickness.evaluate(si: dummySI))
                         let coatMaxDepth = Float(max(1, coatedDiffuse.maxDepth))
                         let coatSamples = Float(max(1, coatedDiffuse.nSamples))
@@ -1177,16 +1283,16 @@ public class WavefrontIntegrator: Integrator {
                         texDesc.storageMode = .managed
                         
                         if let tex = context.device.makeTexture(descriptor: texDesc) {
-                            var float4Pixels = [simd_float4]()
-                            float4Pixels.reserveCapacity(imageLight.imagePixels.count)
                             var maxLum: Float = 0.0
                             for p in imageLight.imagePixels {
                                 let lum = max(p.x, max(p.y, p.z))
                                 if lum > maxLum { maxLum = lum }
-                                float4Pixels.append(simd_float4(p.x, p.y, p.z, 1.0))
                             }
                             let bytesPerRow = Int(res.x) * MemoryLayout<simd_float4>.stride
-                            tex.replace(region: MTLRegionMake2D(0, 0, Int(res.x), Int(res.y)), mipmapLevel: 0, withBytes: float4Pixels, bytesPerRow: bytesPerRow)
+                            imageLight.imagePixels.withUnsafeBytes { rawBuffer in
+                                guard let baseAddress = rawBuffer.baseAddress else { return }
+                                tex.replace(region: MTLRegionMake2D(0, 0, Int(res.x), Int(res.y)), mipmapLevel: 0, withBytes: baseAddress, bytesPerRow: bytesPerRow)
+                            }
                             
                             self.environmentMap = tex
                             print("[WavefrontIntegrator] Loaded HDR Environment Map from CPU cache. Size: \(res.x)x\(res.y), Max Lum: \(maxLum)")
@@ -1381,7 +1487,7 @@ public class WavefrontIntegrator: Integrator {
                     }
                     weights[i] = max(1e-6, w)
                 }
-                var sumW: Float = weights.reduce(0, +)
+                let sumW: Float = weights.reduce(0, +)
                 if sumW <= 0 {
                     weights = [Float](repeating: 1.0 / Float(weights.count), count: weights.count)
                 } else {
