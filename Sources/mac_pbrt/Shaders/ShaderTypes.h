@@ -4,10 +4,19 @@
 #include <simd/simd.h>
 
 typedef struct {
+  simd_float4 lambda;
+  simd_float4 pdf;
+} GPU_SampledWavelengths;
+
+typedef struct {
+  simd_float4 values;
+} GPU_SampledSpectrum;
+
+typedef struct {
   simd_float3 origin;
   simd_float3 direction;
   simd_float3 prevSurfacePoint;
-  simd_float3 throughput;
+  GPU_SampledSpectrum throughput;
   float tMax;
   bool active;
   unsigned int lastSpecularBounce;
@@ -15,9 +24,7 @@ typedef struct {
   simd_float3 prevSurfaceNormal;
   simd_float4 prevRU;
   simd_float4 prevRL;
-  simd_float4 throughputLambda;
-  simd_float4 lambda;
-  simd_float4 lambdaPDF;
+  GPU_SampledWavelengths lambda;
 } GPU_Ray;
 
 typedef struct {
@@ -124,6 +131,7 @@ typedef struct {
   float pad0;
   simd_float4 r_u;
   simd_float4 r_l;
+  GPU_SampledWavelengths lambda;
 } GPU_ShadowRay;
 
 #endif /* ShaderTypes_h */

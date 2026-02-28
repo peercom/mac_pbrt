@@ -2188,6 +2188,7 @@ public class WavefrontIntegrator: Integrator {
                     accumulateEncoder.setBuffer(shadowRayCountBuffer, offset: 0, index: 2)
                     accumulateEncoder.setBytes(&shadowCapacityValue, length: MemoryLayout<UInt32>.size, index: 3)
                     accumulateEncoder.setBuffer(pixelBuffer, offset: 0, index: 4)
+                    accumulateEncoder.setBuffer(self.rgb2specDataBuffer, offset: 0, index: 5)
                     let accumulateTgWidth = max(1, min(accumulateShadowThreadsPerThreadgroupWidth, shadowQueueCapacity))
                     let accumulateThreadgroup = MTLSize(width: accumulateTgWidth, height: 1, depth: 1)
                     accumulateEncoder.dispatchThreads(shadowThreads, threadsPerThreadgroup: accumulateThreadgroup)

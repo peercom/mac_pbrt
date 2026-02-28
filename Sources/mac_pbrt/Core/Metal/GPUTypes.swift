@@ -1,11 +1,29 @@
 import simd
 
+public struct GPU_SampledWavelengths {
+    public var lambda: simd_float4
+    public var pdf: simd_float4
+    
+    public init(lambda: simd_float4 = .zero, pdf: simd_float4 = simd_float4(1,1,1,1)) {
+        self.lambda = lambda
+        self.pdf = pdf
+    }
+}
+
+public struct GPU_SampledSpectrum {
+    public var values: simd_float4
+    
+    public init(values: simd_float4 = .zero) {
+        self.values = values
+    }
+}
+
 // Binary-compatible with ShaderTypes.h
 public struct GPU_Ray {
     public var origin: simd_float3
     public var direction: simd_float3
     public var prevSurfacePoint: simd_float3
-    public var throughput: simd_float3
+    public var throughput: GPU_SampledSpectrum
     public var tMax: Float
     public var active: Bool
     public var lastSpecularBounce: UInt32
@@ -13,11 +31,9 @@ public struct GPU_Ray {
     public var prevSurfaceNormal: simd_float3
     public var prevRU: simd_float4
     public var prevRL: simd_float4
-    public var throughputLambda: simd_float4
-    public var lambda: simd_float4
-    public var lambdaPDF: simd_float4
+    public var lambda: GPU_SampledWavelengths
     
-    public init(origin: simd_float3, direction: simd_float3, prevSurfacePoint: simd_float3 = .zero, throughput: simd_float3, tMax: Float, active: Bool, lastSpecularBounce: UInt32 = 1, mediumIndex: Int32 = -1, prevSurfaceNormal: simd_float3 = .zero, prevRU: simd_float4 = simd_float4(1, 1, 1, 1), prevRL: simd_float4 = simd_float4(1, 1, 1, 1), throughputLambda: simd_float4 = simd_float4(1, 1, 1, 1), lambda: simd_float4 = simd_float4(0, 0, 0, 0), lambdaPDF: simd_float4 = simd_float4(1, 1, 1, 1)) {
+    public init(origin: simd_float3, direction: simd_float3, prevSurfacePoint: simd_float3 = .zero, throughput: GPU_SampledSpectrum = GPU_SampledSpectrum(values: simd_float4(1,1,1,1)), tMax: Float, active: Bool, lastSpecularBounce: UInt32 = 1, mediumIndex: Int32 = -1, prevSurfaceNormal: simd_float3 = .zero, prevRU: simd_float4 = simd_float4(1, 1, 1, 1), prevRL: simd_float4 = simd_float4(1, 1, 1, 1), lambda: GPU_SampledWavelengths = GPU_SampledWavelengths()) {
         self.origin = origin
         self.direction = direction
         self.prevSurfacePoint = prevSurfacePoint
@@ -29,9 +45,7 @@ public struct GPU_Ray {
         self.prevSurfaceNormal = prevSurfaceNormal
         self.prevRU = prevRU
         self.prevRL = prevRL
-        self.throughputLambda = throughputLambda
         self.lambda = lambda
-        self.lambdaPDF = lambdaPDF
     }
 }
 
@@ -237,6 +251,7 @@ public struct GPU_ShadowRay {
     public var pad0: Float
     public var r_u: simd_float4
     public var r_l: simd_float4
+    public var lambda: GPU_SampledWavelengths
 
     public init(origin: simd_float3 = .zero,
                 direction: simd_float3 = simd_float3(0, 0, 1),
@@ -245,7 +260,8 @@ public struct GPU_ShadowRay {
                 contribution: simd_float3 = .zero,
                 pad0: Float = 0,
                 r_u: simd_float4 = simd_float4(1, 1, 1, 1),
-                r_l: simd_float4 = simd_float4(0, 0, 0, 0)) {
+                r_l: simd_float4 = simd_float4(0, 0, 0, 0),
+                lambda: GPU_SampledWavelengths = GPU_SampledWavelengths()) {
         self.origin = origin
         self.direction = direction
         self.maxDistance = maxDistance
@@ -254,5 +270,6 @@ public struct GPU_ShadowRay {
         self.pad0 = pad0
         self.r_u = r_u
         self.r_l = r_l
+        self.lambda = lambda
     }
 }

@@ -1,0 +1,53 @@
+import XCTest
+@testable import mac_pbrt
+
+final class SpectralTests: XCTestCase {
+    
+    func testRGBToSpectrumTableBounds() {
+        let table = RGBToSpectrumTable.shared
+        XCTAssertEqual(table.res, 64)
+        
+        // Test neutral grey
+        let pNeutral = table(simd_float3(0.5, 0.5, 0.5))
+        // Uniform color should have c0=0, c1=0, and c2=0.
+        XCTAssertEqual(pNeutral.c0, 0.0, accuracy: 1e-5)
+        XCTAssertEqual(pNeutral.c1, 0.0, accuracy: 1e-5)
+        XCTAssertEqual(pNeutral.c2, 0.0, accuracy: 1e-5)
+        let evalNeutral = pNeutral.evaluate(lambda: 500)
+        XCTAssertEqual(evalNeutral, 0.5, accuracy: 1e-5)
+        
+        // Test pure white
+        let pWhite = table(simd_float3(1.0, 1.0, 1.0))
+        let evalWhite = pWhite.evaluate(lambda: 500)
+        XCTAssertEqual(evalWhite, 1.0, accuracy: 1e-5) // c2 will be inf or very large
+        
+        // Test pure black
+        let pBlack = table(simd_float3(0.0, 0.0, 0.0))
+        let evalBlack = pBlack.evaluate(lambda: 500)
+        XCTAssertEqual(evalBlack, 0.0, accuracy: 1e-5)
+    }
+    
+    func testRGBSigmoidPolynomialPeak() {
+        let table = RGBToSpectrumTable.shared
+        
+        // Test pure Red
+        let pRed = table(simd_float3(1.0, 0.0, 0.0))
+        
+        // Red should have high energy at long wavelengths (700nm) and low at short (400nm)
+        let redAt400 = pRed.evaluate(lambda: 400)
+        let redAt700 = pRed.evaluate(lambda: 700)
+        
+        XCTAssertTrue(redAt700 > redAt400)
+        XCTAssertTrue(redAt700 > 0.8)
+        XCTAssertTrue(redAt400 < 0.2)
+        
+        // Test pure Blue
+        let pBlue = table(simd_float3(0.0, 0.0, 1.0))
+        let blueAt400 = pBlue.evaluate(lambda: 400)
+        let blueAt700 = pBlue.evaluate(lambda: 700)
+        
+        XCTAssertTrue(blueAt400 > blueAt700)
+        XCTAssertTrue(blueAt400 > 0.8)
+        XCTAssertTrue(blueAt700 < 0.2)
+    }
+}
