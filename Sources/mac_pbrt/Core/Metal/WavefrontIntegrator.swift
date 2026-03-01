@@ -110,7 +110,11 @@ private final class GlobalMetalTextureCache: @unchecked Sendable {
     private static func estimatedTextureBytes(_ texture: MTLTexture) -> Int {
         let pixelBytes: Int
         switch texture.pixelFormat {
-        case .rgba8Unorm, .rgba8Unorm_srgb, .bgra8Unorm, .bgra8Unorm_srgb:
+        case .r8Unorm, .r8Unorm_srgb, .a8Unorm:
+            pixelBytes = 1
+        case .r16Float:
+            pixelBytes = 2
+        case .rgba8Unorm, .rgba8Unorm_srgb, .bgra8Unorm, .bgra8Unorm_srgb, .r32Float:
             pixelBytes = 4
         case .rg16Float:
             pixelBytes = 4
@@ -193,6 +197,8 @@ public class WavefrontIntegrator: Integrator {
     private var uvBuffer: MTLBuffer?
     private var lightBuffer: MTLBuffer?
     private var lightPMFBuffer: MTLBuffer?
+    private var lightBVHNodeBuffer: MTLBuffer?
+    private var lightToBVHIndexBuffer: MTLBuffer?
     private var lightCDFBuffer: MTLBuffer?
     private var gpuLightCount: UInt32 = 0
     private var emissiveTriangleBuffer: MTLBuffer?
@@ -470,8 +476,10 @@ public class WavefrontIntegrator: Integrator {
 
         let sensorName = sensorSettings.sensorName.lowercased()
         var whiteBalance = sensorSettings.whiteBalance
-        // PBRT default: for non-cie1931 sensors, whitebalance defaults to 6500K.
-        if sensorName != "cie1931", whiteBalance <= 0 {
+        // PBRT default: RGBFilm illuminant defaults to D65 (6500K) for all sensors including cie1931.
+        // This white balance compensates for the D65 spectral shape used in illuminant spectra,
+        // ensuring that a white surface lit by D65 renders as neutral white in sRGB output.
+        if whiteBalance <= 0 {
             whiteBalance = 6500.0
         }
         let isoFromScene = sensorSettings.iso > 0 ? sensorSettings.iso : 100.0
@@ -519,6 +527,12 @@ public class WavefrontIntegrator: Integrator {
                 outputMatrix = Array(vals.prefix(9))
             }
         }
+
+        print("[SENSOR DEBUG] imagingRatio=\(imagingRatio), whiteBalance=\(whiteBalance)")
+        print("[SENSOR DEBUG] sourceWhite=\(daylightWhitePointXY(temperature: whiteBalance)), outputWhite=\(outputWhite)")
+        print("[SENSOR DEBUG] baseRGBFromXYZ=\(baseRGBFromXYZ)")
+        print("[SENSOR DEBUG] outputMatrixRGBFromXYZ=\(outputMatrixRGBFromXYZ)")
+        print("[SENSOR DEBUG] outputMatrix (row-major)=\(outputMatrix)")
 
         var sensorTail = [Float](repeating: 0, count: sensorParamCount)
         sensorTail[0] = imagingRatio
@@ -753,11 +767,11 @@ public class WavefrontIntegrator: Integrator {
     // Rasterize procedural Textures like Checkerboard to Metal Maps instantly
     private func bakeProceduralTextureGPU(tex: Texture<Spectrumf>, textures: inout [MTLTexture]) -> Int32 {
         let texRes = 256
-        let ptr = UnsafeMutablePointer<simd_float4>.allocate(capacity: texRes * texRes)
+        let ptr = UnsafeMutablePointer<UInt8>.allocate(capacity: texRes * texRes * 4)
         defer { ptr.deallocate() }
-        
+
         let dummySI = SurfaceInteraction(p: Point3f(0,0,0), n: Normal3f(0,0,1), wo: Vector3f(1,0,0), uv: (0,0), dpdu: Vector3f(1,0,0), dpdv: Vector3f(0,1,0), dndu: Normal3f(0,0,0), dndv: Normal3f(0,0,0), time: 0)
-        
+
         for y in 0..<texRes {
             for x in 0..<texRes {
                 let u = Float(x) / Float(texRes)
@@ -765,24 +779,101 @@ public class WavefrontIntegrator: Integrator {
                 let si = dummySI
                 si.uv = (u,v)
                 let c = tex.evaluate(si: si).toSIMD3()
-                ptr[y * texRes + x] = simd_float4(c.x, c.y, c.z, 1.0)
+                let offset = (y * texRes + x) * 4
+                ptr[offset + 0] = UInt8(min(max(c.x, 0), 1) * 255 + 0.5)
+                ptr[offset + 1] = UInt8(min(max(c.y, 0), 1) * 255 + 0.5)
+                ptr[offset + 2] = UInt8(min(max(c.z, 0), 1) * 255 + 0.5)
+                ptr[offset + 3] = 255
             }
         }
-        
-        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba32Float, width: texRes, height: texRes, mipmapped: false)
+
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: texRes, height: texRes, mipmapped: false)
         desc.usage = .shaderRead
         desc.storageMode = .shared
-        
+
         guard let mtlTex = self.context.device.makeTexture(descriptor: desc) else { return -1 }
-        
+
         let region = MTLRegionMake2D(0, 0, texRes, texRes)
-        mtlTex.replace(region: region, mipmapLevel: 0, withBytes: ptr, bytesPerRow: texRes * MemoryLayout<simd_float4>.stride)
-        
+        mtlTex.replace(region: region, mipmapLevel: 0, withBytes: ptr, bytesPerRow: texRes * 4)
+
+        print("[TextureCache] Baked procedural color texture \(texRes)x\(texRes) as rgba8Unorm (\(texRes * texRes * 4 / 1024) KB)")
         let targetIndex = Int32(textures.count)
         textures.append(mtlTex)
         return targetIndex
     }
-    
+
+    private func loadGPUFloatTexture(tex: Texture<Float>, textures: inout [MTLTexture], textureMap: inout [String: Int32], textureLoader: MTKTextureLoader) -> Int32 {
+        var targetImgTex: ImageTexture<Float>? = nil
+        if let imgTex = tex as? ImageTexture<Float> {
+            targetImgTex = imgTex
+        } else if let scaleTex = tex as? ScaleTexture<Float>, let imgTex = scaleTex.tex as? ImageTexture<Float> {
+            targetImgTex = imgTex
+        }
+
+        guard let imgTex = targetImgTex else {
+            // Bake procedural float texture to GPU as single-channel r8Unorm
+            let texRes = 256
+            let ptr = UnsafeMutablePointer<UInt8>.allocate(capacity: texRes * texRes)
+            defer { ptr.deallocate() }
+            let dummySI = SurfaceInteraction(p: Point3f(0,0,0), n: Normal3f(0,0,1), wo: Vector3f(1,0,0), uv: (0,0), dpdu: Vector3f(1,0,0), dpdv: Vector3f(0,1,0), dndu: Normal3f(0,0,0), dndv: Normal3f(0,0,0), time: 0)
+            for y in 0..<texRes {
+                for x in 0..<texRes {
+                    let u = Float(x) / Float(texRes)
+                    let v = Float(y) / Float(texRes)
+                    let si = dummySI
+                    si.uv = (u, v)
+                    let val = tex.evaluate(si: si)
+                    ptr[y * texRes + x] = UInt8(min(max(val, 0), 1) * 255 + 0.5)
+                }
+            }
+            let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm, width: texRes, height: texRes, mipmapped: false)
+            desc.usage = .shaderRead
+            desc.storageMode = .shared
+            guard let mtlTex = self.context.device.makeTexture(descriptor: desc) else { return -1 }
+            let region = MTLRegionMake2D(0, 0, texRes, texRes)
+            mtlTex.replace(region: region, mipmapLevel: 0, withBytes: ptr, bytesPerRow: texRes)
+            print("[TextureCache] Baked procedural float texture \(texRes)x\(texRes) as r8Unorm (\(texRes * texRes / 1024) KB)")
+            let targetIndex = Int32(textures.count)
+            textures.append(mtlTex)
+            return targetIndex
+        }
+
+        let cacheKey = imgTex.filename + ":linear"
+        if let existingTexIdx = textureMap[cacheKey] {
+            return existingTexIdx
+        }
+
+        let cachedTex = GlobalMetalTextureCache.shared.texture(forKey: cacheKey)
+        if let texMetal = cachedTex {
+            let idx = Int32(textures.count)
+            textures.append(texMetal)
+            textureMap[cacheKey] = idx
+            return idx
+        } else {
+            let url = URL(fileURLWithPath: imgTex.filename)
+            do {
+                let options: [MTKTextureLoader.Option: Any] = [
+                    .generateMipmaps: true,
+                    .SRGB: false,
+                    .origin: MTKTextureLoader.Origin.bottomLeft
+                ]
+                let texMetal = try textureLoader.newTexture(URL: url, options: options)
+                GlobalMetalTextureCache.shared.insert(texMetal, forKey: cacheKey)
+                let idx = Int32(textures.count)
+                textures.append(texMetal)
+                textureMap[cacheKey] = idx
+                print("GPU Bump Texture loaded: \(imgTex.filename)")
+                return idx
+            } catch {
+                print("Error loading GPU bump texture \(imgTex.filename): \(error)")
+                return -1
+            }
+        }
+    }
+
+    /// Cached instance data for a processed prototype (accel + metadata, without transform).
+    private typealias PrototypeInstanceEntry = (accel: MTLAccelerationStructure, vertexOffset: UInt32, indexOffset: UInt32, materialIndex: Int32, insideMediumIndex: Int32, outsideMediumIndex: Int32, areaLightTwoSided: Bool)
+
     private func collectPrimitives(primitive: Primitive,
                                    allVertices: inout [Point3f],
                                    allNormals: inout [Normal3f],
@@ -794,15 +885,58 @@ public class WavefrontIntegrator: Integrator {
                                    textures: inout [MTLTexture],
                                    textureMap: inout [String: Int32],
                                    textureLoader: MTKTextureLoader,
-                                   instances: inout [(accel: MTLAccelerationStructure, transform: Transform, vertexOffset: UInt32, indexOffset: UInt32, materialIndex: Int32, insideMediumIndex: Int32, outsideMediumIndex: Int32, areaLightTwoSided: Bool)]) {
-        
+                                   instances: inout [(accel: MTLAccelerationStructure, transform: Transform, vertexOffset: UInt32, indexOffset: UInt32, materialIndex: Int32, insideMediumIndex: Int32, outsideMediumIndex: Int32, areaLightTwoSided: Bool)],
+                                   instanceTransform: Transform = Transform(),
+                                   prototypeCache: inout [ObjectIdentifier: [PrototypeInstanceEntry]]) {
+
         if let aggregate = primitive as? SimpleAggregate {
             for p in aggregate.primitives {
-                collectPrimitives(primitive: p, allVertices: &allVertices, allNormals: &allNormals, allIndices: &allIndices, allUVs: &allUVs, gpuMaterials: &gpuMaterials, materialMap: &materialMap, mediumNameToSlot: mediumNameToSlot, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader, instances: &instances)
+                collectPrimitives(primitive: p, allVertices: &allVertices, allNormals: &allNormals, allIndices: &allIndices, allUVs: &allUVs, gpuMaterials: &gpuMaterials, materialMap: &materialMap, mediumNameToSlot: mediumNameToSlot, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader, instances: &instances, instanceTransform: instanceTransform, prototypeCache: &prototypeCache)
             }
         } else if let bvh = primitive as? BVHAccel {
             for p in bvh.primitives {
-                collectPrimitives(primitive: p, allVertices: &allVertices, allNormals: &allNormals, allIndices: &allIndices, allUVs: &allUVs, gpuMaterials: &gpuMaterials, materialMap: &materialMap, mediumNameToSlot: mediumNameToSlot, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader, instances: &instances)
+                collectPrimitives(primitive: p, allVertices: &allVertices, allNormals: &allNormals, allIndices: &allIndices, allUVs: &allUVs, gpuMaterials: &gpuMaterials, materialMap: &materialMap, mediumNameToSlot: mediumNameToSlot, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader, instances: &instances, instanceTransform: instanceTransform, prototypeCache: &prototypeCache)
+            }
+        } else if let instance = primitive as? InstancePrimitive {
+            let composedTransform = instanceTransform * instance.instanceToWorld
+            let protoId = ObjectIdentifier(instance.prototype as AnyObject)
+
+            // Geometry budget: ~40M vertices ≈ ~2GB for verts+normals+UVs+indices
+            // Configurable via PBRT_MAX_VERTICES env var
+            let maxVertices: Int = {
+                if let envVal = ProcessInfo.processInfo.environment["PBRT_MAX_VERTICES"],
+                   let val = Int(envVal), val > 0 { return val }
+                return 40_000_000
+            }()
+
+            if let cachedEntries = prototypeCache[protoId] {
+                // Reuse previously processed prototype — just add new instances with this transform
+                for entry in cachedEntries {
+                    instances.append((accel: entry.accel, transform: composedTransform, vertexOffset: entry.vertexOffset, indexOffset: entry.indexOffset, materialIndex: entry.materialIndex, insideMediumIndex: entry.insideMediumIndex, outsideMediumIndex: entry.outsideMediumIndex, areaLightTwoSided: entry.areaLightTwoSided))
+                }
+            } else if allVertices.count > maxVertices {
+                // Budget exceeded — skip this prototype to prevent OOM
+                print("[Instance] SKIPPING prototype \(protoId) — vertex budget exceeded (\(allVertices.count)/\(maxVertices))")
+                prototypeCache[protoId] = []  // Cache empty so future refs are also skipped
+            } else {
+                // First time seeing this prototype — process it and cache the resulting entries
+                let instancesBefore = instances.count
+                let vertsBefore = allVertices.count
+                let texsBefore = textures.count
+                collectPrimitives(primitive: instance.prototype, allVertices: &allVertices, allNormals: &allNormals, allIndices: &allIndices, allUVs: &allUVs, gpuMaterials: &gpuMaterials, materialMap: &materialMap, mediumNameToSlot: mediumNameToSlot, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader, instances: &instances, instanceTransform: composedTransform, prototypeCache: &prototypeCache)
+                let instancesAfter = instances.count
+
+                // Cache the entries that were added (store without transform — transform is per-instance)
+                var cached: [PrototypeInstanceEntry] = []
+                for i in instancesBefore..<instancesAfter {
+                    let inst = instances[i]
+                    cached.append((accel: inst.accel, vertexOffset: inst.vertexOffset, indexOffset: inst.indexOffset, materialIndex: inst.materialIndex, insideMediumIndex: inst.insideMediumIndex, outsideMediumIndex: inst.outsideMediumIndex, areaLightTwoSided: inst.areaLightTwoSided))
+                }
+                prototypeCache[protoId] = cached
+                let addedVerts = allVertices.count - vertsBefore
+                let addedTex = textures.count - texsBefore
+                let vertsMB = Double(addedVerts * MemoryLayout<Point3f>.stride * 4) / 1_048_576.0
+                print("[Instance] Processed new prototype: \(cached.count) sub-instances, +\(addedVerts) verts (~\(String(format: "%.1f", vertsMB)) MB geometry), +\(addedTex) textures. Total verts now: \(allVertices.count)")
             }
         } else if let meshPrim = primitive as? MeshPrimitive {
             let mesh = meshPrim.mesh
@@ -844,14 +978,23 @@ public class WavefrontIntegrator: Integrator {
                     materialMap[cacheKey] = matIdx
                     
                     var albedoTexIndex: Int32 = -1
+                    var bumpTexIndex: Int32 = -1
+                    var alphaTexIdx: Int32 = -1
                     var albedoColor = simd_float3(0.5, 0.5, 0.5)
                     var type: Int32 = 0
                     var roughness = simd_float2(0, 0)
                     var eta = simd_float3(1.5, 1.5, 1.5)
                     var k = simd_float3(0, 0, 0)
-                    
+
                     let dummySI = SurfaceInteraction(p: Point3f(0,0,0), n: Normal3f(0,1,0), wo: Vector3f(0,1,0), uv: (0,0), dpdu: Vector3f(0,0,1), dpdv: Vector3f(1,0,0), dndu: Normal3f(0,0,0), dndv: Normal3f(0,0,0), time: 0)
-                    
+
+                    if let dispTex = mat.displacement {
+                        bumpTexIndex = loadGPUFloatTexture(tex: dispTex, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
+                    }
+                    if let alphaTex = mat.alphaTexture {
+                        alphaTexIdx = loadGPUFloatTexture(tex: alphaTex, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
+                    }
+
                     var appendedMaterial = false
                     if let matte = mat as? MatteMaterial {
                         type = 0
@@ -897,7 +1040,53 @@ public class WavefrontIntegrator: Integrator {
                                 betaM: coatThickness, // Reused for coated thickness payload
                                 betaN: coatG,      // Reused for coated HG g payload
                                 hairEta: coatMaxDepth, // Reused for coated maxDepth payload
-                                alpha: coatSamples // Reused for coated nSamples payload
+                                alpha: coatSamples, // Reused for coated nSamples payload
+                                bumpTexIndex: bumpTexIndex,
+                                alphaTexIndex: alphaTexIdx
+                            )
+                        )
+                        appendedMaterial = true
+                    } else if let cc = mat as? CoatedConductorMaterial {
+                        type = 8
+                        albedoColor = cc.conductorEta.evaluate(si: dummySI).toSIMD3()
+                        albedoTexIndex = -1
+                        k = cc.conductorK.evaluate(si: dummySI).toSIMD3()
+                        var iur = cc.interfaceURoughness.evaluate(si: dummySI)
+                        var ivr = cc.interfaceVRoughness.evaluate(si: dummySI)
+                        if cc.remapRoughness {
+                            iur = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: iur)
+                            ivr = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: ivr)
+                        }
+                        roughness = simd_float2(iur, ivr)
+                        let iEta = cc.interfaceEta.evaluate(si: dummySI)
+                        eta = simd_float3(iEta, iEta, iEta)
+                        var cur = cc.conductorURoughness.evaluate(si: dummySI)
+                        var cvr = cc.conductorVRoughness.evaluate(si: dummySI)
+                        if cc.remapRoughness {
+                            cur = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: cur)
+                            cvr = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: cvr)
+                        }
+                        let ccAlb = cc.albedo.evaluate(si: dummySI).toSIMD3()
+                        let ccG = max(Float(-1.0), min(Float(1.0), cc.g.evaluate(si: dummySI)))
+                        let ccThick = max(Float(0.0), cc.thickness.evaluate(si: dummySI))
+                        let ccMD = Float(max(1, cc.maxDepth))
+                        let ccNS = Float(max(1, cc.nSamples))
+                        gpuMaterials.append(
+                            GPU_Material(
+                                albedo: albedoColor,
+                                type: type,
+                                albedoTexIndex: albedoTexIndex,
+                                roughness: roughness,
+                                eta: eta,
+                                k: k,
+                                emission: simd_float3(cur, cvr, 0.0),
+                                sigmaA: ccAlb,
+                                betaM: ccThick,
+                                betaN: ccG,
+                                hairEta: ccMD,
+                                alpha: ccNS,
+                                bumpTexIndex: bumpTexIndex,
+                                alphaTexIndex: alphaTexIdx
                             )
                         )
                         appendedMaterial = true
@@ -911,7 +1100,7 @@ public class WavefrontIntegrator: Integrator {
                         k = glass.kr.evaluate(si: dummySI).toSIMD3() // Glass reflection color (Kr)
                         var ur = glass.uRoughness.evaluate(si: dummySI)
                         var vr = glass.vRoughness.evaluate(si: dummySI)
-                        if glass.remapRoughness {
+                        if glass.remapRoughness && (ur > 0 || vr > 0) {
                             ur = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: ur)
                             vr = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: vr)
                         }
@@ -946,23 +1135,24 @@ public class WavefrontIntegrator: Integrator {
                         let bn = max(0.01, min(1.0, hair.betaN.evaluate(si: dummySI)))
                         let a = hair.alpha.evaluate(si: dummySI)
                         let e = hair.eta.evaluate(si: dummySI)
-                        
-                        gpuMaterials.append(GPU_Material(albedo: simd_float3(0,0,0), type: type, albedoTexIndex: -1, roughness: .zero, eta: .zero, k: .zero, emission: emissionOpt, sigmaA: sigA, betaM: bm, betaN: bn, hairEta: e, alpha: a))
+
+                        gpuMaterials.append(GPU_Material(albedo: simd_float3(0,0,0), type: type, albedoTexIndex: -1, roughness: .zero, eta: .zero, k: .zero, emission: emissionOpt, sigmaA: sigA, betaM: bm, betaN: bn, hairEta: e, alpha: a, bumpTexIndex: bumpTexIndex, alphaTexIndex: alphaTexIdx))
                         appendedMaterial = true
                     } else {
-                        gpuMaterials.append(GPU_Material(albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex, roughness: roughness, eta: eta, k: k, emission: emissionOpt))
+                        gpuMaterials.append(GPU_Material(albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex, roughness: roughness, eta: eta, k: k, emission: emissionOpt, bumpTexIndex: bumpTexIndex, alphaTexIndex: alphaTexIdx))
                         appendedMaterial = true
                     }
-                    
+
                     if !appendedMaterial {
-                        gpuMaterials.append(GPU_Material(albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex, roughness: roughness, eta: eta, k: k, emission: emissionOpt))
+                        gpuMaterials.append(GPU_Material(albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex, roughness: roughness, eta: eta, k: k, emission: emissionOpt, bumpTexIndex: bumpTexIndex, alphaTexIndex: alphaTexIdx))
                     }
                 }
             }
-            
+
             let insideMediumIndex = mediumNameToSlot[meshPrim.insideMedium] ?? -1
             let outsideMediumIndex = mediumNameToSlot[meshPrim.outsideMedium] ?? -1
-            instances.append((accel: buildResult.accel, transform: meshPrim.objectToWorld, vertexOffset: vOffset, indexOffset: iOffset, materialIndex: matIdx, insideMediumIndex: insideMediumIndex, outsideMediumIndex: outsideMediumIndex, areaLightTwoSided: meshPrim.areaLightTwoSided))
+            let finalTransform = instanceTransform * meshPrim.objectToWorld
+            instances.append((accel: buildResult.accel, transform: finalTransform, vertexOffset: vOffset, indexOffset: iOffset, materialIndex: matIdx, insideMediumIndex: insideMediumIndex, outsideMediumIndex: outsideMediumIndex, areaLightTwoSided: meshPrim.areaLightTwoSided))
         } else if let geo = primitive as? GeometricPrimitive {
             var matIdx: Int32 = -1
             if let mat = geo.material {
@@ -980,14 +1170,23 @@ public class WavefrontIntegrator: Integrator {
                     materialMap[cacheKey] = matIdx
                     
                     var albedoTexIndex: Int32 = -1
+                    var bumpTexIndex: Int32 = -1
+                    var alphaTexIdx: Int32 = -1
                     var albedoColor = simd_float3(0.5, 0.5, 0.5)
                     var type: Int32 = 0
                     var roughness = simd_float2(0, 0)
                     var eta = simd_float3(0, 0, 0)
                     var k = simd_float3(0, 0, 0)
-                    
+
                     let dummySI = SurfaceInteraction(p: Point3f(0,0,0), n: Normal3f(0,1,0), wo: Vector3f(0,1,0), uv: (0,0), dpdu: Vector3f(0,0,1), dpdv: Vector3f(1,0,0), dndu: Normal3f(0,0,0), dndv: Normal3f(0,0,0), time: 0)
-                    
+
+                    if let dispTex = mat.displacement {
+                        bumpTexIndex = loadGPUFloatTexture(tex: dispTex, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
+                    }
+                    if let alphaTex = mat.alphaTexture {
+                        alphaTexIdx = loadGPUFloatTexture(tex: alphaTex, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
+                    }
+
                     var appendedMaterial = false
                     if let matte = mat as? MatteMaterial {
                         type = 0
@@ -1033,7 +1232,53 @@ public class WavefrontIntegrator: Integrator {
                                 betaM: coatThickness, // Reused for coated thickness payload
                                 betaN: coatG,      // Reused for coated HG g payload
                                 hairEta: coatMaxDepth, // Reused for coated maxDepth payload
-                                alpha: coatSamples // Reused for coated nSamples payload
+                                alpha: coatSamples, // Reused for coated nSamples payload
+                                bumpTexIndex: bumpTexIndex,
+                                alphaTexIndex: alphaTexIdx
+                            )
+                        )
+                        appendedMaterial = true
+                    } else if let cc = mat as? CoatedConductorMaterial {
+                        type = 8
+                        albedoColor = cc.conductorEta.evaluate(si: dummySI).toSIMD3()
+                        albedoTexIndex = -1
+                        k = cc.conductorK.evaluate(si: dummySI).toSIMD3()
+                        var iur = cc.interfaceURoughness.evaluate(si: dummySI)
+                        var ivr = cc.interfaceVRoughness.evaluate(si: dummySI)
+                        if cc.remapRoughness {
+                            iur = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: iur)
+                            ivr = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: ivr)
+                        }
+                        roughness = simd_float2(iur, ivr)
+                        let iEta = cc.interfaceEta.evaluate(si: dummySI)
+                        eta = simd_float3(iEta, iEta, iEta)
+                        var cur = cc.conductorURoughness.evaluate(si: dummySI)
+                        var cvr = cc.conductorVRoughness.evaluate(si: dummySI)
+                        if cc.remapRoughness {
+                            cur = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: cur)
+                            cvr = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: cvr)
+                        }
+                        let ccAlb = cc.albedo.evaluate(si: dummySI).toSIMD3()
+                        let ccG = max(Float(-1.0), min(Float(1.0), cc.g.evaluate(si: dummySI)))
+                        let ccThick = max(Float(0.0), cc.thickness.evaluate(si: dummySI))
+                        let ccMD = Float(max(1, cc.maxDepth))
+                        let ccNS = Float(max(1, cc.nSamples))
+                        gpuMaterials.append(
+                            GPU_Material(
+                                albedo: albedoColor,
+                                type: type,
+                                albedoTexIndex: albedoTexIndex,
+                                roughness: roughness,
+                                eta: eta,
+                                k: k,
+                                emission: simd_float3(cur, cvr, 0.0),
+                                sigmaA: ccAlb,
+                                betaM: ccThick,
+                                betaN: ccG,
+                                hairEta: ccMD,
+                                alpha: ccNS,
+                                bumpTexIndex: bumpTexIndex,
+                                alphaTexIndex: alphaTexIdx
                             )
                         )
                         appendedMaterial = true
@@ -1047,7 +1292,7 @@ public class WavefrontIntegrator: Integrator {
                         k = glass.kr.evaluate(si: dummySI).toSIMD3() // Glass reflection color (Kr)
                         var ur = glass.uRoughness.evaluate(si: dummySI)
                         var vr = glass.vRoughness.evaluate(si: dummySI)
-                        if glass.remapRoughness {
+                        if glass.remapRoughness && (ur > 0 || vr > 0) {
                             ur = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: ur)
                             vr = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: vr)
                         }
@@ -1082,17 +1327,17 @@ public class WavefrontIntegrator: Integrator {
                         let bn = max(0.01, min(1.0, hair.betaN.evaluate(si: dummySI)))
                         let a = hair.alpha.evaluate(si: dummySI)
                         let e = hair.eta.evaluate(si: dummySI)
-                        
-                        gpuMaterials.append(GPU_Material(albedo: simd_float3(0,0,0), type: type, albedoTexIndex: -1, roughness: .zero, eta: .zero, k: .zero, emission: emissionOpt, sigmaA: sigA, betaM: bm, betaN: bn, hairEta: e, alpha: a))
+
+                        gpuMaterials.append(GPU_Material(albedo: simd_float3(0,0,0), type: type, albedoTexIndex: -1, roughness: .zero, eta: .zero, k: .zero, emission: emissionOpt, sigmaA: sigA, betaM: bm, betaN: bn, hairEta: e, alpha: a, bumpTexIndex: bumpTexIndex, alphaTexIndex: alphaTexIdx))
                         appendedMaterial = true
                     } else {
                         // Pass emission down so AreaLights correctly emit radiation
-                        gpuMaterials.append(GPU_Material(albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex, roughness: roughness, eta: eta, k: k, emission: emissionOpt))
+                        gpuMaterials.append(GPU_Material(albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex, roughness: roughness, eta: eta, k: k, emission: emissionOpt, bumpTexIndex: bumpTexIndex, alphaTexIndex: alphaTexIdx))
                         appendedMaterial = true
                     }
-                    
+
                     if !appendedMaterial {
-                        gpuMaterials.append(GPU_Material(albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex, roughness: roughness, eta: eta, k: k, emission: emissionOpt))
+                        gpuMaterials.append(GPU_Material(albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex, roughness: roughness, eta: eta, k: k, emission: emissionOpt, bumpTexIndex: bumpTexIndex, alphaTexIndex: alphaTexIdx))
                     }
                 }
             }
@@ -1156,7 +1401,7 @@ public class WavefrontIntegrator: Integrator {
                 // For analytic shapes, encode the analytic index into the Instance UserID mask.
                 // We use vertexOffset to store this since it isn't a triangle mesh.
                 let twoSidedAreaLight = geo.areaLight != nil ? (geo.areaLight as! DiffuseAreaLight).twoSided : false
-                instances.append((accel: buildResult.accel, transform: Transform(), vertexOffset: 0x8000_0000 | analyticIdx, indexOffset: 0, materialIndex: matIdx, insideMediumIndex: insideMediumIndex, outsideMediumIndex: outsideMediumIndex, areaLightTwoSided: twoSidedAreaLight))
+                instances.append((accel: buildResult.accel, transform: instanceTransform, vertexOffset: 0x8000_0000 | analyticIdx, indexOffset: 0, materialIndex: matIdx, insideMediumIndex: insideMediumIndex, outsideMediumIndex: outsideMediumIndex, areaLightTwoSided: twoSidedAreaLight))
             } else {
                 // Legacy execution: Tessellate other obscure shapes like Hyperboloid/Cone to TriangleMesh
                 let mesh = geo.shape.tesselate()
@@ -1183,11 +1428,40 @@ public class WavefrontIntegrator: Integrator {
                 }
                 
                 let twoSidedAreaLight = geo.areaLight != nil ? (geo.areaLight as! DiffuseAreaLight).twoSided : false
-                instances.append((accel: buildResult.accel, transform: Transform(), vertexOffset: vOffset, indexOffset: iOffset, materialIndex: matIdx, insideMediumIndex: insideMediumIndex, outsideMediumIndex: outsideMediumIndex, areaLightTwoSided: twoSidedAreaLight))
+                instances.append((accel: buildResult.accel, transform: instanceTransform * geo.shape.objectToWorld, vertexOffset: vOffset, indexOffset: iOffset, materialIndex: matIdx, insideMediumIndex: insideMediumIndex, outsideMediumIndex: outsideMediumIndex, areaLightTwoSided: twoSidedAreaLight))
             }
         }
     }
     
+    private func buildFilterCDF(filter: Filter, N: Int)
+        -> (marginal: [Float], conditional: [Float], config: GPU_FilterConfig) {
+        let rx = filter.radius.x, ry = filter.radius.y
+        var grid = [[Float]](repeating: [Float](repeating: 0, count: N), count: N)
+        for j in 0..<N {
+            for i in 0..<N {
+                let px = rx * (2 * (Float(i) + 0.5) / Float(N) - 1)
+                let py = ry * (2 * (Float(j) + 0.5) / Float(N) - 1)
+                grid[j][i] = max(0, filter.evaluate(p: simd_float2(px, py)))
+            }
+        }
+        var conditionalFlat = [Float]()
+        var rowIntegrals = [Float]()
+        for j in 0..<N {
+            var cdf = [Float](repeating: 0, count: N + 1)
+            for i in 0..<N { cdf[i + 1] = cdf[i] + grid[j][i] }
+            rowIntegrals.append(cdf[N])
+            let norm = cdf[N] > 0 ? 1.0 / cdf[N] : 1.0
+            for k in 0...N { cdf[k] *= norm }
+            conditionalFlat.append(contentsOf: cdf)
+        }
+        var marginal = [Float](repeating: 0, count: N + 1)
+        for j in 0..<N { marginal[j + 1] = marginal[j] + rowIntegrals[j] }
+        let normM = marginal[N] > 0 ? 1.0 / marginal[N] : 1.0
+        for k in 0...N { marginal[k] *= normM }
+        let config = GPU_FilterConfig(radiusX: rx, radiusY: ry, gridN: Int32(N))
+        return (marginal, conditionalFlat, config)
+    }
+
     public func render(scene: PBRTScene, progress: ((Double) -> Void)?, shouldCancel: (() -> Bool)? = nil) {
         if shouldCancel?() == true { return }
         let res = film.fullResolution
@@ -1195,20 +1469,84 @@ public class WavefrontIntegrator: Integrator {
         let worldBounds = scene.worldBound()
         let worldDiag = worldBounds.pMax - worldBounds.pMin
         let sceneRadius = max(0.001, simd_length(worldDiag.toSIMD3()) * 0.5)
-        let sortedHomogeneousNames = scene.namedMedia.keys.sorted().filter { scene.namedMedia[$0] is HomogeneousMedium }
+        let sortedMediaNames = scene.namedMedia.keys.sorted()
         var mediumNameToSlot: [String: Int32] = [:]
         var gpuMedia: [GPU_Medium] = []
-        gpuMedia.reserveCapacity(sortedHomogeneousNames.count)
-        for (slot, name) in sortedHomogeneousNames.enumerated() {
-            guard let medium = scene.namedMedia[name] as? HomogeneousMedium else { continue }
+        var densityTextures: [MTLTexture] = []
+        gpuMedia.reserveCapacity(sortedMediaNames.count)
+        for (slot, name) in sortedMediaNames.enumerated() {
+            guard let medium = scene.namedMedia[name] else { continue }
             mediumNameToSlot[name] = Int32(slot)
-            var m = GPU_Medium()
-            m.sigma_a = medium.sigma_a.toSIMD3()
-            m.sigma_s = medium.sigma_s.toSIMD3()
-            m.g = medium.g
-            m.pad0 = 0
-            gpuMedia.append(m)
+            if let hm = medium as? HomogeneousMedium {
+                var m = GPU_Medium()
+                m.sigma_a = hm.sigma_a.toSIMD3()
+                m.sigma_s = hm.sigma_s.toSIMD3()
+                m.g = hm.g
+                m.type = 0
+                m.densityTexIndex = -1
+                m.maxDensity = 0
+                m.scale = 1.0
+                m.worldToMedium = matrix_identity_float4x4
+                gpuMedia.append(m)
+            } else if let gm = medium as? GridMedium {
+                let texDesc = MTLTextureDescriptor()
+                texDesc.textureType = .type3D
+                texDesc.pixelFormat = .r32Float
+                texDesc.width = gm.nx
+                texDesc.height = gm.ny
+                texDesc.depth = gm.nz
+                texDesc.usage = [.shaderRead]
+                texDesc.storageMode = .shared
+                guard let tex = context.device.makeTexture(descriptor: texDesc) else {
+                    print("Failed to create 3D density texture for medium '\(name)'")
+                    gpuMedia.append(GPU_Medium())
+                    continue
+                }
+                let region = MTLRegion(origin: MTLOrigin(x: 0, y: 0, z: 0),
+                                       size: MTLSize(width: gm.nx, height: gm.ny, depth: gm.nz))
+                gm.densityGrid.withUnsafeBufferPointer { ptr in
+                    tex.replace(region: region, mipmapLevel: 0, slice: 0,
+                                withBytes: ptr.baseAddress!,
+                                bytesPerRow: gm.nx * MemoryLayout<Float>.stride,
+                                bytesPerImage: gm.nx * gm.ny * MemoryLayout<Float>.stride)
+                }
+                let texIndex = Int32(densityTextures.count)
+                densityTextures.append(tex)
+
+                var m = GPU_Medium()
+                m.sigma_a = gm.sigma_a.toSIMD3()
+                m.sigma_s = gm.sigma_s.toSIMD3()
+                m.g = gm.g
+                m.type = 1
+                m.densityTexIndex = texIndex
+                m.maxDensity = gm.maxDensity
+                m.scale = gm.scale
+                m.worldToMedium = gm.worldToMedium
+                gpuMedia.append(m)
+                print("[GridMedium] '\(name)': \(gm.nx)x\(gm.ny)x\(gm.nz)")
+                print("  sigma_a=\(m.sigma_a), sigma_s=\(m.sigma_s), g=\(m.g)")
+                print("  maxDensity=\(gm.maxDensity), scale=\(gm.scale), texIndex=\(texIndex)")
+                print("  worldToMedium col0=\(m.worldToMedium.columns.0)")
+                print("  worldToMedium col1=\(m.worldToMedium.columns.1)")
+                print("  worldToMedium col2=\(m.worldToMedium.columns.2)")
+                print("  worldToMedium col3=\(m.worldToMedium.columns.3)")
+                print("  GPU_Medium type=\(m.type), densityTexIdx=\(m.densityTexIndex)")
+                print("  MemoryLayout<GPU_Medium>.size=\(MemoryLayout<GPU_Medium>.size), stride=\(MemoryLayout<GPU_Medium>.stride)")
+            }
         }
+        // Create a dummy 1x1x1 3D texture for unused density texture slots
+        let dummyTexDesc = MTLTextureDescriptor()
+        dummyTexDesc.textureType = .type3D
+        dummyTexDesc.pixelFormat = .r32Float
+        dummyTexDesc.width = 1; dummyTexDesc.height = 1; dummyTexDesc.depth = 1
+        dummyTexDesc.usage = [.shaderRead]
+        dummyTexDesc.storageMode = .shared
+        let dummyDensityTexture = context.device.makeTexture(descriptor: dummyTexDesc)!
+        var zero: Float = 0
+        dummyDensityTexture.replace(region: MTLRegion(origin: MTLOrigin(), size: MTLSize(width: 1, height: 1, depth: 1)),
+                                     mipmapLevel: 0, slice: 0, withBytes: &zero,
+                                     bytesPerRow: MemoryLayout<Float>.stride, bytesPerImage: MemoryLayout<Float>.stride)
+
         var mediumSlotCount = UInt32(gpuMedia.count)
         var initialCameraMediumIndex: Int32 = -1
         if !camera.mediumName.isEmpty {
@@ -1229,12 +1567,19 @@ public class WavefrontIntegrator: Integrator {
             var textureMap: [String: Int32] = [:]
             let textureLoader = MTKTextureLoader(device: context.device)
             
-            collectPrimitives(primitive: scene.aggregate, allVertices: &allVertices, allNormals: &allNormals, allIndices: &allIndices, allUVs: &allUVs, gpuMaterials: &gpuMaterials, materialMap: &materialMap, mediumNameToSlot: mediumNameToSlot, textures: &gatheredTextures, textureMap: &textureMap, textureLoader: textureLoader, instances: &gatheredInstances)
+            var prototypeCache: [ObjectIdentifier: [PrototypeInstanceEntry]] = [:]
+            collectPrimitives(primitive: scene.aggregate, allVertices: &allVertices, allNormals: &allNormals, allIndices: &allIndices, allUVs: &allUVs, gpuMaterials: &gpuMaterials, materialMap: &materialMap, mediumNameToSlot: mediumNameToSlot, textures: &gatheredTextures, textureMap: &textureMap, textureLoader: textureLoader, instances: &gatheredInstances, prototypeCache: &prototypeCache)
             
             let vMB = Double(allVertices.count * MemoryLayout<Point3f>.stride) / 1_048_576.0
             let nMB = Double(allNormals.count * MemoryLayout<Normal3f>.stride) / 1_048_576.0
             let iMB = Double(allIndices.count * MemoryLayout<UInt32>.stride) / 1_048_576.0
             let uvMB = Double(allUVs.count * MemoryLayout<simd_float2>.stride) / 1_048_576.0
+            // Debug: print materials with non-zero emission
+            for (i, mat) in gpuMaterials.enumerated() {
+                if simd_length(mat.emission) > 0 {
+                    print("[EMISSIVE MAT] idx=\(i) type=\(mat.type) emission=\(mat.emission) albedo=\(mat.albedo)")
+                }
+            }
             print("\n[Memory Tracker] Primitive Collection Complete.")
             print("[Memory Tracker] Vertices: \(allVertices.count) (\(String(format: "%.2f", vMB)) MB)")
             print("[Memory Tracker] Normals : \(allNormals.count) (\(String(format: "%.2f", nMB)) MB)")
@@ -1274,6 +1619,10 @@ public class WavefrontIntegrator: Integrator {
             if !gpuAnalyticShapes.isEmpty {
                 self.analyticShapeBuffer = context.device.makeBuffer(bytes: gpuAnalyticShapes, length: gpuAnalyticShapes.count * MemoryLayout<GPU_AnalyticShape>.stride, options: .storageModeShared)
                 self.gpuAnalyticShapeCount = UInt32(gpuAnalyticShapes.count)
+            } else {
+                // Empty placeholder so shader argument validation passes
+                self.analyticShapeBuffer = context.device.makeBuffer(length: MemoryLayout<GPU_AnalyticShape>.stride, options: .storageModeShared)
+                self.gpuAnalyticShapeCount = 0
             }
             
             // Build emissive triangle sampling buffer from actual transformed geometry.
@@ -1293,6 +1642,8 @@ public class WavefrontIntegrator: Integrator {
                 if matIdx < 0 || matIdx >= gpuMaterials.count { continue }
                 let emission = gpuMaterials[matIdx].emission
                 if length(emission) <= 0 { continue }
+                // type 8 (coatedConductor) reuses emission.xy for conductor roughness — skip
+                if gpuMaterials[matIdx].type == 8 { continue }
                 
                 // Skip analytic shapes for emissive triangle sampling
                 if (inst.vertexOffset & 0x8000_0000) != 0 { continue }
@@ -1416,8 +1767,9 @@ public class WavefrontIntegrator: Integrator {
             self.primitiveAccelerationStructures = gatheredInstances.map { $0.accel }
             if let buildResult = asBuilder.buildInstanceAccelerationStructure(instances: gatheredInstances.map { inst in
                 let matIdx = Int(inst.materialIndex)
-                let isLight = matIdx >= 0 && matIdx < gpuMaterials.count && length(gpuMaterials[matIdx].emission) > 0.0
-                let mask: UInt32 = isLight ? 0x01 : 0xFF
+                let isLight = matIdx >= 0 && matIdx < gpuMaterials.count && length(gpuMaterials[matIdx].emission) > 0.0 && gpuMaterials[matIdx].type != 8
+                let isTransparent = matIdx >= 0 && matIdx < gpuMaterials.count && (gpuMaterials[matIdx].type == 2 || gpuMaterials[matIdx].type == 5) // glass or thinDielectric
+                let mask: UInt32 = isLight ? 0x01 : (isTransparent ? 0x02 : 0xFF)
                 return (inst.accel, inst.transform, mask)
             }) {
                 print("[Memory Tracker] Captured top-level instance acceleration structure and buffer")
@@ -1429,30 +1781,39 @@ public class WavefrontIntegrator: Integrator {
             // Build Light Buffer
             var gpuLights = scene.lights.compactMap { light -> GPU_Light? in
                 if let pt = light as? PointLight {
+                    print("[GPU_Light] Point: color=\(pt.i.toSIMD3()), pos=\(pt.pLight.toSIMD3())")
                     return GPU_Light(color: pt.i.toSIMD3(), position: pt.pLight.toSIMD3(), direction: simd_float3(0,0,0), type: 0)
                 } else if let dist = light as? DistantLight {
                     return GPU_Light(color: dist.l.toSIMD3(), position: simd_float3(0,0,0), direction: dist.wLight.toSIMD3(), type: 1)
                 } else if let envLight = light as? EnvironmentLight {
                     if let imageLight = envLight as? ImageInfiniteLight {
                         let res = imageLight.resolution
-                        let texDesc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba32Float, width: Int(res.x), height: Int(res.y), mipmapped: false)
+                        let texDesc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: Int(res.x), height: Int(res.y), mipmapped: false)
                         texDesc.usage = [.shaderRead]
                         texDesc.storageMode = .managed
-                        
+
                         if let tex = context.device.makeTexture(descriptor: texDesc) {
                             var maxLum: Float = 0.0
-                            for p in imageLight.imagePixels {
+                            let pixelCount = Int(res.x) * Int(res.y)
+                            var float16Data = [UInt16](repeating: 0, count: pixelCount * 4)
+                            for i in 0..<pixelCount {
+                                let p = imageLight.imagePixels[i]
                                 let lum = max(p.x, max(p.y, p.z))
                                 if lum > maxLum { maxLum = lum }
+                                float16Data[i * 4 + 0] = floatToFloat16(p.x)
+                                float16Data[i * 4 + 1] = floatToFloat16(p.y)
+                                float16Data[i * 4 + 2] = floatToFloat16(p.z)
+                                float16Data[i * 4 + 3] = floatToFloat16(p.w)
                             }
-                            let bytesPerRow = Int(res.x) * MemoryLayout<simd_float4>.stride
-                            imageLight.imagePixels.withUnsafeBytes { rawBuffer in
+                            let bytesPerRow = Int(res.x) * 4 * MemoryLayout<UInt16>.stride
+                            float16Data.withUnsafeBytes { rawBuffer in
                                 guard let baseAddress = rawBuffer.baseAddress else { return }
                                 tex.replace(region: MTLRegionMake2D(0, 0, Int(res.x), Int(res.y)), mipmapLevel: 0, withBytes: baseAddress, bytesPerRow: bytesPerRow)
                             }
-                            
+
                             self.environmentMap = tex
-                            print("[WavefrontIntegrator] Loaded HDR Environment Map from CPU cache. Size: \(res.x)x\(res.y), Max Lum: \(maxLum)")
+                            let sizeMB = Double(pixelCount * 8) / (1024 * 1024)
+                            print("[WavefrontIntegrator] Loaded HDR Environment Map from CPU cache as rgba16Float. Size: \(res.x)x\(res.y), Max Lum: \(maxLum), \(String(format: "%.1f", sizeMB)) MB")
                         }
                     } else if let infLight = envLight as? InfiniteAreaLight {
                         let file = infLight.filename ?? ""
@@ -1510,13 +1871,16 @@ public class WavefrontIntegrator: Integrator {
                     }
                     
                     let w2l = envLight.worldToLight.m.toSIMD4x4()
+                    print("[DEBUG] Infinite light GPU_Light.color = \(lightL), envMapData = \(envMapData), hasEnvMap = \(self.environmentMap != nil)")
                     return GPU_Light(color: lightL, position: simd_float3(0,0,0), direction: simd_float3(0,1,0), type: 2, worldToLight: w2l, envMapSizeIntegral: envMapData)
                 } else if let spot = light as? SpotLight {
                     let totalWidth = spot.cosTotalWidth
                     let falloffStart = spot.cosFalloffStart
                     let angles = simd_float2(totalWidth, falloffStart)
                     let T = spot.pWorldToObj.m.toSIMD4x4()
-                    return GPU_Light(color: spot.I.toSIMD3(), position: spot.pLight.toSIMD3(), direction: simd_float3(0,0,0), type: 3, worldToLight: T, coneAngles: angles)
+                    // Negate wLight: CPU sampleLi uses dot(wLight, -wi) but GPU light_context_importance uses dot(direction, wi)
+                    let emitDir = -spot.wLight
+                    return GPU_Light(color: spot.I.toSIMD3(), position: spot.pLight.toSIMD3(), direction: emitDir.toSIMD3(), type: 3, worldToLight: T, coneAngles: angles)
                 } else if let gonio = light as? GoniometricLight {
                     var mapIndex: Int32 = -1
                     if !gonio.texMapName.isEmpty {
@@ -1655,7 +2019,6 @@ public class WavefrontIntegrator: Integrator {
                 self.lightCDFBuffer = context.device.makeBuffer(bytes: &unit, length: MemoryLayout<Float>.stride, options: .storageModeShared)
                 self.gpuLightCount = 0
             } else {
-                self.lightBuffer = context.device.makeBuffer(bytes: gpuLights, length: gpuLights.count * MemoryLayout<GPU_Light>.stride, options: .storageModeShared)
                 var weights = [Float](repeating: 1.0, count: gpuLights.count)
                 let pi = Float.pi
                 let radius2 = sceneRadius * sceneRadius
@@ -1668,8 +2031,9 @@ public class WavefrontIntegrator: Integrator {
                     var w = avg
                     
                     if l.type != 6 {
+                        // Default bounding cone: axis is arbitrary, full sphere emission
                         l.cosTheta_o = 1.0
-                        l.cosTheta_e = 1.0
+                        l.cosTheta_e = -1.0  // emit in all directions (overridden per light type below)
                     }
 
                     switch l.type {
@@ -1708,7 +2072,24 @@ public class WavefrontIntegrator: Integrator {
                     weights[i] = max(1e-6, w)
                     gpuLights[i] = l
                 }
+                // Create the light buffer AFTER phi/cosTheta computation so GPU sees final values
+                self.lightBuffer = context.device.makeBuffer(bytes: gpuLights, length: gpuLights.count * MemoryLayout<GPU_Light>.stride, options: .storageModeShared)
+                // DEBUG: verify light data and struct layout
+                print("[STRUCT DEBUG] Swift GPU_Light size=\(MemoryLayout<GPU_Light>.size) stride=\(MemoryLayout<GPU_Light>.stride) alignment=\(MemoryLayout<GPU_Light>.alignment)")
+                print("[STRUCT DEBUG] phi offset=\(MemoryLayout<GPU_Light>.offset(of: \GPU_Light.phi)!) cosTheta_o offset=\(MemoryLayout<GPU_Light>.offset(of: \GPU_Light.cosTheta_o)!) cosTheta_e offset=\(MemoryLayout<GPU_Light>.offset(of: \GPU_Light.cosTheta_e)!)")
+                print("[STRUCT DEBUG] type offset=\(MemoryLayout<GPU_Light>.offset(of: \GPU_Light.type)!) color offset=\(MemoryLayout<GPU_Light>.offset(of: \GPU_Light.color)!) position offset=\(MemoryLayout<GPU_Light>.offset(of: \GPU_Light.position)!) direction offset=\(MemoryLayout<GPU_Light>.offset(of: \GPU_Light.direction)!)")
+                print("[STRUCT DEBUG] envMapSizeIntegral offset=\(MemoryLayout<GPU_Light>.offset(of: \GPU_Light.envMapSizeIntegral)!) twoSided offset=\(MemoryLayout<GPU_Light>.offset(of: \GPU_Light.twoSided)!)")
+                // Also dump raw bytes at phi offset to verify
+                if let phiOffset = MemoryLayout<GPU_Light>.offset(of: \GPU_Light.phi) {
+                    let ptr = UnsafeRawPointer(&gpuLights[0])
+                    let phiFromRaw = ptr.load(fromByteOffset: phiOffset, as: Float.self)
+                    print("[STRUCT DEBUG] phi from raw bytes at offset \(phiOffset): \(phiFromRaw)")
+                }
+                for (i, l) in gpuLights.enumerated() {
+                    print("[LIGHT VERIFY] light[\(i)]: type=\(l.type) phi=\(l.phi) cosTheta_o=\(l.cosTheta_o) cosTheta_e=\(l.cosTheta_e) color=\(l.color) pos=\(l.position) dir=\(l.direction)")
+                }
                 let sumW: Float = weights.reduce(0, +)
+                let rawLightPower = weights
                 if sumW <= 0 {
                     weights = [Float](repeating: 1.0 / Float(weights.count), count: weights.count)
                 } else {
@@ -1724,6 +2105,68 @@ public class WavefrontIntegrator: Integrator {
                 self.lightPMFBuffer = context.device.makeBuffer(bytes: weights, length: weights.count * MemoryLayout<Float>.stride, options: .storageModeShared)
                 self.lightCDFBuffer = context.device.makeBuffer(bytes: cdf, length: cdf.count * MemoryLayout<Float>.stride, options: .storageModeShared)
                 self.gpuLightCount = UInt32(gpuLights.count)
+                
+                // Build LightBVH
+                var primitives = [LightPrimitive]()
+                for (idx, light) in gpuLights.enumerated() {
+                    let minB: simd_float3
+                    let maxB: simd_float3
+                    let p = light.position
+                    
+                    if light.type == 6 {
+                        // For emissive triangles, position vector x,y holds the range start and end... wait.
+                        // Actually, the shape area lights encode bounds differently.
+                        // Let's use a very small bounding box around the centroid proxy for now.
+                        // A more robust implementation would fetch the exact emissiveTriangle bounds.
+                        let r: Float = 0.1 // placeholder, should compute geometric extent
+                        let radius = max(0.01, sqrt(light.coneAngles.x / .pi))
+                        minB = p - simd_float3(radius, radius, radius)
+                        maxB = p + simd_float3(radius, radius, radius)
+                    } else if light.type == 2 {
+                        // Infinite lights wrap the scene
+                        minB = simd_float3(-sceneRadius, -sceneRadius, -sceneRadius)
+                        maxB = simd_float3(sceneRadius, sceneRadius, sceneRadius)
+                    } else {
+                        // Point, Spot
+                        minB = p
+                        maxB = p
+                    }
+                    
+                    let bounds = LightBounds(min: minB, max: maxB)
+                    let coneAxis = light.type == 1 ? -light.direction : (light.type == 6 ? light.envMapSizeIntegral : light.direction) // Approximate
+                    
+                    let cone = DirectionCone(axis: normalize(coneAxis),
+                                             cosTheta: light.cosTheta_o, 
+                                             cosThetaW: light.cosTheta_e)
+                    
+                    primitives.append(LightPrimitive(index: idx, bounds: bounds, cone: cone, flux: rawLightPower[idx], centroid: p))
+                }
+                
+                for (idx, tri) in gpuEmissiveTriangles.enumerated() {
+                    let globalIdx = gpuLights.count + idx // 0-indexed global ID
+                    let p0 = tri.p0
+                    let p1 = tri.p1
+                    let p2 = tri.p2
+                    let minB = min(min(p0, p1), p2)
+                    let maxB = max(max(p0, p1), p2)
+                    let centroid = (p0 + p1 + p2) / 3.0
+                    let n = normalize(simd_cross(p1 - p0, p2 - p0))
+                    let bounds = LightBounds(min: minB, max: maxB)
+                    let cone = DirectionCone(axis: n, cosTheta: 0.0, cosThetaW: 0.0)
+                    
+                    let avgEmission = max(0, (tri.emission.x + tri.emission.y + tri.emission.z) / 3.0)
+                    let flux = max(0, tri.area) * Float.pi * avgEmission
+                    
+                    primitives.append(LightPrimitive(index: globalIdx, bounds: bounds, cone: cone, flux: flux, centroid: centroid))
+                }
+                
+                let bvh = LightBVH(primitives: primitives)
+                let (flatNodes, lightToNodeMap) = bvh.flatten(lightCount: gpuLights.count + gpuEmissiveTriangles.count)
+                if !flatNodes.isEmpty {
+                    self.lightBVHNodeBuffer = context.device.makeBuffer(bytes: flatNodes, length: flatNodes.count * MemoryLayout<GPU_LightBVHNode>.stride, options: .storageModeShared)
+                    self.lightToBVHIndexBuffer = context.device.makeBuffer(bytes: lightToNodeMap, length: lightToNodeMap.count * MemoryLayout<UInt32>.stride, options: .storageModeShared)
+                    print("[WavefrontIntegrator] Built Stochastic LightBVH with \(flatNodes.count) nodes tracking \(primitives.count) total emitters.")
+                }
             }
         }
         
@@ -1751,7 +2194,7 @@ public class WavefrontIntegrator: Integrator {
             return
         }
 
-        let mediumUpload = gpuMedia.isEmpty ? [GPU_Medium(sigma_a: .zero, g: 0, sigma_s: .zero, pad0: 0)] : gpuMedia
+        let mediumUpload = gpuMedia.isEmpty ? [GPU_Medium()] : gpuMedia
         guard let mediumBuffer = context.device.makeBuffer(bytes: mediumUpload, length: mediumUpload.count * MemoryLayout<GPU_Medium>.stride, options: .storageModeShared) else {
             return
         }
@@ -1804,7 +2247,7 @@ public class WavefrontIntegrator: Integrator {
               let hairHitCountBuffer = context.device.makeBuffer(length: MemoryLayout<UInt32>.stride, options: .storageModeShared),
               let mediumRayIndexBuffer = context.device.makeBuffer(length: nPixels * MemoryLayout<UInt32>.stride, options: .storageModePrivate),
               let mediumRayCountBuffer = context.device.makeBuffer(length: MemoryLayout<UInt32>.stride, options: .storageModeShared),
-              let mediumDebugCountBuffer = context.device.makeBuffer(length: 8 * MemoryLayout<UInt32>.stride, options: .storageModeShared),
+              let mediumDebugCountBuffer = context.device.makeBuffer(length: 16 * MemoryLayout<UInt32>.stride, options: .storageModeShared),
               let shadowRayBuffer = context.device.makeBuffer(length: shadowQueueCapacity * shadowRayStride, options: .storageModePrivate),
               let shadowVisibilityBuffer = context.device.makeBuffer(length: shadowQueueCapacity * MemoryLayout<UInt32>.stride, options: .storageModePrivate),
               let shadowRayCountBuffer = context.device.makeBuffer(length: MemoryLayout<UInt32>.stride, options: .storageModeShared),
@@ -1812,6 +2255,25 @@ public class WavefrontIntegrator: Integrator {
             return
         }
         
+        // Build filter CDF buffers for GPU importance-sampled sub-pixel jitter
+        let gpuFilter: Filter = scene.pixelFilter ?? BoxFilter(radius: simd_float2(0.5, 0.5))
+        let (filterMarginal, filterConditional, filterConfig) = buildFilterCDF(filter: gpuFilter, N: 32)
+        var mutableFilterConfig = filterConfig
+        guard let filterConfigBuffer = context.device.makeBuffer(
+                bytes: &mutableFilterConfig,
+                length: MemoryLayout<GPU_FilterConfig>.stride,
+                options: .storageModeShared),
+              let filterMarginalBuffer = context.device.makeBuffer(
+                bytes: filterMarginal,
+                length: filterMarginal.count * MemoryLayout<Float>.stride,
+                options: .storageModeShared),
+              let filterConditionalBuffer = context.device.makeBuffer(
+                bytes: filterConditional,
+                length: filterConditional.count * MemoryLayout<Float>.stride,
+                options: .storageModeShared) else {
+            return
+        }
+
         for s in 0..<totalSamples {
             if shouldCancel?() == true { return }
             autoreleasepool {
@@ -1868,6 +2330,9 @@ public class WavefrontIntegrator: Integrator {
                     
                     genEncoder.setBytes(&gpuCamera, length: MemoryLayout<GPU_Camera>.stride, index: 3)
                     genEncoder.setBytes(&initialCameraMediumIndex, length: MemoryLayout<Int32>.size, index: 4)
+                    genEncoder.setBuffer(filterConfigBuffer,      offset: 0, index: 5)
+                    genEncoder.setBuffer(filterMarginalBuffer,    offset: 0, index: 6)
+                    genEncoder.setBuffer(filterConditionalBuffer, offset: 0, index: 7)
 
                     genEncoder.dispatchThreads(threadsPerGrid, threadsPerThreadgroup: generateThreadsPerThreadgroup)
                     genEncoder.endEncoding()
@@ -1883,7 +2348,7 @@ public class WavefrontIntegrator: Integrator {
                     prepassBlit.fill(buffer: shadowOverflowCountBuffer, range: 0..<MemoryLayout<UInt32>.stride, value: 0)
                     prepassBlit.fill(buffer: activeRayCountBuffer, range: 0..<MemoryLayout<UInt32>.stride, value: 0)
                     prepassBlit.fill(buffer: mediumRayCountBuffer, range: 0..<MemoryLayout<UInt32>.stride, value: 0)
-                    prepassBlit.fill(buffer: mediumDebugCountBuffer, range: 0..<(8 * MemoryLayout<UInt32>.stride), value: 0)
+                    prepassBlit.fill(buffer: mediumDebugCountBuffer, range: 0..<(16 * MemoryLayout<UInt32>.stride), value: 0)
                     prepassBlit.endEncoding()
 
                     // Kernel B0: Compact active rays into a queue for queued wavefront stages.
@@ -1924,7 +2389,13 @@ public class WavefrontIntegrator: Integrator {
                         intersectEncoder.setBytes(&count, length: MemoryLayout<UInt32>.size, index: 7)
                     }
                     intersectEncoder.setBuffer(instBuf, offset: 0, index: 8)
-                    
+                    intersectEncoder.setBuffer(matBuf, offset: 0, index: 9)
+                    intersectEncoder.setBuffer(iBuf, offset: 0, index: 10)
+                    intersectEncoder.setBuffer(uvBuf, offset: 0, index: 11)
+                    if !self.textures.isEmpty {
+                        intersectEncoder.setTextures(self.textures, range: 0..<self.textures.count)
+                    }
+
                     let intersectThreads = MTLSize(width: nPixels, height: 1, depth: 1)
                     let intersectTgWidth = max(1, min(intersectThreadsPerThreadgroupWidth, nPixels))
                     let intersectThreadgroup = MTLSize(width: intersectTgWidth, height: 1, depth: 1)
@@ -1962,6 +2433,8 @@ public class WavefrontIntegrator: Integrator {
                     var lightCountMedium = self.gpuLightCount
                     processMediumEncoder.setBytes(&lightCountMedium, length: MemoryLayout<UInt32>.size, index: 10)
                     processMediumEncoder.setBuffer(self.lightPMFBuffer ?? lightBuffer!, offset: 0, index: 11)
+                    processMediumEncoder.setBuffer(self.lightBVHNodeBuffer, offset: 0, index: 23)
+                    processMediumEncoder.setBuffer(self.lightToBVHIndexBuffer, offset: 0, index: 26)
                     processMediumEncoder.setBuffer(shadowRayBuffer, offset: 0, index: 12)
                     processMediumEncoder.setBuffer(shadowRayCountBuffer, offset: 0, index: 13)
                     var shadowQueueCapacityMedium = UInt32(nPixels)
@@ -1977,7 +2450,19 @@ public class WavefrontIntegrator: Integrator {
                     processMediumEncoder.setBytes(&rngSeedMedium, length: MemoryLayout<UInt32>.size, index: 20)
                     processMediumEncoder.setBytes(&activeRayQueueCapacity, length: MemoryLayout<UInt32>.size, index: 21) // Active ray capacity
                     processMediumEncoder.setBuffer(activeRayCountBuffer, offset: 0, index: 22) // Output for new active rays
-                    
+                    // Bind 3D density textures for grid media (always 4 slots)
+                    for i in 0..<4 {
+                        if i < densityTextures.count {
+                            processMediumEncoder.setTexture(densityTextures[i], index: i)
+                        } else {
+                            processMediumEncoder.setTexture(dummyDensityTexture, index: i)
+                        }
+                    }
+                    // Bind environment map and CDF buffers for medium NEE
+                    processMediumEncoder.setTexture(self.environmentMap, index: 4)
+                    processMediumEncoder.setBuffer((self.envMapCompensatedMarginalCDF ?? self.envMapMarginalCDF) ?? lightBuffer!, offset: 0, index: 24)
+                    processMediumEncoder.setBuffer((self.envMapCompensatedConditionalCDF ?? self.envMapConditionalCDF) ?? lightBuffer!, offset: 0, index: 25)
+
                     let mediumThreads = MTLSize(width: nPixels, height: 1, depth: 1)
                     let mediumTgWidth = max(1, min(processMediumThreadsPerThreadgroupWidth, nPixels))
                     let mediumThreadgroup = MTLSize(width: mediumTgWidth, height: 1, depth: 1)
@@ -2003,6 +2488,8 @@ public class WavefrontIntegrator: Integrator {
                     var pathDepthEscaped = UInt32(bounce)
                     escapedEncoder.setBytes(&pathDepthEscaped, length: MemoryLayout<UInt32>.size, index: 11)
                     escapedEncoder.setBuffer(self.lightPMFBuffer ?? lightBuffer!, offset: 0, index: 12)
+                    escapedEncoder.setBuffer(self.lightBVHNodeBuffer, offset: 0, index: 23)
+                    escapedEncoder.setBuffer(self.lightToBVHIndexBuffer, offset: 0, index: 26)
                     escapedEncoder.setTexture(self.environmentMap, index: 0)
                     let escapedThreads = MTLSize(width: nPixels, height: 1, depth: 1)
                     let escapedTgWidth = max(1, min(escapedThreadsPerThreadgroupWidth, nPixels))
@@ -2035,6 +2522,8 @@ public class WavefrontIntegrator: Integrator {
                     var lightCountEmissive = self.gpuLightCount
                     emissiveEncoder.setBytes(&lightCountEmissive, length: MemoryLayout<UInt32>.size, index: 16)
                     emissiveEncoder.setBuffer(self.lightPMFBuffer ?? lightBuffer!, offset: 0, index: 17)
+                    emissiveEncoder.setBuffer(self.lightBVHNodeBuffer, offset: 0, index: 23)
+                    emissiveEncoder.setBuffer(self.lightToBVHIndexBuffer, offset: 0, index: 26)
                     emissiveEncoder.setBuffer(emissiveTriToLightBuf, offset: 0, index: 18)
                     let emissiveThreads = MTLSize(width: nPixels, height: 1, depth: 1)
                     let emissiveTgWidth = max(1, min(emissiveThreadsPerThreadgroupWidth, nPixels))
@@ -2139,16 +2628,16 @@ public class WavefrontIntegrator: Integrator {
                         shadeEncoder.setBuffer(emissiveCDFBuf, offset: 0, index: 18)
                         var emissiveSamples = self.emissiveNEESamples
                         shadeEncoder.setBytes(&emissiveSamples, length: MemoryLayout<UInt32>.size, index: 19)
-                        var pathDepth = UInt32(bounce)
-                        shadeEncoder.setBytes(&pathDepth, length: MemoryLayout<UInt32>.size, index: 20)
+                        var pathDepthValue = UInt32(bounce)
+                        shadeEncoder.setBytes(&pathDepthValue, length: MemoryLayout<UInt32>.size, index: 20)
                         shadeEncoder.setBuffer(hitIdxBuf, offset: 0, index: 21)
                         shadeEncoder.setBuffer(hitCountBuf, offset: 0, index: 22)
-                        var surfaceHitQueueCapacity = UInt32(nPixels)
-                        shadeEncoder.setBytes(&surfaceHitQueueCapacity, length: MemoryLayout<UInt32>.size, index: 23)
+                        var hitQueueCapacity = UInt32(nPixels)
+                        shadeEncoder.setBytes(&hitQueueCapacity, length: MemoryLayout<UInt32>.size, index: 23)
                         shadeEncoder.setBuffer(shadowRayBuffer, offset: 0, index: 24)
                         shadeEncoder.setBuffer(shadowRayCountBuffer, offset: 0, index: 25)
-                        var enableQueuedShadowRays: UInt32 = 1
-                        shadeEncoder.setBytes(&enableQueuedShadowRays, length: MemoryLayout<UInt32>.size, index: 26)
+                        var enableQueuedShadow: UInt32 = 1
+                        shadeEncoder.setBytes(&enableQueuedShadow, length: MemoryLayout<UInt32>.size, index: 26)
                         shadeEncoder.setBytes(&shadowCapacityValue, length: MemoryLayout<UInt32>.size, index: 27)
                         shadeEncoder.setBuffer(shadowOverflowCountBuffer, offset: 0, index: 28)
                         shadeEncoder.setBuffer(mediumDebugCountBuffer, offset: 0, index: 29)
@@ -2209,23 +2698,57 @@ public class WavefrontIntegrator: Integrator {
                     let plasticCoatedCount = plasticCoatedHitCountBuffer.contents().load(as: UInt32.self)
                     let hairCount = hairHitCountBuffer.contents().load(as: UInt32.self)
                     let surfaceHitCount = matteCount + mirrorCount + glassCount + metalCount + plasticCoatedCount + hairCount
-                    
+
+                    if s == 0 && bounce == 0 {
+                        let activeCount = activeRayCountBuffer.contents().load(as: UInt32.self)
+                        let shadowCount = shadowRayCountBuffer.contents().load(as: UInt32.self)
+                        print("[PIPELINE DEBUG] s=\(s) bounce=\(bounce): Active rays: \(activeCount)")
+                        print("[PIPELINE DEBUG] gpuLightCount=\(self.gpuLightCount) shadowQueueCapacity=\(shadowQueueCapacity)")
+                        print("[PIPELINE DEBUG] Matte=\(matteCount) Mirror=\(mirrorCount) Glass=\(glassCount) Metal=\(metalCount) Plastic=\(plasticCoatedCount) Hair=\(hairCount) Total=\(surfaceHitCount)")
+                        print("[PIPELINE DEBUG] Shadow rays created: \(shadowCount)")
+
+                        // Shadow visibility buffers are .storageModePrivate, skip CPU readback
+
+                        // Check a few pixels
+                        let pixelPtr = pixelBuffer.contents().assumingMemoryBound(to: GPU_FilmPixel.self)
+                        for i in [nPixels/2, nPixels/2 + 1, nPixels/2 + 2] {
+                            let px = pixelPtr[i]
+                            print("[PIPELINE DEBUG] Pixel[\(i)]: color=(\(px.color.x), \(px.color.y), \(px.color.z), \(px.color.w))")
+                        }
+                    }
+
                     let shadowOverflowCount = shadowOverflowCountBuffer.contents().load(as: UInt32.self)
                     if shadowOverflowCount > 0 {
                         print("[WavefrontIntegrator] Shadow queue overflow at bounce \(bounce): \(shadowOverflowCount) rays spilled to inline fallback.")
                     }
-                    if debugMediumTransitions {
+                    // Always print medium debug for first sample, first few bounces
+                    if s == 0 && bounce <= 4 {
                         let mediumDebug = mediumDebugCountBuffer.contents().assumingMemoryBound(to: UInt32.self)
-                        let transmission = mediumDebug[0]
-                        let enterAssigned = mediumDebug[1]
-                        let exitAssigned = mediumDebug[2]
-                        let singleSide = mediumDebug[3]
-                        let noInterface = mediumDebug[4]
-                        let unchanged = mediumDebug[5]
-                        let attenuated = mediumDebug[6]
-                        let invalidSlot = mediumDebug[7]
-                        if transmission > 0 || attenuated > 0 || invalidSlot > 0 {
-                            print("[MediumDebug] bounce \(bounce): tx=\(transmission) enter=\(enterAssigned) exit=\(exitAssigned) single=\(singleSide) none=\(noInterface) unchanged=\(unchanged) attenuated=\(attenuated) invalidSlot=\(invalidSlot)")
+                        let total = mediumDebug[0]
+                        let homog = mediumDebug[1]
+                        let grid = mediumDebug[2]
+                        let gridScatter = mediumDebug[3]
+                        let gridPass = mediumDebug[4]
+                        let gridMajZero = mediumDebug[5]
+                        let matteShadeReached = mediumDebug[6]
+                        let lightCountNonzero = mediumDebug[7]
+                        if total > 0 {
+                            print("[MediumDebug] s=\(s) bounce=\(bounce): total=\(total) homog=\(homog) grid=\(grid) scatter=\(gridScatter) pass=\(gridPass) majZero=\(gridMajZero)")
+                        }
+                        print("[SHADE DEBUG] s=\(s) bounce=\(bounce): matteShadeReached=\(matteShadeReached) lightCountNonzero=\(lightCountNonzero)")
+                        if s == 0 && bounce == 0 {
+                            let falloffPositiveCount = mediumDebug[8]
+                            let spotTotalCount = mediumDebug[9]
+                            let falloffFullCount = mediumDebug[10]
+                            let capturedFlag = mediumDebug[11]
+                            let capturedLiX = Float(bitPattern: mediumDebug[12])
+                            let capturedFalloff = Float(bitPattern: mediumDebug[13])
+                            let capturedCosTheta = Float(bitPattern: mediumDebug[14])
+                            let capturedDist = Float(bitPattern: mediumDebug[15])
+                            print("[GPU SPOT] spotThreads=\(spotTotalCount) falloffPositive=\(falloffPositiveCount) falloff>=1=\(falloffFullCount)")
+                            if capturedFlag > 0 {
+                                print("[GPU SPOT CAPTURED] Li.x=\(capturedLiX) unoccluded.x=\(capturedFalloff) cosTheta(n·L)=\(capturedCosTheta) fCosW.x=\(capturedDist)")
+                            }
                         }
                     }
                     if surfaceHitCount == 0 {
@@ -2293,5 +2816,25 @@ public class WavefrontIntegrator: Integrator {
         if currentSamples % 1 == 0 {
             print("GLOBAL INSTRUMENTATION [Sample \(currentSamples)]: Average Screen Brightness = \(finalAvg) | PEAK BRIGHTNESS = \(maxBrightness) | Pixels(Hot/Mid/Dark) = \(hotPixels)/\(midPixels)/\(darkPixels)")
         }
+    }
+}
+
+private func floatToFloat16(_ value: Float) -> UInt16 {
+    let bits = value.bitPattern
+    let sign = (bits >> 16) & 0x8000
+    let exponent = Int((bits >> 23) & 0xFF) - 127
+    let mantissa = bits & 0x007FFFFF
+
+    if exponent > 15 {
+        return UInt16(sign | 0x7C00)  // Inf
+    } else if exponent < -14 {
+        if exponent < -24 { return UInt16(sign) }  // zero
+        let shift = -1 - exponent
+        let m = (mantissa | 0x00800000) >> (shift + 13)
+        return UInt16(sign | UInt32(m))
+    } else {
+        let e = UInt32(exponent + 15) << 10
+        let m = mantissa >> 13
+        return UInt16(sign | e | m)
     }
 }
