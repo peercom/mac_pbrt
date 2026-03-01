@@ -1590,12 +1590,22 @@ public class WavefrontIntegrator: Integrator {
             if gatheredInstances.isEmpty { return }
             self.textures = gatheredTextures
 
+            // Free CPU-side MIPMap texture cache — GPU textures have the data now
+            clearMIPMapCache()
+
             // Create global geometry buffers
             print("[Memory Tracker] Allocating Metal Geometry Buffers...")
             self.vertexBuffer = context.device.makeBuffer(bytes: allVertices, length: allVertices.count * MemoryLayout<Point3f>.stride, options: .storageModeShared)
             self.normalBuffer = context.device.makeBuffer(bytes: allNormals, length: allNormals.count * MemoryLayout<Normal3f>.stride, options: .storageModeShared)
             self.indexBuffer = context.device.makeBuffer(bytes: allIndices, length: allIndices.count * MemoryLayout<UInt32>.stride, options: .storageModeShared)
             self.uvBuffer = context.device.makeBuffer(bytes: allUVs, length: allUVs.count * MemoryLayout<simd_float2>.stride, options: .storageModeShared)
+
+            // Free CPU-side normals and UVs — makeBuffer already copied the data
+            let normalsMB = Double(allNormals.count * MemoryLayout<Normal3f>.stride) / (1024 * 1024)
+            let uvsMB = Double(allUVs.count * MemoryLayout<simd_float2>.stride) / (1024 * 1024)
+            allNormals = []
+            allUVs = []
+            print("[Memory] Freed CPU normals (\(String(format: "%.1f", normalsMB)) MB) and UVs (\(String(format: "%.1f", uvsMB)) MB)")
 
             // Create material buffer
             if gpuMaterials.isEmpty {
@@ -1706,6 +1716,13 @@ public class WavefrontIntegrator: Integrator {
             }
             self.emissivePrimitiveCount = UInt32(emissivePrimitiveToLightIndex.count)
 
+            // Free CPU-side vertices and indices — no longer needed after emissive triangle building
+            let verticesMB = Double(allVertices.count * MemoryLayout<Point3f>.stride) / (1024 * 1024)
+            let indicesMB = Double(allIndices.count * MemoryLayout<UInt32>.stride) / (1024 * 1024)
+            allVertices = []
+            allIndices = []
+            print("[Memory] Freed CPU vertices (\(String(format: "%.1f", verticesMB)) MB) and indices (\(String(format: "%.1f", indicesMB)) MB)")
+
             var emissiveEmitterCosThetaO = [Float](repeating: 1.0, count: emissiveEmitterTotalArea.count)
             for i in gpuEmissiveTriangles.indices {
                 let slot = Int(gpuEmissiveTriangles[i].padding.y)
@@ -1814,6 +1831,11 @@ public class WavefrontIntegrator: Integrator {
                             self.environmentMap = tex
                             let sizeMB = Double(pixelCount * 8) / (1024 * 1024)
                             print("[WavefrontIntegrator] Loaded HDR Environment Map from CPU cache as rgba16Float. Size: \(res.x)x\(res.y), Max Lum: \(maxLum), \(String(format: "%.1f", sizeMB)) MB")
+
+                            // Free CPU-side env map pixels — GPU texture has the data now
+                            let pixelsMB = Double(imageLight.imagePixels.count * MemoryLayout<simd_float4>.stride) / (1024 * 1024)
+                            imageLight.imagePixels = []
+                            print("[Memory] Freed CPU env map pixels (\(String(format: "%.1f", pixelsMB)) MB)")
                         }
                     } else if let infLight = envLight as? InfiniteAreaLight {
                         let file = infLight.filename ?? ""
