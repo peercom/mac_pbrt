@@ -48,6 +48,56 @@ public class SceneBuilder {
             let medium = HomogeneousMedium(sigma_a: sigma_a, sigma_s: sigma_s, g: g)
             namedMedia[name] = medium
             print("Registered Medium: '\(name)' of type '\(type)'")
+        } else if type == "uniformgrid" {
+            let sigma_a = (params["sigma_a"] as? Spectrumf) ?? Spectrumf(constant: 0.0011)
+            let sigma_s = (params["sigma_s"] as? Spectrumf) ?? Spectrumf(constant: 0.255)
+            let g = (params["g"] as? Float) ?? 0.0
+            let scale = (params["scale"] as? Float) ?? 1.0
+
+            guard let density = params["density"] as? [Float], !density.isEmpty else {
+                warnUnimplemented("uniformgrid medium '\(name)' missing density array")
+                return
+            }
+
+            var nx = (params["nx"] as? Int) ?? 0
+            var ny = (params["ny"] as? Int) ?? 0
+            var nz = (params["nz"] as? Int) ?? 0
+
+            if nx == 0 || ny == 0 || nz == 0 {
+                let cubeRoot = Int(round(pow(Double(density.count), 1.0 / 3.0)))
+                if cubeRoot * cubeRoot * cubeRoot == density.count {
+                    nx = cubeRoot; ny = cubeRoot; nz = cubeRoot
+                } else {
+                    print("Warning: uniformgrid '\(name)' density count \(density.count) is not a perfect cube, cannot infer dimensions")
+                    return
+                }
+            }
+
+            guard nx * ny * nz == density.count else {
+                print("Warning: uniformgrid '\(name)' density count \(density.count) != nx*ny*nz (\(nx)*\(ny)*\(nz)=\(nx*ny*nz))")
+                return
+            }
+
+            // p0/p1 define the grid bounding box in local space (default [0,0,0]-[1,1,1])
+            let p0: Point3f = (params["p0"] as? Point3f) ?? Point3f(0, 0, 0)
+            let p1: Point3f = (params["p1"] as? Point3f) ?? Point3f(1, 1, 1)
+
+            // mediumToWorld maps [0,1]^3 → world:
+            //   first Scale by (p1-p0), then Translate by p0, then apply CTM
+            let ctm = state.graphicsState.currentTransform
+            let sx = p1.x - p0.x
+            let sy = p1.y - p0.y
+            let sz = p1.z - p0.z
+            let localToWorld = ctm * Transform.translate(Vector3f(p0.x, p0.y, p0.z))
+                                    * Transform.scale(sx, sy, sz)
+            let mediumToWorld = localToWorld.m.toSIMD4x4()
+            let worldToMedium = localToWorld.inverse().m.toSIMD4x4()
+
+            let medium = GridMedium(sigma_a: sigma_a, sigma_s: sigma_s, g: g,
+                                    densityGrid: density, nx: nx, ny: ny, nz: nz,
+                                    mediumToWorld: mediumToWorld, worldToMedium: worldToMedium, scale: scale)
+            namedMedia[name] = medium
+            print("Registered Grid Medium: '\(name)' \(nx)x\(ny)x\(nz), scale=\(scale), maxDensity=\(medium.maxDensity)")
         } else {
             warnUnimplemented("Medium type '\(type)'")
         }
@@ -61,18 +111,19 @@ public class SceneBuilder {
     
     public func makeMaterial(type: String, params: [String: Any]) -> Material {
         print("makeMaterial called for type: '\(type)'")
+        let material: Material
         if type == "mirror" {
             let kr = getSpectrumTexture(name: "Kr", params: params, defaultVal: Spectrumf(constant: 1))
-            return MirrorMaterial(kr: kr)
+            material = MirrorMaterial(kr: kr)
         } else if type == "subsurface" {
             let sigma = getFloatTexture(name: "sigma", params: params, defaultVal: 0.0)
             if let texName = paramValue("reflectance", params: params) as? String, let tex = namedSpectrumTextures[texName] {
-                return MatteMaterial(kd: tex, sigma: sigma)
+                material = MatteMaterial(kd: tex, sigma: sigma)
             } else if let val = paramValue("reflectance", params: params) as? Spectrumf {
-                return MatteMaterial(kd: ConstantTexture(value: val), sigma: sigma)
+                material = MatteMaterial(kd: ConstantTexture(value: val), sigma: sigma)
             } else {
                 let kd = getSpectrumTexture(name: "Kd", params: params, defaultVal: Spectrumf(constant: 0.5))
-                return MatteMaterial(kd: kd, sigma: sigma)
+                material = MatteMaterial(kd: kd, sigma: sigma)
             }
         } else if type == "metal" {
             let eta = getSpectrumTexture(name: "eta", params: params, defaultVal: Spectrumf(values: [0.15, 0.15, 0.15, 1.0])) // copper-ish fallback
@@ -80,7 +131,7 @@ public class SceneBuilder {
             let uRoughness = getFloatTexture(name: "uroughness", params: params, defaultVal: 0.0)
             let vRoughness = getFloatTexture(name: "vroughness", params: params, defaultVal: 0.0)
             let remap = (params["remaproughness"] as? Bool) ?? true
-            return MetalMaterial(eta: eta, k: k, uRoughness: uRoughness, vRoughness: vRoughness, remapRoughness: remap)
+            material = MetalMaterial(eta: eta, k: k, uRoughness: uRoughness, vRoughness: vRoughness, remapRoughness: remap)
         } else if type == "glass" {
             let kr = getSpectrumTexture(name: "Kr", params: params, defaultVal: Spectrumf(constant: 1.0))
             let kt = getSpectrumTexture(name: "Kt", params: params, defaultVal: Spectrumf(constant: 1.0))
@@ -89,8 +140,8 @@ public class SceneBuilder {
             let index = getFloatTexture(name: "eta", params: params, defaultVal: 1.5)
             let etaSpectrum = getSpectrumTexture(name: "eta", params: params, defaultVal: Spectrumf(constant: 1.5))
             let remap = (params["remaproughness"] as? Bool) ?? true
-            return GlassMaterial(kr: kr, kt: kt, uRoughness: uRoughness, vRoughness: vRoughness, index: index, etaSpectrum: etaSpectrum, remapRoughness: remap)
-        } else if type == "diffuse" || type == "matte" {
+            material = GlassMaterial(kr: kr, kt: kt, uRoughness: uRoughness, vRoughness: vRoughness, index: index, etaSpectrum: etaSpectrum, remapRoughness: remap)
+        } else if type == "diffuse" || type == "matte" || type == "diffusetransmission" {
             var kd = getSpectrumTexture(name: "Kd", params: params, defaultVal: Spectrumf(constant: 0.5))
             if paramValue("Kd", params: params) == nil && paramValue("reflectance", params: params) != nil {
                 kd = getSpectrumTexture(name: "reflectance", params: params, defaultVal: Spectrumf(constant: 0.5))
@@ -100,7 +151,7 @@ public class SceneBuilder {
             if paramValue("sigma", params: params) == nil && paramValue("roughness", params: params) != nil {
                 sigma = getFloatTexture(name: "roughness", params: params, defaultVal: 0.0)
             }
-            return MatteMaterial(kd: kd, sigma: sigma)
+            material = MatteMaterial(kd: kd, sigma: sigma)
         } else if type == "dielectric" {
             let eta = getFloatTexture(name: "eta", params: params, defaultVal: 1.5)
             let etaSpectrum = getSpectrumTexture(name: "eta", params: params, defaultVal: Spectrumf(constant: 1.5))
@@ -115,38 +166,90 @@ public class SceneBuilder {
             if paramValue("vroughness", params: params) == nil {
                 vRoughness = getFloatTexture(name: "roughness", params: params, defaultVal: 0.0)
             }
-            return GlassMaterial(kr: ConstantTexture(value: Spectrumf(constant: 1.0)), kt: ConstantTexture(value: Spectrumf(constant: 1.0)), uRoughness: uRoughness, vRoughness: vRoughness, index: eta, etaSpectrum: etaSpectrum, remapRoughness: remap)
+            material = GlassMaterial(kr: ConstantTexture(value: Spectrumf(constant: 1.0)), kt: ConstantTexture(value: Spectrumf(constant: 1.0)), uRoughness: uRoughness, vRoughness: vRoughness, index: eta, etaSpectrum: etaSpectrum, remapRoughness: remap)
         } else if type == "thindielectric" {
             let eta = getFloatTexture(name: "eta", params: params, defaultVal: 1.5)
-            return ThinDielectricMaterial(index: eta)
+            material = ThinDielectricMaterial(index: eta)
         } else if type == "conductor" {
             let eta = getSpectrumTexture(name: "eta", params: params, defaultVal: Spectrumf(values: [0.15, 0.15, 0.15, 1.0]))
             let k = getSpectrumTexture(name: "k", params: params, defaultVal: Spectrumf(values: [3.0, 3.0, 3.0, 1.0]))
             let uRoughness = getFloatTexture(name: "uroughness", params: params, defaultVal: 0.0)
             let vRoughness = getFloatTexture(name: "vroughness", params: params, defaultVal: 0.0)
             let remap = (params["remaproughness"] as? Bool) ?? true
-            return MetalMaterial(eta: eta, k: k, uRoughness: uRoughness, vRoughness: vRoughness, remapRoughness: remap)
+            material = MetalMaterial(eta: eta, k: k, uRoughness: uRoughness, vRoughness: vRoughness, remapRoughness: remap)
         } else if type == "coatedconductor" {
-            // Map coatedconductor to MetalMaterial to handle metallic base
-            var eta = getSpectrumTexture(name: "conductor.eta", params: params, defaultVal: Spectrumf(values: [0.15, 0.15, 0.15, 1.0]))
-            if paramValue("conductor.eta", params: params) == nil { eta = getSpectrumTexture(name: "eta", params: params, defaultVal: Spectrumf(values: [0.15, 0.15, 0.15, 1.0])) }
-            var k = getSpectrumTexture(name: "conductor.k", params: params, defaultVal: Spectrumf(values: [3.0, 3.0, 3.0, 1.0]))
-            if paramValue("conductor.k", params: params) == nil { k = getSpectrumTexture(name: "k", params: params, defaultVal: Spectrumf(values: [3.0, 3.0, 3.0, 1.0])) }
-            var roughness = getFloatTexture(name: "conductor.roughness", params: params, defaultVal: 0.0)
-            if paramValue("conductor.roughness", params: params) == nil { roughness = getFloatTexture(name: "roughness", params: params, defaultVal: 0.0) }
-            
+            // Conductor base eta/k
+            let defaultCuEta = Spectrumf(values: [0.15, 0.15, 0.15, 1.0])
+            let defaultCuK = Spectrumf(values: [3.0, 3.0, 3.0, 1.0])
+            var cEta: Texture<Spectrumf>
+            if paramValue("conductor.eta", params: params) != nil {
+                cEta = getSpectrumTexture(name: "conductor.eta", params: params, defaultVal: defaultCuEta)
+            } else {
+                cEta = getSpectrumTexture(name: "eta", params: params, defaultVal: defaultCuEta)
+            }
+            var cK: Texture<Spectrumf>
+            if paramValue("conductor.k", params: params) != nil {
+                cK = getSpectrumTexture(name: "conductor.k", params: params, defaultVal: defaultCuK)
+            } else {
+                cK = getSpectrumTexture(name: "k", params: params, defaultVal: defaultCuK)
+            }
+
+            // Conductor base roughness
+            var condUR: Texture<Float>
+            var condVR: Texture<Float>
+            if paramValue("conductor.uroughness", params: params) != nil || paramValue("conductor.vroughness", params: params) != nil {
+                condUR = getFloatTexture(name: "conductor.uroughness", params: params, defaultVal: 0.0)
+                condVR = getFloatTexture(name: "conductor.vroughness", params: params, defaultVal: 0.0)
+            } else if paramValue("conductor.roughness", params: params) != nil {
+                condUR = getFloatTexture(name: "conductor.roughness", params: params, defaultVal: 0.0)
+                condVR = condUR
+            } else if paramValue("roughness", params: params) != nil {
+                condUR = getFloatTexture(name: "roughness", params: params, defaultVal: 0.0)
+                condVR = condUR
+            } else {
+                condUR = getFloatTexture(name: "conductor.roughness", params: params, defaultVal: 0.0)
+                condVR = condUR
+            }
+
+            // Interface (coating) roughness
+            var intUR: Texture<Float>
+            var intVR: Texture<Float>
+            if paramValue("interface.uroughness", params: params) != nil || paramValue("interface.vroughness", params: params) != nil {
+                intUR = getFloatTexture(name: "interface.uroughness", params: params, defaultVal: 0.0)
+                intVR = getFloatTexture(name: "interface.vroughness", params: params, defaultVal: 0.0)
+            } else if paramValue("interface.roughness", params: params) != nil {
+                intUR = getFloatTexture(name: "interface.roughness", params: params, defaultVal: 0.0)
+                intVR = intUR
+            } else {
+                intUR = getFloatTexture(name: "interface.roughness", params: params, defaultVal: 0.0)
+                intVR = intUR
+            }
+
+            let thickness = getFloatTexture(name: "thickness", params: params, defaultVal: 0.01)
+            let intEta = getFloatTexture(name: "interface.eta", params: params, defaultVal: 1.5)
+            let ccAlbedo = getSpectrumTexture(name: "albedo", params: params, defaultVal: Spectrumf(constant: 0.0))
+            let ccG = getFloatTexture(name: "g", params: params, defaultVal: 0.0)
+            let maxDepth = (params["maxdepth"] as? Int) ?? 10
+            let nSamples = (params["nsamples"] as? Int) ?? 1
             let remap = (params["remaproughness"] as? Bool) ?? true
-            return MetalMaterial(eta: eta, k: k, uRoughness: roughness, vRoughness: roughness, remapRoughness: remap)
+
+            material = CoatedConductorMaterial(
+                conductorEta: cEta, conductorK: cK,
+                conductorURoughness: condUR, conductorVRoughness: condVR,
+                interfaceURoughness: intUR, interfaceVRoughness: intVR,
+                thickness: thickness, interfaceEta: intEta,
+                albedo: ccAlbedo, g: ccG,
+                maxDepth: maxDepth, nSamples: nSamples, remapRoughness: remap)
         } else if type == "coateddiffuse" {
             let reflectance = getSpectrumTexture(name: "reflectance", params: params, defaultVal: Spectrumf(constant: 0.5))
-            
+
             var ur = getFloatTexture(name: "uroughness", params: params, defaultVal: 0.0)
             var vr = getFloatTexture(name: "vroughness", params: params, defaultVal: 0.0)
             if paramValue("roughness", params: params) != nil {
                 ur = getFloatTexture(name: "roughness", params: params, defaultVal: 0.0)
                 vr = ur
             }
-            
+
             let thickness = getFloatTexture(name: "thickness", params: params, defaultVal: 0.01)
             let eta = getFloatTexture(name: "eta", params: params, defaultVal: 1.5)
             let albedo = getSpectrumTexture(name: "albedo", params: params, defaultVal: Spectrumf(constant: 0.0))
@@ -154,8 +257,8 @@ public class SceneBuilder {
             let maxDepth = (params["maxdepth"] as? Int) ?? 10
             let nSamples = (params["nsamples"] as? Int) ?? 1
             let remap = (params["remaproughness"] as? Bool) ?? true
-            
-            return CoatedDiffuseMaterial(reflectance: reflectance, uRoughness: ur, vRoughness: vr, thickness: thickness, eta: eta, albedo: albedo, g: g, maxDepth: maxDepth, nSamples: nSamples, remapRoughness: remap)
+
+            material = CoatedDiffuseMaterial(reflectance: reflectance, uRoughness: ur, vRoughness: vr, thickness: thickness, eta: eta, albedo: albedo, g: g, maxDepth: maxDepth, nSamples: nSamples, remapRoughness: remap)
         } else if type == "hair" {
             var sigmaA: Texture<Spectrumf>? = nil
             if paramValue("sigma_a", params: params) != nil {
@@ -173,51 +276,75 @@ public class SceneBuilder {
             if paramValue("pheomelanin", params: params) != nil {
                 pheomelanin = getFloatTexture(name: "pheomelanin", params: params, defaultVal: 0.0)
             }
-            
+
             let eta = getFloatTexture(name: "eta", params: params, defaultVal: 1.55)
             let betaM = getFloatTexture(name: "beta_m", params: params, defaultVal: 0.3)
             let betaN = getFloatTexture(name: "beta_n", params: params, defaultVal: 0.3)
             let alpha = getFloatTexture(name: "alpha", params: params, defaultVal: 2.0)
-            
-            return HairMaterial(sigmaA: sigmaA, color: color, eumelanin: eumelanin, pheomelanin: pheomelanin, eta: eta, betaM: betaM, betaN: betaN, alpha: alpha)
+
+            material = HairMaterial(sigmaA: sigmaA, color: color, eumelanin: eumelanin, pheomelanin: pheomelanin, eta: eta, betaM: betaM, betaN: betaN, alpha: alpha)
         } else if type == "mix" {
             let amount = getFloatTexture(name: "amount", params: params, defaultVal: 0.5)
-            
+
             if let matNames = params["materials"] as? [String] {
                 if matNames.count >= 2 {
                     let m1name = matNames[0]
                     let m2name = matNames[1]
-                    
+
                     let fallbackMat = MatteMaterial(kd: ConstantTexture(value: Spectrumf(constant: 0.5)), sigma: ConstantTexture(value: 0.0))
                     let m1 = namedMaterials[m1name] ?? fallbackMat
                     let m2 = namedMaterials[m2name] ?? fallbackMat
-                    
-                    return MixMaterial(m1: m1, m2: m2, amount: amount)
+
+                    material = MixMaterial(m1: m1, m2: m2, amount: amount)
                 } else if matNames.count == 1 {
-                    return namedMaterials[matNames[0]] ?? MatteMaterial(kd: ConstantTexture(value: Spectrumf(constant: 0.5)), sigma: ConstantTexture(value: 0.0))
+                    material = namedMaterials[matNames[0]] ?? MatteMaterial(kd: ConstantTexture(value: Spectrumf(constant: 0.5)), sigma: ConstantTexture(value: 0.0))
+                } else {
+                    material = MatteMaterial(kd: ConstantTexture(value: Spectrumf(constant: 0.5)), sigma: ConstantTexture(value: 0.0))
                 }
+            } else {
+                material = MatteMaterial(kd: ConstantTexture(value: Spectrumf(constant: 0.5)), sigma: ConstantTexture(value: 0.0))
             }
-            return MatteMaterial(kd: ConstantTexture(value: Spectrumf(constant: 0.5)), sigma: ConstantTexture(value: 0.0))
+        } else if type == "interface" || type == "none" || type.isEmpty {
+            // Transparent medium boundary — glass with eta=1.0 (no Fresnel reflection)
+            material = GlassMaterial(
+                kr: ConstantTexture(value: Spectrumf(constant: 1.0)),
+                kt: ConstantTexture(value: Spectrumf(constant: 1.0)),
+                uRoughness: ConstantTexture(value: 0.0),
+                vRoughness: ConstantTexture(value: 0.0),
+                index: ConstantTexture(value: 1.0),
+                etaSpectrum: ConstantTexture(value: Spectrumf(constant: 1.0)),
+                remapRoughness: false)
         } else {
             // Default to parsed reflectance if available
             if let paramsRefl = params["reflectance"] as? Spectrumf {
-                return MatteMaterial(kd: ConstantTexture(value: paramsRefl), sigma: ConstantTexture(value: 0.0))
+                material = MatteMaterial(kd: ConstantTexture(value: paramsRefl), sigma: ConstantTexture(value: 0.0))
+            } else {
+                warnUnimplemented("Material '\(type)'")
+
+                // Otherwise, deterministic color based on type/name hash, to make objects visible
+                var hash: UInt32 = 5381
+                for char in type.utf8 {
+                    hash = ((hash &<< 5) &+ hash) &+ UInt32(char)
+                }
+                let r = Float((hash & 0xFF0000) >> 16) / 255.0
+                let g = Float((hash & 0x00FF00) >> 8) / 255.0
+                let b = Float(hash & 0x0000FF) / 255.0
+                let spec = Spectrumf(values: [r * 0.8 + 0.2, g * 0.8 + 0.2, b * 0.8 + 0.2, 1.0])
+
+                material = MatteMaterial(kd: ConstantTexture(value: spec), sigma: ConstantTexture(value: 0.0))
             }
-            
-            warnUnimplemented("Material '\(type)'")
-            
-            // Otherwise, deterministic color based on type/name hash, to make objects visible
-            var hash: UInt32 = 5381
-            for char in type.utf8 {
-                hash = ((hash &<< 5) &+ hash) &+ UInt32(char)
-            }
-            let r = Float((hash & 0xFF0000) >> 16) / 255.0
-            let g = Float((hash & 0x00FF00) >> 8) / 255.0
-            let b = Float(hash & 0x0000FF) / 255.0
-            let spec = Spectrumf(values: [r * 0.8 + 0.2, g * 0.8 + 0.2, b * 0.8 + 0.2, 1.0])
-            
-            return MatteMaterial(kd: ConstantTexture(value: spec), sigma: ConstantTexture(value: 0.0))
         }
+
+        // Look up displacement/bump map texture and attach to material
+        if let dispTexName = paramValue("displacement", params: params) as? String,
+           let dispTex = namedFloatTextures[dispTexName] {
+            material.displacement = dispTex
+        } else if let bumpTexName = paramValue("bumpmap", params: params) as? String,
+                  let bumpTex = namedFloatTextures[bumpTexName] {
+            material.displacement = bumpTex
+        }
+
+        return material
     }
     
     private func getFloatTexture(name: String, params: [String: Any], defaultVal: Float) -> Texture<Float> {
@@ -302,6 +429,13 @@ public class SceneBuilder {
             let tex1 = getSpectrumTexture(name: "tex1", params: params, defaultVal: Spectrumf(constant: 1.0))
             let tex2 = getSpectrumTexture(name: "tex2", params: params, defaultVal: Spectrumf(constant: 0.0))
             return CheckerboardTexture<Spectrumf>(mapping: mapping, tex1: tex1, tex2: tex2)
+        } else if texClass == "mix" {
+            let tex1 = getSpectrumTexture(name: "tex1", params: params, defaultVal: Spectrumf(constant: 0.0))
+            let tex2 = getSpectrumTexture(name: "tex2", params: params, defaultVal: Spectrumf(constant: 1.0))
+            let amount = getFloatTexture(name: "amount", params: params, defaultVal: 0.5)
+            return MixTexture<Spectrumf>(tex1: tex1, tex2: tex2, amount: amount, lerp: { t1, t2, a in
+                t1 * (1.0 - a) + t2 * a
+            })
         }
         warnUnimplemented("Spectrum Texture '\(texClass)'")
         return ConstantTexture(value: Spectrumf(constant: 0.5))
@@ -335,6 +469,21 @@ public class SceneBuilder {
             let tex1 = getFloatTexture(name: "tex1", params: params, defaultVal: 1.0)
             let tex2 = getFloatTexture(name: "tex2", params: params, defaultVal: 0.0)
             return CheckerboardTexture<Float>(mapping: mapping, tex1: tex1, tex2: tex2)
+        } else if texClass == "mix" {
+            let tex1 = getFloatTexture(name: "tex1", params: params, defaultVal: 0.0)
+            let tex2 = getFloatTexture(name: "tex2", params: params, defaultVal: 1.0)
+            let amount = getFloatTexture(name: "amount", params: params, defaultVal: 0.5)
+            return MixTexture<Float>(tex1: tex1, tex2: tex2, amount: amount, lerp: { t1, t2, a in
+                t1 * (1.0 - a) + t2 * a
+            })
+        } else if texClass == "wrinkled" {
+            let octaves = (params["octaves"] as? Int) ?? 8
+            let roughness = (params["roughness"] as? Float) ?? 0.5
+            return WrinkledTexture(textureToWorld: state.graphicsState.currentTransform, octaves: octaves, omega: roughness)
+        } else if texClass == "fbm" {
+            let octaves = (params["octaves"] as? Int) ?? 8
+            let roughness = (params["roughness"] as? Float) ?? 0.5
+            return FBmTexture(textureToWorld: state.graphicsState.currentTransform, octaves: octaves, omega: roughness)
         }
         warnUnimplemented("Float Texture '\(texClass)'")
         return ConstantTexture(value: 1.0)
@@ -489,11 +638,18 @@ public class SceneBuilder {
             
             let matName = state.graphicsState.currentMaterial
             let material = namedMaterials[matName] ?? makeMaterial(type: matName, params: [:])
-            
+            if let alphaTexName = paramValue("alpha", params: params) as? String,
+               let alphaTex = namedFloatTextures[alphaTexName] {
+                material.alphaTexture = alphaTex
+            }
+
             var areaEmission: Spectrumf? = nil
             var areaTwoSided = false
             if let lightParams = state.graphicsState.currentAreaLight {
-                areaEmission = (lightParams["L"] as? Spectrumf) ?? Spectrumf(constant: 400.0)
+                var L = (lightParams["L"] as? Spectrumf) ?? Spectrumf(constant: 400.0)
+                let scale = (lightParams["scale"] as? Float) ?? 1.0
+                L = L * lightScale(params: lightParams, paramName: "L", scale: scale)
+                areaEmission = L
                 areaTwoSided = (lightParams["twosided"] as? Bool) ?? false
             }
 
@@ -569,7 +725,10 @@ public class SceneBuilder {
                 var areaEmission: Spectrumf? = nil
                 var areaTwoSided = false
                 if let lightParams = state.graphicsState.currentAreaLight {
-                    areaEmission = (lightParams["L"] as? Spectrumf) ?? Spectrumf(constant: 400.0)
+                    var L = (lightParams["L"] as? Spectrumf) ?? Spectrumf(constant: 400.0)
+                    let scale = (lightParams["scale"] as? Float) ?? 1.0
+                    L = L * lightScale(params: lightParams, paramName: "L", scale: scale)
+                    areaEmission = L
                     areaTwoSided = (lightParams["twosided"] as? Bool) ?? false
                 }
 
@@ -618,12 +777,20 @@ public class SceneBuilder {
             
             let matName = state.graphicsState.currentMaterial
             let material = namedMaterials[matName] ?? makeMaterial(type: matName, params: [:])
-            print("Binding PLYMesh to material: \(matName) -> \(material)")
-            
+            // Attach alpha texture from shape params to material
+            if let alphaTexName = paramValue("alpha", params: params) as? String,
+               let alphaTex = namedFloatTextures[alphaTexName] {
+                material.alphaTexture = alphaTex
+            }
+            print("Binding PLYMesh to material: \(matName) -> \(material), alpha=\(material.alphaTexture != nil)")
+
             var areaEmission: Spectrumf? = nil
             var areaTwoSided = false
             if let lightParams = state.graphicsState.currentAreaLight {
-                areaEmission = (lightParams["L"] as? Spectrumf) ?? Spectrumf(constant: 400.0)
+                var L = (lightParams["L"] as? Spectrumf) ?? Spectrumf(constant: 400.0)
+                let scale = (lightParams["scale"] as? Float) ?? 1.0
+                L = L * lightScale(params: lightParams, paramName: "L", scale: scale)
+                areaEmission = L
                 areaTwoSided = (lightParams["twosided"] as? Bool) ?? false
             }
             let meshPrim = MeshPrimitive(mesh: mesh,
@@ -658,7 +825,7 @@ public class SceneBuilder {
             if let lightParams = state.graphicsState.currentAreaLight {
                 var L = (lightParams["L"] as? Spectrumf) ?? Spectrumf(constant: 400.0)
                 let scale = (lightParams["scale"] as? Float) ?? 1.0
-                L = L * normalizeLightPower(L, scale)
+                L = L * lightScale(params: lightParams, paramName: "L", scale: scale)
                 let twoSided = (lightParams["twosided"] as? Bool) ?? false
                 let light = DiffuseAreaLight(Lemit: L, shape: s, twoSided: twoSided)
                 areaLight = light
@@ -687,21 +854,34 @@ public class SceneBuilder {
         return originalScale / 106.856895
     }
 
+    /// For blackbody spectra, fromInterleavedSpectrum already normalizes by CIE yIntegral (~106.856).
+    /// So we only need to apply the user's scale — no additional division by 106.856.
+    private func lightScale(params: [String: Any], paramName: String, scale: Float) -> Float {
+        if params["__blackbody_\(paramName)"] != nil {
+            return scale
+        }
+        return scale / 106.856895
+    }
+
     public func addLightSource(type: String, params: [String: Any]) {
         let currentTransform = state.graphicsState.currentTransform
-        
+        let isBlackbodyI = params["__blackbody_I"] != nil
+        let isBlackbodyL = params["__blackbody_L"] != nil
+        print("[Light] type=\(type), isBlackbodyI=\(isBlackbodyI), isBlackbodyL=\(isBlackbodyL), scale=\(params["scale"] ?? "nil")")
+
         switch type {
         case "point":
             var I = (params["I"] as? Spectrumf) ?? Spectrumf(constant: 1)
             let scale = (params["scale"] as? Float) ?? 1.0
-            I = I * normalizeLightPower(I, scale)
+            I = I * lightScale(params: params, paramName: "I", scale: scale)
             let from = (params["from"] as? Point3f) ?? Point3f(0, 0, 0)
             let pLight = currentTransform.apply(from)
+            print("  [Point] pos=\(pLight), I=\(I.toSIMD3())")
             lights.append(PointLight(pLight: pLight, i: I))
         case "distant":
             var L = (params["L"] as? Spectrumf) ?? Spectrumf(constant: 1)
             let scale = (params["scale"] as? Float) ?? 1.0
-            L = L * normalizeLightPower(L, scale)
+            L = L * lightScale(params: params, paramName: "L", scale: scale)
             let from = (params["from"] as? Point3f) ?? Point3f(0, 0, 0)
             let to = (params["to"] as? Point3f) ?? Point3f(0, 0, 1)
             // Transform directly applying to direction in parser world space
@@ -721,17 +901,18 @@ public class SceneBuilder {
                 }
             }
             if let fn = filename {
-                let light = ImageInfiniteLight(lightToWorld: currentTransform, L: L * normalizeLightPower(L, scale), filename: fn)
+                let light = ImageInfiniteLight(lightToWorld: currentTransform, L: L * lightScale(params: params, paramName: "L", scale: scale), filename: fn)
                 lights.append(light)
             } else {
-                L = L * normalizeLightPower(L, scale)
+                L = L * lightScale(params: params, paramName: "L", scale: scale)
+                print("  [Infinite] L=\(L.toSIMD3())")
                 let light = InfiniteAreaLight(lightToWorld: currentTransform, L: L, filename: nil)
                 lights.append(light)
             }
         case "spot":
             var I = (params["I"] as? Spectrumf) ?? Spectrumf(constant: 1)
             let scale = (params["scale"] as? Float) ?? 1.0
-            I = I * normalizeLightPower(I, scale)
+            I = I * lightScale(params: params, paramName: "I", scale: scale)
             let coneAngle = (params["coneangle"] as? Float) ?? 30.0
             let coneDelta = (params["conedeltaangle"] as? Float) ?? 5.0
             let from = (params["from"] as? Point3f) ?? Point3f(0, 0, 0)
@@ -751,11 +932,12 @@ public class SceneBuilder {
             let objToWorld = currentTransform * T * Transform(R)
             
             let light = SpotLight(pObjToWorld: objToWorld, I: I, totalWidth: coneAngle, falloffStart: coneAngle - coneDelta)
+            print("  [Spot] pos=\(light.pLight), I=\(I.toSIMD3()), cone=\(coneAngle), from=\(from), to=\(to)")
             lights.append(light)
         case "goniometric":
             var I = (params["I"] as? Spectrumf) ?? Spectrumf(constant: 1)
             let scale = (params["scale"] as? Float) ?? 1.0
-            I = I * normalizeLightPower(I, scale)
+            I = I * lightScale(params: params, paramName: "I", scale: scale)
             var filename: String = ""
             if let texName = params["mapname"] as? String {
                 filename = texName
@@ -768,7 +950,7 @@ public class SceneBuilder {
         case "projection":
             var I = (params["I"] as? Spectrumf) ?? Spectrumf(constant: 1)
             let scale = (params["scale"] as? Float) ?? 1.0
-            I = I * normalizeLightPower(I, scale)
+            I = I * lightScale(params: params, paramName: "I", scale: scale)
             let fov = (params["fov"] as? Float) ?? 45.0
             var filename: String = ""
             if let texName = params["mapname"] as? String {
@@ -813,6 +995,24 @@ public class SceneBuilder {
             let yradius = (params["yradius"] as? Float) ?? 2.0
             self.pixelFilter = TriangleFilter(radius: simd_float2(xradius, yradius))
             print("Configured TriangleFilter with radius [\(xradius), \(yradius)]")
+        } else if name == "box" {
+            let xr = (params["xradius"] as? Float) ?? 0.5
+            let yr = (params["yradius"] as? Float) ?? 0.5
+            self.pixelFilter = BoxFilter(radius: simd_float2(xr, yr))
+            print("Configured BoxFilter with radius [\(xr), \(yr)]")
+        } else if name == "mitchell" || name == "catmull-rom" {
+            let xr = (params["xradius"] as? Float) ?? 2.0
+            let yr = (params["yradius"] as? Float) ?? 2.0
+            let B: Float = name == "catmull-rom" ? 0.0 : ((params["B"] as? Float) ?? (1.0/3.0))
+            let C: Float = name == "catmull-rom" ? 0.5 : ((params["C"] as? Float) ?? (1.0/3.0))
+            self.pixelFilter = MitchellFilter(radius: simd_float2(xr, yr), B: B, C: C)
+            print("Configured MitchellFilter (B=\(B), C=\(C)) with radius [\(xr), \(yr)]")
+        } else if name == "sinc" || name == "lanczosSinc" {
+            let xr = (params["xradius"] as? Float) ?? 4.0
+            let yr = (params["yradius"] as? Float) ?? 4.0
+            let tau = (params["tau"] as? Float) ?? 3.0
+            self.pixelFilter = LanczosSincFilter(radius: simd_float2(xr, yr), tau: tau)
+            print("Configured LanczosSincFilter (tau=\(tau)) with radius [\(xr), \(yr)]")
         } else {
             warnUnimplemented("PixelFilter '\(name)'")
         }

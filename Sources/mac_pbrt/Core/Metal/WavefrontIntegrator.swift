@@ -1589,14 +1589,14 @@ public class WavefrontIntegrator: Integrator {
             
             if gatheredInstances.isEmpty { return }
             self.textures = gatheredTextures
-            
+
             // Create global geometry buffers
             print("[Memory Tracker] Allocating Metal Geometry Buffers...")
             self.vertexBuffer = context.device.makeBuffer(bytes: allVertices, length: allVertices.count * MemoryLayout<Point3f>.stride, options: .storageModeShared)
             self.normalBuffer = context.device.makeBuffer(bytes: allNormals, length: allNormals.count * MemoryLayout<Normal3f>.stride, options: .storageModeShared)
             self.indexBuffer = context.device.makeBuffer(bytes: allIndices, length: allIndices.count * MemoryLayout<UInt32>.stride, options: .storageModeShared)
             self.uvBuffer = context.device.makeBuffer(bytes: allUVs, length: allUVs.count * MemoryLayout<simd_float2>.stride, options: .storageModeShared)
-            
+
             // Create material buffer
             if gpuMaterials.isEmpty {
                 gpuMaterials.append(GPU_Material(albedo: simd_float3(0.5, 0.5, 0.5), type: 0))
@@ -1705,7 +1705,7 @@ public class WavefrontIntegrator: Integrator {
                 }
             }
             self.emissivePrimitiveCount = UInt32(emissivePrimitiveToLightIndex.count)
-            
+
             var emissiveEmitterCosThetaO = [Float](repeating: 1.0, count: emissiveEmitterTotalArea.count)
             for i in gpuEmissiveTriangles.indices {
                 let slot = Int(gpuEmissiveTriangles[i].padding.y)
@@ -2813,6 +2813,11 @@ public class WavefrontIntegrator: Integrator {
         }
         
         let finalAvg = globalRadianceSum / Float(res.x * res.y)
+        // Diagnostic: log center pixel raw accumulation to detect per-sample contribution
+        let cx = res.x / 2, cy = res.y / 2
+        let centerIdx = cy * res.x + cx
+        let cpx = pixelPtr[centerIdx]
+        print("[DIAG] Sample \(currentSamples): center[\(cx),\(cy)] accumulated=(\(cpx.color.x), \(cpx.color.y), \(cpx.color.z), w=\(cpx.color.w)) avg=(\(cpx.color.x/Float(currentSamples)), \(cpx.color.y/Float(currentSamples)), \(cpx.color.z/Float(currentSamples)))")
         if currentSamples % 1 == 0 {
             print("GLOBAL INSTRUMENTATION [Sample \(currentSamples)]: Average Screen Brightness = \(finalAvg) | PEAK BRIGHTNESS = \(maxBrightness) | Pixels(Hot/Mid/Dark) = \(hotPixels)/\(midPixels)/\(darkPixels)")
         }

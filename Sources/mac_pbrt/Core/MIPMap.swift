@@ -9,6 +9,16 @@ nonisolated(unsafe) fileprivate var mipmapCacheQueue = DispatchQueue(label: "MIP
 nonisolated(unsafe) fileprivate var mipmapDataCache: [String: Any] = [:]
 nonisolated(unsafe) fileprivate var mipmapResCache: [String: (width: Int, height: Int)] = [:]
 
+/// Clear the global MIPMap CPU texture cache. Call after GPU upload to free CPU-side pixel data.
+public func clearMIPMapCache() {
+    mipmapCacheQueue.sync {
+        let entryCount = mipmapDataCache.count
+        mipmapDataCache.removeAll()
+        mipmapResCache.removeAll()
+        print("[Memory] Cleared MIPMap CPU cache (\(entryCount) entries)")
+    }
+}
+
 public class MIPMap<T> {
     private var resolution: (width: Int, height: Int) = (0, 0)
     private var data: [T] = []

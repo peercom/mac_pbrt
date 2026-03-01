@@ -3,6 +3,8 @@ import simd
 
 /// PBRT Metal Material evaluating physical conductor reflectance using a GGX Microfacet Distribution
 public class MetalMaterial: Material {
+    public var displacement: Texture<Float>?
+    public var alphaTexture: Texture<Float>?
     public let eta: Texture<Spectrumf>
     public let k: Texture<Spectrumf>
     public let uRoughness: Texture<Float>
@@ -42,6 +44,8 @@ public class MetalMaterial: Material {
 
 /// Physically-based Glass material simulating specular or microfacet dielectric refraction
 public class GlassMaterial: Material {
+    public var displacement: Texture<Float>?
+    public var alphaTexture: Texture<Float>?
     public let kr: Texture<Spectrumf>
     public let kt: Texture<Spectrumf>
     public let uRoughness: Texture<Float>
@@ -108,6 +112,8 @@ public class GlassMaterial: Material {
 
 /// PBRT-style thin dielectric (sheet) interface.
 public class ThinDielectricMaterial: Material {
+    public var displacement: Texture<Float>?
+    public var alphaTexture: Texture<Float>?
     public let index: Texture<Float>
 
     public init(index: Texture<Float>) {
@@ -128,6 +134,8 @@ public class ThinDielectricMaterial: Material {
 // MARK: - CoatedDiffuseMaterial
 
 public class CoatedDiffuseMaterial: Material {
+    public var displacement: Texture<Float>?
+    public var alphaTexture: Texture<Float>?
     public let reflectance: Texture<Spectrumf>
     public let uRoughness: Texture<Float>
     public let vRoughness: Texture<Float>
@@ -178,9 +186,86 @@ public class CoatedDiffuseMaterial: Material {
     }
 }
 
+// MARK: - CoatedConductorMaterial
+
+public class CoatedConductorMaterial: Material {
+    public var displacement: Texture<Float>?
+    public var alphaTexture: Texture<Float>?
+    public let conductorEta: Texture<Spectrumf>
+    public let conductorK: Texture<Spectrumf>
+    public let conductorURoughness: Texture<Float>
+    public let conductorVRoughness: Texture<Float>
+    public let interfaceURoughness: Texture<Float>
+    public let interfaceVRoughness: Texture<Float>
+    public let thickness: Texture<Float>
+    public let interfaceEta: Texture<Float>
+    public let albedo: Texture<Spectrumf>
+    public let g: Texture<Float>
+    public let maxDepth: Int
+    public let nSamples: Int
+    public let remapRoughness: Bool
+
+    public init(conductorEta: Texture<Spectrumf>, conductorK: Texture<Spectrumf>,
+                conductorURoughness: Texture<Float>, conductorVRoughness: Texture<Float>,
+                interfaceURoughness: Texture<Float>, interfaceVRoughness: Texture<Float>,
+                thickness: Texture<Float>, interfaceEta: Texture<Float>,
+                albedo: Texture<Spectrumf>, g: Texture<Float>,
+                maxDepth: Int, nSamples: Int, remapRoughness: Bool) {
+        self.conductorEta = conductorEta
+        self.conductorK = conductorK
+        self.conductorURoughness = conductorURoughness
+        self.conductorVRoughness = conductorVRoughness
+        self.interfaceURoughness = interfaceURoughness
+        self.interfaceVRoughness = interfaceVRoughness
+        self.thickness = thickness
+        self.interfaceEta = interfaceEta
+        self.albedo = albedo
+        self.g = g
+        self.maxDepth = maxDepth
+        self.nSamples = nSamples
+        self.remapRoughness = remapRoughness
+    }
+
+    public func computeBSDF(si: inout SurfaceInteraction) {
+        let e = interfaceEta.evaluate(si: si)
+        let bsdf = BSDF(si: si, eta: e)
+
+        var iur = interfaceURoughness.evaluate(si: si)
+        var ivr = interfaceVRoughness.evaluate(si: si)
+        if remapRoughness {
+            iur = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: iur)
+            ivr = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: ivr)
+        }
+        let topDistrib = TrowbridgeReitzDistribution(alphax: iur, alphay: ivr)
+        let top = DielectricBxDF(eta: e, distrib: topDistrib)
+
+        var cur = conductorURoughness.evaluate(si: si)
+        var cvr = conductorVRoughness.evaluate(si: si)
+        if remapRoughness {
+            cur = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: cur)
+            cvr = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: cvr)
+        }
+        let bottomDistrib = TrowbridgeReitzDistribution(alphax: cur, alphay: cvr)
+        let etaVal = conductorEta.evaluate(si: si)
+        let kVal = conductorK.evaluate(si: si)
+        let fr = FresnelConductor(etaI: Spectrumf(constant: 1), etaT: etaVal, k: kVal)
+        let bottom = MicrofacetReflection(r: Spectrumf(constant: 1), distribution: bottomDistrib, fresnel: fr)
+
+        let t = thickness.evaluate(si: si)
+        let a = albedo.evaluate(si: si)
+        let gg = g.evaluate(si: si)
+        let layered = LayeredBxDF(top: top, bottom: bottom, thickness: t, albedo: a, g: gg, maxDepth: maxDepth, nSamples: nSamples)
+
+        bsdf.add(layered)
+        si.bsdf = bsdf
+    }
+}
+
 // MARK: - HairMaterial
 
 public class HairMaterial: Material {
+    public var displacement: Texture<Float>?
+    public var alphaTexture: Texture<Float>?
     public let sigmaA: Texture<Spectrumf>?
     public let color: Texture<Spectrumf>?
     public let eumelanin: Texture<Float>?

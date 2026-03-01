@@ -185,6 +185,7 @@ func buildSceneGraphSnapshot(scene: PBRTScene, camera: Camera?, sceneName: Strin
             SceneGraphProperty(key: "Integrator", value: scene.integratorName),
             SceneGraphProperty(key: "Max Depth", value: "\(scene.maxDepth)"),
             SceneGraphProperty(key: "Lights", value: "\(scene.lights.count)"),
+            SceneGraphProperty(key: "Emissive Meshes", value: "\(countEmissiveMeshes(primitive: scene.aggregate))"),
             SceneGraphProperty(key: "Infinite Lights", value: "\(scene.infiniteLights.count)"),
             SceneGraphProperty(key: "Named Media", value: "\(scene.namedMedia.count)"),
             SceneGraphProperty(key: "Bounds Min", value: pointString(bounds.pMin)),
@@ -194,6 +195,19 @@ func buildSceneGraphSnapshot(scene: PBRTScene, camera: Camera?, sceneName: Strin
     )
 
     return SceneGraphSnapshot(sceneName: sceneName, root: root)
+}
+
+private func countEmissiveMeshes(primitive: Primitive) -> Int {
+    if let simple = primitive as? SimpleAggregate {
+        return simple.primitives.reduce(0) { $0 + countEmissiveMeshes(primitive: $1) }
+    } else if let bvh = primitive as? BVHAccel {
+        return bvh.primitives.reduce(0) { $0 + countEmissiveMeshes(primitive: $1) }
+    } else if let mesh = primitive as? MeshPrimitive {
+        return mesh.areaLightEmission != nil ? 1 : 0
+    } else if let instance = primitive as? InstancePrimitive {
+        return countEmissiveMeshes(primitive: instance.prototype)
+    }
+    return 0
 }
 
 private func buildCameraNode(camera: Camera, path: String) -> SceneGraphNode {

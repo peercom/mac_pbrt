@@ -1,10 +1,14 @@
 import Foundation
 
 public protocol Material: AnyObject {
+    var displacement: Texture<Float>? { get set }
+    var alphaTexture: Texture<Float>? { get set }
     func computeBSDF(si: inout SurfaceInteraction)
 }
 
 public class MatteMaterial: Material {
+    public var displacement: Texture<Float>?
+    public var alphaTexture: Texture<Float>?
     public let kd: Texture<Spectrumf> // Diffuse reflectivity
     public let sigma: Texture<Float>  // Roughness
 
@@ -93,6 +97,8 @@ public struct OrenNayar: BxDF {
 }
 
 public class MirrorMaterial: Material {
+    public var displacement: Texture<Float>?
+    public var alphaTexture: Texture<Float>?
     public let kr: Texture<Spectrumf> // Specular reflectivity
 
     public init(kr: Texture<Spectrumf>) {
@@ -130,6 +136,8 @@ public struct SpecularReflection: BxDF {
 }
 
 public class PlasticMaterial: Material {
+    public var displacement: Texture<Float>?
+    public var alphaTexture: Texture<Float>?
     public let kd: Texture<Spectrumf> // Diffuse reflectivity
     public let ks: Texture<Spectrumf> // Specular reflectivity
     public let roughness: Texture<Float> // Roughness
@@ -177,6 +185,8 @@ public struct ScaledBxDF: BxDF {
 }
 
 public class MixMaterial: Material {
+    public var displacement: Texture<Float>?
+    public var alphaTexture: Texture<Float>?
     public let m1: Material
     public let m2: Material
     public let amount: Texture<Float>
