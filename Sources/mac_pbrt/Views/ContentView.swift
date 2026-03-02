@@ -1053,7 +1053,18 @@ struct ContentView: View {
                             filename: "output.png",
                             filter: scene.pixelFilter,
                             outputColorSpaceName: scene.filmSensorSettings.outputColorSpaceName)
-            let sampler = scene.sampler ?? IndependentSampler(samplesPerPixel: samplesPerPixel)
+            // Always use UI sample count, but preserve scene sampler type
+            let sampler: Sampler
+            if let sceneSampler = scene.sampler {
+                if sceneSampler is HaltonSampler {
+                    sampler = HaltonSampler(samplesPerPixel: samplesPerPixel,
+                                            fullResolution: simd_int2(Int32(res.x), Int32(res.y)))
+                } else {
+                    sampler = IndependentSampler(samplesPerPixel: samplesPerPixel)
+                }
+            } else {
+                sampler = IndependentSampler(samplesPerPixel: samplesPerPixel)
+            }
 
             await MainActor.run {
                 self.currentFilm = film
