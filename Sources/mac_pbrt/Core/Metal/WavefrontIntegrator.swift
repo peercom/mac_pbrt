@@ -871,6 +871,17 @@ public class WavefrontIntegrator: Integrator {
         }
     }
 
+    /// Returns a default color for file-backed textures without triggering MIPMap load.
+    /// For GPU rendering, the GPU texture will override the fallback albedo, so evaluating
+    /// the CPU MIPMap is wasteful (and expensive for large textures).
+    private func evaluateOrDefault(_ tex: Texture<Spectrumf>, si: SurfaceInteraction) -> simd_float3 {
+        if tex is ImageTexture<Spectrumf> { return simd_float3(0.5, 0.5, 0.5) }
+        if let st = tex as? ScaleTexture<Spectrumf>, st.tex is ImageTexture<Spectrumf> {
+            return simd_float3(0.5, 0.5, 0.5)
+        }
+        return tex.evaluate(si: si).toSIMD3()
+    }
+
     /// Cached instance data for a processed prototype (accel + metadata, without transform).
     private typealias PrototypeInstanceEntry = (accel: MTLAccelerationStructure, vertexOffset: UInt32, indexOffset: UInt32, materialIndex: Int32, insideMediumIndex: Int32, outsideMediumIndex: Int32, areaLightTwoSided: Bool)
 
@@ -998,11 +1009,11 @@ public class WavefrontIntegrator: Integrator {
                     var appendedMaterial = false
                     if let matte = mat as? MatteMaterial {
                         type = 0
-                        albedoColor = matte.kd.evaluate(si: dummySI).toSIMD3()
+                        albedoColor = evaluateOrDefault(matte.kd, si: dummySI)
                         albedoTexIndex = loadGPUTexture(tex: matte.kd, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
                     } else if let plastic = mat as? PlasticMaterial {
                         type = 4
-                        albedoColor = plastic.kd.evaluate(si: dummySI).toSIMD3()
+                        albedoColor = evaluateOrDefault(plastic.kd, si: dummySI)
                         albedoTexIndex = loadGPUTexture(tex: plastic.kd, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
                         var r = plastic.roughness.evaluate(si: dummySI)
                         r = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: r)
@@ -1010,7 +1021,7 @@ public class WavefrontIntegrator: Integrator {
                         k = plastic.ks.evaluate(si: dummySI).toSIMD3() // Store Ks in k for now
                     } else if let coatedDiffuse = mat as? CoatedDiffuseMaterial {
                         type = 7
-                        albedoColor = coatedDiffuse.reflectance.evaluate(si: dummySI).toSIMD3()
+                        albedoColor = evaluateOrDefault(coatedDiffuse.reflectance, si: dummySI)
                         albedoTexIndex = loadGPUTexture(tex: coatedDiffuse.reflectance, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
                         var ur = coatedDiffuse.uRoughness.evaluate(si: dummySI)
                         var vr = coatedDiffuse.vRoughness.evaluate(si: dummySI)
@@ -1095,7 +1106,7 @@ public class WavefrontIntegrator: Integrator {
                         albedoColor = mirror.kr.evaluate(si: dummySI).toSIMD3()
                     } else if let glass = mat as? GlassMaterial {
                         type = 2
-                        albedoColor = glass.kt.evaluate(si: dummySI).toSIMD3()
+                        albedoColor = evaluateOrDefault(glass.kt, si: dummySI)
                         albedoTexIndex = loadGPUTexture(tex: glass.kt, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
                         k = glass.kr.evaluate(si: dummySI).toSIMD3() // Glass reflection color (Kr)
                         var ur = glass.uRoughness.evaluate(si: dummySI)
@@ -1190,11 +1201,11 @@ public class WavefrontIntegrator: Integrator {
                     var appendedMaterial = false
                     if let matte = mat as? MatteMaterial {
                         type = 0
-                        albedoColor = matte.kd.evaluate(si: dummySI).toSIMD3()
+                        albedoColor = evaluateOrDefault(matte.kd, si: dummySI)
                         albedoTexIndex = loadGPUTexture(tex: matte.kd, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
                     } else if let plastic = mat as? PlasticMaterial {
                         type = 4
-                        albedoColor = plastic.kd.evaluate(si: dummySI).toSIMD3()
+                        albedoColor = evaluateOrDefault(plastic.kd, si: dummySI)
                         albedoTexIndex = loadGPUTexture(tex: plastic.kd, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
                         var r = plastic.roughness.evaluate(si: dummySI)
                         r = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: r)
@@ -1202,7 +1213,7 @@ public class WavefrontIntegrator: Integrator {
                         k = plastic.ks.evaluate(si: dummySI).toSIMD3()
                     } else if let coatedDiffuse = mat as? CoatedDiffuseMaterial {
                         type = 7
-                        albedoColor = coatedDiffuse.reflectance.evaluate(si: dummySI).toSIMD3()
+                        albedoColor = evaluateOrDefault(coatedDiffuse.reflectance, si: dummySI)
                         albedoTexIndex = loadGPUTexture(tex: coatedDiffuse.reflectance, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
                         var ur = coatedDiffuse.uRoughness.evaluate(si: dummySI)
                         var vr = coatedDiffuse.vRoughness.evaluate(si: dummySI)
@@ -1287,7 +1298,7 @@ public class WavefrontIntegrator: Integrator {
                         albedoColor = mirror.kr.evaluate(si: dummySI).toSIMD3()
                     } else if let glass = mat as? GlassMaterial {
                         type = 2
-                        albedoColor = glass.kt.evaluate(si: dummySI).toSIMD3()
+                        albedoColor = evaluateOrDefault(glass.kt, si: dummySI)
                         albedoTexIndex = loadGPUTexture(tex: glass.kt, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
                         k = glass.kr.evaluate(si: dummySI).toSIMD3() // Glass reflection color (Kr)
                         var ur = glass.uRoughness.evaluate(si: dummySI)
