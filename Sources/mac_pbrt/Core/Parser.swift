@@ -14,162 +14,205 @@ public enum PBRTToken: Equatable {
 // MARK: - Lexer
 
 public class PBRTLexer {
-    private let text: String
-    private var currentIndex: String.Index
+    private let bytes: [UInt8]
+    private var pos: Int = 0
     /// Base URL for resolving Include directives with relative paths
     public let baseURL: URL?
-    
+
+    // ASCII byte constants — rbracketByte and quoteByte are public for parser peekByte() checks
+    private static let space:    UInt8 = 0x20
+    private static let tab:      UInt8 = 0x09
+    private static let cr:       UInt8 = 0x0D
+    private static let lf:       UInt8 = 0x0A
+    private static let hash:     UInt8 = 0x23
+    private static let quote:    UInt8 = 0x22
+    private static let lbracket: UInt8 = 0x5B
+    private static let rbracket: UInt8 = 0x5D
+    private static let backslash:UInt8 = 0x5C
+    private static let minus:    UInt8 = 0x2D
+    private static let plus:     UInt8 = 0x2B
+    private static let dot:      UInt8 = 0x2E
+    private static let zero:     UInt8 = 0x30
+    private static let nine:     UInt8 = 0x39
+    private static let eUpper:   UInt8 = 0x45
+    private static let eLower:   UInt8 = 0x65
+    public  static let rbracketByte: UInt8 = 0x5D
+    public  static let lbracketByte: UInt8 = 0x5B
+    public  static let quoteByte:    UInt8 = 0x22
+
     public init(string: String) {
-        self.text = string
-        self.currentIndex = string.startIndex
+        self.bytes = Array(string.utf8)
         self.baseURL = nil
     }
-    
+
     public init(contentsOf url: URL) throws {
         let data = try loadDataFromPossiblyGzippedFile(url)
-        
-        guard let string = String(data: data, encoding: .utf8) else {
-            throw NSError(domain: "PBRTLexer", code: 2, userInfo: [NSLocalizedDescriptionKey: "Could not decode text as UTF8 from \(url)"])
-        }
-        
-        self.text = string
-        self.currentIndex = text.startIndex
+        self.bytes = Array(data)
         self.baseURL = url
     }
-    
+
     public func nextToken() -> PBRTToken? {
         skipWhitespaceAndComments()
-        
-        guard currentIndex < text.endIndex else { return nil }
-        
-        let c = text[currentIndex]
-        
-        switch c {
-        case "[":
-            advance()
+
+        guard pos < bytes.count else { return nil }
+
+        let b = bytes[pos]
+
+        switch b {
+        case PBRTLexer.lbracket:
+            pos += 1
             return .leftBracket
-        case "]":
-            advance()
+        case PBRTLexer.rbracket:
+            pos += 1
             return .rightBracket
-        case "\"":
+        case PBRTLexer.quote:
             return .string(readString())
         default:
-            if isNumberStart(c) {
+            if isNumberStart(b) {
+                let saved = pos
                 if let num = readNumber() {
                     return .number(num)
                 }
+                pos = saved
             }
             let str = readUnquoted()
             if !str.isEmpty {
                 return .unquotedString(str)
             }
-            
-            // If we get here and couldn't read something meaningful, just advance to avoid infinite loop
-            advance()
+
+            // Skip unrecognized byte to avoid infinite loop
+            pos += 1
             return nextToken()
         }
     }
-    
+
     public func peekToken() -> PBRTToken? {
-        let savedIndex = currentIndex
+        let saved = pos
         let token = nextToken()
-        currentIndex = savedIndex
+        pos = saved
         return token
     }
-    
-    private func advance() {
-        if currentIndex < text.endIndex {
-            currentIndex = text.index(after: currentIndex)
-        }
+
+    /// Skip whitespace/comments and return the next byte without consuming it.
+    /// Returns nil at EOF. Much faster than peekToken() for checking brackets.
+    public func peekByte() -> UInt8? {
+        let saved = pos
+        skipWhitespaceAndComments()
+        let result = pos < bytes.count ? bytes[pos] : nil
+        pos = saved
+        return result
     }
-    
+
+    @inline(__always)
+    private func isWhitespace(_ b: UInt8) -> Bool {
+        b == PBRTLexer.space || b == PBRTLexer.tab || b == PBRTLexer.cr || b == PBRTLexer.lf
+    }
+
     private func skipWhitespaceAndComments() {
-        while currentIndex < text.endIndex {
-            let c = text[currentIndex]
-            if c.isWhitespace || c.isNewline {
-                advance()
-            } else if c == "#" {
+        while pos < bytes.count {
+            let b = bytes[pos]
+            if isWhitespace(b) {
+                pos += 1
+            } else if b == PBRTLexer.hash {
                 // Skip comment to end of line
-                while currentIndex < text.endIndex && !text[currentIndex].isNewline {
-                    advance()
+                pos += 1
+                while pos < bytes.count && bytes[pos] != PBRTLexer.lf && bytes[pos] != PBRTLexer.cr {
+                    pos += 1
                 }
             } else {
                 break
             }
         }
     }
-    
-    private func isNumberStart(_ c: Character) -> Bool {
-        c.isNumber || c == "-" || c == "+" || c == "."
+
+    @inline(__always)
+    private func isNumberStart(_ b: UInt8) -> Bool {
+        (b >= PBRTLexer.zero && b <= PBRTLexer.nine) || b == PBRTLexer.minus || b == PBRTLexer.plus || b == PBRTLexer.dot
     }
-    
+
+    @inline(__always)
+    private func isNumberByte(_ b: UInt8) -> Bool {
+        (b >= PBRTLexer.zero && b <= PBRTLexer.nine) || b == PBRTLexer.minus || b == PBRTLexer.plus || b == PBRTLexer.dot || b == PBRTLexer.eLower || b == PBRTLexer.eUpper
+    }
+
     private func readString() -> String {
-        advance() // Skip opening quote
-        var result = ""
-        // Use a fast path for simple strings without escapes
-        let start = currentIndex
-        while currentIndex < text.endIndex {
-            let c = text[currentIndex]
-            if c == "\"" {
-                result = String(text[start..<currentIndex])
-                advance() // Skip closing quote
+        pos += 1 // Skip opening quote
+        let start = pos
+        // Fast path: scan for closing quote without escapes
+        while pos < bytes.count {
+            let b = bytes[pos]
+            if b == PBRTLexer.quote {
+                let result = String(bytes: bytes[start..<pos], encoding: .utf8) ?? ""
+                pos += 1 // Skip closing quote
                 return result
             }
-            if c == "\\" {
-                // Slower path for escaped strings: fallback to append
-                result = String(text[start..<currentIndex])
-                advance()
-                if currentIndex < text.endIndex {
-                    result.append(text[currentIndex])
-                    advance()
+            if b == PBRTLexer.backslash {
+                // Slow path: build string with escape handling
+                var resultBytes = Array(bytes[start..<pos])
+                pos += 1
+                if pos < bytes.count {
+                    resultBytes.append(bytes[pos])
+                    pos += 1
                 }
-                while currentIndex < text.endIndex {
-                    let ec = text[currentIndex]
-                    if ec == "\"" {
-                        advance()
-                        return result
+                while pos < bytes.count {
+                    let eb = bytes[pos]
+                    if eb == PBRTLexer.quote {
+                        pos += 1
+                        return String(bytes: resultBytes, encoding: .utf8) ?? ""
                     }
-                    if ec == "\\" {
-                        advance()
-                        if currentIndex < text.endIndex {
-                            result.append(text[currentIndex])
-                            advance()
+                    if eb == PBRTLexer.backslash {
+                        pos += 1
+                        if pos < bytes.count {
+                            resultBytes.append(bytes[pos])
+                            pos += 1
                         }
                     } else {
-                        result.append(ec)
-                        advance()
+                        resultBytes.append(eb)
+                        pos += 1
                     }
                 }
-                return result
+                return String(bytes: resultBytes, encoding: .utf8) ?? ""
             }
-            advance()
+            pos += 1
         }
-        return String(text[start..<currentIndex])
+        return String(bytes: bytes[start..<pos], encoding: .utf8) ?? ""
     }
-    
+
     private func readNumber() -> Float? {
-        let start = currentIndex
-        while currentIndex < text.endIndex {
-            let c = text[currentIndex]
-            if c.isNumber || c == "-" || c == "+" || c == "." || c == "e" || c == "E" {
-                advance()
-            } else {
-                break
-            }
+        let start = pos
+        while pos < bytes.count && isNumberByte(bytes[pos]) {
+            pos += 1
         }
-        return Float(text[start..<currentIndex])
+        let len = pos - start
+        guard len > 0 else { return nil }
+        // Use strtof directly on the byte buffer to avoid String allocation
+        return bytes[start..<pos].withContiguousStorageIfAvailable { buf -> Float? in
+            // We need a null-terminated buffer for strtof
+            let tmp = UnsafeMutablePointer<CChar>.allocate(capacity: len + 1)
+            defer { tmp.deallocate() }
+            for i in 0..<len {
+                tmp[i] = CChar(bitPattern: buf[i])
+            }
+            tmp[len] = 0
+            var end: UnsafeMutablePointer<CChar>? = nil
+            let result = strtof(tmp, &end)
+            // Check that strtof consumed something
+            guard let endPtr = end, endPtr != tmp else { return nil }
+            return result
+        } ?? nil
     }
-    
+
     private func readUnquoted() -> String {
-        let start = currentIndex
-        while currentIndex < text.endIndex {
-            let c = text[currentIndex]
-            if c.isWhitespace || c.isNewline || c == "[" || c == "]" || c == "\"" || c == "#" {
+        let start = pos
+        while pos < bytes.count {
+            let b = bytes[pos]
+            if isWhitespace(b) || b == PBRTLexer.lbracket || b == PBRTLexer.rbracket || b == PBRTLexer.quote || b == PBRTLexer.hash {
                 break
             }
-            advance()
+            pos += 1
         }
-        return String(text[start..<currentIndex])
+        guard pos > start else { return "" }
+        return String(bytes: bytes[start..<pos], encoding: .utf8) ?? ""
     }
 }
 
@@ -178,7 +221,7 @@ public class PBRTLexer {
 public class PBRTParser {
     private let lexer: PBRTLexer
     private var state: ParserState
-    private var builder: SceneBuilder
+    public private(set) var builder: SceneBuilder
     
     private var inWorldBlock = false
     private let overrideResolution: (x: Int, y: Int)?
@@ -622,12 +665,10 @@ public class PBRTParser {
     private func parseParamList() -> [String: Any] {
         var params: [String: Any] = [:]
         
-        while let peek = lexer.peekToken() {
-            guard case let .string(paramDecl) = peek else {
+        while lexer.peekByte() == PBRTLexer.quoteByte {
+            guard case let .string(paramDecl) = lexer.nextToken() else {
                 break // Not a param list item
             }
-            
-            _ = lexer.nextToken() // Consume the decl string
             
             // Param decl is "type name", e.g. "float radius"
             let parts = paramDecl.split(separator: " ", maxSplits: 1)
@@ -637,8 +678,7 @@ public class PBRTParser {
             let name = String(parts[1])
             
             // Could be single value or array (bracketed)
-            let next = lexer.peekToken()
-            let isArray = (next == .leftBracket)
+            let isArray = (lexer.peekByte() == PBRTLexer.lbracketByte)
             if isArray {
                 _ = lexer.nextToken()
             }
@@ -647,7 +687,7 @@ public class PBRTParser {
             case "integer":
                 if isArray {
                     var vals: [Int] = []
-                    while lexer.peekToken() != .rightBracket && lexer.peekToken() != nil {
+                    while lexer.peekByte() != PBRTLexer.rbracketByte {
                         vals.append(Int(parseFloat()))
                     }
                     // Single-element bracket is still a scalar in pbrt syntax
@@ -658,7 +698,7 @@ public class PBRTParser {
             case "float":
                 if isArray {
                     var vals: [Float] = []
-                    while lexer.peekToken() != .rightBracket && lexer.peekToken() != nil {
+                    while lexer.peekByte() != PBRTLexer.rbracketByte {
                         vals.append(parseFloat())
                     }
                     params[name] = vals.count == 1 ? vals[0] : vals
@@ -685,7 +725,7 @@ public class PBRTParser {
             case "point", "point3": // Point3
                 if isArray {
                     var vals: [Point3f] = []
-                    while lexer.peekToken() != .rightBracket && lexer.peekToken() != nil {
+                    while lexer.peekByte() != PBRTLexer.rbracketByte {
                         let x = parseFloat()
                         let y = parseFloat()
                         let z = parseFloat()
@@ -702,7 +742,7 @@ public class PBRTParser {
             case "normal", "normal3": // Normal3f — same structure as point
                 if isArray {
                     var vals: [Normal3f] = []
-                    while lexer.peekToken() != .rightBracket && lexer.peekToken() != nil {
+                    while lexer.peekByte() != PBRTLexer.rbracketByte {
                         let x = parseFloat()
                         let y = parseFloat()
                         let z = parseFloat()
@@ -718,7 +758,7 @@ public class PBRTParser {
             case "vector", "vector3": // Vector3f
                 if isArray {
                     var vals: [Vector3f] = []
-                    while lexer.peekToken() != .rightBracket && lexer.peekToken() != nil {
+                    while lexer.peekByte() != PBRTLexer.rbracketByte {
                         let x = parseFloat()
                         let y = parseFloat()
                         let z = parseFloat()
@@ -734,7 +774,7 @@ public class PBRTParser {
             case "point2": // UV arrays
                 if isArray {
                     var vals: [(u: Float, v: Float)] = []
-                    while lexer.peekToken() != .rightBracket && lexer.peekToken() != nil {
+                    while lexer.peekByte() != PBRTLexer.rbracketByte {
                         let u = parseFloat()
                         let v = parseFloat()
                         vals.append((u, v))
@@ -750,21 +790,21 @@ public class PBRTParser {
                 params[name + "_ref"] = parseString()
             case "spectrum":
                 if isArray {
-                    if case .string = lexer.peekToken() {
+                    if lexer.peekByte() == PBRTLexer.quoteByte {
                         var vals: [String] = []
-                        while lexer.peekToken() != .rightBracket && lexer.peekToken() != nil {
+                        while lexer.peekByte() != PBRTLexer.rbracketByte && lexer.peekByte() != nil {
                             vals.append(parseString())
                         }
                         params[name] = vals.count == 1 ? vals[0] : vals
                     } else {
                         var vals: [Float] = []
-                        while lexer.peekToken() != .rightBracket && lexer.peekToken() != nil {
+                        while lexer.peekByte() != PBRTLexer.rbracketByte {
                             vals.append(parseFloat())
                         }
                         params[name] = spectrumFromNumericValues(vals)
                     }
                 } else {
-                    if case .string = lexer.peekToken() {
+                    if lexer.peekByte() == PBRTLexer.quoteByte {
                         params[name] = parseString()
                     } else {
                         params[name] = Spectrumf(constant: parseFloat())
@@ -773,7 +813,7 @@ public class PBRTParser {
             case "blackbody":
                 if isArray {
                     var vals: [Float] = []
-                    while lexer.peekToken() != .rightBracket && lexer.peekToken() != nil {
+                    while lexer.peekByte() != PBRTLexer.rbracketByte {
                         vals.append(parseFloat())
                     }
                     if vals.count == 1 {
@@ -789,7 +829,7 @@ public class PBRTParser {
             default:
                 // Skip unhandled type values
                 if isArray {
-                    while lexer.peekToken() != .rightBracket && lexer.peekToken() != nil {
+                    while lexer.peekByte() != PBRTLexer.rbracketByte && lexer.peekByte() != nil {
                         _ = lexer.nextToken()
                     }
                 } else {
@@ -798,8 +838,8 @@ public class PBRTParser {
             }
             
             if isArray {
-                // Ensure right bracket
-                if lexer.peekToken() == .rightBracket {
+                // Ensure right bracket is consumed
+                if lexer.peekByte() == PBRTLexer.rbracketByte {
                     _ = lexer.nextToken()
                 }
             }

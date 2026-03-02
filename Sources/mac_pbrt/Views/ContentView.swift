@@ -8,6 +8,7 @@ extension Notification.Name {
     static let importGltfNotification = Notification.Name("ImportGltfNotification")
     static let saveImageNotification = Notification.Name("SaveImageNotification")
     static let showSceneGraphNotification = Notification.Name("ShowSceneGraphNotification")
+    static let exportLoomNotification = Notification.Name("ExportLoomNotification")
 }
 
 private let incompatibleGPUMessage = "A compatible GPU is required to render scenes."
@@ -35,6 +36,14 @@ private struct PrimitiveStats: Sendable {
     var vertexCount: Int = 0
     var areaLightCount: Int = 0
     var estimatedGeometryBytes: UInt64 = 0
+}
+
+private struct CachedParseResult {
+    let scene: PBRTScene
+    let camera: Camera
+    let resolution: (x: Int, y: Int)
+    let importReport: ImportReport?
+    let importSummary: GltfImportSummary?
 }
 
 struct ContentView: View {
@@ -66,6 +75,7 @@ struct ContentView: View {
     @State private var gpuCompatibilityMessage: String?
     @State private var hasSceneAssetAccess: Bool = true
     @State private var sceneAccessMessage: String?
+    @State private var cachedParse: CachedParseResult?
     @StateObject private var securityAccess = SecurityScopedAccessController()
 
     @AppStorage("pixelSamples") private var samples: Int = 16
@@ -104,6 +114,9 @@ struct ContentView: View {
             .onReceive(NotificationCenter.default.publisher(for: .showSceneGraphNotification)) { _ in
                 showSceneGraphExplorer = true
             }
+            .onReceive(NotificationCenter.default.publisher(for: .exportLoomNotification)) { _ in
+                exportAsLoom()
+            }
         }
         .preferredColorScheme(.dark)
         .task {
@@ -135,16 +148,17 @@ struct ContentView: View {
             loadedSceneURL = url
             hasSceneAssetAccess = hasAccess
             sceneAccessMessage = hasAccess ? nil : "Grant folder access for scene assets to load referenced meshes and textures."
+            cachedParse = nil
             renderedImage = nil
             latestImportReport = nil
             latestImportSummary = nil
             progress = 0.0
             currentStep = hasAccess
-                ? "Loaded \(url.lastPathComponent), analyzing scene..."
+                ? "Loaded \(url.lastPathComponent), parsing scene..."
                 : "Loaded \(url.lastPathComponent). Additional folder access is required."
             activeSceneName = url.lastPathComponent
             if hasAccess {
-                analyzeSceneForStats(url: url, resolution: (x: width, y: height))
+                analyzeSceneForStats(url: url)
             }
         }
     }
@@ -169,27 +183,73 @@ struct ContentView: View {
             loadedSceneURL = url
             hasSceneAssetAccess = hasAccess
             sceneAccessMessage = hasAccess ? nil : "Grant folder access for scene assets to load referenced meshes and textures."
+            cachedParse = nil
             renderedImage = nil
             latestImportReport = nil
             latestImportSummary = nil
             progress = 0.0
             currentStep = hasAccess
-                ? "Imported \(url.lastPathComponent), analyzing scene..."
+                ? "Imported \(url.lastPathComponent), parsing scene..."
                 : "Imported \(url.lastPathComponent). Additional folder access is required."
             activeSceneName = url.lastPathComponent
             if hasAccess {
-                analyzeSceneForStats(url: url, resolution: (x: width, y: height))
+                analyzeSceneForStats(url: url)
             }
         }
     }
 
-    private func analyzeSceneForStats(url: URL, resolution: (x: Int, y: Int)) {
+    private func exportAsLoom() {
+        guard let builder = lastParsedSceneBuilder, let state = lastParsedParserState else {
+            currentStep = "No PBRT scene loaded to export. Load a .pbrt file first."
+            return
+        }
+
+        let panel = NSSavePanel()
+        let sceneName = loadedSceneURL?.deletingPathExtension().lastPathComponent ?? "scene"
+        panel.nameFieldStringValue = "\(sceneName).loom"
+        if let loomType = UTType(filenameExtension: "loom") {
+            panel.allowedContentTypes = [loomType]
+        } else {
+            panel.allowedContentTypes = [.data]
+        }
+        panel.canCreateDirectories = true
+
+        if panel.runModal() == .OK, let url = panel.url {
+            Task.detached(priority: .userInitiated) {
+                do {
+                    try writeLoomFile(builder: builder, state: state, to: url)
+                    await MainActor.run {
+                        self.currentStep = "Exported \(url.lastPathComponent)"
+                    }
+                } catch {
+                    await MainActor.run {
+                        self.currentStep = "Export failed: \(error.localizedDescription)"
+                    }
+                }
+            }
+        }
+    }
+
+    private func analyzeSceneForStats(url: URL) {
         Task.detached(priority: .userInitiated) {
             do {
-                let parsed = try parseScene(url: url, resolution: resolution)
+                let parsed = try parseScene(url: url, resolution: nil)
                 let stats = buildSceneStats(scene: parsed.scene, sceneName: url.lastPathComponent)
                 let graphSnapshot = buildSceneGraphSnapshot(scene: parsed.scene, camera: parsed.camera, sceneName: url.lastPathComponent)
+                let cached = CachedParseResult(
+                    scene: parsed.scene,
+                    camera: parsed.camera,
+                    resolution: parsed.resolution,
+                    importReport: parsed.importReport,
+                    importSummary: parsed.importSummary
+                )
                 await MainActor.run {
+                    self.cachedParse = cached
+                    self.width = parsed.resolution.x
+                    self.height = parsed.resolution.y
+                    if let spp = parsed.sceneSamples {
+                        self.samples = spp
+                    }
                     self.sceneStats = stats
                     self.latestImportReport = parsed.importReport
                     self.latestImportSummary = parsed.importSummary
@@ -203,7 +263,7 @@ struct ContentView: View {
                         isGPU: true,
                         resolution: parsed.resolution
                     )
-                    self.currentStep = "Scene analyzed"
+                    self.currentStep = "Scene ready"
                 }
             } catch {
                 await MainActor.run {
@@ -484,12 +544,12 @@ struct ContentView: View {
                         TextField("W", value: $width, format: .number)
                             .textFieldStyle(.roundedBorder)
                             .frame(width: 70)
-                            .disabled(isRendering)
+                            .disabled(isRendering || loadedSceneURL == nil)
                         Text("x")
                         TextField("H", value: $height, format: .number)
                             .textFieldStyle(.roundedBorder)
                             .frame(width: 70)
-                            .disabled(isRendering)
+                            .disabled(isRendering || loadedSceneURL == nil)
                     }
                 }
 
@@ -501,10 +561,10 @@ struct ContentView: View {
                         TextField("", value: $samples, format: .number)
                             .textFieldStyle(.roundedBorder)
                             .frame(width: 70)
-                            .disabled(isRendering)
+                            .disabled(isRendering || loadedSceneURL == nil)
                         Stepper("", value: $samples, in: 1...8192, step: 16)
                             .labelsHidden()
-                            .disabled(isRendering)
+                            .disabled(isRendering || loadedSceneURL == nil)
                     }
                 }
 
@@ -541,7 +601,7 @@ struct ContentView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(isRendering ? .red : .blue)
-                .disabled(width < 1 || height < 1 || !isGPUCompatible || (loadedSceneURL != nil && !hasSceneAssetAccess))
+                .disabled(loadedSceneURL == nil || width < 1 || height < 1 || !isGPUCompatible || (loadedSceneURL != nil && !hasSceneAssetAccess))
             }
 
         }
@@ -561,7 +621,6 @@ struct ContentView: View {
         renderCancellation = cancellationToken
         isRendering = true
         progress = 0
-        currentStep = "Parsing Scene..."
         renderStartTime = Date()
 
         let currentWidth = width
@@ -570,6 +629,7 @@ struct ContentView: View {
         let isGPU = true
         let currentExposure = Float(exposure)
         let customSceneURL = loadedSceneURL
+        let cached = cachedParse
 
         Task.detached(priority: .userInitiated) {
             // Detached task keeps heavy parse/build/render work off the main actor.
@@ -579,8 +639,21 @@ struct ContentView: View {
             let samplesPerPixel = currentSamples
 
             do {
-                if let targetURL = customSceneURL {
-                    // Unified parse path: PBRT parser for .pbrt, glTF importer for .gltf/.glb.
+                // Use cached parse result if available and resolution matches.
+                // Re-parse only if user changed resolution (camera depends on it).
+                if let cached, cached.resolution.x == currentWidth && cached.resolution.y == currentHeight {
+                    scene = cached.scene
+                    camera = cached.camera
+                    res = cached.resolution
+                    await MainActor.run {
+                        self.latestImportReport = cached.importReport
+                        self.latestImportSummary = cached.importSummary
+                        self.currentStep = "Building acceleration structures..."
+                    }
+                } else if let targetURL = customSceneURL {
+                    await MainActor.run {
+                        self.currentStep = "Parsing scene..."
+                    }
                     let parsed = try parseScene(url: targetURL, resolution: res)
                     scene = parsed.scene
                     camera = parsed.camera
@@ -592,6 +665,9 @@ struct ContentView: View {
                         self.latestImportSummary = importSummary
                     }
                 } else {
+                    await MainActor.run {
+                        self.currentStep = "Parsing scene..."
+                    }
                     let fallback = buildFallbackScene(resolution: res)
                     scene = fallback.scene
                     camera = fallback.camera
@@ -904,10 +980,22 @@ private final class SecurityScopedAccessController: ObservableObject {
     }
 }
 
-private func parseScene(url: URL, resolution: (x: Int, y: Int)) throws -> (scene: PBRTScene, camera: Camera, resolution: (x: Int, y: Int), importReport: ImportReport?, importSummary: GltfImportSummary?) {
+/// Cached SceneBuilder + ParserState from the most recent PBRT parse, for .loom export.
+nonisolated(unsafe) private var lastParsedSceneBuilder: SceneBuilder?
+nonisolated(unsafe) private var lastParsedParserState: ParserState?
+
+private func parseScene(url: URL, resolution: (x: Int, y: Int)?) throws -> (scene: PBRTScene, camera: Camera, resolution: (x: Int, y: Int), sceneSamples: Int?, importReport: ImportReport?, importSummary: GltfImportSummary?) {
     let ext = url.pathExtension.lowercased()
+
+    if ext == "loom" {
+        let result = try readLoomFile(from: url)
+        let sceneSamples = result.scene.sampler?.samplesPerPixel
+        return (result.scene, result.camera, result.resolution, sceneSamples, nil, nil)
+    }
+
     if ext == "gltf" || ext == "glb" {
-        let importer = GltfImporter(url: url, targetResolution: resolution)
+        let targetRes = resolution ?? (x: 1280, y: 720)
+        let importer = GltfImporter(url: url, targetResolution: targetRes)
         let result = try importer.load()
         for warning in result.report.warnings {
             print("[glTF Import Warning] \(warning.message)")
@@ -922,11 +1010,12 @@ private func parseScene(url: URL, resolution: (x: Int, y: Int)) throws -> (scene
                 userInfo: [NSLocalizedDescriptionKey: "glTF import failed with \(result.report.errors.count) error(s)"]
             )
         }
-        var effectiveResolution = resolution
+        var effectiveResolution = targetRes
         if let perspective = result.camera as? PerspectiveCamera {
             effectiveResolution = perspective.fullResolution
         }
-        return (result.pbrtScene, result.camera, effectiveResolution, result.report, result.summary)
+        let sceneSamples = result.pbrtScene.sampler?.samplesPerPixel
+        return (result.pbrtScene, result.camera, effectiveResolution, sceneSamples, result.report, result.summary)
     }
 
     let lexer = try PBRTLexer(contentsOf: url)
@@ -935,12 +1024,17 @@ private func parseScene(url: URL, resolution: (x: Int, y: Int)) throws -> (scene
         throw NSError(domain: "PBRTSwift", code: 1001, userInfo: [NSLocalizedDescriptionKey: "Could not parse PBRT scene"])
     }
 
-    var effectiveResolution = resolution
+    // Cache builder + state for .loom export
+    lastParsedSceneBuilder = parser.builder
+    lastParsedParserState = parser.builder.state
+
+    var effectiveResolution = resolution ?? (x: 1280, y: 720)
     if let perspective = parsed.camera as? PerspectiveCamera {
         effectiveResolution = perspective.fullResolution
     }
 
-    return (parsed.scene, parsed.camera, effectiveResolution, nil, nil)
+    let sceneSamples = parsed.scene.sampler?.samplesPerPixel
+    return (parsed.scene, parsed.camera, effectiveResolution, sceneSamples, nil, nil)
 }
 
 private func buildFallbackScene(resolution: (x: Int, y: Int)) -> (scene: PBRTScene, camera: Camera, resolution: (x: Int, y: Int)) {

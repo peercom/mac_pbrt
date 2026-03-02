@@ -25,6 +25,11 @@ struct mac_pbrtApp: App {
                 }
                 .keyboardShortcut("s", modifiers: .command)
                 
+                Button("Export as Loom...") {
+                    NotificationCenter.default.post(name: .exportLoomNotification, object: nil)
+                }
+                .keyboardShortcut("e", modifiers: [.command, .shift])
+
                 Button("Scene Graph Explorer...") {
                     NotificationCenter.default.post(name: .showSceneGraphNotification, object: nil)
                 }
@@ -52,7 +57,7 @@ enum MainLoader {
             filePath = args[importIdx + 1]
         } else if let sceneArg = args.first(where: {
             let ext = URL(fileURLWithPath: $0).pathExtension.lowercased()
-            return ext == "pbrt" || ext == "gltf" || ext == "glb"
+            return ext == "pbrt" || ext == "gltf" || ext == "glb" || ext == "loom"
         }) {
             filePath = sceneArg
         }
@@ -101,7 +106,11 @@ enum MainLoader {
             let parsedScene: PBRTScene
             let parsedCamera: Camera
 
-            if ext == "gltf" || ext == "glb" {
+            if ext == "loom" {
+                let result = try readLoomFile(from: sceneURL)
+                parsedScene = result.scene
+                parsedCamera = result.camera
+            } else if ext == "gltf" || ext == "glb" {
                 // CLI glTF path reuses the same importer as UI so diagnostics/parity stay aligned.
                 let importer = GltfImporter(url: sceneURL, targetResolution: (x: 400, y: 300), debugLogging: importDebug)
                 let imported = try importer.load()

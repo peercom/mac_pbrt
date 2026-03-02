@@ -51,6 +51,7 @@
 		80FB3CA27978BA30A7A6B8F4 /* Ray.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D81785561C29FE5B5846B9E /* Ray.swift */; };
 		825FEFD3F65E8EF3DBAD3C1C /* QuadricBoundsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB660A1A98617CAC175B36D4 /* QuadricBoundsTests.swift */; };
 		839C8BCC9DC52B92D1CCC2B1 /* Spectrum.swift in Sources */ = {isa = PBXBuildFile; fileRef = 286B764FBF4E685F6FC1E8DF /* Spectrum.swift */; };
+		7F446EC2478CE513469B7C6B /* LoomFormat.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F0880D4F3C7AB274D288272 /* LoomFormat.swift */; };
 		891656D1A24B5FA20B36D0C4 /* Medium.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2BE3F241A98151ECCC542F27 /* Medium.swift */; };
 		8952275433B3ACD2E33F873B /* MIPMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0616577BE46038DBAA1084E0 /* MIPMap.swift */; };
 		899CCCE85D3E7D32572531FC /* Transform.swift in Sources */ = {isa = PBXBuildFile; fileRef = 899772DB50BD882CF520B421 /* Transform.swift */; };
@@ -129,6 +130,7 @@
 		286B764FBF4E685F6FC1E8DF /* Spectrum.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Spectrum.swift; sourceTree = "<group>"; };
 		298E0C22646C53B30B30192B /* Filter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Filter.swift; sourceTree = "<group>"; };
 		2BE3F241A98151ECCC542F27 /* Medium.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Medium.swift; sourceTree = "<group>"; };
+		5F0880D4F3C7AB274D288272 /* LoomFormat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoomFormat.swift; sourceTree = "<group>"; };
 		2C6BB2B50A345076AF311CFF /* CameraTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraTests.swift; sourceTree = "<group>"; };
 		39F9C9F27290D22EE786EB75 /* Integrator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Integrator.swift; sourceTree = "<group>"; };
 		3D161AA61456BDD257923417 /* PLYParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PLYParser.swift; sourceTree = "<group>"; };
@@ -351,6 +353,7 @@
 				E8C2031D1AAB50582070FD4B /* Light.swift */,
 				780F9AD0EBC3F3CC98AF468C /* Material.swift */,
 				D5961D1D5D7B2325EA936014 /* MathUtil.swift */,
+				5F0880D4F3C7AB274D288272 /* LoomFormat.swift */,
 				2BE3F241A98151ECCC542F27 /* Medium.swift */,
 				58BEEA91B5BB14D1CE0F0021 /* Microfacet.swift */,
 				E536E390A1DF6B537EBE52DA /* MicrofacetBxDF.swift */,
@@ -564,6 +567,7 @@
 				8952275433B3ACD2E33F873B /* MIPMap.swift in Sources */,
 				F156BB35434C7147F4884B3E /* Material.swift in Sources */,
 				132E1EE2CD299AC05FC9DC0A /* MathUtil.swift in Sources */,
+				7F446EC2478CE513469B7C6B /* LoomFormat.swift in Sources */,
 				891656D1A24B5FA20B36D0C4 /* Medium.swift in Sources */,
 				78C0D4D0ECCF6D9FBEB01970 /* MetalAccelerationStructure.swift in Sources */,
 				599EE3F68EB629ED6BB645F4 /* MetalContext.swift in Sources */,

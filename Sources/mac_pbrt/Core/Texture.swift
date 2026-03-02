@@ -31,7 +31,7 @@ open class Texture<T> {
 }
 
 public class ConstantTexture<T>: Texture<T> {
-    private let value: T
+    public let value: T
     
     public init(value: T) {
         self.value = value
@@ -61,9 +61,9 @@ public class ScaleTexture<T>: Texture<T> {
 }
 
 public class MixTexture<T>: Texture<T> {
-    private let tex1: Texture<T>
-    private let tex2: Texture<T>
-    private let amount: Texture<Float>
+    public let tex1: Texture<T>
+    public let tex2: Texture<T>
+    public let amount: Texture<Float>
     private let lerp: (T, T, Float) -> T
 
     public init(tex1: Texture<T>, tex2: Texture<T>, amount: Texture<Float>, lerp: @escaping (T, T, Float) -> T) {
@@ -170,9 +170,9 @@ public func turbulence(_ p: Point3f, omega: Float, octaves: Int) -> Float {
 // MARK: - Procedural 3D Textures
 
 public class WrinkledTexture: Texture<Float> {
-    private let textureToWorld: Transform
-    private let octaves: Int
-    private let omega: Float
+    public let textureToWorld: Transform
+    public let octaves: Int
+    public let omega: Float
 
     public init(textureToWorld: Transform, octaves: Int = 8, omega: Float = 0.5) {
         self.textureToWorld = textureToWorld
@@ -189,9 +189,9 @@ public class WrinkledTexture: Texture<Float> {
 }
 
 public class FBmTexture: Texture<Float> {
-    private let textureToWorld: Transform
-    private let octaves: Int
-    private let omega: Float
+    public let textureToWorld: Transform
+    public let octaves: Int
+    public let omega: Float
 
     public init(textureToWorld: Transform, octaves: Int = 8, omega: Float = 0.5) {
         self.textureToWorld = textureToWorld
@@ -208,9 +208,9 @@ public class FBmTexture: Texture<Float> {
 }
 
 public class CheckerboardTexture<T>: Texture<T> {
-    private let mapping: TextureMapping2D
-    private let tex1: Texture<T>
-    private let tex2: Texture<T>
+    public let mapping: TextureMapping2D
+    public let tex1: Texture<T>
+    public let tex2: Texture<T>
     
     public init(mapping: TextureMapping2D, tex1: Texture<T>, tex2: Texture<T>) {
         self.mapping = mapping

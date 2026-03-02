@@ -20,15 +20,40 @@ public func clearMIPMapCache() {
 }
 
 public class MIPMap<T> {
-    private var resolution: (width: Int, height: Int) = (0, 0)
-    private var data: [T] = []
-    private let wrapMode: ImageWrapMode
+    public private(set) var resolution: (width: Int, height: Int) = (0, 0)
+    public private(set) var data: [T] = []
+    public let wrapMode: ImageWrapMode
     private let fallback: T
-    
+    private var isLoaded = false
+    public let filename: String
+    public let scale: Float
+    private let convert: (Spectrumf) -> T
+
     public init(filename: String, wrapMode: ImageWrapMode = .repeatMode, scale: Float = 1.0, convert: @escaping (Spectrumf) -> T) {
+        self.filename = filename
         self.wrapMode = wrapMode
+        self.scale = scale
+        self.convert = convert
         self.fallback = convert(Spectrumf(constant: 0))
-        
+    }
+
+    /// Initialize a MIPMap with pre-loaded pixel data (used by LoomReader).
+    public init(data: [T], width: Int, height: Int, wrapMode: ImageWrapMode = .repeatMode, filename: String = "", scale: Float = 1.0, convert: @escaping (Spectrumf) -> T) {
+        self.filename = filename
+        self.wrapMode = wrapMode
+        self.scale = scale
+        self.convert = convert
+        self.fallback = convert(Spectrumf(constant: 0))
+        self.data = data
+        self.resolution = (width, height)
+        self.isLoaded = true
+    }
+
+    private func loadIfNeeded() {
+        guard !isLoaded else { return }
+        // Set flag first to avoid re-entry
+        isLoaded = true
+
         let cacheKey = "\(filename)_\(scale)_\(T.self)"
         var loadedFromCache = false
         mipmapCacheQueue.sync {
@@ -38,64 +63,64 @@ public class MIPMap<T> {
                 loadedFromCache = true
             }
         }
-        
+
         if loadedFromCache {
             print("MIPMap: Loaded texture from cache: \(filename)")
             return
         }
 
-        
         let url: URL
         if filename.hasPrefix("file://") || filename.hasPrefix("http") {
             url = URL(string: filename)!
         } else {
             url = URL(fileURLWithPath: filename)
         }
-        
+
         print("MIPMap: Loading texture from \(url.path)")
         guard let image = NSImage(contentsOf: url),
               let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
             print("Warning: Could not load texture at \(filename). Using fallback.")
             return
         }
-        
+
         let width = cgImage.width
         let height = cgImage.height
         self.resolution = (width, height)
-        
+
         let bitmapRep = NSBitmapImageRep(cgImage: cgImage)
         guard let ptr = bitmapRep.bitmapData else { return }
-        
+
         let bytesPerPixel = bitmapRep.bitsPerPixel / 8
-        
+
         var texData = [T]()
         texData.reserveCapacity(width * height)
         for y in 0..<height {
             for x in 0..<width {
                 let i = (y * bitmapRep.bytesPerRow) + (x * bytesPerPixel)
-                
+
                 let r = Float(ptr[i]) / 255.0
                 let g = (bytesPerPixel > 1) ? Float(ptr[i+1]) / 255.0 : r
                 let b = (bytesPerPixel > 2) ? Float(ptr[i+2]) / 255.0 : r
-                
+
                 let spec = Spectrumf(values: [r * scale, g * scale, b * scale, 1.0])
                 texData.append(convert(spec))
             }
         }
         self.data = texData
         print("MIPMap: Successfully loaded \(width)x\(height) texture.")
-        
+
         mipmapCacheQueue.sync {
             mipmapDataCache[cacheKey] = self.data
             mipmapResCache[cacheKey] = self.resolution
         }
     }
-    
+
     public func lookup(s: Float, t: Float) -> T {
+        loadIfNeeded()
         if resolution.width == 0 { return fallback }
-        
+
         var st = (s: s, t: t)
-        
+
         switch wrapMode {
         case .repeatMode:
             st.s = st.s - floor(st.s)
@@ -106,27 +131,35 @@ public class MIPMap<T> {
         case .black:
             if st.s < 0 || st.s > 1 || st.t < 0 || st.t > 1 { return fallback }
         }
-        
+
         let tx = max(0, min(resolution.width - 1, Int(st.s * Float(resolution.width))))
         // PBRT textures are usually origin lower-left, NSImage is upper-left
         let ty = max(0, min(resolution.height - 1, Int((1.0 - st.t) * Float(resolution.height))))
-        
+
         return data[ty * resolution.width + tx]
     }
 }
 
 public class ImageTexture<T>: Texture<T> {
     public let filename: String
-    private let mapping: TextureMapping2D
-    private let mipmap: MIPMap<T>
-    
+    public let mapping: TextureMapping2D
+    public let mipmap: MIPMap<T>
+
     public init(mapping: TextureMapping2D, filename: String, wrapMode: ImageWrapMode = .repeatMode, scale: Float = 1.0, convert: @escaping (Spectrumf) -> T) {
         self.filename = filename
         self.mapping = mapping
         self.mipmap = MIPMap(filename: filename, wrapMode: wrapMode, scale: scale, convert: convert)
         super.init()
     }
-    
+
+    /// Initialize with a pre-loaded MIPMap (used by LoomReader).
+    public init(mapping: TextureMapping2D, mipmap: MIPMap<T>, filename: String) {
+        self.filename = filename
+        self.mapping = mapping
+        self.mipmap = mipmap
+        super.init()
+    }
+
     public override func evaluate(si: SurfaceInteraction) -> T {
         let m = mapping.map(si: si)
         return mipmap.lookup(s: m.s, t: m.t)

@@ -274,18 +274,7 @@ private func buildPrimitiveNode(primitive: Primitive, path: String) -> SceneGrap
             buildShapeNode(shape: geo.shape, path: "\(path).shape")
         ]
         if let material = geo.material {
-            children.append(
-                SceneGraphNode(
-                    id: "\(path).material",
-                    title: "Material",
-                    subtitle: "\(type(of: material))",
-                    symbolName: "paintpalette",
-                    properties: [
-                        SceneGraphProperty(key: "Type", value: "\(type(of: material))")
-                    ],
-                    children: []
-                )
-            )
+            children.append(buildMaterialNode(material: material, path: "\(path).material"))
         }
         if let areaLight = geo.areaLight {
             children.append(buildLightNode(light: areaLight, path: "\(path).areaLight"))
@@ -307,16 +296,7 @@ private func buildPrimitiveNode(primitive: Primitive, path: String) -> SceneGrap
     if let mesh = primitive as? MeshPrimitive {
         var children: [SceneGraphNode] = []
         if let material = mesh.material {
-            children.append(
-                SceneGraphNode(
-                    id: "\(path).material",
-                    title: "Material",
-                    subtitle: "\(type(of: material))",
-                    symbolName: "paintpalette",
-                    properties: [SceneGraphProperty(key: "Type", value: "\(type(of: material))")],
-                    children: []
-                )
-            )
+            children.append(buildMaterialNode(material: material, path: "\(path).material"))
         }
 
         return SceneGraphNode(
@@ -540,4 +520,117 @@ private func matrixString(_ m: Matrix4x4) -> String {
     m.m
         .map { row in row.map { String(format: "%.3f", $0) }.joined(separator: ", ") }
         .joined(separator: " | ")
+}
+
+private func describeTexture<T>(_ tex: Texture<T>) -> String {
+    if let ct = tex as? ConstantTexture<Spectrumf> {
+        let v = ct.value
+        return String(format: "(%.3g, %.3g, %.3g)", v.values[0], v.values[1], v.values[2])
+    }
+    if let ct = tex as? ConstantTexture<Float> {
+        return String(format: "%.4g", ct.value)
+    }
+    if let img = tex as? ImageTexture<T> {
+        let name = (img.filename as NSString).lastPathComponent
+        return "image: \(name)"
+    }
+    if tex is ScaleTexture<T> { return "scale(...)" }
+    if tex is CheckerboardTexture<T> { return "checkerboard" }
+    if tex is MixTexture<T> { return "mix(...)" }
+    return "\(type(of: tex))"
+}
+
+private func buildMaterialNode(material: Material, path: String) -> SceneGraphNode {
+    var properties: [SceneGraphProperty] = [
+        SceneGraphProperty(key: "Type", value: "\(type(of: material))")
+    ]
+    var children: [SceneGraphNode] = []
+
+    if let m = material as? MatteMaterial {
+        properties.append(SceneGraphProperty(key: "kd", value: describeTexture(m.kd)))
+        properties.append(SceneGraphProperty(key: "sigma", value: describeTexture(m.sigma)))
+    } else if let m = material as? MirrorMaterial {
+        properties.append(SceneGraphProperty(key: "kr", value: describeTexture(m.kr)))
+    } else if let m = material as? PlasticMaterial {
+        properties.append(SceneGraphProperty(key: "kd", value: describeTexture(m.kd)))
+        properties.append(SceneGraphProperty(key: "ks", value: describeTexture(m.ks)))
+        properties.append(SceneGraphProperty(key: "roughness", value: describeTexture(m.roughness)))
+    } else if let m = material as? GlassMaterial {
+        properties.append(SceneGraphProperty(key: "kr", value: describeTexture(m.kr)))
+        properties.append(SceneGraphProperty(key: "kt", value: describeTexture(m.kt)))
+        properties.append(SceneGraphProperty(key: "uRoughness", value: describeTexture(m.uRoughness)))
+        properties.append(SceneGraphProperty(key: "vRoughness", value: describeTexture(m.vRoughness)))
+        properties.append(SceneGraphProperty(key: "index", value: describeTexture(m.index)))
+        properties.append(SceneGraphProperty(key: "remapRoughness", value: "\(m.remapRoughness)"))
+    } else if let m = material as? MetalMaterial {
+        properties.append(SceneGraphProperty(key: "eta", value: describeTexture(m.eta)))
+        properties.append(SceneGraphProperty(key: "k", value: describeTexture(m.k)))
+        properties.append(SceneGraphProperty(key: "uRoughness", value: describeTexture(m.uRoughness)))
+        properties.append(SceneGraphProperty(key: "vRoughness", value: describeTexture(m.vRoughness)))
+        properties.append(SceneGraphProperty(key: "remapRoughness", value: "\(m.remapRoughness)"))
+    } else if let m = material as? ThinDielectricMaterial {
+        properties.append(SceneGraphProperty(key: "index", value: describeTexture(m.index)))
+    } else if let m = material as? CoatedDiffuseMaterial {
+        properties.append(SceneGraphProperty(key: "reflectance", value: describeTexture(m.reflectance)))
+        properties.append(SceneGraphProperty(key: "uRoughness", value: describeTexture(m.uRoughness)))
+        properties.append(SceneGraphProperty(key: "vRoughness", value: describeTexture(m.vRoughness)))
+        properties.append(SceneGraphProperty(key: "thickness", value: describeTexture(m.thickness)))
+        properties.append(SceneGraphProperty(key: "eta", value: describeTexture(m.eta)))
+        properties.append(SceneGraphProperty(key: "albedo", value: describeTexture(m.albedo)))
+        properties.append(SceneGraphProperty(key: "g", value: describeTexture(m.g)))
+        properties.append(SceneGraphProperty(key: "maxDepth", value: "\(m.maxDepth)"))
+        properties.append(SceneGraphProperty(key: "nSamples", value: "\(m.nSamples)"))
+        properties.append(SceneGraphProperty(key: "remapRoughness", value: "\(m.remapRoughness)"))
+    } else if let m = material as? CoatedConductorMaterial {
+        properties.append(SceneGraphProperty(key: "conductorEta", value: describeTexture(m.conductorEta)))
+        properties.append(SceneGraphProperty(key: "conductorK", value: describeTexture(m.conductorK)))
+        properties.append(SceneGraphProperty(key: "conductorURoughness", value: describeTexture(m.conductorURoughness)))
+        properties.append(SceneGraphProperty(key: "conductorVRoughness", value: describeTexture(m.conductorVRoughness)))
+        properties.append(SceneGraphProperty(key: "interfaceURoughness", value: describeTexture(m.interfaceURoughness)))
+        properties.append(SceneGraphProperty(key: "interfaceVRoughness", value: describeTexture(m.interfaceVRoughness)))
+        properties.append(SceneGraphProperty(key: "thickness", value: describeTexture(m.thickness)))
+        properties.append(SceneGraphProperty(key: "interfaceEta", value: describeTexture(m.interfaceEta)))
+        properties.append(SceneGraphProperty(key: "albedo", value: describeTexture(m.albedo)))
+        properties.append(SceneGraphProperty(key: "g", value: describeTexture(m.g)))
+        properties.append(SceneGraphProperty(key: "maxDepth", value: "\(m.maxDepth)"))
+        properties.append(SceneGraphProperty(key: "nSamples", value: "\(m.nSamples)"))
+        properties.append(SceneGraphProperty(key: "remapRoughness", value: "\(m.remapRoughness)"))
+    } else if let m = material as? HairMaterial {
+        if let sigmaA = m.sigmaA {
+            properties.append(SceneGraphProperty(key: "sigmaA", value: describeTexture(sigmaA)))
+        }
+        if let color = m.color {
+            properties.append(SceneGraphProperty(key: "color", value: describeTexture(color)))
+        }
+        properties.append(SceneGraphProperty(key: "eta", value: describeTexture(m.eta)))
+        properties.append(SceneGraphProperty(key: "betaM", value: describeTexture(m.betaM)))
+        properties.append(SceneGraphProperty(key: "betaN", value: describeTexture(m.betaN)))
+        properties.append(SceneGraphProperty(key: "alpha", value: describeTexture(m.alpha)))
+        if let eumelanin = m.eumelanin {
+            properties.append(SceneGraphProperty(key: "eumelanin", value: describeTexture(eumelanin)))
+        }
+        if let pheomelanin = m.pheomelanin {
+            properties.append(SceneGraphProperty(key: "pheomelanin", value: describeTexture(pheomelanin)))
+        }
+    } else if let m = material as? MixMaterial {
+        properties.append(SceneGraphProperty(key: "amount", value: describeTexture(m.amount)))
+        children.append(buildMaterialNode(material: m.m1, path: "\(path).m1"))
+        children.append(buildMaterialNode(material: m.m2, path: "\(path).m2"))
+    }
+
+    if let disp = material.displacement {
+        properties.append(SceneGraphProperty(key: "displacement", value: describeTexture(disp)))
+    }
+    if let alpha = material.alphaTexture {
+        properties.append(SceneGraphProperty(key: "alphaTexture", value: describeTexture(alpha)))
+    }
+
+    return SceneGraphNode(
+        id: path,
+        title: "Material",
+        subtitle: "\(type(of: material))",
+        symbolName: "paintpalette",
+        properties: properties,
+        children: children
+    )
 }
