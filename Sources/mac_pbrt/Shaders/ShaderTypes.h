@@ -19,6 +19,7 @@ typedef struct {
   GPU_SampledSpectrum throughput;
   float tMax;
   bool active;
+  bool anyNonSpecularBounces;
   unsigned int lastSpecularBounce;
   int mediumIndex; // -1: vacuum/none, >=0: medium slot
   simd_float3 prevSurfaceNormal;
@@ -83,7 +84,7 @@ typedef struct {
 typedef struct {
   simd_float3 albedo;
   int type;           // 0: Matte, 1: Mirror, 2: Glass, 3: Metal, 4: Plastic, 5:
-                      // ThinDielectric, 6: Hair, 7: CoatedDiffuse
+                      // ThinDielectric, 6: Hair, 7: CoatedDiffuse, 8: CoatedConductor
   int albedoTexIndex; // -1 if unused
   simd_float2 roughness;
   simd_float3 eta;
@@ -94,6 +95,10 @@ typedef struct {
   float betaN;
   float hairEta;
   float alpha;
+  int bumpTexIndex;
+  float bumpScale;
+  int alphaTexIndex; // -1 if unused, index into texture cache for alpha cutout
+  int pad_bump1;
 } GPU_Material;
 
 typedef struct {
@@ -101,6 +106,13 @@ typedef struct {
   int samplesPerPixel; // Not used on GPU side accumulation really anymore if we
                        // do it per sample
 } GPU_FilmPixel;
+
+typedef struct {
+  simd_float4 boundsMinAndLeft;  // x,y,z: bboxMin, as_type<uint>(w): leftChild
+  simd_float4 boundsMaxAndRight; // x,y,z: bboxMax, as_type<uint>(w): rightChild
+  simd_float4 coneAxisAndLeaf;   // x,y,z: coneAxis, as_type<uint>(w): isLeaf
+  simd_float4 fluxAndAngles; // x: flux, y: cosTheta, z: cosThetaW, w: unused
+} GPU_LightBVHNode;
 
 typedef struct {
   float radius;
@@ -119,8 +131,20 @@ typedef struct {
   simd_float3 sigma_a;
   float g;
   simd_float3 sigma_s;
-  float pad0;
+  float maxDensity;
+  simd_float4x4 worldToMedium;
+  int type;            // 0 = homogeneous, 1 = grid
+  int densityTexIndex; // index into 3D texture array, -1 if homogeneous
+  float scale;
+  int pad1;
 } GPU_Medium;
+
+typedef struct {
+  float radiusX;
+  float radiusY;
+  int gridN;
+  int pad0;
+} GPU_FilterConfig;
 
 typedef struct {
   simd_float3 origin;

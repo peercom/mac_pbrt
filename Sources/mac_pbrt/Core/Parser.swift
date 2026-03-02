@@ -453,8 +453,43 @@ public class PBRTParser {
                 url = URL(fileURLWithPath: includePath)
             }
             if let includeLexer = try? PBRTLexer(contentsOf: url) {
+                let mediumCountBefore = builder.namedMedia.count
                 let includeParser = PBRTParser(lexer: includeLexer, state: state, builder: builder)
                 includeParser.parseWorld()
+                // PBRT Include is textual insertion: trailing params after Include
+                // belong to the last directive in the included file. Handle the common
+                // case where MakeNamedMedium in the included file gets extra params
+                // (e.g. sigma_a, sigma_s) specified after the Include line.
+                if builder.namedMedia.count > mediumCountBefore {
+                    if let peek = lexer.peekToken(), case .string(let s) = peek,
+                       s.contains(" ") {
+                        let trailingParams = parseParamList()
+                        if !trailingParams.isEmpty {
+                            // Find the most recently added medium and re-create it with merged params
+                            let lastKey = builder.namedMedia.keys.sorted().last!
+                            if let gm = builder.namedMedia[lastKey] as? GridMedium {
+                                let sigma_a = (trailingParams["sigma_a"] as? Spectrumf) ?? gm.sigma_a
+                                let sigma_s = (trailingParams["sigma_s"] as? Spectrumf) ?? gm.sigma_s
+                                let g = (trailingParams["g"] as? Float) ?? gm.g
+                                let scale = (trailingParams["scale"] as? Float) ?? gm.scale
+                                let updated = GridMedium(sigma_a: sigma_a, sigma_s: sigma_s, g: g,
+                                                         densityGrid: gm.densityGrid,
+                                                         nx: gm.nx, ny: gm.ny, nz: gm.nz,
+                                                         mediumToWorld: gm.mediumToWorld,
+                                                         worldToMedium: gm.worldToMedium, scale: scale)
+                                builder.namedMedia[lastKey] = updated
+                                print("Merged trailing params into grid medium '\(lastKey)': sigma_a=\(sigma_a), sigma_s=\(sigma_s)")
+                            } else if let hm = builder.namedMedia[lastKey] as? HomogeneousMedium {
+                                let sigma_a = (trailingParams["sigma_a"] as? Spectrumf) ?? hm.sigma_a
+                                let sigma_s = (trailingParams["sigma_s"] as? Spectrumf) ?? hm.sigma_s
+                                let g = (trailingParams["g"] as? Float) ?? hm.g
+                                let updated = HomogeneousMedium(sigma_a: sigma_a, sigma_s: sigma_s, g: g)
+                                builder.namedMedia[lastKey] = updated
+                                print("Merged trailing params into homogeneous medium '\(lastKey)'")
+                            }
+                        }
+                    }
+                }
             } else {
                 print("Warning: Could not open include file: \(includePath)")
             }
@@ -750,6 +785,7 @@ public class PBRTParser {
                     let temp = parseFloat()
                     params[name] = blackbodySpectrum(temperatureKelvin: temp, scale: 1.0)
                 }
+                params["__blackbody_\(name)"] = true
             default:
                 // Skip unhandled type values
                 if isArray {

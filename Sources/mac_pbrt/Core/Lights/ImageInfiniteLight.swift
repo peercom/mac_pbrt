@@ -56,6 +56,29 @@ private func equalAreaSphereToSquare(_ dIn: simd_float3) -> simd_float2 {
     return simd_float2(0.5 * (u + 1.0), 0.5 * (v + 1.0))
 }
 
+/// Bilinearly sample an equirectangular image at fractional UV coordinates.
+/// Wraps in u (horizontal), clamps in v (vertical).
+@inline(__always)
+private func bilinearSampleEquirect(_ pixels: [simd_float4], _ width: Int, _ height: Int, _ u: Float, _ v: Float) -> simd_float4 {
+    let fx = u * Float(width) - 0.5
+    let fy = v * Float(height) - 0.5
+    var x0 = Int(floor(fx))
+    var y0 = Int(floor(fy))
+    let tx = fx - Float(x0)
+    let ty = fy - Float(y0)
+    // Wrap x, clamp y
+    x0 = ((x0 % width) + width) % width
+    let x1 = (x0 + 1) % width
+    y0 = max(0, min(y0, height - 1))
+    let y1 = max(0, min(y0 + 1, height - 1))
+    let p00 = pixels[y0 * width + x0]
+    let p10 = pixels[y0 * width + x1]
+    let p01 = pixels[y1 * width + x0]
+    let p11 = pixels[y1 * width + x1]
+    return (1 - tx) * (1 - ty) * p00 + tx * (1 - ty) * p10 +
+           (1 - tx) * ty * p01 + tx * ty * p11
+}
+
 public class ImageInfiniteLight: EnvironmentLight {
     public let flags: LightFlags = [.infinite, .area]
     public let nSamples: Int = 1
@@ -145,6 +168,33 @@ public class ImageInfiniteLight: EnvironmentLight {
                         self.imagePixels[y * width + x] = simd_float4(r, g, b, 1.0)
                     }
                 }
+            }
+            // Detect equirectangular (2:1 aspect) vs equal-area octahedral (1:1 aspect).
+            // PBRT v4 scene distributions typically ship pre-converted equal-area images.
+            let isEquirectangular = (width >= 2 * height - 2) && (width <= 2 * height + 2)
+            if isEquirectangular {
+                print("[ImageInfiniteLight] Resampling \(width)x\(height) equirectangular → equal-area")
+                let rawPixels = self.imagePixels
+                var equalAreaPixels = [simd_float4](repeating: .zero, count: width * height)
+                filter.removeAll(keepingCapacity: true)
+                for ey in 0..<height {
+                    for ex in 0..<width {
+                        let u = (Float(ex) + 0.5) / Float(width)
+                        let v = (Float(ey) + 0.5) / Float(height)
+                        let d = equalAreaSquareToSphere(simd_float2(u, v))
+                        let theta = acos(simd_clamp(d.z, -1, 1))
+                        let phi = atan2(d.y, d.x)
+                        let eq_u = (phi + .pi) / (2 * .pi)
+                        let eq_v = theta / .pi
+                        let pixel = bilinearSampleEquirect(rawPixels, width, height, eq_u, eq_v)
+                        equalAreaPixels[ey * width + ex] = pixel
+                        let lum = pixel.x * 0.2126 + pixel.y * 0.7152 + pixel.z * 0.0722
+                        filter.append(lum)
+                    }
+                }
+                self.imagePixels = equalAreaPixels
+            } else {
+                print("[ImageInfiniteLight] Image \(width)x\(height) detected as equal-area octahedral (no resampling)")
             }
         } else {
             print("ImageInfiniteLight: Failed to load \(filename)")

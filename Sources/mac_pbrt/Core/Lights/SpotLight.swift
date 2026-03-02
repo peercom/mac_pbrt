@@ -7,7 +7,7 @@ public class SpotLight: Light {
     
     public let I: Spectrumf
     public let pLight: Point3f
-    private let wLight: Vector3f
+    public let wLight: Vector3f
     public let cosTotalWidth: Float
     public let cosFalloffStart: Float
     private let pObjToWorld: Transform

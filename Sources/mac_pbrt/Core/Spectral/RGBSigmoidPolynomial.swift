@@ -55,7 +55,7 @@ public final class RGBToSpectrumTable: @unchecked Sendable {
     
     private init() {
         // Load the binary payload from resources
-        guard let url = Bundle.module.url(forResource: "srgb_spectrum_table", withExtension: "bin") else {
+        guard let url = Bundle.main.url(forResource: "srgb_spectrum_table", withExtension: "bin") else {
             fatalError("Could not find srgb_spectrum_table.bin in resources")
         }
         

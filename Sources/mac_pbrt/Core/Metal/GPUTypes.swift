@@ -26,6 +26,7 @@ public struct GPU_Ray {
     public var throughput: GPU_SampledSpectrum
     public var tMax: Float
     public var active: Bool
+    public var anyNonSpecularBounces: Bool
     public var lastSpecularBounce: UInt32
     public var mediumIndex: Int32
     public var prevSurfaceNormal: simd_float3
@@ -33,13 +34,14 @@ public struct GPU_Ray {
     public var prevRL: simd_float4
     public var lambda: GPU_SampledWavelengths
     
-    public init(origin: simd_float3, direction: simd_float3, prevSurfacePoint: simd_float3 = .zero, throughput: GPU_SampledSpectrum = GPU_SampledSpectrum(values: simd_float4(1,1,1,1)), tMax: Float, active: Bool, lastSpecularBounce: UInt32 = 1, mediumIndex: Int32 = -1, prevSurfaceNormal: simd_float3 = .zero, prevRU: simd_float4 = simd_float4(1, 1, 1, 1), prevRL: simd_float4 = simd_float4(1, 1, 1, 1), lambda: GPU_SampledWavelengths = GPU_SampledWavelengths()) {
+    public init(origin: simd_float3, direction: simd_float3, prevSurfacePoint: simd_float3 = .zero, throughput: GPU_SampledSpectrum = GPU_SampledSpectrum(values: simd_float4(1,1,1,1)), tMax: Float, active: Bool, anyNonSpecularBounces: Bool = false, lastSpecularBounce: UInt32 = 1, mediumIndex: Int32 = -1, prevSurfaceNormal: simd_float3 = .zero, prevRU: simd_float4 = simd_float4(1, 1, 1, 1), prevRL: simd_float4 = simd_float4(1, 1, 1, 1), lambda: GPU_SampledWavelengths = GPU_SampledWavelengths()) {
         self.origin = origin
         self.direction = direction
         self.prevSurfacePoint = prevSurfacePoint
         self.throughput = throughput
         self.tMax = tMax
         self.active = active
+        self.anyNonSpecularBounces = anyNonSpecularBounces
         self.lastSpecularBounce = lastSpecularBounce
         self.mediumIndex = mediumIndex
         self.prevSurfaceNormal = prevSurfaceNormal
@@ -53,13 +55,35 @@ public struct GPU_Medium {
     public var sigma_a: simd_float3
     public var g: Float
     public var sigma_s: simd_float3
-    public var pad0: Float
-    
-    public init(sigma_a: simd_float3 = .zero, g: Float = 0, sigma_s: simd_float3 = .zero, pad0: Float = 0) {
+    public var maxDensity: Float
+    public var worldToMedium: simd_float4x4
+    public var type: Int32            // 0 = homogeneous, 1 = grid
+    public var densityTexIndex: Int32  // index into 3D texture array, -1 if homogeneous
+    public var scale: Float
+    public var pad1: Int32
+
+    public init(sigma_a: simd_float3 = .zero, g: Float = 0, sigma_s: simd_float3 = .zero,
+                maxDensity: Float = 0, worldToMedium: simd_float4x4 = matrix_identity_float4x4,
+                type: Int32 = 0, densityTexIndex: Int32 = -1, scale: Float = 1.0, pad1: Int32 = 0) {
         self.sigma_a = sigma_a
         self.g = g
         self.sigma_s = sigma_s
-        self.pad0 = pad0
+        self.maxDensity = maxDensity
+        self.worldToMedium = worldToMedium
+        self.type = type
+        self.densityTexIndex = densityTexIndex
+        self.scale = scale
+        self.pad1 = pad1
+    }
+}
+
+public struct GPU_FilterConfig {
+    public var radiusX: Float
+    public var radiusY: Float
+    public var gridN: Int32
+    public var pad0: Int32 = 0
+    public init(radiusX: Float, radiusY: Float, gridN: Int32) {
+        self.radiusX = radiusX; self.radiusY = radiusY; self.gridN = gridN
     }
 }
 
@@ -147,6 +171,27 @@ public struct GPU_InstanceData {
     }
 }
 
+public struct GPU_LightBVHNode {
+    public var boundsMinAndLeft: simd_float4
+    public var boundsMaxAndRight: simd_float4
+    public var coneAxisAndLeaf: simd_float4
+    public var fluxAndAngles: simd_float4
+    
+    public init() {
+        self.boundsMinAndLeft = simd_float4()
+        self.boundsMaxAndRight = simd_float4()
+        self.coneAxisAndLeaf = simd_float4()
+        self.fluxAndAngles = simd_float4()
+    }
+    
+    public init(boundsMinAndLeft: simd_float4, boundsMaxAndRight: simd_float4, coneAxisAndLeaf: simd_float4, fluxAndAngles: simd_float4) {
+        self.boundsMinAndLeft = boundsMinAndLeft
+        self.boundsMaxAndRight = boundsMaxAndRight
+        self.coneAxisAndLeaf = coneAxisAndLeaf
+        self.fluxAndAngles = fluxAndAngles
+    }
+}
+
 public struct GPU_Light {
     public var worldToLight: simd_float4x4
     public var color: simd_float3
@@ -215,8 +260,12 @@ public struct GPU_Material {
     public var betaN: Float
     public var hairEta: Float
     public var alpha: Float
-    
-    public init(albedo: simd_float3, type: Int32, albedoTexIndex: Int32 = -1, roughness: simd_float2 = .zero, eta: simd_float3 = .zero, k: simd_float3 = .zero, emission: simd_float3 = .zero, sigmaA: simd_float3 = .zero, betaM: Float = 0.0, betaN: Float = 0.0, hairEta: Float = 0.0, alpha: Float = 0.0) {
+    public var bumpTexIndex: Int32
+    public var bumpScale: Float
+    public var alphaTexIndex: Int32 = -1
+    private var pad_bump1: Int32 = 0
+
+    public init(albedo: simd_float3, type: Int32, albedoTexIndex: Int32 = -1, roughness: simd_float2 = .zero, eta: simd_float3 = .zero, k: simd_float3 = .zero, emission: simd_float3 = .zero, sigmaA: simd_float3 = .zero, betaM: Float = 0.0, betaN: Float = 0.0, hairEta: Float = 0.0, alpha: Float = 0.0, bumpTexIndex: Int32 = -1, bumpScale: Float = 1.0, alphaTexIndex: Int32 = -1) {
         self.albedo = albedo
         self.type = type
         self.albedoTexIndex = albedoTexIndex
@@ -229,6 +278,9 @@ public struct GPU_Material {
         self.betaN = betaN
         self.hairEta = hairEta
         self.alpha = alpha
+        self.bumpTexIndex = bumpTexIndex
+        self.bumpScale = bumpScale
+        self.alphaTexIndex = alphaTexIndex
     }
 }
 
