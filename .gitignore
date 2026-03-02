@@ -6,3 +6,21 @@ DerivedData/
 .swiftpm/configuration/registries.json
 .swiftpm/xcode/package.xcworkspace/contents.xcworkspacedata
 .netrc
+
+# Build artifacts
+build_derived/
+release_build/
+*.profraw
+
+# Temp/log files
+check.log
+compile_errors.txt
+
+# Utility scripts
+dump_table
+dump_table.cpp
+extract_cie.py
+replace_payloads.py
+
+# Test scene data
+test_scenes/
