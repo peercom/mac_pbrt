@@ -3,8 +3,24 @@ import SwiftUI
 struct SceneGraphProperty: Identifiable, Hashable, Sendable {
     let key: String
     let value: String
+    let swatchR: Float?
+    let swatchG: Float?
+    let swatchB: Float?
 
     var id: String { key + ":" + value }
+
+    init(key: String, value: String, swatch: (r: Float, g: Float, b: Float)? = nil) {
+        self.key = key
+        self.value = value
+        self.swatchR = swatch?.r
+        self.swatchG = swatch?.g
+        self.swatchB = swatch?.b
+    }
+
+    var swatchColor: Color? {
+        guard let r = swatchR, let g = swatchG, let b = swatchB else { return nil }
+        return Color(red: Double(r), green: Double(g), blue: Double(b))
+    }
 }
 
 struct SceneGraphNode: Identifiable, Hashable, Sendable {
@@ -92,6 +108,15 @@ struct SceneGraphExplorerView: View {
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                     .frame(width: 140, alignment: .leading)
+                                if let swatch = property.swatchColor {
+                                    RoundedRectangle(cornerRadius: 2)
+                                        .fill(swatch)
+                                        .frame(width: 12, height: 12)
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 2)
+                                                .strokeBorder(.secondary.opacity(0.4), lineWidth: 0.5)
+                                        )
+                                }
                                 Text(property.value)
                                     .font(.caption)
                                     .textSelection(.enabled)

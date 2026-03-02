@@ -241,67 +241,78 @@ func materialTypeName(_ mat: Material) -> String {
     }
 }
 
+private func spectrumSwatch(_ tex: Texture<Spectrumf>) -> (r: Float, g: Float, b: Float)? {
+    guard let ct = tex as? ConstantTexture<Spectrumf> else { return nil }
+    let v = ct.value.values
+    return (r: v[0], g: v[1], b: v[2])
+}
+
+private func spectrumProp(_ key: String, _ tex: Texture<Spectrumf>) -> SceneGraphProperty {
+    SceneGraphProperty(key: key, value: describeTexture(tex), swatch: spectrumSwatch(tex))
+}
+
+private func spectrumProp(_ key: String, _ tex: Texture<Spectrumf>?) -> SceneGraphProperty? {
+    guard let tex = tex else { return nil }
+    return SceneGraphProperty(key: key, value: describeTexture(tex), swatch: spectrumSwatch(tex))
+}
+
 func materialProperties(_ mat: Material) -> [SceneGraphProperty] {
     var props: [SceneGraphProperty] = [
         SceneGraphProperty(key: "Type", value: "\(type(of: mat))")
     ]
 
     if let m = mat as? MatteMaterial {
-        props.append(SceneGraphProperty(key: "kd", value: describeTexture(m.kd)))
+        props.append(spectrumProp("kd", m.kd))
         props.append(SceneGraphProperty(key: "sigma", value: describeTexture(m.sigma)))
     } else if let m = mat as? MirrorMaterial {
-        props.append(SceneGraphProperty(key: "kr", value: describeTexture(m.kr)))
+        props.append(spectrumProp("kr", m.kr))
     } else if let m = mat as? PlasticMaterial {
-        props.append(SceneGraphProperty(key: "kd", value: describeTexture(m.kd)))
-        props.append(SceneGraphProperty(key: "ks", value: describeTexture(m.ks)))
+        props.append(spectrumProp("kd", m.kd))
+        props.append(spectrumProp("ks", m.ks))
         props.append(SceneGraphProperty(key: "roughness", value: describeTexture(m.roughness)))
     } else if let m = mat as? GlassMaterial {
-        props.append(SceneGraphProperty(key: "kr", value: describeTexture(m.kr)))
-        props.append(SceneGraphProperty(key: "kt", value: describeTexture(m.kt)))
+        props.append(spectrumProp("kr", m.kr))
+        props.append(spectrumProp("kt", m.kt))
         props.append(SceneGraphProperty(key: "uRoughness", value: describeTexture(m.uRoughness)))
         props.append(SceneGraphProperty(key: "vRoughness", value: describeTexture(m.vRoughness)))
         props.append(SceneGraphProperty(key: "index", value: describeTexture(m.index)))
         props.append(SceneGraphProperty(key: "remapRoughness", value: "\(m.remapRoughness)"))
     } else if let m = mat as? MetalMaterial {
-        props.append(SceneGraphProperty(key: "eta", value: describeTexture(m.eta)))
-        props.append(SceneGraphProperty(key: "k", value: describeTexture(m.k)))
+        props.append(spectrumProp("eta", m.eta))
+        props.append(spectrumProp("k", m.k))
         props.append(SceneGraphProperty(key: "uRoughness", value: describeTexture(m.uRoughness)))
         props.append(SceneGraphProperty(key: "vRoughness", value: describeTexture(m.vRoughness)))
         props.append(SceneGraphProperty(key: "remapRoughness", value: "\(m.remapRoughness)"))
     } else if let m = mat as? ThinDielectricMaterial {
         props.append(SceneGraphProperty(key: "index", value: describeTexture(m.index)))
     } else if let m = mat as? CoatedDiffuseMaterial {
-        props.append(SceneGraphProperty(key: "reflectance", value: describeTexture(m.reflectance)))
+        props.append(spectrumProp("reflectance", m.reflectance))
         props.append(SceneGraphProperty(key: "uRoughness", value: describeTexture(m.uRoughness)))
         props.append(SceneGraphProperty(key: "vRoughness", value: describeTexture(m.vRoughness)))
         props.append(SceneGraphProperty(key: "thickness", value: describeTexture(m.thickness)))
         props.append(SceneGraphProperty(key: "eta", value: describeTexture(m.eta)))
-        props.append(SceneGraphProperty(key: "albedo", value: describeTexture(m.albedo)))
+        props.append(spectrumProp("albedo", m.albedo))
         props.append(SceneGraphProperty(key: "g", value: describeTexture(m.g)))
         props.append(SceneGraphProperty(key: "maxDepth", value: "\(m.maxDepth)"))
         props.append(SceneGraphProperty(key: "nSamples", value: "\(m.nSamples)"))
         props.append(SceneGraphProperty(key: "remapRoughness", value: "\(m.remapRoughness)"))
     } else if let m = mat as? CoatedConductorMaterial {
-        props.append(SceneGraphProperty(key: "conductorEta", value: describeTexture(m.conductorEta)))
-        props.append(SceneGraphProperty(key: "conductorK", value: describeTexture(m.conductorK)))
+        props.append(spectrumProp("conductorEta", m.conductorEta))
+        props.append(spectrumProp("conductorK", m.conductorK))
         props.append(SceneGraphProperty(key: "conductorURoughness", value: describeTexture(m.conductorURoughness)))
         props.append(SceneGraphProperty(key: "conductorVRoughness", value: describeTexture(m.conductorVRoughness)))
         props.append(SceneGraphProperty(key: "interfaceURoughness", value: describeTexture(m.interfaceURoughness)))
         props.append(SceneGraphProperty(key: "interfaceVRoughness", value: describeTexture(m.interfaceVRoughness)))
         props.append(SceneGraphProperty(key: "thickness", value: describeTexture(m.thickness)))
         props.append(SceneGraphProperty(key: "interfaceEta", value: describeTexture(m.interfaceEta)))
-        props.append(SceneGraphProperty(key: "albedo", value: describeTexture(m.albedo)))
+        props.append(spectrumProp("albedo", m.albedo))
         props.append(SceneGraphProperty(key: "g", value: describeTexture(m.g)))
         props.append(SceneGraphProperty(key: "maxDepth", value: "\(m.maxDepth)"))
         props.append(SceneGraphProperty(key: "nSamples", value: "\(m.nSamples)"))
         props.append(SceneGraphProperty(key: "remapRoughness", value: "\(m.remapRoughness)"))
     } else if let m = mat as? HairMaterial {
-        if let sigmaA = m.sigmaA {
-            props.append(SceneGraphProperty(key: "sigmaA", value: describeTexture(sigmaA)))
-        }
-        if let color = m.color {
-            props.append(SceneGraphProperty(key: "color", value: describeTexture(color)))
-        }
+        if let p = spectrumProp("sigmaA", m.sigmaA) { props.append(p) }
+        if let p = spectrumProp("color", m.color) { props.append(p) }
         props.append(SceneGraphProperty(key: "eta", value: describeTexture(m.eta)))
         props.append(SceneGraphProperty(key: "betaM", value: describeTexture(m.betaM)))
         props.append(SceneGraphProperty(key: "betaN", value: describeTexture(m.betaN)))
