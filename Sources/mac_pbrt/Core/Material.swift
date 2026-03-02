@@ -9,7 +9,7 @@ public protocol Material: AnyObject {
 public class MatteMaterial: Material {
     public var displacement: Texture<Float>?
     public var alphaTexture: Texture<Float>?
-    public let kd: Texture<Spectrumf> // Diffuse reflectivity
+    public var kd: Texture<Spectrumf> // Diffuse reflectivity
     public let sigma: Texture<Float>  // Roughness
 
     public init(kd: Texture<Spectrumf>, sigma: Texture<Float>) {
@@ -99,7 +99,7 @@ public struct OrenNayar: BxDF {
 public class MirrorMaterial: Material {
     public var displacement: Texture<Float>?
     public var alphaTexture: Texture<Float>?
-    public let kr: Texture<Spectrumf> // Specular reflectivity
+    public var kr: Texture<Spectrumf> // Specular reflectivity
 
     public init(kr: Texture<Spectrumf>) {
         self.kr = kr
@@ -138,8 +138,8 @@ public struct SpecularReflection: BxDF {
 public class PlasticMaterial: Material {
     public var displacement: Texture<Float>?
     public var alphaTexture: Texture<Float>?
-    public let kd: Texture<Spectrumf> // Diffuse reflectivity
-    public let ks: Texture<Spectrumf> // Specular reflectivity
+    public var kd: Texture<Spectrumf> // Diffuse reflectivity
+    public var ks: Texture<Spectrumf> // Specular reflectivity
     public let roughness: Texture<Float> // Roughness
 
     public init(kd: Texture<Spectrumf>, ks: Texture<Spectrumf>, roughness: Texture<Float>) {

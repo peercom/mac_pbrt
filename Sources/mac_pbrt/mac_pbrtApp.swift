@@ -6,7 +6,6 @@ struct mac_pbrtApp: App {
         WindowGroup {
             ContentView()
         }
-        .windowStyle(.hiddenTitleBar)
         .windowToolbarStyle(.unified)
         .commands {
             CommandGroup(replacing: .newItem) {
@@ -30,10 +29,15 @@ struct mac_pbrtApp: App {
                 }
                 .keyboardShortcut("e", modifiers: [.command, .shift])
 
-                Button("Scene Graph Explorer...") {
+                Button("Toggle Inspector") {
                     NotificationCenter.default.post(name: .showSceneGraphNotification, object: nil)
                 }
-                .keyboardShortcut("g", modifiers: [.command, .shift])
+                .keyboardShortcut("i", modifiers: [.command, .option])
+
+                Button("Scene Stats...") {
+                    NotificationCenter.default.post(name: .showSceneStatsNotification, object: nil)
+                }
+                .keyboardShortcut("s", modifiers: [.command, .shift])
             }
         }
         

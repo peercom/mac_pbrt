@@ -5,8 +5,8 @@ import simd
 public class MetalMaterial: Material {
     public var displacement: Texture<Float>?
     public var alphaTexture: Texture<Float>?
-    public let eta: Texture<Spectrumf>
-    public let k: Texture<Spectrumf>
+    public var eta: Texture<Spectrumf>
+    public var k: Texture<Spectrumf>
     public let uRoughness: Texture<Float>
     public let vRoughness: Texture<Float>
     public let remapRoughness: Bool
@@ -46,8 +46,8 @@ public class MetalMaterial: Material {
 public class GlassMaterial: Material {
     public var displacement: Texture<Float>?
     public var alphaTexture: Texture<Float>?
-    public let kr: Texture<Spectrumf>
-    public let kt: Texture<Spectrumf>
+    public var kr: Texture<Spectrumf>
+    public var kt: Texture<Spectrumf>
     public let uRoughness: Texture<Float>
     public let vRoughness: Texture<Float>
     public let index: Texture<Float>
@@ -136,12 +136,12 @@ public class ThinDielectricMaterial: Material {
 public class CoatedDiffuseMaterial: Material {
     public var displacement: Texture<Float>?
     public var alphaTexture: Texture<Float>?
-    public let reflectance: Texture<Spectrumf>
+    public var reflectance: Texture<Spectrumf>
     public let uRoughness: Texture<Float>
     public let vRoughness: Texture<Float>
     public let thickness: Texture<Float>
     public let eta: Texture<Float>
-    public let albedo: Texture<Spectrumf>
+    public var albedo: Texture<Spectrumf>
     public let g: Texture<Float>
     public let maxDepth: Int
     public let nSamples: Int
@@ -191,15 +191,15 @@ public class CoatedDiffuseMaterial: Material {
 public class CoatedConductorMaterial: Material {
     public var displacement: Texture<Float>?
     public var alphaTexture: Texture<Float>?
-    public let conductorEta: Texture<Spectrumf>
-    public let conductorK: Texture<Spectrumf>
+    public var conductorEta: Texture<Spectrumf>
+    public var conductorK: Texture<Spectrumf>
     public let conductorURoughness: Texture<Float>
     public let conductorVRoughness: Texture<Float>
     public let interfaceURoughness: Texture<Float>
     public let interfaceVRoughness: Texture<Float>
     public let thickness: Texture<Float>
     public let interfaceEta: Texture<Float>
-    public let albedo: Texture<Spectrumf>
+    public var albedo: Texture<Spectrumf>
     public let g: Texture<Float>
     public let maxDepth: Int
     public let nSamples: Int
@@ -266,8 +266,8 @@ public class CoatedConductorMaterial: Material {
 public class HairMaterial: Material {
     public var displacement: Texture<Float>?
     public var alphaTexture: Texture<Float>?
-    public let sigmaA: Texture<Spectrumf>?
-    public let color: Texture<Spectrumf>?
+    public var sigmaA: Texture<Spectrumf>?
+    public var color: Texture<Spectrumf>?
     public let eumelanin: Texture<Float>?
     public let pheomelanin: Texture<Float>?
     public let eta: Texture<Float>

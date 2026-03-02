@@ -247,72 +247,74 @@ private func spectrumSwatch(_ tex: Texture<Spectrumf>) -> (r: Float, g: Float, b
     return (r: v[0], g: v[1], b: v[2])
 }
 
-private func spectrumProp(_ key: String, _ tex: Texture<Spectrumf>) -> SceneGraphProperty {
-    SceneGraphProperty(key: key, value: describeTexture(tex), swatch: spectrumSwatch(tex))
+private func spectrumProp(_ key: String, _ tex: Texture<Spectrumf>, materialName: String? = nil) -> SceneGraphProperty {
+    SceneGraphProperty(key: key, value: describeTexture(tex), swatch: spectrumSwatch(tex),
+                       materialName: materialName, materialPropertyKey: materialName != nil ? key : nil)
 }
 
-private func spectrumProp(_ key: String, _ tex: Texture<Spectrumf>?) -> SceneGraphProperty? {
+private func spectrumProp(_ key: String, _ tex: Texture<Spectrumf>?, materialName: String? = nil) -> SceneGraphProperty? {
     guard let tex = tex else { return nil }
-    return SceneGraphProperty(key: key, value: describeTexture(tex), swatch: spectrumSwatch(tex))
+    return SceneGraphProperty(key: key, value: describeTexture(tex), swatch: spectrumSwatch(tex),
+                              materialName: materialName, materialPropertyKey: materialName != nil ? key : nil)
 }
 
-func materialProperties(_ mat: Material) -> [SceneGraphProperty] {
+func materialProperties(_ mat: Material, materialName: String? = nil) -> [SceneGraphProperty] {
     var props: [SceneGraphProperty] = [
         SceneGraphProperty(key: "Type", value: "\(type(of: mat))")
     ]
 
     if let m = mat as? MatteMaterial {
-        props.append(spectrumProp("kd", m.kd))
+        props.append(spectrumProp("kd", m.kd, materialName: materialName))
         props.append(SceneGraphProperty(key: "sigma", value: describeTexture(m.sigma)))
     } else if let m = mat as? MirrorMaterial {
-        props.append(spectrumProp("kr", m.kr))
+        props.append(spectrumProp("kr", m.kr, materialName: materialName))
     } else if let m = mat as? PlasticMaterial {
-        props.append(spectrumProp("kd", m.kd))
-        props.append(spectrumProp("ks", m.ks))
+        props.append(spectrumProp("kd", m.kd, materialName: materialName))
+        props.append(spectrumProp("ks", m.ks, materialName: materialName))
         props.append(SceneGraphProperty(key: "roughness", value: describeTexture(m.roughness)))
     } else if let m = mat as? GlassMaterial {
-        props.append(spectrumProp("kr", m.kr))
-        props.append(spectrumProp("kt", m.kt))
+        props.append(spectrumProp("kr", m.kr, materialName: materialName))
+        props.append(spectrumProp("kt", m.kt, materialName: materialName))
         props.append(SceneGraphProperty(key: "uRoughness", value: describeTexture(m.uRoughness)))
         props.append(SceneGraphProperty(key: "vRoughness", value: describeTexture(m.vRoughness)))
         props.append(SceneGraphProperty(key: "index", value: describeTexture(m.index)))
         props.append(SceneGraphProperty(key: "remapRoughness", value: "\(m.remapRoughness)"))
     } else if let m = mat as? MetalMaterial {
-        props.append(spectrumProp("eta", m.eta))
-        props.append(spectrumProp("k", m.k))
+        props.append(spectrumProp("eta", m.eta, materialName: materialName))
+        props.append(spectrumProp("k", m.k, materialName: materialName))
         props.append(SceneGraphProperty(key: "uRoughness", value: describeTexture(m.uRoughness)))
         props.append(SceneGraphProperty(key: "vRoughness", value: describeTexture(m.vRoughness)))
         props.append(SceneGraphProperty(key: "remapRoughness", value: "\(m.remapRoughness)"))
     } else if let m = mat as? ThinDielectricMaterial {
         props.append(SceneGraphProperty(key: "index", value: describeTexture(m.index)))
     } else if let m = mat as? CoatedDiffuseMaterial {
-        props.append(spectrumProp("reflectance", m.reflectance))
+        props.append(spectrumProp("reflectance", m.reflectance, materialName: materialName))
         props.append(SceneGraphProperty(key: "uRoughness", value: describeTexture(m.uRoughness)))
         props.append(SceneGraphProperty(key: "vRoughness", value: describeTexture(m.vRoughness)))
         props.append(SceneGraphProperty(key: "thickness", value: describeTexture(m.thickness)))
         props.append(SceneGraphProperty(key: "eta", value: describeTexture(m.eta)))
-        props.append(spectrumProp("albedo", m.albedo))
+        props.append(spectrumProp("albedo", m.albedo, materialName: materialName))
         props.append(SceneGraphProperty(key: "g", value: describeTexture(m.g)))
         props.append(SceneGraphProperty(key: "maxDepth", value: "\(m.maxDepth)"))
         props.append(SceneGraphProperty(key: "nSamples", value: "\(m.nSamples)"))
         props.append(SceneGraphProperty(key: "remapRoughness", value: "\(m.remapRoughness)"))
     } else if let m = mat as? CoatedConductorMaterial {
-        props.append(spectrumProp("conductorEta", m.conductorEta))
-        props.append(spectrumProp("conductorK", m.conductorK))
+        props.append(spectrumProp("conductorEta", m.conductorEta, materialName: materialName))
+        props.append(spectrumProp("conductorK", m.conductorK, materialName: materialName))
         props.append(SceneGraphProperty(key: "conductorURoughness", value: describeTexture(m.conductorURoughness)))
         props.append(SceneGraphProperty(key: "conductorVRoughness", value: describeTexture(m.conductorVRoughness)))
         props.append(SceneGraphProperty(key: "interfaceURoughness", value: describeTexture(m.interfaceURoughness)))
         props.append(SceneGraphProperty(key: "interfaceVRoughness", value: describeTexture(m.interfaceVRoughness)))
         props.append(SceneGraphProperty(key: "thickness", value: describeTexture(m.thickness)))
         props.append(SceneGraphProperty(key: "interfaceEta", value: describeTexture(m.interfaceEta)))
-        props.append(spectrumProp("albedo", m.albedo))
+        props.append(spectrumProp("albedo", m.albedo, materialName: materialName))
         props.append(SceneGraphProperty(key: "g", value: describeTexture(m.g)))
         props.append(SceneGraphProperty(key: "maxDepth", value: "\(m.maxDepth)"))
         props.append(SceneGraphProperty(key: "nSamples", value: "\(m.nSamples)"))
         props.append(SceneGraphProperty(key: "remapRoughness", value: "\(m.remapRoughness)"))
     } else if let m = mat as? HairMaterial {
-        if let p = spectrumProp("sigmaA", m.sigmaA) { props.append(p) }
-        if let p = spectrumProp("color", m.color) { props.append(p) }
+        if let p = spectrumProp("sigmaA", m.sigmaA, materialName: materialName) { props.append(p) }
+        if let p = spectrumProp("color", m.color, materialName: materialName) { props.append(p) }
         props.append(SceneGraphProperty(key: "eta", value: describeTexture(m.eta)))
         props.append(SceneGraphProperty(key: "betaM", value: describeTexture(m.betaM)))
         props.append(SceneGraphProperty(key: "betaN", value: describeTexture(m.betaN)))
@@ -337,4 +339,53 @@ func materialProperties(_ mat: Material) -> [SceneGraphProperty] {
     }
 
     return props
+}
+
+func setMaterialColor(_ material: Material, propertyKey: String, r: Float, g: Float, b: Float) -> Bool {
+    let newTex = ConstantTexture<Spectrumf>(value: Spectrumf(values: [r, g, b, 1.0]))
+
+    if let m = material as? MatteMaterial, propertyKey == "kd" {
+        m.kd = newTex; return true
+    } else if let m = material as? MirrorMaterial, propertyKey == "kr" {
+        m.kr = newTex; return true
+    } else if let m = material as? PlasticMaterial {
+        switch propertyKey {
+        case "kd": m.kd = newTex; return true
+        case "ks": m.ks = newTex; return true
+        default: break
+        }
+    } else if let m = material as? MetalMaterial {
+        switch propertyKey {
+        case "eta": m.eta = newTex; return true
+        case "k": m.k = newTex; return true
+        default: break
+        }
+    } else if let m = material as? GlassMaterial {
+        switch propertyKey {
+        case "kr": m.kr = newTex; return true
+        case "kt": m.kt = newTex; return true
+        default: break
+        }
+    } else if let m = material as? CoatedDiffuseMaterial {
+        switch propertyKey {
+        case "reflectance": m.reflectance = newTex; return true
+        case "albedo": m.albedo = newTex; return true
+        default: break
+        }
+    } else if let m = material as? CoatedConductorMaterial {
+        switch propertyKey {
+        case "conductorEta": m.conductorEta = newTex; return true
+        case "conductorK": m.conductorK = newTex; return true
+        case "albedo": m.albedo = newTex; return true
+        default: break
+        }
+    } else if let m = material as? HairMaterial {
+        switch propertyKey {
+        case "sigmaA": m.sigmaA = newTex; return true
+        case "color": m.color = newTex; return true
+        default: break
+        }
+    }
+
+    return false
 }
