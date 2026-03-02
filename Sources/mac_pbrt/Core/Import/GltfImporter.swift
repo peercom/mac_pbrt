@@ -553,7 +553,8 @@ public final class GltfImporter {
         }
 
         let aggregate = BVHAccel(primitives: primitives)
-        let scene = PBRTScene(aggregate: aggregate, lights: lights)
+        let dedup = deduplicateMaterials(aggregate: aggregate, existingNamedMaterials: [:])
+        let scene = PBRTScene(aggregate: aggregate, lights: lights, namedMaterials: dedup.namedMaterials)
         let camera = cameraForScene(rlScene: rlScene, worldMatrices: worldMatrices)
         return (scene, camera)
     }

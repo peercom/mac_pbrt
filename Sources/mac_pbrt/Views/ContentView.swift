@@ -38,7 +38,7 @@ private struct PrimitiveStats: Sendable {
     var estimatedGeometryBytes: UInt64 = 0
 }
 
-private struct CachedParseResult {
+private struct CachedParseResult: @unchecked Sendable {
     let scene: PBRTScene
     let camera: Camera
     let resolution: (x: Int, y: Int)

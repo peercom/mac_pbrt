@@ -90,6 +90,7 @@
 		EF2E16EAC7685F9FF239A7DE /* RayLoomScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = 529BCA98025583428EEB8681 /* RayLoomScene.swift */; };
 		F059E78D67873EDAFD7C4D42 /* Scene.swift in Sources */ = {isa = PBXBuildFile; fileRef = 151C127B56B92DA8B8E341D3 /* Scene.swift */; };
 		F156BB35434C7147F4884B3E /* Material.swift in Sources */ = {isa = PBXBuildFile; fileRef = 780F9AD0EBC3F3CC98AF468C /* Material.swift */; };
+		A1D3E5F7B8C2D4A6E9F01234 /* MaterialDeduplication.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2E4F6A8C9D3E5B7F0A12345 /* MaterialDeduplication.swift */; };
 		F2780475A4BC5AA286772356 /* Color.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F7D4D9E5ED974788BF1718D /* Color.swift */; };
 		FB6C416EEEE4EAAB400D907D /* SpotLight.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1DB6CBACF1CE1637218F61C9 /* SpotLight.swift */; };
 		FEF79834C5A4BF455965CADB /* Kernels.metal in Sources */ = {isa = PBXBuildFile; fileRef = 010FC6857E34FB515233CD54 /* Kernels.metal */; };
@@ -157,6 +158,7 @@
 		6B04F1CD35F78AB1749DF419 /* BVHAccel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BVHAccel.swift; sourceTree = "<group>"; };
 		6F82142B88A12ADB2424EE80 /* RenderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RenderTests.swift; sourceTree = "<group>"; };
 		780F9AD0EBC3F3CC98AF468C /* Material.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Material.swift; sourceTree = "<group>"; };
+		B2E4F6A8C9D3E5B7F0A12345 /* MaterialDeduplication.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MaterialDeduplication.swift; sourceTree = "<group>"; };
 		7BF0D7C1F37A225884C13369 /* ProjectionLight.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectionLight.swift; sourceTree = "<group>"; };
 		819C41C9BE640E3012520CA8 /* Fresnel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Fresnel.swift; sourceTree = "<group>"; };
 		899772DB50BD882CF520B421 /* Transform.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Transform.swift; sourceTree = "<group>"; };
@@ -352,6 +354,7 @@
 				8F51E7DDF79101039377A989 /* LayeredBxDF.swift */,
 				E8C2031D1AAB50582070FD4B /* Light.swift */,
 				780F9AD0EBC3F3CC98AF468C /* Material.swift */,
+				B2E4F6A8C9D3E5B7F0A12345 /* MaterialDeduplication.swift */,
 				D5961D1D5D7B2325EA936014 /* MathUtil.swift */,
 				5F0880D4F3C7AB274D288272 /* LoomFormat.swift */,
 				2BE3F241A98151ECCC542F27 /* Medium.swift */,
@@ -566,6 +569,7 @@
 				05A193B305AAD05E2F8C0CA8 /* Light.swift in Sources */,
 				8952275433B3ACD2E33F873B /* MIPMap.swift in Sources */,
 				F156BB35434C7147F4884B3E /* Material.swift in Sources */,
+				A1D3E5F7B8C2D4A6E9F01234 /* MaterialDeduplication.swift in Sources */,
 				132E1EE2CD299AC05FC9DC0A /* MathUtil.swift in Sources */,
 				7F446EC2478CE513469B7C6B /* LoomFormat.swift in Sources */,
 				891656D1A24B5FA20B36D0C4 /* Medium.swift in Sources */,

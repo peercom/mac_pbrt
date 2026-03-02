@@ -25,6 +25,7 @@ public class PBRTScene {
     public let aggregate: Primitive
     public let lights: [Light]
     public let namedMedia: [String: Medium]
+    public let namedMaterials: [String: Material]
 
     public let infiniteLights: [EnvironmentLight]
     public let sampler: Sampler?
@@ -36,6 +37,7 @@ public class PBRTScene {
     public init(aggregate: Primitive,
                 lights: [Light] = [],
                 namedMedia: [String: Medium] = [:],
+                namedMaterials: [String: Material] = [:],
                 sampler: Sampler? = nil,
                 pixelFilter: Filter? = nil,
                 integratorName: String = "path",
@@ -44,6 +46,7 @@ public class PBRTScene {
         self.aggregate = aggregate
         self.lights = lights
         self.namedMedia = namedMedia
+        self.namedMaterials = namedMaterials
         self.sampler = sampler
         self.pixelFilter = pixelFilter
         self.integratorName = integratorName

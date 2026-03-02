@@ -1033,9 +1033,15 @@ public class SceneBuilder {
         } else {
             aggregate = SimpleAggregate(primitives: primitives)
         }
+        let dedup = deduplicateMaterials(aggregate: aggregate, existingNamedMaterials: namedMaterials)
+        if dedup.totalMaterialCount > dedup.uniqueMaterialCount {
+            print("Material dedup: \(dedup.totalMaterialCount) → \(dedup.uniqueMaterialCount) unique")
+        }
+
         return PBRTScene(aggregate: aggregate,
                          lights: lights,
                          namedMedia: namedMedia,
+                         namedMaterials: dedup.namedMaterials,
                          sampler: sampler,
                          pixelFilter: pixelFilter,
                          integratorName: integratorName,

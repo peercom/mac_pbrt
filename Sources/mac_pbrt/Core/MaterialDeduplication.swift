@@ -1,0 +1,329 @@
+import Foundation
+
+// MARK: - Texture Fingerprinting
+
+func textureFingerprint<T>(_ tex: Texture<T>?) -> String {
+    guard let tex = tex else { return "nil" }
+
+    if let ct = tex as? ConstantTexture<Float> {
+        return "cf(\(ct.value.bitPattern))"
+    }
+    if let ct = tex as? ConstantTexture<Spectrumf> {
+        let v = ct.value.values
+        return "cs(\(v[0].bitPattern),\(v[1].bitPattern),\(v[2].bitPattern),\(v[3].bitPattern))"
+    }
+    // Conservative fallback: identity-based (no dedup across different instances)
+    return "obj(\(ObjectIdentifier(tex)))"
+}
+
+// MARK: - Material Fingerprinting
+
+func materialFingerprint(_ mat: Material) -> String {
+    let base = { (m: Material) -> String in
+        let d = textureFingerprint(m.displacement)
+        let a = textureFingerprint(m.alphaTexture)
+        return "d=\(d),a=\(a)"
+    }
+
+    if let m = mat as? MatteMaterial {
+        return "matte(\(textureFingerprint(m.kd)),\(textureFingerprint(m.sigma)),\(base(m)))"
+    }
+    if let m = mat as? MirrorMaterial {
+        return "mirror(\(textureFingerprint(m.kr)),\(base(m)))"
+    }
+    if let m = mat as? PlasticMaterial {
+        return "plastic(\(textureFingerprint(m.kd)),\(textureFingerprint(m.ks)),\(textureFingerprint(m.roughness)),\(base(m)))"
+    }
+    if let m = mat as? MixMaterial {
+        return "mix(\(materialFingerprint(m.m1)),\(materialFingerprint(m.m2)),\(textureFingerprint(m.amount)),\(base(m)))"
+    }
+    if let m = mat as? MetalMaterial {
+        return "metal(\(textureFingerprint(m.eta)),\(textureFingerprint(m.k)),\(textureFingerprint(m.uRoughness)),\(textureFingerprint(m.vRoughness)),\(m.remapRoughness),\(base(m)))"
+    }
+    if let m = mat as? GlassMaterial {
+        return "glass(\(textureFingerprint(m.kr)),\(textureFingerprint(m.kt)),\(textureFingerprint(m.uRoughness)),\(textureFingerprint(m.vRoughness)),\(textureFingerprint(m.index)),\(textureFingerprint(m.etaSpectrum)),\(m.remapRoughness),\(base(m)))"
+    }
+    if let m = mat as? ThinDielectricMaterial {
+        return "thindielectric(\(textureFingerprint(m.index)),\(base(m)))"
+    }
+    if let m = mat as? CoatedDiffuseMaterial {
+        return "coateddiffuse(\(textureFingerprint(m.reflectance)),\(textureFingerprint(m.uRoughness)),\(textureFingerprint(m.vRoughness)),\(textureFingerprint(m.thickness)),\(textureFingerprint(m.eta)),\(textureFingerprint(m.albedo)),\(textureFingerprint(m.g)),\(m.maxDepth),\(m.nSamples),\(m.remapRoughness),\(base(m)))"
+    }
+    if let m = mat as? CoatedConductorMaterial {
+        return "coatedconductor(\(textureFingerprint(m.conductorEta)),\(textureFingerprint(m.conductorK)),\(textureFingerprint(m.conductorURoughness)),\(textureFingerprint(m.conductorVRoughness)),\(textureFingerprint(m.interfaceURoughness)),\(textureFingerprint(m.interfaceVRoughness)),\(textureFingerprint(m.thickness)),\(textureFingerprint(m.interfaceEta)),\(textureFingerprint(m.albedo)),\(textureFingerprint(m.g)),\(m.maxDepth),\(m.nSamples),\(m.remapRoughness),\(base(m)))"
+    }
+    if let m = mat as? HairMaterial {
+        return "hair(\(textureFingerprint(m.sigmaA)),\(textureFingerprint(m.color)),\(textureFingerprint(m.eumelanin)),\(textureFingerprint(m.pheomelanin)),\(textureFingerprint(m.eta)),\(textureFingerprint(m.betaM)),\(textureFingerprint(m.betaN)),\(textureFingerprint(m.alpha)),\(base(m)))"
+    }
+
+    // Unknown material type — use identity (no dedup)
+    return "unknown(\(ObjectIdentifier(mat)))"
+}
+
+// MARK: - Material Collection
+
+func collectMaterials(from primitive: Primitive, into materials: inout [Material]) {
+    if let geo = primitive as? GeometricPrimitive {
+        if let mat = geo.material {
+            materials.append(mat)
+            collectMixChildren(mat, into: &materials)
+        }
+    } else if let mesh = primitive as? MeshPrimitive {
+        if let mat = mesh.material {
+            materials.append(mat)
+            collectMixChildren(mat, into: &materials)
+        }
+    } else if let bvh = primitive as? BVHAccel {
+        for p in bvh.primitives {
+            collectMaterials(from: p, into: &materials)
+        }
+    } else if let simple = primitive as? SimpleAggregate {
+        for p in simple.primitives {
+            collectMaterials(from: p, into: &materials)
+        }
+    } else if let instance = primitive as? InstancePrimitive {
+        collectMaterials(from: instance.prototype, into: &materials)
+    }
+}
+
+private func collectMixChildren(_ mat: Material, into materials: inout [Material]) {
+    if let mix = mat as? MixMaterial {
+        materials.append(mix.m1)
+        collectMixChildren(mix.m1, into: &materials)
+        materials.append(mix.m2)
+        collectMixChildren(mix.m2, into: &materials)
+    }
+}
+
+// MARK: - Deduplication Result
+
+struct MaterialDeduplicationResult {
+    let namedMaterials: [String: Material]
+    let totalMaterialCount: Int
+    let uniqueMaterialCount: Int
+}
+
+// MARK: - Deduplication Core
+
+func deduplicateMaterials(
+    aggregate: Primitive,
+    existingNamedMaterials: [String: Material]
+) -> MaterialDeduplicationResult {
+    // Phase 1: Collect all materials from primitive tree
+    var allMaterials: [Material] = []
+    collectMaterials(from: aggregate, into: &allMaterials)
+
+    let totalCount = allMaterials.count
+    guard totalCount > 0 else {
+        return MaterialDeduplicationResult(
+            namedMaterials: existingNamedMaterials,
+            totalMaterialCount: 0,
+            uniqueMaterialCount: 0
+        )
+    }
+
+    // Phase 2: Fingerprint and build canonical map
+    // Register existing named materials first so they become canonical
+    var fingerprintToCanonical: [String: Material] = [:]
+    var namedMaterials: [String: Material] = [:]
+
+    for (name, mat) in existingNamedMaterials {
+        let fp = materialFingerprint(mat)
+        if fingerprintToCanonical[fp] == nil {
+            fingerprintToCanonical[fp] = mat
+        }
+        namedMaterials[name] = mat
+    }
+
+    // Build identity → canonical mapping
+    var identityToCanonical: [ObjectIdentifier: Material] = [:]
+    var autoNameCounters: [String: Int] = [:]
+
+    for mat in allMaterials {
+        let id = ObjectIdentifier(mat)
+        if identityToCanonical[id] != nil { continue }
+
+        let fp = materialFingerprint(mat)
+        if let canonical = fingerprintToCanonical[fp] {
+            identityToCanonical[id] = canonical
+        } else {
+            // New unique material — register as canonical and auto-name it
+            fingerprintToCanonical[fp] = mat
+            identityToCanonical[id] = mat
+
+            let typeName = materialTypeName(mat)
+            let idx = autoNameCounters[typeName, default: 0]
+            autoNameCounters[typeName] = idx + 1
+            namedMaterials["auto_\(typeName)_\(idx)"] = mat
+        }
+    }
+
+    let uniqueCount = fingerprintToCanonical.count
+
+    // Phase 3: Rebuild primitive tree with canonical material references
+    replaceMaterials(in: aggregate, canonicalMap: identityToCanonical)
+
+    return MaterialDeduplicationResult(
+        namedMaterials: namedMaterials,
+        totalMaterialCount: totalCount,
+        uniqueMaterialCount: uniqueCount
+    )
+}
+
+// MARK: - Primitive Tree Rebuild
+
+private func replaceMaterials(in primitive: Primitive, canonicalMap: [ObjectIdentifier: Material]) {
+    if let bvh = primitive as? BVHAccel {
+        for i in 0..<bvh.primitives.count {
+            let p = bvh.primitives[i]
+            if let replaced = replacedPrimitive(p, canonicalMap: canonicalMap) {
+                bvh.primitives[i] = replaced
+            } else {
+                replaceMaterials(in: p, canonicalMap: canonicalMap)
+            }
+        }
+    } else if let simple = primitive as? SimpleAggregate {
+        // SimpleAggregate has let primitives — recurse into sub-primitives
+        // (only BVHAccel and its children can be mutated in-place)
+        for p in simple.primitives {
+            replaceMaterials(in: p, canonicalMap: canonicalMap)
+        }
+    } else if let instance = primitive as? InstancePrimitive {
+        replaceMaterials(in: instance.prototype, canonicalMap: canonicalMap)
+    }
+}
+
+private func replacedPrimitive(_ primitive: Primitive, canonicalMap: [ObjectIdentifier: Material]) -> Primitive? {
+    if let geo = primitive as? GeometricPrimitive, let mat = geo.material {
+        let canonical = canonicalMap[ObjectIdentifier(mat)]
+        if let canonical = canonical, canonical !== mat {
+            return GeometricPrimitive(
+                shape: geo.shape,
+                material: canonical,
+                areaLight: geo.areaLight,
+                insideMedium: geo.insideMedium,
+                outsideMedium: geo.outsideMedium
+            )
+        }
+    } else if let mesh = primitive as? MeshPrimitive, let mat = mesh.material {
+        let canonical = canonicalMap[ObjectIdentifier(mat)]
+        if let canonical = canonical, canonical !== mat {
+            return MeshPrimitive(
+                mesh: mesh.mesh,
+                material: canonical,
+                objectToWorld: mesh.objectToWorld,
+                worldToObject: mesh.worldToObject,
+                insideMedium: mesh.insideMedium,
+                outsideMedium: mesh.outsideMedium,
+                areaLightEmission: mesh.areaLightEmission,
+                areaLightTwoSided: mesh.areaLightTwoSided
+            )
+        }
+    }
+    return nil
+}
+
+// MARK: - Helpers
+
+func materialTypeName(_ mat: Material) -> String {
+    switch mat {
+    case is MatteMaterial: return "matte"
+    case is MirrorMaterial: return "mirror"
+    case is PlasticMaterial: return "plastic"
+    case is MixMaterial: return "mix"
+    case is MetalMaterial: return "metal"
+    case is GlassMaterial: return "glass"
+    case is ThinDielectricMaterial: return "thindielectric"
+    case is CoatedDiffuseMaterial: return "coateddiffuse"
+    case is CoatedConductorMaterial: return "coatedconductor"
+    case is HairMaterial: return "hair"
+    default: return "unknown"
+    }
+}
+
+func materialProperties(_ mat: Material) -> [SceneGraphProperty] {
+    var props: [SceneGraphProperty] = [
+        SceneGraphProperty(key: "Type", value: "\(type(of: mat))")
+    ]
+
+    if let m = mat as? MatteMaterial {
+        props.append(SceneGraphProperty(key: "kd", value: describeTexture(m.kd)))
+        props.append(SceneGraphProperty(key: "sigma", value: describeTexture(m.sigma)))
+    } else if let m = mat as? MirrorMaterial {
+        props.append(SceneGraphProperty(key: "kr", value: describeTexture(m.kr)))
+    } else if let m = mat as? PlasticMaterial {
+        props.append(SceneGraphProperty(key: "kd", value: describeTexture(m.kd)))
+        props.append(SceneGraphProperty(key: "ks", value: describeTexture(m.ks)))
+        props.append(SceneGraphProperty(key: "roughness", value: describeTexture(m.roughness)))
+    } else if let m = mat as? GlassMaterial {
+        props.append(SceneGraphProperty(key: "kr", value: describeTexture(m.kr)))
+        props.append(SceneGraphProperty(key: "kt", value: describeTexture(m.kt)))
+        props.append(SceneGraphProperty(key: "uRoughness", value: describeTexture(m.uRoughness)))
+        props.append(SceneGraphProperty(key: "vRoughness", value: describeTexture(m.vRoughness)))
+        props.append(SceneGraphProperty(key: "index", value: describeTexture(m.index)))
+        props.append(SceneGraphProperty(key: "remapRoughness", value: "\(m.remapRoughness)"))
+    } else if let m = mat as? MetalMaterial {
+        props.append(SceneGraphProperty(key: "eta", value: describeTexture(m.eta)))
+        props.append(SceneGraphProperty(key: "k", value: describeTexture(m.k)))
+        props.append(SceneGraphProperty(key: "uRoughness", value: describeTexture(m.uRoughness)))
+        props.append(SceneGraphProperty(key: "vRoughness", value: describeTexture(m.vRoughness)))
+        props.append(SceneGraphProperty(key: "remapRoughness", value: "\(m.remapRoughness)"))
+    } else if let m = mat as? ThinDielectricMaterial {
+        props.append(SceneGraphProperty(key: "index", value: describeTexture(m.index)))
+    } else if let m = mat as? CoatedDiffuseMaterial {
+        props.append(SceneGraphProperty(key: "reflectance", value: describeTexture(m.reflectance)))
+        props.append(SceneGraphProperty(key: "uRoughness", value: describeTexture(m.uRoughness)))
+        props.append(SceneGraphProperty(key: "vRoughness", value: describeTexture(m.vRoughness)))
+        props.append(SceneGraphProperty(key: "thickness", value: describeTexture(m.thickness)))
+        props.append(SceneGraphProperty(key: "eta", value: describeTexture(m.eta)))
+        props.append(SceneGraphProperty(key: "albedo", value: describeTexture(m.albedo)))
+        props.append(SceneGraphProperty(key: "g", value: describeTexture(m.g)))
+        props.append(SceneGraphProperty(key: "maxDepth", value: "\(m.maxDepth)"))
+        props.append(SceneGraphProperty(key: "nSamples", value: "\(m.nSamples)"))
+        props.append(SceneGraphProperty(key: "remapRoughness", value: "\(m.remapRoughness)"))
+    } else if let m = mat as? CoatedConductorMaterial {
+        props.append(SceneGraphProperty(key: "conductorEta", value: describeTexture(m.conductorEta)))
+        props.append(SceneGraphProperty(key: "conductorK", value: describeTexture(m.conductorK)))
+        props.append(SceneGraphProperty(key: "conductorURoughness", value: describeTexture(m.conductorURoughness)))
+        props.append(SceneGraphProperty(key: "conductorVRoughness", value: describeTexture(m.conductorVRoughness)))
+        props.append(SceneGraphProperty(key: "interfaceURoughness", value: describeTexture(m.interfaceURoughness)))
+        props.append(SceneGraphProperty(key: "interfaceVRoughness", value: describeTexture(m.interfaceVRoughness)))
+        props.append(SceneGraphProperty(key: "thickness", value: describeTexture(m.thickness)))
+        props.append(SceneGraphProperty(key: "interfaceEta", value: describeTexture(m.interfaceEta)))
+        props.append(SceneGraphProperty(key: "albedo", value: describeTexture(m.albedo)))
+        props.append(SceneGraphProperty(key: "g", value: describeTexture(m.g)))
+        props.append(SceneGraphProperty(key: "maxDepth", value: "\(m.maxDepth)"))
+        props.append(SceneGraphProperty(key: "nSamples", value: "\(m.nSamples)"))
+        props.append(SceneGraphProperty(key: "remapRoughness", value: "\(m.remapRoughness)"))
+    } else if let m = mat as? HairMaterial {
+        if let sigmaA = m.sigmaA {
+            props.append(SceneGraphProperty(key: "sigmaA", value: describeTexture(sigmaA)))
+        }
+        if let color = m.color {
+            props.append(SceneGraphProperty(key: "color", value: describeTexture(color)))
+        }
+        props.append(SceneGraphProperty(key: "eta", value: describeTexture(m.eta)))
+        props.append(SceneGraphProperty(key: "betaM", value: describeTexture(m.betaM)))
+        props.append(SceneGraphProperty(key: "betaN", value: describeTexture(m.betaN)))
+        props.append(SceneGraphProperty(key: "alpha", value: describeTexture(m.alpha)))
+        if let eumelanin = m.eumelanin {
+            props.append(SceneGraphProperty(key: "eumelanin", value: describeTexture(eumelanin)))
+        }
+        if let pheomelanin = m.pheomelanin {
+            props.append(SceneGraphProperty(key: "pheomelanin", value: describeTexture(pheomelanin)))
+        }
+    } else if let m = mat as? MixMaterial {
+        props.append(SceneGraphProperty(key: "amount", value: describeTexture(m.amount)))
+        props.append(SceneGraphProperty(key: "m1", value: materialTypeName(m.m1)))
+        props.append(SceneGraphProperty(key: "m2", value: materialTypeName(m.m2)))
+    }
+
+    if let disp = mat.displacement {
+        props.append(SceneGraphProperty(key: "displacement", value: describeTexture(disp)))
+    }
+    if let alpha = mat.alphaTexture {
+        props.append(SceneGraphProperty(key: "alphaTexture", value: describeTexture(alpha)))
+    }
+
+    return props
+}

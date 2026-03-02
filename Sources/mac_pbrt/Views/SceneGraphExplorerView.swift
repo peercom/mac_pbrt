@@ -175,6 +175,10 @@ func buildSceneGraphSnapshot(scene: PBRTScene, camera: Camera?, sceneName: Strin
         children.append(buildMediaNode(namedMedia: scene.namedMedia, path: "media"))
     }
 
+    if !scene.namedMaterials.isEmpty {
+        children.append(buildMaterialsNode(namedMaterials: scene.namedMaterials, path: "materials"))
+    }
+
     let bounds = scene.worldBound()
     let root = SceneGraphNode(
         id: "root",
@@ -188,6 +192,7 @@ func buildSceneGraphSnapshot(scene: PBRTScene, camera: Camera?, sceneName: Strin
             SceneGraphProperty(key: "Emissive Meshes", value: "\(countEmissiveMeshes(primitive: scene.aggregate))"),
             SceneGraphProperty(key: "Infinite Lights", value: "\(scene.infiniteLights.count)"),
             SceneGraphProperty(key: "Named Media", value: "\(scene.namedMedia.count)"),
+            SceneGraphProperty(key: "Named Materials", value: "\(scene.namedMaterials.count)"),
             SceneGraphProperty(key: "Bounds Min", value: pointString(bounds.pMin)),
             SceneGraphProperty(key: "Bounds Max", value: pointString(bounds.pMax))
         ],
@@ -488,6 +493,32 @@ private func buildMediaNode(namedMedia: [String: Medium], path: String) -> Scene
     )
 }
 
+private func buildMaterialsNode(namedMaterials: [String: Material], path: String) -> SceneGraphNode {
+    let keys = namedMaterials.keys.sorted()
+    let children = keys.enumerated().map { idx, key in
+        let material = namedMaterials[key]!
+        let properties = materialProperties(material)
+
+        return SceneGraphNode(
+            id: "\(path).\(idx)",
+            title: key,
+            subtitle: "\(type(of: material))",
+            symbolName: "paintpalette",
+            properties: properties,
+            children: []
+        )
+    }
+
+    return SceneGraphNode(
+        id: path,
+        title: "Materials",
+        subtitle: "\(children.count) entries",
+        symbolName: "paintpalette.fill",
+        properties: [SceneGraphProperty(key: "Count", value: "\(children.count)")],
+        children: children
+    )
+}
+
 private func lightFlagsString(_ flags: LightFlags) -> String {
     var values: [String] = []
     if flags.contains(.deltaPosition) { values.append("deltaPosition") }
@@ -522,7 +553,7 @@ private func matrixString(_ m: Matrix4x4) -> String {
         .joined(separator: " | ")
 }
 
-private func describeTexture<T>(_ tex: Texture<T>) -> String {
+func describeTexture<T>(_ tex: Texture<T>) -> String {
     if let ct = tex as? ConstantTexture<Spectrumf> {
         let v = ct.value
         return String(format: "(%.3g, %.3g, %.3g)", v.values[0], v.values[1], v.values[2])
