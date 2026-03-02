@@ -19,34 +19,49 @@ final class MetalFXDenoiser {
             return nil
         }
 
-        func makeTexture(_ format: MTLPixelFormat, label: String) -> MTLTexture? {
-            let desc = MTLTextureDescriptor.texture2DDescriptor(
-                pixelFormat: format, width: width, height: height, mipmapped: false)
-            desc.usage = [.shaderRead, .shaderWrite]
-            desc.storageMode = .private
-            let tex = device.makeTexture(descriptor: desc)
-            tex?.label = label
-            return tex
-        }
+        // Color input: read by MetalFX, written by our prepare kernel
+        let colorInDesc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .rgba16Float, width: width, height: height, mipmapped: false)
+        colorInDesc.usage = [.shaderRead, .shaderWrite]
+        colorInDesc.storageMode = .private
 
-        guard let colorIn = makeTexture(.rgba16Float, label: "denoiserColorInput"),
-              let colorOut = makeTexture(.rgba16Float, label: "denoiserColorOutput"),
-              let depth = makeTexture(.r32Float, label: "denoiserDepth"),
-              let motion = makeTexture(.rg16Float, label: "denoiserMotion") else {
+        // Color output: MetalFX writes here as a render target, our kernel reads it
+        let colorOutDesc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .rgba16Float, width: width, height: height, mipmapped: false)
+        colorOutDesc.usage = [.shaderRead, .shaderWrite, .renderTarget]
+        colorOutDesc.storageMode = .private
+
+        // Depth: written by our AOV kernel, read by MetalFX
+        let depthDesc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .r32Float, width: width, height: height, mipmapped: false)
+        depthDesc.usage = [.shaderRead, .shaderWrite]
+        depthDesc.storageMode = .private
+
+        // Motion: zero (static scene) — use shared so we can CPU-zero it
+        let motionDesc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .rg16Float, width: width, height: height, mipmapped: false)
+        motionDesc.usage = [.shaderRead]
+        motionDesc.storageMode = .shared
+
+        guard let colorIn = device.makeTexture(descriptor: colorInDesc),
+              let colorOut = device.makeTexture(descriptor: colorOutDesc),
+              let depth = device.makeTexture(descriptor: depthDesc),
+              let motion = device.makeTexture(descriptor: motionDesc) else {
             print("[MetalFXDenoiser] Failed to create textures.")
             return nil
         }
 
+        colorIn.label = "denoiserColorInput"
+        colorOut.label = "denoiserColorOutput"
+        depth.label = "denoiserDepth"
+        motion.label = "denoiserMotion"
+
         // Zero-fill motion texture (static scene — no motion vectors)
-        if let cmdBuf = commandQueue.makeCommandBuffer(),
-           let blit = cmdBuf.makeBlitCommandEncoder() {
-            blit.fill(buffer: device.makeBuffer(length: 1, options: .storageModePrivate)!,
-                      range: 0..<1, value: 0)
-            // For private textures we need to copy from a zeroed buffer or use a compute kernel.
-            // Simpler: just leave it — MetalFX treats uninitialized motion as zero on reset.
-            blit.endEncoding()
-            cmdBuf.commit()
-            cmdBuf.waitUntilCompleted()
+        let zeroBytes = [UInt8](repeating: 0, count: width * height * 4) // rg16Float = 4 bytes/pixel
+        let region = MTLRegion(origin: MTLOrigin(), size: MTLSize(width: width, height: height, depth: 1))
+        zeroBytes.withUnsafeBufferPointer { ptr in
+            motion.replace(region: region, mipmapLevel: 0,
+                           withBytes: ptr.baseAddress!, bytesPerRow: width * 4)
         }
 
         let desc = MTLFXTemporalScalerDescriptor()
