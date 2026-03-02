@@ -103,6 +103,7 @@
 		A1B2C3D4E5F60718A9B0C1D4 /* SceneKitPreviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718A9B0C1D5 /* SceneKitPreviewView.swift */; };
 		A1B2C3D4E5F60718A9B0C1D6 /* PreviewCameraController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718A9B0C1D7 /* PreviewCameraController.swift */; };
 		A1B2C3D4E5F60718A9B0C1D8 /* InteractivePreviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718A9B0C1D9 /* InteractivePreviewView.swift */; };
+		D1E2F3A4B5C60728A9B0D1E2 /* MetalFXDenoiser.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1E2F3A4B5C60728A9B0D1E3 /* MetalFXDenoiser.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -203,6 +204,7 @@
 		D5961D1D5D7B2325EA936014 /* MathUtil.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MathUtil.swift; sourceTree = "<group>"; };
 		D5D3BD38A2F09679CB8ABAC4 /* GPUTypes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GPUTypes.swift; sourceTree = "<group>"; };
 		D6A952FC7B2BF0312DCAC43C /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		D1E2F3A4B5C60728A9B0D1E3 /* MetalFXDenoiser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetalFXDenoiser.swift; sourceTree = "<group>"; };
 		DD0573A0FEAAD323A42DF335 /* MetalAccelerationStructure.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetalAccelerationStructure.swift; sourceTree = "<group>"; };
 		DE8E3D685E7D884724F801D2 /* BufferResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BufferResolver.swift; sourceTree = "<group>"; };
 		E536E390A1DF6B537EBE52DA /* MicrofacetBxDF.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MicrofacetBxDF.swift; sourceTree = "<group>"; };
@@ -346,6 +348,7 @@
 				D5D3BD38A2F09679CB8ABAC4 /* GPUTypes.swift */,
 				DD0573A0FEAAD323A42DF335 /* MetalAccelerationStructure.swift */,
 				C30520A7201B0249A575DA7B /* MetalContext.swift */,
+				D1E2F3A4B5C60728A9B0D1E3 /* MetalFXDenoiser.swift */,
 				285120911F99D07872BE5535 /* WavefrontIntegrator.swift */,
 			);
 			path = Metal;
@@ -605,6 +608,7 @@
 				891656D1A24B5FA20B36D0C4 /* Medium.swift in Sources */,
 				78C0D4D0ECCF6D9FBEB01970 /* MetalAccelerationStructure.swift in Sources */,
 				599EE3F68EB629ED6BB645F4 /* MetalContext.swift in Sources */,
+				D1E2F3A4B5C60728A9B0D1E2 /* MetalFXDenoiser.swift in Sources */,
 				9413E0B00CE56E8D1A1E2C98 /* Microfacet.swift in Sources */,
 				B2CB12F47E9CC2A13A26E218 /* MicrofacetBxDF.swift in Sources */,
 				4EB784A9E676DC872842FAA5 /* PLYParser.swift in Sources */,

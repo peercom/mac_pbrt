@@ -99,6 +99,7 @@ struct ContentView: View {
     @AppStorage("exposure") private var exposure: Double = 1.0 / 106.856895
     @AppStorage("exposureMigrationV2Complete") private var exposureMigrationV2Complete: Bool = false
     @AppStorage("renderEngine") private var renderEngine = "GPU"
+    @State private var denoiserEnabled = false
     @AppStorage("maxDepth") private var maxBounceDepth: Int = 5
 
     var body: some View {
@@ -743,6 +744,11 @@ struct ContentView: View {
                     .disabled(isRendering || isLoadingScene)
                 }
 
+                Toggle("Denoise", isOn: $denoiserEnabled)
+                    .toggleStyle(.checkbox)
+                    .disabled(isRendering || isLoadingScene || renderEngine != "GPU")
+                    .help("Apply MetalFX temporal denoising during render")
+
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Max Depth")
                         .font(.caption2)
@@ -953,6 +959,7 @@ struct ContentView: View {
         let currentHeight = height
         let currentSamples = samples
         let isGPU = renderEngine == "GPU"
+        let currentDenoiserEnabled = denoiserEnabled && isGPU
         let currentExposure = Float(exposure)
         let customSceneURL = loadedSceneURL
         let cached = cachedParse
@@ -1073,6 +1080,10 @@ struct ContentView: View {
                     self.appResidentMemoryBytes = currentResidentMemoryBytes()
                 }
                 return
+            }
+
+            if let wavefront = integrator as? WavefrontIntegrator {
+                wavefront.denoiserEnabled = currentDenoiserEnabled
             }
 
             await MainActor.run {

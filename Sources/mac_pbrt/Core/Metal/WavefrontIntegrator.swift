@@ -183,7 +183,14 @@ public class WavefrontIntegrator: Integrator {
     private let processMediumRaysPipeline: MTLComputePipelineState
     private let traceShadowRaysPipeline: MTLComputePipelineState
     private let accumulateShadowContributionsPipeline: MTLComputePipelineState
-    
+
+    // Denoiser pipelines
+    private var capturePrimaryAOVPipeline: MTLComputePipelineState?
+    private var prepareDenoiserInputPipeline: MTLComputePipelineState?
+    private var writeDenoiserOutputPipeline: MTLComputePipelineState?
+
+    public var denoiserEnabled: Bool = false
+
     // Cached AS and Geometry
     private var ias: MTLAccelerationStructure?
     private var iasDescriptorBuffer: MTLBuffer?
@@ -313,6 +320,11 @@ public class WavefrontIntegrator: Integrator {
         self.processMediumRaysPipeline = processMediumPipeline
         self.traceShadowRaysPipeline = traceShadowPipeline
         self.accumulateShadowContributionsPipeline = accumulateShadowPipeline
+
+        // Denoiser kernels (optional — don't fail init if missing)
+        self.capturePrimaryAOVPipeline = try? context.makeComputePipelineState(functionName: "capture_primary_aov")
+        self.prepareDenoiserInputPipeline = try? context.makeComputePipelineState(functionName: "prepare_denoiser_input")
+        self.writeDenoiserOutputPipeline = try? context.makeComputePipelineState(functionName: "write_denoiser_output")
 
         let shutterDelta = max(0.0, camera.shutterClose - camera.shutterOpen)
         let cameraExposureTime: Float? = shutterDelta > 0 ? shutterDelta : nil
@@ -2232,7 +2244,24 @@ public class WavefrontIntegrator: Integrator {
             return
         }
         let debugMediumTransitions = (ProcessInfo.processInfo.environment["PBRT_DEBUG_MEDIUM"] == "1")
-        
+
+        // MetalFX denoiser setup
+        let useDenoiser = denoiserEnabled
+            && capturePrimaryAOVPipeline != nil
+            && prepareDenoiserInputPipeline != nil
+            && writeDenoiserOutputPipeline != nil
+            && MetalFXDenoiser.isSupported(device: context.device)
+        let denoiser: MetalFXDenoiser? = useDenoiser
+            ? MetalFXDenoiser(device: context.device, commandQueue: context.commandQueue,
+                              width: res.x, height: res.y)
+            : nil
+        let denoisedPixelBuffer: MTLBuffer? = (denoiser != nil)
+            ? context.device.makeBuffer(length: pixelBufferSize, options: .storageModeShared)
+            : nil
+        if denoiserEnabled && denoiser == nil {
+            print("[MetalFXDenoiser] Denoiser requested but unavailable — rendering without denoising.")
+        }
+
         // 3. Launch Kernels
         let totalSamples = sampler.samplesPerPixel
         
@@ -2434,6 +2463,17 @@ public class WavefrontIntegrator: Integrator {
                     let intersectThreadgroup = MTLSize(width: intersectTgWidth, height: 1, depth: 1)
                     intersectEncoder.dispatchThreads(intersectThreads, threadsPerThreadgroup: intersectThreadgroup)
                     intersectEncoder.endEncoding()
+
+                    // Capture primary depth AOV for MetalFX denoiser (bounce 0 only)
+                    if bounce == 0, let dnsr = denoiser, let aovPipeline = capturePrimaryAOVPipeline {
+                        let aovEncoder = commandBuffer.makeComputeCommandEncoder()!
+                        aovEncoder.setComputePipelineState(aovPipeline)
+                        aovEncoder.setBuffer(hitBuffer, offset: 0, index: 0)
+                        aovEncoder.setTexture(dnsr.depthTexture, index: 0)
+                        aovEncoder.setBytes(&resValue, length: MemoryLayout<simd_uint2>.size, index: 1)
+                        aovEncoder.dispatchThreads(threadsPerGrid, threadsPerThreadgroup: threadgroupSize(for: aovPipeline))
+                        aovEncoder.endEncoding()
+                    }
 
                     // Kernel B1.5: Medium queue pass applies transmittance along the intersected segment.
                     let compactMediumEncoder = commandBuffer.makeComputeCommandEncoder()!
@@ -2792,7 +2832,45 @@ public class WavefrontIntegrator: Integrator {
                 // Read back to Film for live preview (throttle readbacks for performance?)
                 // We'll read back every sample for simplicity and real-time accuracy since UI updates are throttled inside ContentView anyway.
                 if shouldCancel?() == true { return }
-                readBackToFilm(pixelBuffer: pixelBuffer, res: res, currentSamples: s + 1)
+
+                // MetalFX temporal denoise pass
+                if let dnsr = denoiser, let denoisedBuf = denoisedPixelBuffer,
+                   let preparePipeline = prepareDenoiserInputPipeline,
+                   let writePipeline = writeDenoiserOutputPipeline {
+                    let denoiseCmd = context.commandQueue.makeCommandBuffer()!
+
+                    // Prepare: copy averaged color from pixelBuffer → colorInputTexture
+                    let prepEncoder = denoiseCmd.makeComputeCommandEncoder()!
+                    prepEncoder.setComputePipelineState(preparePipeline)
+                    prepEncoder.setBuffer(pixelBuffer, offset: 0, index: 0)
+                    prepEncoder.setTexture(dnsr.colorInputTexture, index: 0)
+                    prepEncoder.setBytes(&resValue, length: MemoryLayout<simd_uint2>.size, index: 1)
+                    var invSamples = 1.0 / Float(s + 1)
+                    prepEncoder.setBytes(&invSamples, length: MemoryLayout<Float>.size, index: 2)
+                    prepEncoder.dispatchThreads(threadsPerGrid, threadsPerThreadgroup: threadgroupSize(for: preparePipeline))
+                    prepEncoder.endEncoding()
+
+                    // MetalFX temporal scaler
+                    dnsr.encode(commandBuffer: denoiseCmd)
+
+                    // Write back: colorOutputTexture → denoisedPixelBuffer (re-accumulated)
+                    let writeEncoder = denoiseCmd.makeComputeCommandEncoder()!
+                    writeEncoder.setComputePipelineState(writePipeline)
+                    writeEncoder.setTexture(dnsr.colorOutputTexture, index: 0)
+                    writeEncoder.setBuffer(denoisedBuf, offset: 0, index: 0)
+                    writeEncoder.setBytes(&resValue, length: MemoryLayout<simd_uint2>.size, index: 1)
+                    var sampleCountF = Float(s + 1)
+                    writeEncoder.setBytes(&sampleCountF, length: MemoryLayout<Float>.size, index: 2)
+                    writeEncoder.dispatchThreads(threadsPerGrid, threadsPerThreadgroup: threadgroupSize(for: writePipeline))
+                    writeEncoder.endEncoding()
+
+                    denoiseCmd.commit()
+                    denoiseCmd.waitUntilCompleted()
+
+                    readBackToFilm(pixelBuffer: denoisedBuf, res: res, currentSamples: s + 1)
+                } else {
+                    readBackToFilm(pixelBuffer: pixelBuffer, res: res, currentSamples: s + 1)
+                }
                 
                 progress?(Double(s + 1) / Double(totalSamples))
             }

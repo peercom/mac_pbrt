@@ -6499,7 +6499,47 @@ kernel void shade_surface_matte(
             rays[index].active = false;
             return;
         }
-    
+
 }
 
+// MARK: - MetalFX Denoiser AOV Kernels
 
+kernel void capture_primary_aov(
+    device GPU_Intersection *hits [[buffer(0)]],
+    texture2d<float, access::write> depthTex [[texture(0)]],
+    constant uint2 &resolution [[buffer(1)]],
+    uint2 tid [[thread_position_in_grid]]
+) {
+    if (tid.x >= resolution.x || tid.y >= resolution.y) return;
+    uint idx = tid.y * resolution.x + tid.x;
+    float depth = hits[idx].distance;
+    if (depth <= 0 || isinf(depth)) depth = 1e10f;
+    depthTex.write(float4(depth, 0, 0, 0), tid);
+}
+
+kernel void prepare_denoiser_input(
+    device GPU_FilmPixel *pixels [[buffer(0)]],
+    texture2d<half, access::write> colorTex [[texture(0)]],
+    constant uint2 &resolution [[buffer(1)]],
+    constant float &invSampleCount [[buffer(2)]],
+    uint2 tid [[thread_position_in_grid]]
+) {
+    if (tid.x >= resolution.x || tid.y >= resolution.y) return;
+    uint idx = tid.y * resolution.x + tid.x;
+    float4 c = pixels[idx].color * invSampleCount;
+    c = max(c, 0.0f);
+    colorTex.write(half4(c), tid);
+}
+
+kernel void write_denoiser_output(
+    texture2d<half, access::read> colorTex [[texture(0)]],
+    device GPU_FilmPixel *pixels [[buffer(0)]],
+    constant uint2 &resolution [[buffer(1)]],
+    constant float &sampleCount [[buffer(2)]],
+    uint2 tid [[thread_position_in_grid]]
+) {
+    if (tid.x >= resolution.x || tid.y >= resolution.y) return;
+    uint idx = tid.y * resolution.x + tid.x;
+    half4 c = colorTex.read(tid);
+    pixels[idx].color = float4(c) * sampleCount;
+}
