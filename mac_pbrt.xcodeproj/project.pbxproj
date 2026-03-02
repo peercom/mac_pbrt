@@ -94,6 +94,8 @@
 		F2780475A4BC5AA286772356 /* Color.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F7D4D9E5ED974788BF1718D /* Color.swift */; };
 		FB6C416EEEE4EAAB400D907D /* SpotLight.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1DB6CBACF1CE1637218F61C9 /* SpotLight.swift */; };
 		FEF79834C5A4BF455965CADB /* Kernels.metal in Sources */ = {isa = PBXBuildFile; fileRef = 010FC6857E34FB515233CD54 /* Kernels.metal */; };
+		A1B2C3D4E5F60718A9B0C1D2 /* SceneKitPreviewBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718A9B0C1D3 /* SceneKitPreviewBuilder.swift */; };
+		A1B2C3D4E5F60718A9B0C1D4 /* SceneKitPreviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718A9B0C1D5 /* SceneKitPreviewView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -198,6 +200,8 @@
 		EC63DB7F8607C0711312BFCA /* Shape.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shape.swift; sourceTree = "<group>"; };
 		F18F38FCDFFB45A8855C8FF1 /* RGBSigmoidPolynomial.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = RGBSigmoidPolynomial.swift; path = Sources/mac_pbrt/Core/Spectral/RGBSigmoidPolynomial.swift; sourceTree = "<group>"; };
 		FA3A8896A75ED0E938518D3A /* mac_pbrtApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = mac_pbrtApp.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718A9B0C1D3 /* SceneKitPreviewBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneKitPreviewBuilder.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718A9B0C1D5 /* SceneKitPreviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneKitPreviewView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -275,6 +279,7 @@
 			children = (
 				9648FB5A6B31F0A9E3820DBB /* ContentView.swift */,
 				97BAFDAAFA441419660B3955 /* SceneGraphExplorerView.swift */,
+				A1B2C3D4E5F60718A9B0C1D5 /* SceneKitPreviewView.swift */,
 				D32E23C7106390AB61A3037C /* SettingsView.swift */,
 			);
 			path = Views;
@@ -374,6 +379,7 @@
 				C923D0F7622C6AC4655784E0 /* Sampling.swift */,
 				151C127B56B92DA8B8E341D3 /* Scene.swift */,
 				C0EB4DC0A40D760C523340D2 /* SceneBuilder.swift */,
+				A1B2C3D4E5F60718A9B0C1D3 /* SceneKitPreviewBuilder.swift */,
 				EC63DB7F8607C0711312BFCA /* Shape.swift */,
 				66F346C6A2987E2E8DDFA65B /* Spectra.swift */,
 				286B764FBF4E685F6FC1E8DF /* Spectrum.swift */,
@@ -594,6 +600,8 @@
 				E8326E31991985119C52B902 /* Sampling.swift in Sources */,
 				F059E78D67873EDAFD7C4D42 /* Scene.swift in Sources */,
 				49C72812AA91B9CF0F18048A /* SceneBuilder.swift in Sources */,
+				A1B2C3D4E5F60718A9B0C1D2 /* SceneKitPreviewBuilder.swift in Sources */,
+				A1B2C3D4E5F60718A9B0C1D4 /* SceneKitPreviewView.swift in Sources */,
 				95B8D5DED4FC0B2456E1302C /* SceneGraphExplorerView.swift in Sources */,
 				E0702B3B98A31F36B7BD685C /* SettingsView.swift in Sources */,
 				39B9F70F630E7F0C31399EA3 /* Shape.swift in Sources */,

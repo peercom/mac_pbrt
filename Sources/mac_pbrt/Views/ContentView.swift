@@ -2,6 +2,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 import simd
 import Darwin.Mach
+import SceneKit
 
 extension Notification.Name {
     static let loadSceneNotification = Notification.Name("LoadSceneNotification")
@@ -79,6 +80,9 @@ struct ContentView: View {
     @State private var hasSceneAssetAccess: Bool = true
     @State private var sceneAccessMessage: String?
     @State private var cachedParse: CachedParseResult?
+    @State private var previewScene: SCNScene?
+    @State private var previewCameraNode: SCNNode?
+    @State private var showPreview: Bool = true
     @StateObject private var securityAccess = SecurityScopedAccessController()
 
     @AppStorage("pixelSamples") private var samples: Int = 16
@@ -184,6 +188,8 @@ struct ContentView: View {
             sceneAccessMessage = hasAccess ? nil : "Grant folder access for scene assets to load referenced meshes and textures."
             cachedParse = nil
             renderedImage = nil
+            previewScene = nil
+            previewCameraNode = nil
             latestImportReport = nil
             latestImportSummary = nil
             progress = 0.0
@@ -222,6 +228,8 @@ struct ContentView: View {
             sceneAccessMessage = hasAccess ? nil : "Grant folder access for scene assets to load referenced meshes and textures."
             cachedParse = nil
             renderedImage = nil
+            previewScene = nil
+            previewCameraNode = nil
             latestImportReport = nil
             latestImportSummary = nil
             progress = 0.0
@@ -290,6 +298,7 @@ struct ContentView: View {
                     importReport: parsed.importReport,
                     importSummary: parsed.importSummary
                 )
+                let previewResult = buildPreviewScene(from: parsed.scene, camera: parsed.camera)
                 await MainActor.run {
                     self.cachedParse = cached
                     self.width = parsed.resolution.x
@@ -310,6 +319,9 @@ struct ContentView: View {
                         isGPU: true,
                         resolution: parsed.resolution
                     )
+                    self.previewScene = previewResult.scene
+                    self.previewCameraNode = previewResult.cameraNode
+                    self.showPreview = true
                     self.currentStep = "Scene ready"
                     self.isLoadingScene = false
                     self.loadingTask = nil
@@ -437,32 +449,55 @@ struct ContentView: View {
     }
 
     private var previewPane: some View {
-        RoundedRectangle(cornerRadius: 16)
-            .fill(.ultraThinMaterial)
-            .overlay {
-                if let image = renderedImage {
-                    Image(nsImage: image)
-                        .interpolation(.none)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
-                        .padding(8)
-                } else {
-                    VStack(spacing: 8) {
-                        Text("Ready to Render")
-                            .foregroundStyle(.secondary)
-                        if let url = loadedSceneURL {
-                            Text(url.lastPathComponent)
-                                .font(.caption)
+        ZStack {
+            RoundedRectangle(cornerRadius: 16)
+                .fill(.ultraThinMaterial)
+                .overlay {
+                    if showPreview, let scene = previewScene {
+                        SceneKitPreviewView(scene: scene, pointOfView: previewCameraNode)
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                            .padding(8)
+                    } else if let image = renderedImage {
+                        Image(nsImage: image)
+                            .interpolation(.none)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                            .padding(8)
+                    } else {
+                        VStack(spacing: 8) {
+                            Text("Ready to Render")
                                 .foregroundStyle(.secondary)
+                            if let url = loadedSceneURL {
+                                Text(url.lastPathComponent)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                     }
                 }
+                .background {
+                    RoundedRectangle(cornerRadius: 16)
+                        .stroke(.white.opacity(0.1), lineWidth: 1)
+                }
+
+            // Preview/Render toggle
+            if previewScene != nil || renderedImage != nil {
+                VStack {
+                    HStack {
+                        Spacer()
+                        Picker("", selection: $showPreview) {
+                            Text("Preview").tag(true)
+                            Text("Render").tag(false)
+                        }
+                        .pickerStyle(.segmented)
+                        .frame(width: 160)
+                        .padding(12)
+                    }
+                    Spacer()
+                }
             }
-            .background {
-                RoundedRectangle(cornerRadius: 16)
-                    .stroke(.white.opacity(0.1), lineWidth: 1)
-            }
+        }
     }
 
     private var statsPane: some View {
@@ -672,6 +707,7 @@ struct ContentView: View {
         let cancellationToken = RenderCancellationToken()
         renderCancellation = cancellationToken
         isRendering = true
+        showPreview = false
         progress = 0
         renderStartTime = Date()
 
