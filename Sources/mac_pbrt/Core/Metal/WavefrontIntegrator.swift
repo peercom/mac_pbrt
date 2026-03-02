@@ -1827,38 +1827,43 @@ public class WavefrontIntegrator: Integrator {
                     return GPU_Light(color: dist.l.toSIMD3(), position: simd_float3(0,0,0), direction: dist.wLight.toSIMD3(), type: 1)
                 } else if let envLight = light as? EnvironmentLight {
                     if let imageLight = envLight as? ImageInfiniteLight {
-                        let res = imageLight.resolution
-                        let texDesc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: Int(res.x), height: Int(res.y), mipmapped: false)
-                        texDesc.usage = [.shaderRead]
-                        texDesc.storageMode = .managed
+                        if self.environmentMap != nil {
+                            // Reuse GPU texture from previous render (CPU pixels already freed)
+                            print("[WavefrontIntegrator] Reusing cached HDR Environment Map texture.")
+                        } else {
+                            let res = imageLight.resolution
+                            let texDesc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: Int(res.x), height: Int(res.y), mipmapped: false)
+                            texDesc.usage = [.shaderRead]
+                            texDesc.storageMode = .managed
 
-                        if let tex = context.device.makeTexture(descriptor: texDesc) {
-                            var maxLum: Float = 0.0
-                            let pixelCount = Int(res.x) * Int(res.y)
-                            var float16Data = [UInt16](repeating: 0, count: pixelCount * 4)
-                            for i in 0..<pixelCount {
-                                let p = imageLight.imagePixels[i]
-                                let lum = max(p.x, max(p.y, p.z))
-                                if lum > maxLum { maxLum = lum }
-                                float16Data[i * 4 + 0] = floatToFloat16(p.x)
-                                float16Data[i * 4 + 1] = floatToFloat16(p.y)
-                                float16Data[i * 4 + 2] = floatToFloat16(p.z)
-                                float16Data[i * 4 + 3] = floatToFloat16(p.w)
+                            if let tex = context.device.makeTexture(descriptor: texDesc) {
+                                var maxLum: Float = 0.0
+                                let pixelCount = Int(res.x) * Int(res.y)
+                                var float16Data = [UInt16](repeating: 0, count: pixelCount * 4)
+                                for i in 0..<pixelCount {
+                                    let p = imageLight.imagePixels[i]
+                                    let lum = max(p.x, max(p.y, p.z))
+                                    if lum > maxLum { maxLum = lum }
+                                    float16Data[i * 4 + 0] = floatToFloat16(p.x)
+                                    float16Data[i * 4 + 1] = floatToFloat16(p.y)
+                                    float16Data[i * 4 + 2] = floatToFloat16(p.z)
+                                    float16Data[i * 4 + 3] = floatToFloat16(p.w)
+                                }
+                                let bytesPerRow = Int(res.x) * 4 * MemoryLayout<UInt16>.stride
+                                float16Data.withUnsafeBytes { rawBuffer in
+                                    guard let baseAddress = rawBuffer.baseAddress else { return }
+                                    tex.replace(region: MTLRegionMake2D(0, 0, Int(res.x), Int(res.y)), mipmapLevel: 0, withBytes: baseAddress, bytesPerRow: bytesPerRow)
+                                }
+
+                                self.environmentMap = tex
+                                let sizeMB = Double(pixelCount * 8) / (1024 * 1024)
+                                print("[WavefrontIntegrator] Loaded HDR Environment Map from CPU cache as rgba16Float. Size: \(res.x)x\(res.y), Max Lum: \(maxLum), \(String(format: "%.1f", sizeMB)) MB")
+
+                                // Free CPU-side env map pixels — GPU texture has the data now
+                                let pixelsMB = Double(imageLight.imagePixels.count * MemoryLayout<simd_float4>.stride) / (1024 * 1024)
+                                imageLight.imagePixels = []
+                                print("[Memory] Freed CPU env map pixels (\(String(format: "%.1f", pixelsMB)) MB)")
                             }
-                            let bytesPerRow = Int(res.x) * 4 * MemoryLayout<UInt16>.stride
-                            float16Data.withUnsafeBytes { rawBuffer in
-                                guard let baseAddress = rawBuffer.baseAddress else { return }
-                                tex.replace(region: MTLRegionMake2D(0, 0, Int(res.x), Int(res.y)), mipmapLevel: 0, withBytes: baseAddress, bytesPerRow: bytesPerRow)
-                            }
-
-                            self.environmentMap = tex
-                            let sizeMB = Double(pixelCount * 8) / (1024 * 1024)
-                            print("[WavefrontIntegrator] Loaded HDR Environment Map from CPU cache as rgba16Float. Size: \(res.x)x\(res.y), Max Lum: \(maxLum), \(String(format: "%.1f", sizeMB)) MB")
-
-                            // Free CPU-side env map pixels — GPU texture has the data now
-                            let pixelsMB = Double(imageLight.imagePixels.count * MemoryLayout<simd_float4>.stride) / (1024 * 1024)
-                            imageLight.imagePixels = []
-                            print("[Memory] Freed CPU env map pixels (\(String(format: "%.1f", pixelsMB)) MB)")
                         }
                     } else if let infLight = envLight as? InfiniteAreaLight {
                         let file = infLight.filename ?? ""
