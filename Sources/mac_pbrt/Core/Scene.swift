@@ -23,7 +23,7 @@ public struct FilmSensorSettings {
 
 public class PBRTScene {
     public let aggregate: Primitive
-    public let lights: [Light]
+    public var lights: [Light]
     public let namedMedia: [String: Medium]
     public let namedMaterials: [String: Material]
 

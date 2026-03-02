@@ -94,6 +94,7 @@
 		F156BB35434C7147F4884B3E /* Material.swift in Sources */ = {isa = PBXBuildFile; fileRef = 780F9AD0EBC3F3CC98AF468C /* Material.swift */; };
 		A1D3E5F7B8C2D4A6E9F01234 /* MaterialDeduplication.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2E4F6A8C9D3E5B7F0A12345 /* MaterialDeduplication.swift */; };
 		C3A7B9D1E5F20384A6B8C0D2 /* EditableCameraState.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4B8CAE2F6031495B7C9D1E3 /* EditableCameraState.swift */; };
+		E5C9DBF3A7142596B8D0E2F4 /* EditableLightState.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6DAEC04B8253697C9E1F305 /* EditableLightState.swift */; };
 		F2780475A4BC5AA286772356 /* Color.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F7D4D9E5ED974788BF1718D /* Color.swift */; };
 		FB6C416EEEE4EAAB400D907D /* SpotLight.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1DB6CBACF1CE1637218F61C9 /* SpotLight.swift */; };
 		FEF79834C5A4BF455965CADB /* Kernels.metal in Sources */ = {isa = PBXBuildFile; fileRef = 010FC6857E34FB515233CD54 /* Kernels.metal */; };
@@ -165,6 +166,7 @@
 		780F9AD0EBC3F3CC98AF468C /* Material.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Material.swift; sourceTree = "<group>"; };
 		B2E4F6A8C9D3E5B7F0A12345 /* MaterialDeduplication.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MaterialDeduplication.swift; sourceTree = "<group>"; };
 		D4B8CAE2F6031495B7C9D1E3 /* EditableCameraState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditableCameraState.swift; sourceTree = "<group>"; };
+		F6DAEC04B8253697C9E1F305 /* EditableLightState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditableLightState.swift; sourceTree = "<group>"; };
 		7BF0D7C1F37A225884C13369 /* ProjectionLight.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectionLight.swift; sourceTree = "<group>"; };
 		819C41C9BE640E3012520CA8 /* Fresnel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Fresnel.swift; sourceTree = "<group>"; };
 		899772DB50BD882CF520B421 /* Transform.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Transform.swift; sourceTree = "<group>"; };
@@ -369,6 +371,7 @@
 				780F9AD0EBC3F3CC98AF468C /* Material.swift */,
 				B2E4F6A8C9D3E5B7F0A12345 /* MaterialDeduplication.swift */,
 				D4B8CAE2F6031495B7C9D1E3 /* EditableCameraState.swift */,
+				F6DAEC04B8253697C9E1F305 /* EditableLightState.swift */,
 				D5961D1D5D7B2325EA936014 /* MathUtil.swift */,
 				5F0880D4F3C7AB274D288272 /* LoomFormat.swift */,
 				2BE3F241A98151ECCC542F27 /* Medium.swift */,
@@ -586,6 +589,7 @@
 				F156BB35434C7147F4884B3E /* Material.swift in Sources */,
 				A1D3E5F7B8C2D4A6E9F01234 /* MaterialDeduplication.swift in Sources */,
 				C3A7B9D1E5F20384A6B8C0D2 /* EditableCameraState.swift in Sources */,
+				E5C9DBF3A7142596B8D0E2F4 /* EditableLightState.swift in Sources */,
 				132E1EE2CD299AC05FC9DC0A /* MathUtil.swift in Sources */,
 				7F446EC2478CE513469B7C6B /* LoomFormat.swift in Sources */,
 				891656D1A24B5FA20B36D0C4 /* Medium.swift in Sources */,

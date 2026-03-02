@@ -522,9 +522,12 @@ private func buildLightNode(light: Light, path: String) -> SceneGraphNode {
         properties.append(SceneGraphProperty(key: "Radiance", value: spectrumString(distant.l)))
     } else if let spot = light as? SpotLight {
         properties.append(SceneGraphProperty(key: "Position", value: pointString(spot.pLight)))
+        properties.append(SceneGraphProperty(key: "Direction", value: vectorString(spot.wLight)))
         properties.append(SceneGraphProperty(key: "Intensity", value: spectrumString(spot.I)))
-        properties.append(SceneGraphProperty(key: "Cos Total Width", value: format(spot.cosTotalWidth)))
-        properties.append(SceneGraphProperty(key: "Cos Falloff Start", value: format(spot.cosFalloffStart)))
+        let totalWidthDeg = acos(spot.cosTotalWidth) * 180.0 / .pi
+        let falloffStartDeg = acos(spot.cosFalloffStart) * 180.0 / .pi
+        properties.append(SceneGraphProperty(key: "Total Width", value: "\(format(totalWidthDeg))°"))
+        properties.append(SceneGraphProperty(key: "Falloff Start", value: "\(format(falloffStartDeg))°"))
     } else if let projection = light as? ProjectionLight {
         properties.append(SceneGraphProperty(key: "Position", value: pointString(projection.pLight)))
         properties.append(SceneGraphProperty(key: "Intensity", value: spectrumString(projection.I)))

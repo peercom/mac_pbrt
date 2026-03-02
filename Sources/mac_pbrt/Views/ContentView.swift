@@ -87,6 +87,7 @@ struct ContentView: View {
     @State private var previewCameraNode: SCNNode?
     @State private var showPreview: Bool = true
     @State private var cameraState: EditableCameraState?
+    @State private var lightStates: [EditableLightState]?
     @StateObject private var securityAccess = SecurityScopedAccessController()
 
     @AppStorage("pixelSamples") private var samples: Int = 16
@@ -249,7 +250,9 @@ struct ContentView: View {
                     handleMaterialColorChange(material: material, key: key, r: r, g: g, b: b)
                 },
                 cameraState: cameraState,
-                onCameraChange: { handleCameraChange() }
+                onCameraChange: { handleCameraChange() },
+                lightStates: lightStates,
+                onLightChange: { handleLightChange() }
             )
         } else if sceneGraphSnapshot != nil {
             ContentUnavailableView(
@@ -293,6 +296,7 @@ struct ContentView: View {
             sceneAccessMessage = hasAccess ? nil : "Grant folder access for scene assets to load referenced meshes and textures."
             cachedParse = nil
             cameraState = nil
+            lightStates = nil
             renderedImage = nil
             previewScene = nil
             previewCameraNode = nil
@@ -335,6 +339,7 @@ struct ContentView: View {
             sceneAccessMessage = hasAccess ? nil : "Grant folder access for scene assets to load referenced meshes and textures."
             cachedParse = nil
             cameraState = nil
+            lightStates = nil
             renderedImage = nil
             previewScene = nil
             previewCameraNode = nil
@@ -418,6 +423,9 @@ struct ContentView: View {
                 await MainActor.run {
                     self.cachedParse = cached
                     self.cameraState = EditableCameraState(from: cached.camera)
+                    self.lightStates = cached.scene.lights.enumerated().map { idx, light in
+                        EditableLightState(from: light, id: "lights.\(idx)")
+                    }
                     self.width = resX
                     self.height = resY
                     if let spp = sceneSamples {
@@ -701,6 +709,22 @@ struct ContentView: View {
     private func handleCameraChange() {
         guard let cached = cachedParse, let state = cameraState else { return }
         let camera = state.reconstructCamera()
+        sceneGraphSnapshot = buildSceneGraphSnapshot(
+            scene: cached.scene, camera: camera,
+            sceneName: loadedSceneURL?.lastPathComponent ?? "Scene"
+        )
+        let preview = buildPreviewScene(from: cached.scene, camera: camera)
+        previewScene = preview.scene
+        previewCameraNode = preview.cameraNode
+    }
+
+    private func handleLightChange() {
+        guard let cached = cachedParse, let states = lightStates else { return }
+        // Reconstruct all lights from their editable states
+        for (idx, state) in states.enumerated() {
+            cached.scene.lights[idx] = state.reconstructLight()
+        }
+        let camera = cameraState?.reconstructCamera() ?? cached.camera
         sceneGraphSnapshot = buildSceneGraphSnapshot(
             scene: cached.scene, camera: camera,
             sceneName: loadedSceneURL?.lastPathComponent ?? "Scene"

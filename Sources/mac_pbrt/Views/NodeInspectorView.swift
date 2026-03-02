@@ -6,6 +6,8 @@ struct NodeInspectorView: View {
     var onColorChange: ((Material, String, Float, Float, Float) -> Void)?
     var cameraState: EditableCameraState?
     var onCameraChange: (() -> Void)?
+    var lightStates: [EditableLightState]?
+    var onLightChange: (() -> Void)?
 
     @State private var editedColors: [String: Color] = [:]
 
@@ -30,6 +32,12 @@ struct NodeInspectorView: View {
 
             if node.id == "camera", let state = cameraState {
                 cameraInspectorSection(state)
+            }
+
+            if node.id.hasPrefix("lights."),
+               let states = lightStates,
+               let state = states.first(where: { $0.id == node.id }) {
+                lightInspectorSection(state)
             }
 
             if !node.properties.isEmpty {
@@ -104,6 +112,70 @@ struct NodeInspectorView: View {
                 floatEditor(label: "Focal Dist", value: Binding(
                     get: { state.focalDistance }, set: { state.focalDistance = $0; onCameraChange?() }
                 ), range: 0.01...1000)
+            }
+        }
+    }
+
+    // MARK: - Light Inspector
+
+    @ViewBuilder
+    private func lightInspectorSection(_ state: EditableLightState) -> some View {
+        if state.hasPosition {
+            Section("Position") {
+                floatEditor(label: "X", value: Binding(
+                    get: { state.positionX }, set: { state.positionX = $0; onLightChange?() }
+                ), range: -1000...1000)
+                floatEditor(label: "Y", value: Binding(
+                    get: { state.positionY }, set: { state.positionY = $0; onLightChange?() }
+                ), range: -1000...1000)
+                floatEditor(label: "Z", value: Binding(
+                    get: { state.positionZ }, set: { state.positionZ = $0; onLightChange?() }
+                ), range: -1000...1000)
+            }
+        }
+
+        if state.hasDirection {
+            Section("Direction") {
+                floatEditor(label: "X", value: Binding(
+                    get: { state.directionX }, set: { state.directionX = $0; onLightChange?() }
+                ), range: -1...1)
+                floatEditor(label: "Y", value: Binding(
+                    get: { state.directionY }, set: { state.directionY = $0; onLightChange?() }
+                ), range: -1...1)
+                floatEditor(label: "Z", value: Binding(
+                    get: { state.directionZ }, set: { state.directionZ = $0; onLightChange?() }
+                ), range: -1...1)
+            }
+        }
+
+        Section("Color / Intensity") {
+            floatEditor(label: "R", value: Binding(
+                get: { state.colorR }, set: { state.colorR = $0; onLightChange?() }
+            ), range: 0...100)
+            floatEditor(label: "G", value: Binding(
+                get: { state.colorG }, set: { state.colorG = $0; onLightChange?() }
+            ), range: 0...100)
+            floatEditor(label: "B", value: Binding(
+                get: { state.colorB }, set: { state.colorB = $0; onLightChange?() }
+            ), range: 0...100)
+        }
+
+        if state.hasConeAngles {
+            Section("Spot Cone") {
+                floatEditor(label: "Total Width", value: Binding(
+                    get: { state.totalWidthDeg }, set: { state.totalWidthDeg = $0; onLightChange?() }
+                ), range: 0...180)
+                floatEditor(label: "Falloff Start", value: Binding(
+                    get: { state.falloffStartDeg }, set: { state.falloffStartDeg = $0; onLightChange?() }
+                ), range: 0...180)
+            }
+        }
+
+        if state.hasFov {
+            Section("Projection") {
+                floatEditor(label: "FOV", value: Binding(
+                    get: { state.fov }, set: { state.fov = $0; onLightChange?() }
+                ), range: 1...170)
             }
         }
     }
