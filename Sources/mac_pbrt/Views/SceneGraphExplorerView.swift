@@ -6,20 +6,29 @@ struct SceneGraphProperty: Identifiable, Hashable, Sendable {
     let swatchR: Float?
     let swatchG: Float?
     let swatchB: Float?
+    let materialName: String?
+    let materialPropertyKey: String?
 
     var id: String { key + ":" + value }
 
-    init(key: String, value: String, swatch: (r: Float, g: Float, b: Float)? = nil) {
+    init(key: String, value: String, swatch: (r: Float, g: Float, b: Float)? = nil,
+         materialName: String? = nil, materialPropertyKey: String? = nil) {
         self.key = key
         self.value = value
         self.swatchR = swatch?.r
         self.swatchG = swatch?.g
         self.swatchB = swatch?.b
+        self.materialName = materialName
+        self.materialPropertyKey = materialPropertyKey
     }
 
     var swatchColor: Color? {
         guard let r = swatchR, let g = swatchG, let b = swatchB else { return nil }
         return Color(red: Double(r), green: Double(g), blue: Double(b))
+    }
+
+    var isEditable: Bool {
+        materialName != nil && materialPropertyKey != nil && swatchColor != nil
     }
 }
 
@@ -33,6 +42,16 @@ struct SceneGraphNode: Identifiable, Hashable, Sendable {
 
     var childNodes: [SceneGraphNode]? {
         children.isEmpty ? nil : children
+    }
+}
+
+extension SceneGraphNode {
+    func find(id: String) -> SceneGraphNode? {
+        if self.id == id { return self }
+        for child in children {
+            if let found = child.find(id: id) { return found }
+        }
+        return nil
     }
 }
 
@@ -51,8 +70,11 @@ struct SceneGraphSnapshot: Sendable {
 
 struct SceneGraphExplorerView: View {
     let snapshot: SceneGraphSnapshot
+    var namedMaterials: [String: Material]?
+    var onColorChange: ((Material, String, Float, Float, Float) -> Void)?
 
     @State private var selectedNodeID: String?
+    @State private var editedColors: [String: Color] = [:]
 
     private var selectedNode: SceneGraphNode {
         guard let selectedNodeID,
@@ -108,7 +130,15 @@ struct SceneGraphExplorerView: View {
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                     .frame(width: 140, alignment: .leading)
-                                if let swatch = property.swatchColor {
+                                if property.isEditable {
+                                    ColorPicker(
+                                        "",
+                                        selection: colorBinding(for: property),
+                                        supportsOpacity: false
+                                    )
+                                    .labelsHidden()
+                                    .frame(width: 24, height: 16)
+                                } else if let swatch = property.swatchColor {
                                     RoundedRectangle(cornerRadius: 2)
                                         .fill(swatch)
                                         .frame(width: 12, height: 12)
@@ -136,6 +166,27 @@ struct SceneGraphExplorerView: View {
         }
     }
 
+    private func colorBinding(for property: SceneGraphProperty) -> Binding<Color> {
+        Binding<Color>(
+            get: {
+                editedColors[property.id] ?? property.swatchColor ?? .gray
+            },
+            set: { newColor in
+                editedColors[property.id] = newColor
+
+                guard let matName = property.materialName,
+                      let propKey = property.materialPropertyKey,
+                      let material = namedMaterials?[matName] else { return }
+
+                let nsColor = NSColor(newColor).usingColorSpace(.sRGB) ?? NSColor(newColor)
+                let r = Float(nsColor.redComponent)
+                let g = Float(nsColor.greenComponent)
+                let b = Float(nsColor.blueComponent)
+                onColorChange?(material, propKey, r, g, b)
+            }
+        )
+    }
+
     private func findNode(id: String, in node: SceneGraphNode) -> SceneGraphNode? {
         if node.id == id { return node }
         for child in node.children {
@@ -149,6 +200,8 @@ struct SceneGraphExplorerView: View {
 
 struct SceneGraphExplorerSheetView: View {
     let snapshot: SceneGraphSnapshot?
+    var namedMaterials: [String: Material]?
+    var onColorChange: ((Material, String, Float, Float, Float) -> Void)?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -169,7 +222,11 @@ struct SceneGraphExplorerSheetView: View {
 
             Group {
                 if let snapshot {
-                    SceneGraphExplorerView(snapshot: snapshot)
+                    SceneGraphExplorerView(
+                        snapshot: snapshot,
+                        namedMaterials: namedMaterials,
+                        onColorChange: onColorChange
+                    )
                 } else {
                     VStack(spacing: 10) {
                         Text("Scene Graph Explorer")
@@ -241,20 +298,41 @@ private func countEmissiveMeshes(primitive: Primitive) -> Int {
 }
 
 private func buildCameraNode(camera: Camera, path: String) -> SceneGraphNode {
+    // Decompose cameraToWorld for human-readable display
+    let m = camera.cameraToWorld.m
+    let eyeX = m.m[0][3], eyeY = m.m[1][3], eyeZ = m.m[2][3]
+    let fwdX = m.m[0][2], fwdY = m.m[1][2], fwdZ = m.m[2][2]
+
     var properties: [SceneGraphProperty] = [
         SceneGraphProperty(key: "Type", value: "\(type(of: camera))"),
+        SceneGraphProperty(key: "Eye", value: String(format: "(%.3f, %.3f, %.3f)", eyeX, eyeY, eyeZ)),
+        SceneGraphProperty(key: "Look At", value: String(format: "(%.3f, %.3f, %.3f)", eyeX + fwdX, eyeY + fwdY, eyeZ + fwdZ)),
         SceneGraphProperty(key: "Medium", value: camera.mediumName.isEmpty ? "none" : camera.mediumName),
-        SceneGraphProperty(key: "Shutter", value: "\(format(camera.shutterOpen)) - \(format(camera.shutterClose))"),
-        SceneGraphProperty(key: "CameraToWorld", value: matrixString(camera.cameraToWorld.m))
+        SceneGraphProperty(key: "Shutter", value: "\(format(camera.shutterOpen)) - \(format(camera.shutterClose))")
     ]
 
     if let perspective = camera as? PerspectiveCamera {
+        let m00 = perspective.cameraToScreen.m.m[0][0]
+        let fovDeg = m00 > 0 ? 2.0 * atan(1.0 / m00) * 180.0 / .pi : 0
         properties.append(contentsOf: [
+            SceneGraphProperty(key: "FOV", value: String(format: "%.1f\u{00B0}", fovDeg)),
             SceneGraphProperty(key: "Resolution", value: "\(perspective.fullResolution.x) x \(perspective.fullResolution.y)"),
             SceneGraphProperty(key: "Lens Radius", value: format(perspective.lensRadius)),
             SceneGraphProperty(key: "Focal Distance", value: format(perspective.focalDistance))
         ])
+    } else if let ortho = camera as? OrthographicCamera {
+        properties.append(contentsOf: [
+            SceneGraphProperty(key: "Resolution", value: "\(ortho.fullResolution.x) x \(ortho.fullResolution.y)"),
+            SceneGraphProperty(key: "Lens Radius", value: format(ortho.lensRadius)),
+            SceneGraphProperty(key: "Focal Distance", value: format(ortho.focalDistance))
+        ])
+    } else if let spherical = camera as? SphericalCamera {
+        properties.append(
+            SceneGraphProperty(key: "Resolution", value: "\(spherical.fullResolution.x) x \(spherical.fullResolution.y)")
+        )
     }
+
+    properties.append(SceneGraphProperty(key: "CameraToWorld", value: matrixString(camera.cameraToWorld.m)))
 
     return SceneGraphNode(
         id: path,
@@ -522,7 +600,7 @@ private func buildMaterialsNode(namedMaterials: [String: Material], path: String
     let keys = namedMaterials.keys.sorted()
     let children = keys.enumerated().map { idx, key in
         let material = namedMaterials[key]!
-        let properties = materialProperties(material)
+        let properties = materialProperties(material, materialName: key)
 
         return SceneGraphNode(
             id: "\(path).\(idx)",
