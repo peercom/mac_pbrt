@@ -86,8 +86,11 @@ struct ContentView: View {
     @State private var previewScene: SCNScene?
     @State private var previewCameraNode: SCNNode?
     @State private var showPreview: Bool = true
+    @State private var previewSceneBounds: (min: simd_float3, max: simd_float3)?
+    @State private var frameAllTrigger: UUID?
     @State private var cameraState: EditableCameraState?
     @State private var lightStates: [EditableLightState]?
+    @State private var editManager = SceneEditManager()
     @StateObject private var securityAccess = SecurityScopedAccessController()
 
     @AppStorage("pixelSamples") private var samples: Int = 16
@@ -95,6 +98,8 @@ struct ContentView: View {
     @AppStorage("renderHeight") private var height: Int = 300
     @AppStorage("exposure") private var exposure: Double = 1.0 / 106.856895
     @AppStorage("exposureMigrationV2Complete") private var exposureMigrationV2Complete: Bool = false
+    @AppStorage("renderEngine") private var renderEngine = "GPU"
+    @AppStorage("maxDepth") private var maxBounceDepth: Int = 5
 
     var body: some View {
         NavigationSplitView {
@@ -105,7 +110,6 @@ struct ContentView: View {
                     .ignoresSafeArea()
 
                 VStack(spacing: 16) {
-                    headerView
                     renderAreaView
                         .frame(maxHeight: .infinity)
                     controlsView
@@ -113,6 +117,22 @@ struct ContentView: View {
                 .padding()
             }
             .toolbar {
+                ToolbarItem(placement: .navigation) {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill((isRendering || isLoadingScene) ? Color.green : Color.gray)
+                            .frame(width: 8, height: 8)
+                            .blur(radius: (isRendering || isLoadingScene) ? 3 : 0)
+                        Text(activeSceneName)
+                            .font(.headline)
+                    }
+                }
+                ToolbarItem(placement: .automatic) {
+                    Button(action: { showAbout.toggle() }) {
+                        Image(systemName: "info.circle")
+                    }
+                    .help("About RayLoom")
+                }
                 ToolbarItem(placement: .automatic) {
                     Button(action: { showInspector.toggle() }) {
                         Image(systemName: "sidebar.trailing")
@@ -126,6 +146,8 @@ struct ContentView: View {
             }
         }
         .preferredColorScheme(.dark)
+        .background { UndoManagerInjector(undoManager: editManager.undoManager) }
+        .onChange(of: selectedNodeID) { editManager.flushPending() }
         .sheet(isPresented: $showAbout) {
             AboutView()
         }
@@ -220,6 +242,7 @@ struct ContentView: View {
                             }
                         } icon: {
                             Image(systemName: node.symbolName)
+                                .foregroundStyle(iconColor(for: node.symbolName))
                         }
                         .tag(node.id)
                     }
@@ -537,32 +560,6 @@ struct ContentView: View {
         }
     }
 
-    var headerView: some View {
-        HStack {
-            VStack(alignment: .leading) {
-                Text("RayLoom")
-                    .font(.system(size: 32, weight: .bold, design: .rounded))
-                    .foregroundStyle(.white)
-                Text("A native macOS physically-based renderer with PBRT scene support.")
-                    .font(.subheadline)
-                    .foregroundStyle(.gray)
-            }
-            Spacer()
-
-            Button(action: { showAbout.toggle() }) {
-                Image(systemName: "info.circle")
-                    .font(.title2)
-                    .foregroundStyle(.secondary)
-            }
-            .buttonStyle(.plain)
-
-            Circle()
-                .fill((isRendering || isLoadingScene) ? Color.green : Color.gray)
-                .frame(width: 12, height: 12)
-                .blur(radius: (isRendering || isLoadingScene) ? 4 : 0)
-        }
-    }
-
     var renderAreaView: some View {
         previewPane
     }
@@ -573,7 +570,17 @@ struct ContentView: View {
                 .fill(.ultraThinMaterial)
                 .overlay {
                     if showPreview, let scene = previewScene {
-                        SceneKitPreviewView(scene: scene, pointOfView: previewCameraNode)
+                        SceneKitPreviewView(
+                            scene: scene,
+                            pointOfView: previewCameraNode,
+                            sceneBounds: previewSceneBounds,
+                            initialEye: cameraState.map { simd_float3($0.eyeX, $0.eyeY, $0.eyeZ) },
+                            initialLookAt: cameraState.map { simd_float3($0.lookAtX, $0.lookAtY, $0.lookAtZ) },
+                            initialUp: cameraState.map { simd_float3($0.upX, $0.upY, $0.upZ) },
+                            fov: cameraState?.fov,
+                            onCameraChanged: handleInteractiveCameraSync,
+                            frameAllTrigger: frameAllTrigger
+                        )
                             .clipShape(RoundedRectangle(cornerRadius: 12))
                             .padding(8)
                     } else if let image = renderedImage {
@@ -605,6 +612,15 @@ struct ContentView: View {
                 VStack {
                     HStack {
                         Spacer()
+                        if showPreview && previewScene != nil {
+                            Button {
+                                frameAllTrigger = UUID()
+                            } label: {
+                                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            }
+                            .buttonStyle(.bordered)
+                            .help("Frame All (F)")
+                        }
                         Picker("", selection: $showPreview) {
                             Text("Preview").tag(true)
                             Text("Render").tag(false)
@@ -619,8 +635,35 @@ struct ContentView: View {
         }
     }
 
+    private enum ResolutionPreset: String, CaseIterable {
+        case p720 = "720p"
+        case p1080 = "1080p"
+        case k2 = "2K"
+        case k4 = "4K"
+        case custom = "Custom"
+
+        var size: (w: Int, h: Int)? {
+            switch self {
+            case .p720: return (1280, 720)
+            case .p1080: return (1920, 1080)
+            case .k2: return (2560, 1440)
+            case .k4: return (3840, 2160)
+            case .custom: return nil
+            }
+        }
+
+        static func matching(w: Int, h: Int) -> ResolutionPreset {
+            allCases.first { $0.size.map { $0.w == w && $0.h == h } ?? false } ?? .custom
+        }
+    }
+
+    private func formatElapsed(_ interval: TimeInterval) -> String {
+        let m = Int(interval) / 60, s = Int(interval) % 60
+        return m > 0 ? String(format: "%dm %02ds", m, s) : String(format: "%ds", s)
+    }
+
     var controlsView: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 8) {
             if let gpuCompatibilityMessage {
                 Text(gpuCompatibilityMessage)
                     .font(.caption)
@@ -634,21 +677,41 @@ struct ContentView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
 
-            HStack(spacing: 20) {
+            // Row 1: Settings
+            HStack(spacing: 16) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Resolution")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
-                    HStack {
-                        TextField("W", value: $width, format: .number)
-                            .textFieldStyle(.roundedBorder)
-                            .frame(width: 70)
-                            .disabled(isRendering || isLoadingScene || loadedSceneURL == nil)
-                        Text("x")
-                        TextField("H", value: $height, format: .number)
-                            .textFieldStyle(.roundedBorder)
-                            .frame(width: 70)
-                            .disabled(isRendering || isLoadingScene || loadedSceneURL == nil)
+                    HStack(spacing: 6) {
+                        Picker("", selection: Binding<ResolutionPreset>(
+                            get: { ResolutionPreset.matching(w: width, h: height) },
+                            set: { preset in
+                                if let size = preset.size {
+                                    width = size.w
+                                    height = size.h
+                                }
+                            }
+                        )) {
+                            ForEach(ResolutionPreset.allCases, id: \.self) { preset in
+                                Text(preset.rawValue).tag(preset)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .frame(width: 80)
+                        .disabled(isRendering || isLoadingScene || loadedSceneURL == nil)
+
+                        if ResolutionPreset.matching(w: width, h: height) == .custom {
+                            TextField("W", value: $width, format: .number)
+                                .textFieldStyle(.roundedBorder)
+                                .frame(minWidth: 50, maxWidth: 65)
+                                .disabled(isRendering || isLoadingScene || loadedSceneURL == nil)
+                            Text("\u{00D7}")
+                            TextField("H", value: $height, format: .number)
+                                .textFieldStyle(.roundedBorder)
+                                .frame(minWidth: 50, maxWidth: 65)
+                                .disabled(isRendering || isLoadingScene || loadedSceneURL == nil)
+                        }
                     }
                 }
 
@@ -659,7 +722,7 @@ struct ContentView: View {
                     HStack {
                         TextField("", value: $samples, format: .number)
                             .textFieldStyle(.roundedBorder)
-                            .frame(width: 70)
+                            .frame(minWidth: 50, maxWidth: 65)
                             .disabled(isRendering || isLoadingScene || loadedSceneURL == nil)
                         Stepper("", value: $samples, in: 1...8192, step: 16)
                             .labelsHidden()
@@ -668,19 +731,63 @@ struct ContentView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Progress")
+                    Text("Engine")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
-                    if isRendering {
+                    Picker("", selection: $renderEngine) {
+                        Text("GPU").tag("GPU")
+                        Text("CPU").tag("CPU")
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: 100)
+                    .disabled(isRendering || isLoadingScene)
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Max Depth")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    HStack(spacing: 4) {
+                        TextField("", value: $maxBounceDepth, format: .number)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 44)
+                            .disabled(isRendering || isLoadingScene)
+                        Stepper("", value: $maxBounceDepth, in: 1...100, step: 1)
+                            .labelsHidden()
+                            .disabled(isRendering || isLoadingScene)
+                    }
+                }
+
+                Spacer()
+            }
+
+            // Row 2: Progress + Render button
+            HStack(spacing: 16) {
+                if isRendering {
+                    VStack(alignment: .leading, spacing: 2) {
                         ProgressView(value: progress)
                             .tint(.blue)
-                            .frame(width: 180)
-                    } else {
-                        Text("Idle")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .frame(width: 180, alignment: .leading)
+                        HStack(spacing: 8) {
+                            let completedSamples = Int(progress * Double(activeSamples))
+                            Text("\(completedSamples) / \(activeSamples) spp")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            if let start = renderStartTime {
+                                TimelineView(.periodic(from: .now, by: 1.0)) { context in
+                                    Text(formatElapsed(context.date.timeIntervalSince(start)))
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
                     }
+                    .frame(maxWidth: 240)
+                } else {
+                    Text(currentStep)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .frame(maxWidth: 240, alignment: .leading)
                 }
 
                 Spacer()
@@ -700,30 +807,116 @@ struct ContentView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(isRendering ? .red : .blue)
-                .disabled(isLoadingScene || loadedSceneURL == nil || width < 1 || height < 1 || !isGPUCompatible || (loadedSceneURL != nil && !hasSceneAssetAccess))
+                .disabled(isLoadingScene || loadedSceneURL == nil || width < 1 || height < 1 || (!isGPUCompatible && renderEngine == "GPU") || (loadedSceneURL != nil && !hasSceneAssetAccess))
             }
-
         }
     }
 
     private func handleCameraChange() {
         guard let cached = cachedParse, let state = cameraState else { return }
-        let camera = state.reconstructCamera()
-        sceneGraphSnapshot = buildSceneGraphSnapshot(
-            scene: cached.scene, camera: camera,
-            sceneName: loadedSceneURL?.lastPathComponent ?? "Scene"
-        )
-        let preview = buildPreviewScene(from: cached.scene, camera: camera)
-        previewScene = preview.scene
-        previewCameraNode = preview.cameraNode
+
+        let beforeSnap = state.snapshot()
+        editManager.beginContinuousEdit(name: "Camera Edit") { [weak state] in
+            guard let state else { return }
+            state.restore(from: beforeSnap)
+            self.refreshPreview()
+        }
+
+        refreshPreview()
+
+        editManager.continuousEditChanged { [weak state] in
+            guard let state else { return {} }
+            let afterSnap = state.snapshot()
+            return {
+                state.restore(from: afterSnap)
+                self.refreshPreview()
+            }
+        }
     }
 
     private func handleLightChange() {
         guard let cached = cachedParse, let states = lightStates else { return }
-        // Reconstruct all lights from their editable states
+
+        let beforeSnaps = states.map { $0.snapshot() }
+        editManager.beginContinuousEdit(name: "Light Edit") {
+            guard let states = self.lightStates else { return }
+            for (i, snap) in beforeSnaps.enumerated() where i < states.count {
+                states[i].restore(from: snap)
+            }
+            self.applyLightsAndRefresh()
+        }
+
+        applyLightsAndRefresh()
+
+        editManager.continuousEditChanged {
+            guard let states = self.lightStates else { return {} }
+            let afterSnaps = states.map { $0.snapshot() }
+            return {
+                guard let states = self.lightStates else { return }
+                for (i, snap) in afterSnaps.enumerated() where i < states.count {
+                    states[i].restore(from: snap)
+                }
+                self.applyLightsAndRefresh()
+            }
+        }
+    }
+
+    private func applyLightsAndRefresh() {
+        guard let cached = cachedParse, let states = lightStates else { return }
         for (idx, state) in states.enumerated() {
             cached.scene.lights[idx] = state.reconstructLight()
         }
+        refreshPreview()
+    }
+
+    private func handleMaterialColorChange(material: Material, key: String, r: Float, g: Float, b: Float) {
+        let oldColor = getMaterialColor(material, propertyKey: key)
+        _ = setMaterialColor(material, propertyKey: key, r: r, g: g, b: b)
+
+        if let old = oldColor {
+            editManager.beginContinuousEdit(name: "Material Color") {
+                _ = setMaterialColor(material, propertyKey: key, r: old.r, g: old.g, b: old.b)
+                self.refreshPreview()
+            }
+        }
+
+        refreshPreview()
+
+        editManager.continuousEditChanged {
+            let afterColor = getMaterialColor(material, propertyKey: key)
+            return {
+                if let c = afterColor {
+                    _ = setMaterialColor(material, propertyKey: key, r: c.r, g: c.g, b: c.b)
+                }
+                self.refreshPreview()
+            }
+        }
+    }
+
+    private func handleInteractiveCameraSync(eye: simd_float3, lookAt: simd_float3, up: simd_float3, fov: Float) {
+        guard let state = cameraState else { return }
+
+        let beforeSnap = state.snapshot()
+        editManager.beginContinuousEdit(name: "Camera Move") { [weak state] in
+            guard let state else { return }
+            state.restore(from: beforeSnap)
+            self.refreshPreview()
+        }
+
+        state.updateFromPreview(eye: eye, lookAt: lookAt, up: up, fov: fov)
+
+        editManager.continuousEditChanged { [weak state] in
+            guard let state else { return {} }
+            let afterSnap = state.snapshot()
+            return {
+                state.restore(from: afterSnap)
+                self.refreshPreview()
+            }
+        }
+    }
+
+    private func refreshPreview() {
+        guard let cached = cachedParse else { return }
         let camera = cameraState?.reconstructCamera() ?? cached.camera
         sceneGraphSnapshot = buildSceneGraphSnapshot(
             scene: cached.scene, camera: camera,
@@ -732,25 +925,15 @@ struct ContentView: View {
         let preview = buildPreviewScene(from: cached.scene, camera: camera)
         previewScene = preview.scene
         previewCameraNode = preview.cameraNode
-    }
 
-    private func handleMaterialColorChange(material: Material, key: String, r: Float, g: Float, b: Float) {
-        _ = setMaterialColor(material, propertyKey: key, r: r, g: g, b: b)
-
-        if let cached = cachedParse {
-            let camera = cameraState?.reconstructCamera() ?? cached.camera
-            sceneGraphSnapshot = buildSceneGraphSnapshot(
-                scene: cached.scene, camera: camera,
-                sceneName: loadedSceneURL?.lastPathComponent ?? "Scene"
-            )
-            let preview = buildPreviewScene(from: cached.scene, camera: camera)
-            previewScene = preview.scene
-            previewCameraNode = preview.cameraNode
-        }
+        // Compute scene bounds for interactive preview navigation
+        let bounds = cached.scene.aggregate.bounds()
+        previewSceneBounds = (min: simd_float3(bounds.pMin.x, bounds.pMin.y, bounds.pMin.z),
+                              max: simd_float3(bounds.pMax.x, bounds.pMax.y, bounds.pMax.z))
     }
 
     func startRender() {
-        guard isGPUCompatible else {
+        if renderEngine == "GPU" && !isGPUCompatible {
             currentStep = incompatibleGPUMessage
             return
         }
@@ -769,7 +952,7 @@ struct ContentView: View {
         let currentWidth = width
         let currentHeight = height
         let currentSamples = samples
-        let isGPU = true
+        let isGPU = renderEngine == "GPU"
         let currentExposure = Float(exposure)
         let customSceneURL = loadedSceneURL
         let cached = cachedParse

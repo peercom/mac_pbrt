@@ -341,6 +341,61 @@ func materialProperties(_ mat: Material, materialName: String? = nil) -> [SceneG
     return props
 }
 
+func getMaterialColor(_ material: Material, propertyKey: String) -> (r: Float, g: Float, b: Float)? {
+    func extract(_ tex: Texture<Spectrumf>) -> (r: Float, g: Float, b: Float)? {
+        guard let ct = tex as? ConstantTexture<Spectrumf> else { return nil }
+        let v = ct.value.values
+        return (r: v[0], g: v[1], b: v[2])
+    }
+
+    if let m = material as? MatteMaterial, propertyKey == "kd" { return extract(m.kd) }
+    if let m = material as? MirrorMaterial, propertyKey == "kr" { return extract(m.kr) }
+    if let m = material as? PlasticMaterial {
+        switch propertyKey {
+        case "kd": return extract(m.kd)
+        case "ks": return extract(m.ks)
+        default: break
+        }
+    }
+    if let m = material as? MetalMaterial {
+        switch propertyKey {
+        case "eta": return extract(m.eta)
+        case "k": return extract(m.k)
+        default: break
+        }
+    }
+    if let m = material as? GlassMaterial {
+        switch propertyKey {
+        case "kr": return extract(m.kr)
+        case "kt": return extract(m.kt)
+        default: break
+        }
+    }
+    if let m = material as? CoatedDiffuseMaterial {
+        switch propertyKey {
+        case "reflectance": return extract(m.reflectance)
+        case "albedo": return extract(m.albedo)
+        default: break
+        }
+    }
+    if let m = material as? CoatedConductorMaterial {
+        switch propertyKey {
+        case "conductorEta": return extract(m.conductorEta)
+        case "conductorK": return extract(m.conductorK)
+        case "albedo": return extract(m.albedo)
+        default: break
+        }
+    }
+    if let m = material as? HairMaterial {
+        switch propertyKey {
+        case "sigmaA": if let t = m.sigmaA { return extract(t) }
+        case "color": if let t = m.color { return extract(t) }
+        default: break
+        }
+    }
+    return nil
+}
+
 func setMaterialColor(_ material: Material, propertyKey: String, r: Float, g: Float, b: Float) -> Bool {
     let newTex = ConstantTexture<Spectrumf>(value: Spectrumf(values: [r, g, b, 1.0]))
 

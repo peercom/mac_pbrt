@@ -178,6 +178,33 @@ final class EditableLightState: Identifiable {
         }
     }
 
+    // MARK: - Snapshot / Restore
+
+    struct Snapshot {
+        let positionX, positionY, positionZ: Float
+        let directionX, directionY, directionZ: Float
+        let colorR, colorG, colorB: Float
+        let totalWidthDeg, falloffStartDeg: Float
+        let fov: Float
+        let twoSided: Bool
+    }
+
+    func snapshot() -> Snapshot {
+        Snapshot(positionX: positionX, positionY: positionY, positionZ: positionZ,
+                 directionX: directionX, directionY: directionY, directionZ: directionZ,
+                 colorR: colorR, colorG: colorG, colorB: colorB,
+                 totalWidthDeg: totalWidthDeg, falloffStartDeg: falloffStartDeg,
+                 fov: fov, twoSided: twoSided)
+    }
+
+    func restore(from s: Snapshot) {
+        positionX = s.positionX; positionY = s.positionY; positionZ = s.positionZ
+        directionX = s.directionX; directionY = s.directionY; directionZ = s.directionZ
+        colorR = s.colorR; colorG = s.colorG; colorB = s.colorB
+        totalWidthDeg = s.totalWidthDeg; falloffStartDeg = s.falloffStartDeg
+        fov = s.fov; twoSided = s.twoSided
+    }
+
     /// Build a Transform that places the origin at `position` and aims Z+ along `direction`.
     private func buildTransformFromPositionDirection(
         position: Point3f, direction: Vector3f

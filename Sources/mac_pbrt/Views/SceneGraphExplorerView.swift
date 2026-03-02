@@ -1,5 +1,15 @@
 import SwiftUI
 
+func iconColor(for symbolName: String) -> Color {
+    switch symbolName {
+    case "camera":                                          return .blue
+    case "lightbulb", "sun.max":                            return .yellow
+    case "paintpalette", "paintpalette.fill":               return .pink
+    case "aqi.medium", "aqi.low":                           return .purple
+    default:                                                return .secondary
+    }
+}
+
 struct SceneGraphProperty: Identifiable, Hashable, Sendable {
     let key: String
     let value: String
@@ -99,6 +109,7 @@ struct SceneGraphExplorerView: View {
                         }
                     } icon: {
                         Image(systemName: node.symbolName)
+                            .foregroundStyle(iconColor(for: node.symbolName))
                     }
                     .tag(node.id)
                 }

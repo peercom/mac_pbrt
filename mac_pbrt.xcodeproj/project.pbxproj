@@ -95,11 +95,14 @@
 		A1D3E5F7B8C2D4A6E9F01234 /* MaterialDeduplication.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2E4F6A8C9D3E5B7F0A12345 /* MaterialDeduplication.swift */; };
 		C3A7B9D1E5F20384A6B8C0D2 /* EditableCameraState.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4B8CAE2F6031495B7C9D1E3 /* EditableCameraState.swift */; };
 		E5C9DBF3A7142596B8D0E2F4 /* EditableLightState.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6DAEC04B8253697C9E1F305 /* EditableLightState.swift */; };
+		A7B8C9D0E1F20384A6B8C0D2 /* SceneEditManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8C9DAE1F2031495B7C9D1E3 /* SceneEditManager.swift */; };
 		F2780475A4BC5AA286772356 /* Color.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F7D4D9E5ED974788BF1718D /* Color.swift */; };
 		FB6C416EEEE4EAAB400D907D /* SpotLight.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1DB6CBACF1CE1637218F61C9 /* SpotLight.swift */; };
 		FEF79834C5A4BF455965CADB /* Kernels.metal in Sources */ = {isa = PBXBuildFile; fileRef = 010FC6857E34FB515233CD54 /* Kernels.metal */; };
 		A1B2C3D4E5F60718A9B0C1D2 /* SceneKitPreviewBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718A9B0C1D3 /* SceneKitPreviewBuilder.swift */; };
 		A1B2C3D4E5F60718A9B0C1D4 /* SceneKitPreviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718A9B0C1D5 /* SceneKitPreviewView.swift */; };
+		A1B2C3D4E5F60718A9B0C1D6 /* PreviewCameraController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718A9B0C1D7 /* PreviewCameraController.swift */; };
+		A1B2C3D4E5F60718A9B0C1D8 /* InteractivePreviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718A9B0C1D9 /* InteractivePreviewView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -167,6 +170,7 @@
 		B2E4F6A8C9D3E5B7F0A12345 /* MaterialDeduplication.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MaterialDeduplication.swift; sourceTree = "<group>"; };
 		D4B8CAE2F6031495B7C9D1E3 /* EditableCameraState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditableCameraState.swift; sourceTree = "<group>"; };
 		F6DAEC04B8253697C9E1F305 /* EditableLightState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditableLightState.swift; sourceTree = "<group>"; };
+		B8C9DAE1F2031495B7C9D1E3 /* SceneEditManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneEditManager.swift; sourceTree = "<group>"; };
 		7BF0D7C1F37A225884C13369 /* ProjectionLight.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectionLight.swift; sourceTree = "<group>"; };
 		819C41C9BE640E3012520CA8 /* Fresnel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Fresnel.swift; sourceTree = "<group>"; };
 		899772DB50BD882CF520B421 /* Transform.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Transform.swift; sourceTree = "<group>"; };
@@ -210,6 +214,8 @@
 		FA3A8896A75ED0E938518D3A /* mac_pbrtApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = mac_pbrtApp.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F60718A9B0C1D3 /* SceneKitPreviewBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneKitPreviewBuilder.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F60718A9B0C1D5 /* SceneKitPreviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneKitPreviewView.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718A9B0C1D7 /* PreviewCameraController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreviewCameraController.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718A9B0C1D9 /* InteractivePreviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InteractivePreviewView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -290,6 +296,8 @@
 				97BAFDAAFA441419660B3955 /* SceneGraphExplorerView.swift */,
 				C3D4E5F6A7B80920B1C2D3E5 /* SceneStatsDialogView.swift */,
 				A1B2C3D4E5F60718A9B0C1D5 /* SceneKitPreviewView.swift */,
+				A1B2C3D4E5F60718A9B0C1D7 /* PreviewCameraController.swift */,
+				A1B2C3D4E5F60718A9B0C1D9 /* InteractivePreviewView.swift */,
 				D32E23C7106390AB61A3037C /* SettingsView.swift */,
 			);
 			path = Views;
@@ -372,6 +380,7 @@
 				B2E4F6A8C9D3E5B7F0A12345 /* MaterialDeduplication.swift */,
 				D4B8CAE2F6031495B7C9D1E3 /* EditableCameraState.swift */,
 				F6DAEC04B8253697C9E1F305 /* EditableLightState.swift */,
+				B8C9DAE1F2031495B7C9D1E3 /* SceneEditManager.swift */,
 				D5961D1D5D7B2325EA936014 /* MathUtil.swift */,
 				5F0880D4F3C7AB274D288272 /* LoomFormat.swift */,
 				2BE3F241A98151ECCC542F27 /* Medium.swift */,
@@ -590,6 +599,7 @@
 				A1D3E5F7B8C2D4A6E9F01234 /* MaterialDeduplication.swift in Sources */,
 				C3A7B9D1E5F20384A6B8C0D2 /* EditableCameraState.swift in Sources */,
 				E5C9DBF3A7142596B8D0E2F4 /* EditableLightState.swift in Sources */,
+				A7B8C9D0E1F20384A6B8C0D2 /* SceneEditManager.swift in Sources */,
 				132E1EE2CD299AC05FC9DC0A /* MathUtil.swift in Sources */,
 				7F446EC2478CE513469B7C6B /* LoomFormat.swift in Sources */,
 				891656D1A24B5FA20B36D0C4 /* Medium.swift in Sources */,
@@ -616,6 +626,8 @@
 				49C72812AA91B9CF0F18048A /* SceneBuilder.swift in Sources */,
 				A1B2C3D4E5F60718A9B0C1D2 /* SceneKitPreviewBuilder.swift in Sources */,
 				A1B2C3D4E5F60718A9B0C1D4 /* SceneKitPreviewView.swift in Sources */,
+				A1B2C3D4E5F60718A9B0C1D6 /* PreviewCameraController.swift in Sources */,
+				A1B2C3D4E5F60718A9B0C1D8 /* InteractivePreviewView.swift in Sources */,
 				95B8D5DED4FC0B2456E1302C /* SceneGraphExplorerView.swift in Sources */,
 				C3D4E5F6A7B80920B1C2D3E4 /* SceneStatsDialogView.swift in Sources */,
 				B1C2D3E4F5A60718A9B0C1D2 /* NodeInspectorView.swift in Sources */,

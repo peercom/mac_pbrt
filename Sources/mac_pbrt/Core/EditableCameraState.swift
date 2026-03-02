@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import simd
 
 enum CameraType: String, CaseIterable {
     case perspective
@@ -79,6 +80,39 @@ final class EditableCameraState {
         upX = m.m[0][1]
         upY = m.m[1][1]
         upZ = m.m[2][1]
+    }
+
+    // MARK: - Snapshot / Restore
+
+    struct Snapshot {
+        let cameraType: CameraType
+        let eyeX, eyeY, eyeZ: Float
+        let lookAtX, lookAtY, lookAtZ: Float
+        let upX, upY, upZ: Float
+        let fov, lensRadius, focalDistance: Float
+    }
+
+    func snapshot() -> Snapshot {
+        Snapshot(cameraType: cameraType,
+                 eyeX: eyeX, eyeY: eyeY, eyeZ: eyeZ,
+                 lookAtX: lookAtX, lookAtY: lookAtY, lookAtZ: lookAtZ,
+                 upX: upX, upY: upY, upZ: upZ,
+                 fov: fov, lensRadius: lensRadius, focalDistance: focalDistance)
+    }
+
+    func updateFromPreview(eye: simd_float3, lookAt: simd_float3, up: simd_float3, fov: Float) {
+        eyeX = eye.x; eyeY = eye.y; eyeZ = eye.z
+        lookAtX = lookAt.x; lookAtY = lookAt.y; lookAtZ = lookAt.z
+        upX = up.x; upY = up.y; upZ = up.z
+        self.fov = fov
+    }
+
+    func restore(from s: Snapshot) {
+        cameraType = s.cameraType
+        eyeX = s.eyeX; eyeY = s.eyeY; eyeZ = s.eyeZ
+        lookAtX = s.lookAtX; lookAtY = s.lookAtY; lookAtZ = s.lookAtZ
+        upX = s.upX; upY = s.upY; upZ = s.upZ
+        fov = s.fov; lensRadius = s.lensRadius; focalDistance = s.focalDistance
     }
 
     func reconstructCamera() -> Camera {

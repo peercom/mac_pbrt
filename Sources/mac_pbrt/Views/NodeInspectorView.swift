@@ -10,6 +10,15 @@ struct NodeInspectorView: View {
     var onLightChange: (() -> Void)?
 
     @State private var editedColors: [String: Color] = [:]
+    @State private var propertiesExpanded = true
+    @State private var childrenExpanded = true
+    @State private var positionExpanded = true
+    @State private var lookAtExpanded = true
+    @State private var projectionExpanded = true
+    @State private var directionExpanded = true
+    @State private var colorExpanded = true
+    @State private var coneExpanded = true
+    @State private var lightProjectionExpanded = true
 
     var body: some View {
         Form {
@@ -26,7 +35,7 @@ struct NodeInspectorView: View {
                     }
                 } icon: {
                     Image(systemName: node.symbolName)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(iconColor(for: node.symbolName))
                 }
             }
 
@@ -41,7 +50,7 @@ struct NodeInspectorView: View {
             }
 
             if !node.properties.isEmpty {
-                Section("Properties") {
+                DisclosureGroup("Properties", isExpanded: $propertiesExpanded) {
                     ForEach(node.properties) { property in
                         propertyRow(property)
                     }
@@ -49,7 +58,7 @@ struct NodeInspectorView: View {
             }
 
             if !node.children.isEmpty {
-                Section("Children (\(node.children.count))") {
+                DisclosureGroup("Children (\(node.children.count))", isExpanded: $childrenExpanded) {
                     ForEach(node.children) { child in
                         Label {
                             VStack(alignment: .leading, spacing: 1) {
@@ -64,7 +73,7 @@ struct NodeInspectorView: View {
                         } icon: {
                             Image(systemName: child.symbolName)
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(iconColor(for: child.symbolName))
                         }
                     }
                 }
@@ -77,7 +86,7 @@ struct NodeInspectorView: View {
 
     @ViewBuilder
     private func cameraInspectorSection(_ state: EditableCameraState) -> some View {
-        Section("Position") {
+        DisclosureGroup("Position", isExpanded: $positionExpanded) {
             floatEditor(label: "Eye X", value: Binding(
                 get: { state.eyeX }, set: { state.eyeX = $0; onCameraChange?() }
             ), range: -1000...1000)
@@ -89,7 +98,7 @@ struct NodeInspectorView: View {
             ), range: -1000...1000)
         }
 
-        Section("Look At") {
+        DisclosureGroup("Look At", isExpanded: $lookAtExpanded) {
             floatEditor(label: "Target X", value: Binding(
                 get: { state.lookAtX }, set: { state.lookAtX = $0; onCameraChange?() }
             ), range: -1000...1000)
@@ -102,7 +111,7 @@ struct NodeInspectorView: View {
         }
 
         if state.cameraType == .perspective {
-            Section("Projection") {
+            DisclosureGroup("Projection", isExpanded: $projectionExpanded) {
                 floatEditor(label: "FOV", value: Binding(
                     get: { state.fov }, set: { state.fov = $0; onCameraChange?() }
                 ), range: 1...170)
@@ -121,7 +130,7 @@ struct NodeInspectorView: View {
     @ViewBuilder
     private func lightInspectorSection(_ state: EditableLightState) -> some View {
         if state.hasPosition {
-            Section("Position") {
+            DisclosureGroup("Position", isExpanded: $positionExpanded) {
                 floatEditor(label: "X", value: Binding(
                     get: { state.positionX }, set: { state.positionX = $0; onLightChange?() }
                 ), range: -1000...1000)
@@ -135,7 +144,7 @@ struct NodeInspectorView: View {
         }
 
         if state.hasDirection {
-            Section("Direction") {
+            DisclosureGroup("Direction", isExpanded: $directionExpanded) {
                 floatEditor(label: "X", value: Binding(
                     get: { state.directionX }, set: { state.directionX = $0; onLightChange?() }
                 ), range: -1...1)
@@ -148,7 +157,7 @@ struct NodeInspectorView: View {
             }
         }
 
-        Section("Color / Intensity") {
+        DisclosureGroup("Color / Intensity", isExpanded: $colorExpanded) {
             floatEditor(label: "R", value: Binding(
                 get: { state.colorR }, set: { state.colorR = $0; onLightChange?() }
             ), range: 0...100)
@@ -161,7 +170,7 @@ struct NodeInspectorView: View {
         }
 
         if state.hasConeAngles {
-            Section("Spot Cone") {
+            DisclosureGroup("Spot Cone", isExpanded: $coneExpanded) {
                 floatEditor(label: "Total Width", value: Binding(
                     get: { state.totalWidthDeg }, set: { state.totalWidthDeg = $0; onLightChange?() }
                 ), range: 0...180)
@@ -172,7 +181,7 @@ struct NodeInspectorView: View {
         }
 
         if state.hasFov {
-            Section("Projection") {
+            DisclosureGroup("Projection", isExpanded: $lightProjectionExpanded) {
                 floatEditor(label: "FOV", value: Binding(
                     get: { state.fov }, set: { state.fov = $0; onLightChange?() }
                 ), range: 1...170)
