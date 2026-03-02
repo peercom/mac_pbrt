@@ -48,6 +48,9 @@ private struct CachedParseResult {
 
 struct ContentView: View {
     @State private var isRendering = false
+    @State private var isLoadingScene = false
+    @State private var loadingMessage: String = ""
+    @State private var loadingTask: Task<Void, Never>?
     @State private var progress: Double = 0.0
     @State private var currentStep: String = "Idle"
     @State private var renderedImage: NSImage?
@@ -119,6 +122,36 @@ struct ContentView: View {
             }
         }
         .preferredColorScheme(.dark)
+        .overlay {
+            if isLoadingScene {
+                ZStack {
+                    Color.black.opacity(0.55)
+                        .ignoresSafeArea()
+
+                    VStack(spacing: 16) {
+                        ProgressView()
+                            .progressViewStyle(.circular)
+                            .scaleEffect(1.5)
+                            .tint(.white)
+
+                        Text(loadingMessage)
+                            .font(.headline)
+                            .foregroundStyle(.white)
+
+                        Button("Cancel") {
+                            loadingTask?.cancel()
+                            loadingTask = nil
+                            isLoadingScene = false
+                            currentStep = "Cancelled"
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(.white)
+                    }
+                    .padding(32)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+                }
+            }
+        }
         .task {
             applyExposureMigrationIfNeeded()
             securityAccess.restorePersistedAccess()
@@ -138,6 +171,7 @@ struct ContentView: View {
     }
 
     private func openSceneFile() {
+        guard !isLoadingScene && !isRendering else { return }
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
@@ -158,12 +192,15 @@ struct ContentView: View {
                 : "Loaded \(url.lastPathComponent). Additional folder access is required."
             activeSceneName = url.lastPathComponent
             if hasAccess {
+                isLoadingScene = true
+                loadingMessage = "Parsing \(url.lastPathComponent)..."
                 analyzeSceneForStats(url: url)
             }
         }
     }
 
     private func openGltfFile() {
+        guard !isLoadingScene && !isRendering else { return }
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
@@ -193,12 +230,15 @@ struct ContentView: View {
                 : "Imported \(url.lastPathComponent). Additional folder access is required."
             activeSceneName = url.lastPathComponent
             if hasAccess {
+                isLoadingScene = true
+                loadingMessage = "Parsing \(url.lastPathComponent)..."
                 analyzeSceneForStats(url: url)
             }
         }
     }
 
     private func exportAsLoom() {
+        guard !isLoadingScene && !isRendering else { return }
         guard let builder = lastParsedSceneBuilder, let state = lastParsedParserState else {
             currentStep = "No PBRT scene loaded to export. Load a .pbrt file first."
             return
@@ -231,9 +271,16 @@ struct ContentView: View {
     }
 
     private func analyzeSceneForStats(url: URL) {
-        Task.detached(priority: .userInitiated) {
+        let task = Task.detached(priority: .userInitiated) {
             do {
                 let parsed = try parseScene(url: url, resolution: nil)
+                guard !Task.isCancelled else {
+                    await MainActor.run {
+                        self.isLoadingScene = false
+                        self.loadingTask = nil
+                    }
+                    return
+                }
                 let stats = buildSceneStats(scene: parsed.scene, sceneName: url.lastPathComponent)
                 let graphSnapshot = buildSceneGraphSnapshot(scene: parsed.scene, camera: parsed.camera, sceneName: url.lastPathComponent)
                 let cached = CachedParseResult(
@@ -264,6 +311,8 @@ struct ContentView: View {
                         resolution: parsed.resolution
                     )
                     self.currentStep = "Scene ready"
+                    self.isLoadingScene = false
+                    self.loadingTask = nil
                 }
             } catch {
                 await MainActor.run {
@@ -271,9 +320,12 @@ struct ContentView: View {
                     self.sceneGraphSnapshot = nil
                     self.currentStep = "Scene analysis failed: \(error.localizedDescription)"
                     self.appResidentMemoryBytes = currentResidentMemoryBytes()
+                    self.isLoadingScene = false
+                    self.loadingTask = nil
                 }
             }
         }
+        loadingTask = task
     }
 
     private func saveImageToFile() {
@@ -366,9 +418,9 @@ struct ContentView: View {
             .buttonStyle(.plain)
 
             Circle()
-                .fill(isRendering ? Color.green : Color.gray)
+                .fill((isRendering || isLoadingScene) ? Color.green : Color.gray)
                 .frame(width: 12, height: 12)
-                .blur(radius: isRendering ? 4 : 0)
+                .blur(radius: (isRendering || isLoadingScene) ? 4 : 0)
         }
     }
 
@@ -544,12 +596,12 @@ struct ContentView: View {
                         TextField("W", value: $width, format: .number)
                             .textFieldStyle(.roundedBorder)
                             .frame(width: 70)
-                            .disabled(isRendering || loadedSceneURL == nil)
+                            .disabled(isRendering || isLoadingScene || loadedSceneURL == nil)
                         Text("x")
                         TextField("H", value: $height, format: .number)
                             .textFieldStyle(.roundedBorder)
                             .frame(width: 70)
-                            .disabled(isRendering || loadedSceneURL == nil)
+                            .disabled(isRendering || isLoadingScene || loadedSceneURL == nil)
                     }
                 }
 
@@ -561,10 +613,10 @@ struct ContentView: View {
                         TextField("", value: $samples, format: .number)
                             .textFieldStyle(.roundedBorder)
                             .frame(width: 70)
-                            .disabled(isRendering || loadedSceneURL == nil)
+                            .disabled(isRendering || isLoadingScene || loadedSceneURL == nil)
                         Stepper("", value: $samples, in: 1...8192, step: 16)
                             .labelsHidden()
-                            .disabled(isRendering || loadedSceneURL == nil)
+                            .disabled(isRendering || isLoadingScene || loadedSceneURL == nil)
                     }
                 }
 
@@ -601,7 +653,7 @@ struct ContentView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(isRendering ? .red : .blue)
-                .disabled(loadedSceneURL == nil || width < 1 || height < 1 || !isGPUCompatible || (loadedSceneURL != nil && !hasSceneAssetAccess))
+                .disabled(isLoadingScene || loadedSceneURL == nil || width < 1 || height < 1 || !isGPUCompatible || (loadedSceneURL != nil && !hasSceneAssetAccess))
             }
 
         }
