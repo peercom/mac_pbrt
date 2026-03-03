@@ -7,6 +7,7 @@ import SceneKit
 extension Notification.Name {
     static let loadSceneNotification = Notification.Name("LoadSceneNotification")
     static let importGltfNotification = Notification.Name("ImportGltfNotification")
+    static let importBlenderNotification = Notification.Name("ImportBlenderNotification")
     static let saveImageNotification = Notification.Name("SaveImageNotification")
     static let showSceneGraphNotification = Notification.Name("ShowSceneGraphNotification")
     static let exportLoomNotification = Notification.Name("ExportLoomNotification")
@@ -157,6 +158,9 @@ struct ContentView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .importGltfNotification)) { _ in
             openGltfFile()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .importBlenderNotification)) { _ in
+            openBlenderFile()
         }
         .onReceive(NotificationCenter.default.publisher(for: .saveImageNotification)) { _ in
             saveImageToFile()
@@ -376,6 +380,68 @@ struct ContentView: View {
                 isLoadingScene = true
                 loadingMessage = "Parsing \(url.lastPathComponent)..."
                 analyzeSceneForStats(url: url)
+            }
+        }
+    }
+
+    private func openBlenderFile() {
+        guard !isLoadingScene && !isRendering else { return }
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        if let blendType = UTType(filenameExtension: "blend") { panel.allowedContentTypes = [blendType] } else { panel.allowedContentTypes = [.data] }
+
+        if panel.runModal() == .OK, let url = panel.url {
+            let hasAccess = ensureSceneAssetAccess(for: url)
+            loadedSceneURL = url
+            hasSceneAssetAccess = hasAccess
+            sceneAccessMessage = hasAccess ? nil : "Grant folder access for scene assets to load referenced meshes and textures."
+            cachedParse = nil
+            cameraState = nil
+            lightStates = nil
+            renderedImage = nil
+            previewScene = nil
+            previewCameraNode = nil
+            latestImportReport = nil
+            latestImportSummary = nil
+            selectedNodeID = nil
+            progress = 0.0
+            
+            isLoadingScene = true
+            loadingMessage = "Calling Blender for \(url.lastPathComponent)..."
+            currentStep = "Exporting Blender scene..."
+            activeSceneName = url.lastPathComponent
+            
+            loadingTask = Task.detached(priority: .userInitiated) {
+                do {
+                    let pbrtURL = try await BlenderImporter.shared.importScene(from: url) { message in
+                        Task { @MainActor in
+                            self.loadingMessage = message
+                            self.currentStep = message
+                        }
+                    }
+                    guard !Task.isCancelled else {
+                        await MainActor.run {
+                            self.isLoadingScene = false
+                            self.loadingTask = nil
+                        }
+                        return
+                    }
+                    
+                    await MainActor.run {
+                        self.loadingMessage = "Parsing \(url.lastPathComponent) (PBRT output)..."
+                        self.analyzeSceneForStats(url: pbrtURL)
+                    }
+                } catch {
+                    await MainActor.run {
+                        self.sceneStats = nil
+                        self.sceneGraphSnapshot = nil
+                        self.currentStep = "Blender import failed: \(error.localizedDescription)"
+                        self.appResidentMemoryBytes = currentResidentMemoryBytes()
+                        self.isLoadingScene = false
+                        self.loadingTask = nil
+                    }
+                }
             }
         }
     }
@@ -960,7 +1026,7 @@ struct ContentView: View {
         let currentExposure = Float(exposure)
         let customSceneURL = loadedSceneURL
         let cached = cachedParse
-        let editedCamera = cameraState?.reconstructCamera()
+        let taskEditedCamera = cameraState?.reconstructCamera()
 
         Task.detached(priority: .userInitiated) {
             // Detached task keeps heavy parse/build/render work off the main actor.
@@ -974,7 +1040,7 @@ struct ContentView: View {
                 // Re-parse only if user changed resolution (camera depends on it).
                 if let cached, cached.resolution.x == currentWidth && cached.resolution.y == currentHeight {
                     scene = cached.scene
-                    camera = editedCamera ?? cached.camera
+                    camera = taskEditedCamera ?? cached.camera
                     res = cached.resolution
                     await MainActor.run {
                         self.latestImportReport = cached.importReport
@@ -1474,6 +1540,9 @@ private func collectPrimitiveStats(primitive: Primitive, into stats: inout Primi
     if let mesh = primitive as? MeshPrimitive {
         stats.objectCount += 1
         stats.meshCount += 1
+        if mesh.areaLightEmission != nil {
+            stats.areaLightCount += 1
+        }
         stats.triangleCount += mesh.mesh.nTriangles
         stats.vertexCount += mesh.mesh.nVertices
 
