@@ -712,10 +712,12 @@ public class PBRTParser {
                     params[name] = parseFloat()
                 }
             case "string":
-                // Could be bracketed or bare
                 if isArray {
-                    // consume the string inside brackets, store as String
-                    params[name] = parseString()
+                    var vals: [String] = []
+                    while lexer.peekByte() != PBRTLexer.rbracketByte {
+                        vals.append(parseString())
+                    }
+                    params[name] = vals.count == 1 ? vals[0] : vals
                 } else {
                     params[name] = parseString()
                 }

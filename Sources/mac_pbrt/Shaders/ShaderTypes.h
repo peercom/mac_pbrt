@@ -36,6 +36,7 @@ typedef struct {
   float distance;
   int primitiveIndex;
   int materialIndex;
+  int materialOverrideIndex; // -1 = use inst.materialIndex, >= 0 = resolved mix material
 } GPU_Intersection;
 
 typedef struct {
@@ -84,7 +85,7 @@ typedef struct {
 typedef struct {
   simd_float3 albedo;
   int type;           // 0: Matte, 1: Mirror, 2: Glass, 3: Metal, 4: Plastic, 5:
-                      // ThinDielectric, 6: Hair, 7: CoatedDiffuse, 8: CoatedConductor
+                      // ThinDielectric, 6: Hair, 7: CoatedDiffuse, 8: CoatedConductor, 9: Mix
   int albedoTexIndex; // -1 if unused
   simd_float2 roughness;
   simd_float3 eta;

@@ -894,6 +894,192 @@ public class WavefrontIntegrator: Integrator {
         return tex.evaluate(si: si).toSIMD3()
     }
 
+    /// Encode a Material into the GPU material array, returning its index.
+    /// Handles MixMaterial recursively by encoding sub-materials first.
+    private func encodeGPUMaterialIndex(
+        _ mat: Material,
+        emission: simd_float3,
+        gpuMaterials: inout [GPU_Material],
+        materialMap: inout [MaterialCacheKey: Int32],
+        textures: inout [MTLTexture],
+        textureMap: inout [String: Int32],
+        textureLoader: MTKTextureLoader
+    ) -> Int32 {
+        let id = ObjectIdentifier(mat)
+        let cacheKey = MaterialCacheKey(matId: id, emission: emission)
+        if let existing = materialMap[cacheKey] {
+            return existing
+        }
+
+        let matIdx = Int32(gpuMaterials.count)
+        // Reserve slot to prevent infinite recursion with self-referencing mix
+        materialMap[cacheKey] = matIdx
+
+        let dummySI = SurfaceInteraction(p: Point3f(0,0,0), n: Normal3f(0,1,0), wo: Vector3f(0,1,0), uv: (0,0), dpdu: Vector3f(0,0,1), dpdv: Vector3f(1,0,0), dndu: Normal3f(0,0,0), dndv: Normal3f(0,0,0), time: 0)
+
+        var albedoTexIndex: Int32 = -1
+        var bumpTexIndex: Int32 = -1
+        var alphaTexIdx: Int32 = -1
+        var albedoColor = simd_float3(0.5, 0.5, 0.5)
+        var type: Int32 = 0
+        var roughness = simd_float2(0, 0)
+        var eta = simd_float3(1.5, 1.5, 1.5)
+        var k = simd_float3(0, 0, 0)
+
+        if let dispTex = mat.displacement {
+            bumpTexIndex = loadGPUFloatTexture(tex: dispTex, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
+        }
+        if let alphaTex = mat.alphaTexture {
+            alphaTexIdx = loadGPUFloatTexture(tex: alphaTex, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
+        }
+
+        if let mix = mat as? MixMaterial {
+            // Reserve slot at matIdx with placeholder, then encode sub-materials
+            gpuMaterials.append(GPU_Material(albedo: .zero, type: 9))
+            let subIdx1 = encodeGPUMaterialIndex(mix.m1, emission: .zero, gpuMaterials: &gpuMaterials, materialMap: &materialMap, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
+            let subIdx2 = encodeGPUMaterialIndex(mix.m2, emission: .zero, gpuMaterials: &gpuMaterials, materialMap: &materialMap, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
+            let amount = min(max(mix.amount.evaluate(si: dummySI), 0.0), 1.0)
+            // Fill in the reserved slot with actual sub-material indices
+            gpuMaterials[Int(matIdx)] = GPU_Material(albedo: .zero, type: 9,
+                albedoTexIndex: subIdx1,
+                roughness: simd_float2(amount, 0),
+                bumpTexIndex: subIdx2,
+                alphaTexIndex: alphaTexIdx)
+            return matIdx
+        }
+
+        var appendedMaterial = false
+        if let matte = mat as? MatteMaterial {
+            type = 0
+            albedoColor = evaluateOrDefault(matte.kd, si: dummySI)
+            albedoTexIndex = loadGPUTexture(tex: matte.kd, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
+        } else if let plastic = mat as? PlasticMaterial {
+            type = 4
+            albedoColor = evaluateOrDefault(plastic.kd, si: dummySI)
+            albedoTexIndex = loadGPUTexture(tex: plastic.kd, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
+            var r = plastic.roughness.evaluate(si: dummySI)
+            r = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: r)
+            roughness = simd_float2(r, r)
+            k = plastic.ks.evaluate(si: dummySI).toSIMD3()
+        } else if let coatedDiffuse = mat as? CoatedDiffuseMaterial {
+            type = 7
+            albedoColor = evaluateOrDefault(coatedDiffuse.reflectance, si: dummySI)
+            albedoTexIndex = loadGPUTexture(tex: coatedDiffuse.reflectance, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
+            var ur = coatedDiffuse.uRoughness.evaluate(si: dummySI)
+            var vr = coatedDiffuse.vRoughness.evaluate(si: dummySI)
+            if coatedDiffuse.remapRoughness {
+                ur = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: ur)
+                vr = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: vr)
+            }
+            roughness = simd_float2(ur, vr)
+            k = simd_float3(1.0, 1.0, 1.0)
+            let cdEta = coatedDiffuse.eta.evaluate(si: dummySI)
+            eta = simd_float3(cdEta, cdEta, cdEta)
+            let coatAlb = coatedDiffuse.albedo.evaluate(si: dummySI).toSIMD3()
+            let coatG = max(-1.0, min(1.0, coatedDiffuse.g.evaluate(si: dummySI)))
+            let coatThickness = max(0.0, coatedDiffuse.thickness.evaluate(si: dummySI))
+            let coatMaxDepth = Float(max(1, coatedDiffuse.maxDepth))
+            let coatSamples = Float(max(1, coatedDiffuse.nSamples))
+            gpuMaterials.append(
+                GPU_Material(
+                    albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex,
+                    roughness: roughness, eta: eta, k: k, emission: emission,
+                    sigmaA: coatAlb, betaM: coatThickness, betaN: coatG,
+                    hairEta: coatMaxDepth, alpha: coatSamples,
+                    bumpTexIndex: bumpTexIndex, alphaTexIndex: alphaTexIdx))
+            appendedMaterial = true
+        } else if let cc = mat as? CoatedConductorMaterial {
+            type = 8
+            albedoColor = cc.conductorEta.evaluate(si: dummySI).toSIMD3()
+            albedoTexIndex = -1
+            k = cc.conductorK.evaluate(si: dummySI).toSIMD3()
+            var iur = cc.interfaceURoughness.evaluate(si: dummySI)
+            var ivr = cc.interfaceVRoughness.evaluate(si: dummySI)
+            if cc.remapRoughness {
+                iur = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: iur)
+                ivr = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: ivr)
+            }
+            roughness = simd_float2(iur, ivr)
+            let iEta = cc.interfaceEta.evaluate(si: dummySI)
+            eta = simd_float3(iEta, iEta, iEta)
+            var cur = cc.conductorURoughness.evaluate(si: dummySI)
+            var cvr = cc.conductorVRoughness.evaluate(si: dummySI)
+            if cc.remapRoughness {
+                cur = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: cur)
+                cvr = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: cvr)
+            }
+            let ccAlb = cc.albedo.evaluate(si: dummySI).toSIMD3()
+            let ccG = max(Float(-1.0), min(Float(1.0), cc.g.evaluate(si: dummySI)))
+            let ccThick = max(Float(0.0), cc.thickness.evaluate(si: dummySI))
+            let ccMD = Float(max(1, cc.maxDepth))
+            let ccNS = Float(max(1, cc.nSamples))
+            gpuMaterials.append(
+                GPU_Material(
+                    albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex,
+                    roughness: roughness, eta: eta, k: k,
+                    emission: simd_float3(cur, cvr, 0.0),
+                    sigmaA: ccAlb, betaM: ccThick, betaN: ccG,
+                    hairEta: ccMD, alpha: ccNS,
+                    bumpTexIndex: bumpTexIndex, alphaTexIndex: alphaTexIdx))
+            appendedMaterial = true
+        } else if let mirror = mat as? MirrorMaterial {
+            type = 1
+            albedoColor = mirror.kr.evaluate(si: dummySI).toSIMD3()
+        } else if let glass = mat as? GlassMaterial {
+            type = 2
+            albedoColor = evaluateOrDefault(glass.kt, si: dummySI)
+            albedoTexIndex = loadGPUTexture(tex: glass.kt, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
+            k = glass.kr.evaluate(si: dummySI).toSIMD3()
+            var ur = glass.uRoughness.evaluate(si: dummySI)
+            var vr = glass.vRoughness.evaluate(si: dummySI)
+            if glass.remapRoughness && (ur > 0 || vr > 0) {
+                ur = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: ur)
+                vr = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: vr)
+            }
+            roughness = simd_float2(ur, vr)
+            if let etaTex = glass.etaSpectrum {
+                eta = etaTex.evaluate(si: dummySI).toSIMD3()
+            } else {
+                let etaVal = glass.index.evaluate(si: dummySI)
+                eta = simd_float3(etaVal, etaVal, etaVal)
+            }
+        } else if let thin = mat as? ThinDielectricMaterial {
+            type = 5
+            let etaVal = thin.index.evaluate(si: dummySI)
+            eta = simd_float3(etaVal, etaVal, etaVal)
+            albedoColor = simd_float3(1.0, 1.0, 1.0)
+        } else if let metal = mat as? MetalMaterial {
+            type = 3
+            albedoColor = metal.eta.evaluate(si: dummySI).toSIMD3()
+            var ur = metal.uRoughness.evaluate(si: dummySI)
+            var vr = metal.vRoughness.evaluate(si: dummySI)
+            if metal.remapRoughness {
+                ur = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: ur)
+                vr = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: vr)
+            }
+            roughness = simd_float2(ur, vr)
+            eta = metal.eta.evaluate(si: dummySI).toSIMD3()
+            k = metal.k.evaluate(si: dummySI).toSIMD3()
+        } else if let hair = mat as? HairMaterial {
+            type = 6
+            let sigA = hair.getSigmaA(si: dummySI)
+            let bm = max(0.01, min(1.0, hair.betaM.evaluate(si: dummySI)))
+            let bn = max(0.01, min(1.0, hair.betaN.evaluate(si: dummySI)))
+            let a = hair.alpha.evaluate(si: dummySI)
+            let e = hair.eta.evaluate(si: dummySI)
+            gpuMaterials.append(GPU_Material(albedo: simd_float3(0,0,0), type: type, albedoTexIndex: -1, roughness: .zero, eta: .zero, k: .zero, emission: emission, sigmaA: sigA, betaM: bm, betaN: bn, hairEta: e, alpha: a, bumpTexIndex: bumpTexIndex, alphaTexIndex: alphaTexIdx))
+            appendedMaterial = true
+        } else {
+            gpuMaterials.append(GPU_Material(albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex, roughness: roughness, eta: eta, k: k, emission: emission, bumpTexIndex: bumpTexIndex, alphaTexIndex: alphaTexIdx))
+            appendedMaterial = true
+        }
+
+        if !appendedMaterial {
+            gpuMaterials.append(GPU_Material(albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex, roughness: roughness, eta: eta, k: k, emission: emission, bumpTexIndex: bumpTexIndex, alphaTexIndex: alphaTexIdx))
+        }
+        return matIdx
+    }
+
     /// Cached instance data for a processed prototype (accel + metadata, without transform).
     private typealias PrototypeInstanceEntry = (accel: MTLAccelerationStructure, vertexOffset: UInt32, indexOffset: UInt32, materialIndex: Int32, insideMediumIndex: Int32, outsideMediumIndex: Int32, areaLightTwoSided: Bool)
 
@@ -988,188 +1174,11 @@ public class WavefrontIntegrator: Integrator {
             
             var matIdx: Int32 = -1
             if let mat = meshPrim.material {
-                let id = ObjectIdentifier(mat)
                 var emissionOpt = simd_float3(0,0,0)
                 if let e = meshPrim.areaLightEmission {
                     emissionOpt = e.toSIMD3()
                 }
-                let cacheKey = MaterialCacheKey(matId: id, emission: emissionOpt)
-                if let existing = materialMap[cacheKey] {
-                    matIdx = existing
-                } else {
-                    matIdx = Int32(gpuMaterials.count)
-                    materialMap[cacheKey] = matIdx
-                    
-                    var albedoTexIndex: Int32 = -1
-                    var bumpTexIndex: Int32 = -1
-                    var alphaTexIdx: Int32 = -1
-                    var albedoColor = simd_float3(0.5, 0.5, 0.5)
-                    var type: Int32 = 0
-                    var roughness = simd_float2(0, 0)
-                    var eta = simd_float3(1.5, 1.5, 1.5)
-                    var k = simd_float3(0, 0, 0)
-
-                    let dummySI = SurfaceInteraction(p: Point3f(0,0,0), n: Normal3f(0,1,0), wo: Vector3f(0,1,0), uv: (0,0), dpdu: Vector3f(0,0,1), dpdv: Vector3f(1,0,0), dndu: Normal3f(0,0,0), dndv: Normal3f(0,0,0), time: 0)
-
-                    if let dispTex = mat.displacement {
-                        bumpTexIndex = loadGPUFloatTexture(tex: dispTex, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
-                    }
-                    if let alphaTex = mat.alphaTexture {
-                        alphaTexIdx = loadGPUFloatTexture(tex: alphaTex, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
-                    }
-
-                    var appendedMaterial = false
-                    if let matte = mat as? MatteMaterial {
-                        type = 0
-                        albedoColor = evaluateOrDefault(matte.kd, si: dummySI)
-                        albedoTexIndex = loadGPUTexture(tex: matte.kd, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
-                    } else if let plastic = mat as? PlasticMaterial {
-                        type = 4
-                        albedoColor = evaluateOrDefault(plastic.kd, si: dummySI)
-                        albedoTexIndex = loadGPUTexture(tex: plastic.kd, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
-                        var r = plastic.roughness.evaluate(si: dummySI)
-                        r = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: r)
-                        roughness = simd_float2(r, r)
-                        k = plastic.ks.evaluate(si: dummySI).toSIMD3() // Store Ks in k for now
-                    } else if let coatedDiffuse = mat as? CoatedDiffuseMaterial {
-                        type = 7
-                        albedoColor = evaluateOrDefault(coatedDiffuse.reflectance, si: dummySI)
-                        albedoTexIndex = loadGPUTexture(tex: coatedDiffuse.reflectance, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
-                        var ur = coatedDiffuse.uRoughness.evaluate(si: dummySI)
-                        var vr = coatedDiffuse.vRoughness.evaluate(si: dummySI)
-                        if coatedDiffuse.remapRoughness {
-                            ur = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: ur)
-                            vr = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: vr)
-                        }
-                        roughness = simd_float2(ur, vr)
-                        k = simd_float3(1.0, 1.0, 1.0)
-                        let cdEta = coatedDiffuse.eta.evaluate(si: dummySI)
-                        eta = simd_float3(cdEta, cdEta, cdEta)
-                        let coatAlb = coatedDiffuse.albedo.evaluate(si: dummySI).toSIMD3()
-                        let coatG = max(-1.0, min(1.0, coatedDiffuse.g.evaluate(si: dummySI)))
-                        let coatThickness = max(0.0, coatedDiffuse.thickness.evaluate(si: dummySI))
-                        let coatMaxDepth = Float(max(1, coatedDiffuse.maxDepth))
-                        let coatSamples = Float(max(1, coatedDiffuse.nSamples))
-                        gpuMaterials.append(
-                            GPU_Material(
-                                albedo: albedoColor,
-                                type: type,
-                                albedoTexIndex: albedoTexIndex,
-                                roughness: roughness,
-                                eta: eta,
-                                k: k,
-                                emission: emissionOpt,
-                                sigmaA: coatAlb,   // Reused for coated layer albedo payload
-                                betaM: coatThickness, // Reused for coated thickness payload
-                                betaN: coatG,      // Reused for coated HG g payload
-                                hairEta: coatMaxDepth, // Reused for coated maxDepth payload
-                                alpha: coatSamples, // Reused for coated nSamples payload
-                                bumpTexIndex: bumpTexIndex,
-                                alphaTexIndex: alphaTexIdx
-                            )
-                        )
-                        appendedMaterial = true
-                    } else if let cc = mat as? CoatedConductorMaterial {
-                        type = 8
-                        albedoColor = cc.conductorEta.evaluate(si: dummySI).toSIMD3()
-                        albedoTexIndex = -1
-                        k = cc.conductorK.evaluate(si: dummySI).toSIMD3()
-                        var iur = cc.interfaceURoughness.evaluate(si: dummySI)
-                        var ivr = cc.interfaceVRoughness.evaluate(si: dummySI)
-                        if cc.remapRoughness {
-                            iur = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: iur)
-                            ivr = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: ivr)
-                        }
-                        roughness = simd_float2(iur, ivr)
-                        let iEta = cc.interfaceEta.evaluate(si: dummySI)
-                        eta = simd_float3(iEta, iEta, iEta)
-                        var cur = cc.conductorURoughness.evaluate(si: dummySI)
-                        var cvr = cc.conductorVRoughness.evaluate(si: dummySI)
-                        if cc.remapRoughness {
-                            cur = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: cur)
-                            cvr = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: cvr)
-                        }
-                        let ccAlb = cc.albedo.evaluate(si: dummySI).toSIMD3()
-                        let ccG = max(Float(-1.0), min(Float(1.0), cc.g.evaluate(si: dummySI)))
-                        let ccThick = max(Float(0.0), cc.thickness.evaluate(si: dummySI))
-                        let ccMD = Float(max(1, cc.maxDepth))
-                        let ccNS = Float(max(1, cc.nSamples))
-                        gpuMaterials.append(
-                            GPU_Material(
-                                albedo: albedoColor,
-                                type: type,
-                                albedoTexIndex: albedoTexIndex,
-                                roughness: roughness,
-                                eta: eta,
-                                k: k,
-                                emission: simd_float3(cur, cvr, 0.0),
-                                sigmaA: ccAlb,
-                                betaM: ccThick,
-                                betaN: ccG,
-                                hairEta: ccMD,
-                                alpha: ccNS,
-                                bumpTexIndex: bumpTexIndex,
-                                alphaTexIndex: alphaTexIdx
-                            )
-                        )
-                        appendedMaterial = true
-                    } else if let mirror = mat as? MirrorMaterial {
-                        type = 1
-                        albedoColor = mirror.kr.evaluate(si: dummySI).toSIMD3()
-                    } else if let glass = mat as? GlassMaterial {
-                        type = 2
-                        albedoColor = evaluateOrDefault(glass.kt, si: dummySI)
-                        albedoTexIndex = loadGPUTexture(tex: glass.kt, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
-                        k = glass.kr.evaluate(si: dummySI).toSIMD3() // Glass reflection color (Kr)
-                        var ur = glass.uRoughness.evaluate(si: dummySI)
-                        var vr = glass.vRoughness.evaluate(si: dummySI)
-                        if glass.remapRoughness && (ur > 0 || vr > 0) {
-                            ur = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: ur)
-                            vr = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: vr)
-                        }
-                        roughness = simd_float2(ur, vr)
-                        if let etaTex = glass.etaSpectrum {
-                            eta = etaTex.evaluate(si: dummySI).toSIMD3()
-                        } else {
-                            let etaVal = glass.index.evaluate(si: dummySI)
-                            eta = simd_float3(etaVal, etaVal, etaVal)
-                        }
-                    } else if let thin = mat as? ThinDielectricMaterial {
-                        type = 5
-                        let etaVal = thin.index.evaluate(si: dummySI)
-                        eta = simd_float3(etaVal, etaVal, etaVal)
-                        albedoColor = simd_float3(1.0, 1.0, 1.0)
-                    } else if let metal = mat as? MetalMaterial {
-                        type = 3
-                        albedoColor = metal.eta.evaluate(si: dummySI).toSIMD3()
-                        var ur = metal.uRoughness.evaluate(si: dummySI)
-                        var vr = metal.vRoughness.evaluate(si: dummySI)
-                        if metal.remapRoughness {
-                            ur = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: ur)
-                            vr = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: vr)
-                        }
-                        roughness = simd_float2(ur, vr)
-                        eta = metal.eta.evaluate(si: dummySI).toSIMD3()
-                        k = metal.k.evaluate(si: dummySI).toSIMD3()
-                    } else if let hair = mat as? HairMaterial {
-                        type = 6
-                        let sigA = hair.getSigmaA(si: dummySI)
-                        let bm = max(0.01, min(1.0, hair.betaM.evaluate(si: dummySI)))
-                        let bn = max(0.01, min(1.0, hair.betaN.evaluate(si: dummySI)))
-                        let a = hair.alpha.evaluate(si: dummySI)
-                        let e = hair.eta.evaluate(si: dummySI)
-
-                        gpuMaterials.append(GPU_Material(albedo: simd_float3(0,0,0), type: type, albedoTexIndex: -1, roughness: .zero, eta: .zero, k: .zero, emission: emissionOpt, sigmaA: sigA, betaM: bm, betaN: bn, hairEta: e, alpha: a, bumpTexIndex: bumpTexIndex, alphaTexIndex: alphaTexIdx))
-                        appendedMaterial = true
-                    } else {
-                        gpuMaterials.append(GPU_Material(albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex, roughness: roughness, eta: eta, k: k, emission: emissionOpt, bumpTexIndex: bumpTexIndex, alphaTexIndex: alphaTexIdx))
-                        appendedMaterial = true
-                    }
-
-                    if !appendedMaterial {
-                        gpuMaterials.append(GPU_Material(albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex, roughness: roughness, eta: eta, k: k, emission: emissionOpt, bumpTexIndex: bumpTexIndex, alphaTexIndex: alphaTexIdx))
-                    }
-                }
+                matIdx = encodeGPUMaterialIndex(mat, emission: emissionOpt, gpuMaterials: &gpuMaterials, materialMap: &materialMap, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
             }
 
             let insideMediumIndex = mediumNameToSlot[meshPrim.insideMedium] ?? -1
@@ -1179,190 +1188,11 @@ public class WavefrontIntegrator: Integrator {
         } else if let geo = primitive as? GeometricPrimitive {
             var matIdx: Int32 = -1
             if let mat = geo.material {
-                let id = ObjectIdentifier(mat)
                 var emissionOpt = simd_float3(0,0,0)
                 if let diffArea = geo.areaLight as? DiffuseAreaLight {
                     emissionOpt = diffArea.Lemit.toSIMD3()
                 }
-                let cacheKey = MaterialCacheKey(matId: id, emission: emissionOpt)
-                
-                if let existing = materialMap[cacheKey] {
-                    matIdx = existing
-                } else {
-                    matIdx = Int32(gpuMaterials.count)
-                    materialMap[cacheKey] = matIdx
-                    
-                    var albedoTexIndex: Int32 = -1
-                    var bumpTexIndex: Int32 = -1
-                    var alphaTexIdx: Int32 = -1
-                    var albedoColor = simd_float3(0.5, 0.5, 0.5)
-                    var type: Int32 = 0
-                    var roughness = simd_float2(0, 0)
-                    var eta = simd_float3(0, 0, 0)
-                    var k = simd_float3(0, 0, 0)
-
-                    let dummySI = SurfaceInteraction(p: Point3f(0,0,0), n: Normal3f(0,1,0), wo: Vector3f(0,1,0), uv: (0,0), dpdu: Vector3f(0,0,1), dpdv: Vector3f(1,0,0), dndu: Normal3f(0,0,0), dndv: Normal3f(0,0,0), time: 0)
-
-                    if let dispTex = mat.displacement {
-                        bumpTexIndex = loadGPUFloatTexture(tex: dispTex, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
-                    }
-                    if let alphaTex = mat.alphaTexture {
-                        alphaTexIdx = loadGPUFloatTexture(tex: alphaTex, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
-                    }
-
-                    var appendedMaterial = false
-                    if let matte = mat as? MatteMaterial {
-                        type = 0
-                        albedoColor = evaluateOrDefault(matte.kd, si: dummySI)
-                        albedoTexIndex = loadGPUTexture(tex: matte.kd, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
-                    } else if let plastic = mat as? PlasticMaterial {
-                        type = 4
-                        albedoColor = evaluateOrDefault(plastic.kd, si: dummySI)
-                        albedoTexIndex = loadGPUTexture(tex: plastic.kd, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
-                        var r = plastic.roughness.evaluate(si: dummySI)
-                        r = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: r)
-                        roughness = simd_float2(r, r)
-                        k = plastic.ks.evaluate(si: dummySI).toSIMD3()
-                    } else if let coatedDiffuse = mat as? CoatedDiffuseMaterial {
-                        type = 7
-                        albedoColor = evaluateOrDefault(coatedDiffuse.reflectance, si: dummySI)
-                        albedoTexIndex = loadGPUTexture(tex: coatedDiffuse.reflectance, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
-                        var ur = coatedDiffuse.uRoughness.evaluate(si: dummySI)
-                        var vr = coatedDiffuse.vRoughness.evaluate(si: dummySI)
-                        if coatedDiffuse.remapRoughness {
-                            ur = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: ur)
-                            vr = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: vr)
-                        }
-                        roughness = simd_float2(ur, vr)
-                        k = simd_float3(1.0, 1.0, 1.0)
-                        let cdEta = coatedDiffuse.eta.evaluate(si: dummySI)
-                        eta = simd_float3(cdEta, cdEta, cdEta)
-                        let coatAlb = coatedDiffuse.albedo.evaluate(si: dummySI).toSIMD3()
-                        let coatG = max(-1.0, min(1.0, coatedDiffuse.g.evaluate(si: dummySI)))
-                        let coatThickness = max(0.0, coatedDiffuse.thickness.evaluate(si: dummySI))
-                        let coatMaxDepth = Float(max(1, coatedDiffuse.maxDepth))
-                        let coatSamples = Float(max(1, coatedDiffuse.nSamples))
-                        gpuMaterials.append(
-                            GPU_Material(
-                                albedo: albedoColor,
-                                type: type,
-                                albedoTexIndex: albedoTexIndex,
-                                roughness: roughness,
-                                eta: eta,
-                                k: k,
-                                emission: emissionOpt,
-                                sigmaA: coatAlb,   // Reused for coated layer albedo payload
-                                betaM: coatThickness, // Reused for coated thickness payload
-                                betaN: coatG,      // Reused for coated HG g payload
-                                hairEta: coatMaxDepth, // Reused for coated maxDepth payload
-                                alpha: coatSamples, // Reused for coated nSamples payload
-                                bumpTexIndex: bumpTexIndex,
-                                alphaTexIndex: alphaTexIdx
-                            )
-                        )
-                        appendedMaterial = true
-                    } else if let cc = mat as? CoatedConductorMaterial {
-                        type = 8
-                        albedoColor = cc.conductorEta.evaluate(si: dummySI).toSIMD3()
-                        albedoTexIndex = -1
-                        k = cc.conductorK.evaluate(si: dummySI).toSIMD3()
-                        var iur = cc.interfaceURoughness.evaluate(si: dummySI)
-                        var ivr = cc.interfaceVRoughness.evaluate(si: dummySI)
-                        if cc.remapRoughness {
-                            iur = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: iur)
-                            ivr = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: ivr)
-                        }
-                        roughness = simd_float2(iur, ivr)
-                        let iEta = cc.interfaceEta.evaluate(si: dummySI)
-                        eta = simd_float3(iEta, iEta, iEta)
-                        var cur = cc.conductorURoughness.evaluate(si: dummySI)
-                        var cvr = cc.conductorVRoughness.evaluate(si: dummySI)
-                        if cc.remapRoughness {
-                            cur = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: cur)
-                            cvr = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: cvr)
-                        }
-                        let ccAlb = cc.albedo.evaluate(si: dummySI).toSIMD3()
-                        let ccG = max(Float(-1.0), min(Float(1.0), cc.g.evaluate(si: dummySI)))
-                        let ccThick = max(Float(0.0), cc.thickness.evaluate(si: dummySI))
-                        let ccMD = Float(max(1, cc.maxDepth))
-                        let ccNS = Float(max(1, cc.nSamples))
-                        gpuMaterials.append(
-                            GPU_Material(
-                                albedo: albedoColor,
-                                type: type,
-                                albedoTexIndex: albedoTexIndex,
-                                roughness: roughness,
-                                eta: eta,
-                                k: k,
-                                emission: simd_float3(cur, cvr, 0.0),
-                                sigmaA: ccAlb,
-                                betaM: ccThick,
-                                betaN: ccG,
-                                hairEta: ccMD,
-                                alpha: ccNS,
-                                bumpTexIndex: bumpTexIndex,
-                                alphaTexIndex: alphaTexIdx
-                            )
-                        )
-                        appendedMaterial = true
-                    } else if let mirror = mat as? MirrorMaterial {
-                        type = 1
-                        albedoColor = mirror.kr.evaluate(si: dummySI).toSIMD3()
-                    } else if let glass = mat as? GlassMaterial {
-                        type = 2
-                        albedoColor = evaluateOrDefault(glass.kt, si: dummySI)
-                        albedoTexIndex = loadGPUTexture(tex: glass.kt, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
-                        k = glass.kr.evaluate(si: dummySI).toSIMD3() // Glass reflection color (Kr)
-                        var ur = glass.uRoughness.evaluate(si: dummySI)
-                        var vr = glass.vRoughness.evaluate(si: dummySI)
-                        if glass.remapRoughness && (ur > 0 || vr > 0) {
-                            ur = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: ur)
-                            vr = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: vr)
-                        }
-                        roughness = simd_float2(ur, vr)
-                        if let etaTex = glass.etaSpectrum {
-                            eta = etaTex.evaluate(si: dummySI).toSIMD3()
-                        } else {
-                            let etaVal = glass.index.evaluate(si: dummySI)
-                            eta = simd_float3(etaVal, etaVal, etaVal)
-                        }
-                    } else if let thin = mat as? ThinDielectricMaterial {
-                        type = 5
-                        let etaVal = thin.index.evaluate(si: dummySI)
-                        eta = simd_float3(etaVal, etaVal, etaVal)
-                        albedoColor = simd_float3(1.0, 1.0, 1.0)
-                    } else if let metal = mat as? MetalMaterial {
-                        type = 3
-                        albedoColor = metal.eta.evaluate(si: dummySI).toSIMD3()
-                        var ur = metal.uRoughness.evaluate(si: dummySI)
-                        var vr = metal.vRoughness.evaluate(si: dummySI)
-                        if metal.remapRoughness {
-                            ur = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: ur)
-                            vr = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: vr)
-                        }
-                        roughness = simd_float2(ur, vr)
-                        eta = metal.eta.evaluate(si: dummySI).toSIMD3()
-                        k = metal.k.evaluate(si: dummySI).toSIMD3()
-                    } else if let hair = mat as? HairMaterial {
-                        type = 6
-                        let sigA = hair.getSigmaA(si: dummySI)
-                        let bm = max(0.01, min(1.0, hair.betaM.evaluate(si: dummySI)))
-                        let bn = max(0.01, min(1.0, hair.betaN.evaluate(si: dummySI)))
-                        let a = hair.alpha.evaluate(si: dummySI)
-                        let e = hair.eta.evaluate(si: dummySI)
-
-                        gpuMaterials.append(GPU_Material(albedo: simd_float3(0,0,0), type: type, albedoTexIndex: -1, roughness: .zero, eta: .zero, k: .zero, emission: emissionOpt, sigmaA: sigA, betaM: bm, betaN: bn, hairEta: e, alpha: a, bumpTexIndex: bumpTexIndex, alphaTexIndex: alphaTexIdx))
-                        appendedMaterial = true
-                    } else {
-                        // Pass emission down so AreaLights correctly emit radiation
-                        gpuMaterials.append(GPU_Material(albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex, roughness: roughness, eta: eta, k: k, emission: emissionOpt, bumpTexIndex: bumpTexIndex, alphaTexIndex: alphaTexIdx))
-                        appendedMaterial = true
-                    }
-
-                    if !appendedMaterial {
-                        gpuMaterials.append(GPU_Material(albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex, roughness: roughness, eta: eta, k: k, emission: emissionOpt, bumpTexIndex: bumpTexIndex, alphaTexIndex: alphaTexIdx))
-                    }
-                }
+                matIdx = encodeGPUMaterialIndex(mat, emission: emissionOpt, gpuMaterials: &gpuMaterials, materialMap: &materialMap, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
             }
             
             let insideMediumIndex = mediumNameToSlot[geo.insideMedium] ?? -1
@@ -1635,7 +1465,7 @@ public class WavefrontIntegrator: Integrator {
                 gpuMaterials.append(GPU_Material(albedo: simd_float3(0.5, 0.5, 0.5), type: 0))
             }
             self.materialBuffer = context.device.makeBuffer(bytes: gpuMaterials, length: gpuMaterials.count * MemoryLayout<GPU_Material>.stride, options: .storageModeShared)
-            
+
             // Create instance data buffer
             let gpuInstanceData = gatheredInstances.map { inst -> GPU_InstanceData in
                 let m = inst.transform.m.toSIMD4x4()
@@ -1647,7 +1477,7 @@ public class WavefrontIntegrator: Integrator {
                 return GPU_InstanceData(vertexOffset: inst.vertexOffset, indexOffset: inst.indexOffset, materialIndex: inst.materialIndex, insideMediumIndex: inst.insideMediumIndex, outsideMediumIndex: inst.outsideMediumIndex, objectToWorld: sub4x3)
             }
             self.instanceDataBuffer = context.device.makeBuffer(bytes: gpuInstanceData, length: gpuInstanceData.count * MemoryLayout<GPU_InstanceData>.stride, options: .storageModeShared)
-            
+
             // Create analytic shape buffer
             if !gpuAnalyticShapes.isEmpty {
                 self.analyticShapeBuffer = context.device.makeBuffer(bytes: gpuAnalyticShapes, length: gpuAnalyticShapes.count * MemoryLayout<GPU_AnalyticShape>.stride, options: .storageModeShared)
@@ -2642,6 +2472,7 @@ public class WavefrontIntegrator: Integrator {
                     compactHitsEncoder.setBuffer(hairHitIndexBuffer, offset: 0, index: 16)
                     compactHitsEncoder.setBuffer(hairHitCountBuffer, offset: 0, index: 17)
                     compactHitsEncoder.setBytes(&activeRayQueueCapacity, length: MemoryLayout<UInt32>.size, index: 18)
+                    compactHitsEncoder.setBytes(&sampleIdx, length: MemoryLayout<UInt32>.size, index: 19)
                     let compactHitThreads = MTLSize(width: nPixels, height: 1, depth: 1)
                     let compactHitTgWidth = max(1, min(compactHitsThreadsPerThreadgroupWidth, nPixels))
                     let compactHitThreadgroup = MTLSize(width: compactHitTgWidth, height: 1, depth: 1)

@@ -4,6 +4,31 @@
 
 using namespace metal;
 
+// Verify struct sizes match between Metal and Swift
+static_assert(sizeof(GPU_Intersection) == 64, "GPU_Intersection size mismatch");
+static_assert(sizeof(GPU_Material) == 128, "GPU_Material size mismatch");
+
+// Resolve mix materials (type 9) by deterministic probabilistic selection.
+// Uses a hash of (pixelIndex, sampleIndex, materialIndex) to pick sub-material.
+// Returns the resolved (non-mix) material index and writes the resolved GPU_Material to outMat.
+inline int resolve_mix_material(int startMatIdx, uint pixelIndex, uint sampleIdx,
+                                device GPU_Material *materials, thread GPU_Material &outMat) {
+    int resolvedMatIdx = startMatIdx;
+    GPU_Material mat = materials[resolvedMatIdx];
+    while (mat.type == 9) {
+        int sub1 = mat.albedoTexIndex;
+        int sub2 = mat.bumpTexIndex;
+        float amount = mat.roughness.x;
+        uint h = (pixelIndex * 2654435761u) ^ (sampleIdx * 2246822519u)
+               ^ (uint(resolvedMatIdx) * 3266489917u);
+        float r = float(h & 0xFFFFu) / 65535.0f;
+        resolvedMatIdx = (r < amount) ? sub2 : sub1;
+        mat = materials[resolvedMatIdx];
+    }
+    outMat = mat;
+    return resolvedMatIdx;
+}
+
 inline float sqr(float x) { return x * x; }
 inline float cosTheta(float3 w) { return w.z; }
 inline float cos2Theta(float3 w) { return w.z * w.z; }
@@ -2175,6 +2200,7 @@ kernel void intersect_rays(
     }
     
     GPU_Intersection hit;
+    hit.materialOverrideIndex = -1;
     if (q.get_committed_intersection_type() == raytracing::intersection_type::none) {
         hit.materialIndex = -1;
     } else {
@@ -2182,7 +2208,7 @@ kernel void intersect_rays(
         hit.primitiveIndex = q.get_committed_primitive_id();
         hit.distance = q.get_committed_distance();
         hit.p = ray.origin + ray.direction * hit.distance;
-        
+
         if (q.get_committed_intersection_type() == raytracing::intersection_type::triangle) {
             hit.barycentrics = q.get_committed_triangle_barycentric_coord();
         } else {
@@ -2290,6 +2316,7 @@ kernel void intersect_rays_queued(
     }
 
     GPU_Intersection hit;
+    hit.materialOverrideIndex = -1;
     if (q.get_committed_intersection_type() == raytracing::intersection_type::none) {
         hit.materialIndex = -1;
     } else {
@@ -2297,7 +2324,7 @@ kernel void intersect_rays_queued(
         hit.primitiveIndex = q.get_committed_primitive_id();
         hit.distance = q.get_committed_distance();
         hit.p = ray.origin + ray.direction * hit.distance;
-        
+
         if (q.get_committed_intersection_type() == raytracing::intersection_type::triangle) {
             hit.barycentrics = q.get_committed_triangle_barycentric_coord();
         } else {
@@ -2495,6 +2522,7 @@ kernel void compact_surface_hits(
     device uint *hairHitIndices [[buffer(16)]],
     device atomic_uint *hairHitCount [[buffer(17)]],
     constant uint &activeRayQueueCapacity [[buffer(18)]],
+    constant uint &sampleIndex [[buffer(19)]],
     uint tid [[thread_position_in_grid]]
 ) {
     uint count = atomic_load_explicit(&activeRayCount[0], memory_order_relaxed);
@@ -2503,10 +2531,16 @@ kernel void compact_surface_hits(
     uint index = activeRayIndices[tid];
     if (!rays[index].active) return;
     if (hits[index].materialIndex < 0) return;
-    
+
     GPU_InstanceData inst = instanceData[hits[index].materialIndex];
-    GPU_Material mat = materials[inst.materialIndex];
-    
+
+    // Resolve mix materials (type 9) by probabilistic selection
+    GPU_Material mat;
+    int resolvedMatIdx = resolve_mix_material(inst.materialIndex, index, sampleIndex, materials, mat);
+    if (resolvedMatIdx != inst.materialIndex) {
+        hits[index].materialOverrideIndex = resolvedMatIdx;
+    }
+
     if (mat.type == 1) { // Mirror
         uint outIndex = atomic_fetch_add_explicit(&mirrorHitCount[0], 1u, memory_order_relaxed);
         mirrorHitIndices[outIndex] = index;
@@ -3104,11 +3138,15 @@ kernel void shade_surface_mirror(
     
     // Link back to geometry and material via instanceData
     GPU_InstanceData inst = instanceData[hit.materialIndex];
-    
+
+    // Resolve mix materials: re-derive the same deterministic choice as compact_surface_hits
+    GPU_Material resolvedMat;
+    int matIdx = resolve_mix_material(inst.materialIndex, index, sampleIndex, materials, resolvedMat);
+
     float3 geom_n;
     float2 hit_uv;
     float3 n;
-    
+
     if ((inst.vertexOffset & 0x80000000) != 0) {
         geom_n = hit.n;
         n = hit.n;
@@ -3118,14 +3156,14 @@ kernel void shade_surface_mirror(
         uint i0 = indices[inst.indexOffset + hit.primitiveIndex * 3];
         uint i1 = indices[inst.indexOffset + hit.primitiveIndex * 3 + 1];
         uint i2 = indices[inst.indexOffset + hit.primitiveIndex * 3 + 2];
-        
+
         float3 p0 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i0], 1.0f)).xyz;
         float3 p1 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i1], 1.0f)).xyz;
         float3 p2 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i2], 1.0f)).xyz;
-        
+
         float3 cp = cross(p1 - p0, p2 - p0);
         geom_n = dot(cp, cp) > 0.0f ? normalize(cp) : float3(0, 1, 0);
-        
+
         float2 uv0 = uvs[inst.vertexOffset + i0];
         float2 uv1 = uvs[inst.vertexOffset + i1];
         float2 uv2 = uvs[inst.vertexOffset + i2];
@@ -3133,7 +3171,7 @@ kernel void shade_surface_mirror(
         float b_v = hit.barycentrics.y;
         float b_w = 1.0f - b_u - b_v;
         hit_uv = b_w * uv0 + b_u * uv1 + b_v * uv2;
-        
+
         float3 n0 = normals[inst.vertexOffset + i0];
         float3 n1 = normals[inst.vertexOffset + i1];
         float3 n2 = normals[inst.vertexOffset + i2];
@@ -3141,14 +3179,14 @@ kernel void shade_surface_mirror(
         float len_n_obj = length(n_obj);
         if (len_n_obj > 0.0f) n_obj /= len_n_obj;
         else n_obj = float3(0, 1, 0);
-        
+
         float3x3 normalMatrix = float3x3(inst.objectToWorld[0].xyz, inst.objectToWorld[1].xyz, inst.objectToWorld[2].xyz);
         n = normalize(normalMatrix * n_obj);
         if (length(n) < 0.1f || isnan(n.x)) { n = geom_n; }
         if (dot(n, geom_n) < 0.0f) { n = -n; }
 
         // Apply bump mapping if material has a bump texture
-        GPU_Material mat_tmp = materials[inst.materialIndex];
+        GPU_Material mat_tmp = materials[matIdx];
         if (mat_tmp.bumpTexIndex >= 0) {
             n = bump_normal(mat_tmp.bumpTexIndex, mat_tmp.bumpScale, hit_uv, p0, p1, p2, uv0, uv1, uv2, n, textures);
         }
@@ -3157,7 +3195,7 @@ kernel void shade_surface_mirror(
     rays[index].prevSurfaceNormal = geom_n;
 
     // Shading
-    GPU_Material mat = materials[inst.materialIndex];
+    GPU_Material mat = materials[matIdx];
     uint emissiveSampleCount = max(emissiveNEESamples, 1u);
     
     float3 albedo = mat.albedo;
@@ -3275,11 +3313,15 @@ kernel void shade_surface_glass(
     
     // Link back to geometry and material via instanceData
     GPU_InstanceData inst = instanceData[hit.materialIndex];
-    
+
+    // Resolve mix materials: re-derive the same deterministic choice as compact_surface_hits
+    GPU_Material resolvedMat;
+    int matIdx = resolve_mix_material(inst.materialIndex, index, sampleIndex, materials, resolvedMat);
+
     float3 geom_n;
     float2 hit_uv;
     float3 n;
-    
+
     if ((inst.vertexOffset & 0x80000000) != 0) {
         geom_n = hit.n;
         n = hit.n;
@@ -3289,14 +3331,14 @@ kernel void shade_surface_glass(
         uint i0 = indices[inst.indexOffset + hit.primitiveIndex * 3];
         uint i1 = indices[inst.indexOffset + hit.primitiveIndex * 3 + 1];
         uint i2 = indices[inst.indexOffset + hit.primitiveIndex * 3 + 2];
-        
+
         float3 p0 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i0], 1.0f)).xyz;
         float3 p1 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i1], 1.0f)).xyz;
         float3 p2 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i2], 1.0f)).xyz;
-        
+
         float3 cp = cross(p1 - p0, p2 - p0);
         geom_n = dot(cp, cp) > 0.0f ? normalize(cp) : float3(0, 1, 0);
-        
+
         float2 uv0 = uvs[inst.vertexOffset + i0];
         float2 uv1 = uvs[inst.vertexOffset + i1];
         float2 uv2 = uvs[inst.vertexOffset + i2];
@@ -3304,7 +3346,7 @@ kernel void shade_surface_glass(
         float b_v = hit.barycentrics.y;
         float b_w = 1.0f - b_u - b_v;
         hit_uv = b_w * uv0 + b_u * uv1 + b_v * uv2;
-        
+
         float3 n0 = normals[inst.vertexOffset + i0];
         float3 n1 = normals[inst.vertexOffset + i1];
         float3 n2 = normals[inst.vertexOffset + i2];
@@ -3312,14 +3354,14 @@ kernel void shade_surface_glass(
         float len_n_obj = length(n_obj);
         if (len_n_obj > 0.0f) n_obj /= len_n_obj;
         else n_obj = float3(0, 1, 0);
-        
+
         float3x3 normalMatrix = float3x3(inst.objectToWorld[0].xyz, inst.objectToWorld[1].xyz, inst.objectToWorld[2].xyz);
         n = normalize(normalMatrix * n_obj);
         if (length(n) < 0.1f || isnan(n.x)) { n = geom_n; }
         if (dot(n, geom_n) < 0.0f) { n = -n; }
 
         // Apply bump mapping if material has a bump texture
-        GPU_Material mat_tmp = materials[inst.materialIndex];
+        GPU_Material mat_tmp = materials[matIdx];
         if (mat_tmp.bumpTexIndex >= 0) {
             n = bump_normal(mat_tmp.bumpTexIndex, mat_tmp.bumpScale, hit_uv, p0, p1, p2, uv0, uv1, uv2, n, textures);
         }
@@ -3328,7 +3370,7 @@ kernel void shade_surface_glass(
     rays[index].prevSurfaceNormal = geom_n;
 
     // Shading
-    GPU_Material mat = materials[inst.materialIndex];
+    GPU_Material mat = materials[matIdx];
     uint emissiveSampleCount = max(emissiveNEESamples, 1u);
     
     float3 albedo = mat.albedo;
@@ -3914,11 +3956,15 @@ kernel void shade_surface_metal(
     
     // Link back to geometry and material via instanceData
     GPU_InstanceData inst = instanceData[hit.materialIndex];
-    
+
+    // Resolve mix materials: re-derive the same deterministic choice as compact_surface_hits
+    GPU_Material resolvedMat;
+    int matIdx = resolve_mix_material(inst.materialIndex, index, sampleIndex, materials, resolvedMat);
+
     float3 geom_n;
     float2 hit_uv;
     float3 n;
-    
+
     if ((inst.vertexOffset & 0x80000000) != 0) {
         geom_n = hit.n;
         n = hit.n;
@@ -3928,14 +3974,14 @@ kernel void shade_surface_metal(
         uint i0 = indices[inst.indexOffset + hit.primitiveIndex * 3];
         uint i1 = indices[inst.indexOffset + hit.primitiveIndex * 3 + 1];
         uint i2 = indices[inst.indexOffset + hit.primitiveIndex * 3 + 2];
-        
+
         float3 p0 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i0], 1.0f)).xyz;
         float3 p1 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i1], 1.0f)).xyz;
         float3 p2 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i2], 1.0f)).xyz;
-        
+
         float3 cp = cross(p1 - p0, p2 - p0);
         geom_n = dot(cp, cp) > 0.0f ? normalize(cp) : float3(0, 1, 0);
-        
+
         float2 uv0 = uvs[inst.vertexOffset + i0];
         float2 uv1 = uvs[inst.vertexOffset + i1];
         float2 uv2 = uvs[inst.vertexOffset + i2];
@@ -3943,7 +3989,7 @@ kernel void shade_surface_metal(
         float b_v = hit.barycentrics.y;
         float b_w = 1.0f - b_u - b_v;
         hit_uv = b_w * uv0 + b_u * uv1 + b_v * uv2;
-        
+
         float3 n0 = normals[inst.vertexOffset + i0];
         float3 n1 = normals[inst.vertexOffset + i1];
         float3 n2 = normals[inst.vertexOffset + i2];
@@ -3951,14 +3997,14 @@ kernel void shade_surface_metal(
         float len_n_obj = length(n_obj);
         if (len_n_obj > 0.0f) n_obj /= len_n_obj;
         else n_obj = float3(0, 1, 0);
-        
+
         float3x3 normalMatrix = float3x3(inst.objectToWorld[0].xyz, inst.objectToWorld[1].xyz, inst.objectToWorld[2].xyz);
         n = normalize(normalMatrix * n_obj);
         if (length(n) < 0.1f || isnan(n.x)) { n = geom_n; }
         if (dot(n, geom_n) < 0.0f) { n = -n; }
 
         // Apply bump mapping if material has a bump texture
-        GPU_Material mat_tmp = materials[inst.materialIndex];
+        GPU_Material mat_tmp = materials[matIdx];
         if (mat_tmp.bumpTexIndex >= 0) {
             n = bump_normal(mat_tmp.bumpTexIndex, mat_tmp.bumpScale, hit_uv, p0, p1, p2, uv0, uv1, uv2, n, textures);
         }
@@ -3967,7 +4013,7 @@ kernel void shade_surface_metal(
     rays[index].prevSurfaceNormal = geom_n;
 
     // Shading
-    GPU_Material mat = materials[inst.materialIndex];
+    GPU_Material mat = materials[matIdx];
     uint emissiveSampleCount = max(emissiveNEESamples, 1u);
     
     float3 albedo = mat.albedo;
@@ -5099,11 +5145,15 @@ kernel void shade_surface_plastic_coated(
     
     // Link back to geometry and material via instanceData
     GPU_InstanceData inst = instanceData[hit.materialIndex];
-    
+
+    // Resolve mix materials: re-derive the same deterministic choice as compact_surface_hits
+    GPU_Material resolvedMat;
+    int matIdx = resolve_mix_material(inst.materialIndex, index, sampleIndex, materials, resolvedMat);
+
     float3 geom_n;
     float2 hit_uv;
     float3 n;
-    
+
     if ((inst.vertexOffset & 0x80000000) != 0) {
         geom_n = hit.n;
         n = hit.n;
@@ -5113,14 +5163,14 @@ kernel void shade_surface_plastic_coated(
         uint i0 = indices[inst.indexOffset + hit.primitiveIndex * 3];
         uint i1 = indices[inst.indexOffset + hit.primitiveIndex * 3 + 1];
         uint i2 = indices[inst.indexOffset + hit.primitiveIndex * 3 + 2];
-        
+
         float3 p0 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i0], 1.0f)).xyz;
         float3 p1 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i1], 1.0f)).xyz;
         float3 p2 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i2], 1.0f)).xyz;
-        
+
         float3 cp = cross(p1 - p0, p2 - p0);
         geom_n = dot(cp, cp) > 0.0f ? normalize(cp) : float3(0, 1, 0);
-        
+
         float2 uv0 = uvs[inst.vertexOffset + i0];
         float2 uv1 = uvs[inst.vertexOffset + i1];
         float2 uv2 = uvs[inst.vertexOffset + i2];
@@ -5128,7 +5178,7 @@ kernel void shade_surface_plastic_coated(
         float b_v = hit.barycentrics.y;
         float b_w = 1.0f - b_u - b_v;
         hit_uv = b_w * uv0 + b_u * uv1 + b_v * uv2;
-        
+
         float3 n0 = normals[inst.vertexOffset + i0];
         float3 n1 = normals[inst.vertexOffset + i1];
         float3 n2 = normals[inst.vertexOffset + i2];
@@ -5136,14 +5186,14 @@ kernel void shade_surface_plastic_coated(
         float len_n_obj = length(n_obj);
         if (len_n_obj > 0.0f) n_obj /= len_n_obj;
         else n_obj = float3(0, 1, 0);
-        
+
         float3x3 normalMatrix = float3x3(inst.objectToWorld[0].xyz, inst.objectToWorld[1].xyz, inst.objectToWorld[2].xyz);
         n = normalize(normalMatrix * n_obj);
         if (length(n) < 0.1f || isnan(n.x)) { n = geom_n; }
         if (dot(n, geom_n) < 0.0f) { n = -n; }
 
         // Apply bump mapping if material has a bump texture
-        GPU_Material mat_tmp = materials[inst.materialIndex];
+        GPU_Material mat_tmp = materials[matIdx];
         if (mat_tmp.bumpTexIndex >= 0) {
             n = bump_normal(mat_tmp.bumpTexIndex, mat_tmp.bumpScale, hit_uv, p0, p1, p2, uv0, uv1, uv2, n, textures);
         }
@@ -5152,7 +5202,7 @@ kernel void shade_surface_plastic_coated(
     rays[index].prevSurfaceNormal = geom_n;
 
     // Shading
-    GPU_Material mat = materials[inst.materialIndex];
+    GPU_Material mat = materials[matIdx];
     uint emissiveSampleCount = max(emissiveNEESamples, 1u);
     
     float3 albedo = mat.albedo;
@@ -5730,11 +5780,15 @@ kernel void shade_surface_hair(
     
     // Link back to geometry and material via instanceData
     GPU_InstanceData inst = instanceData[hit.materialIndex];
-    
+
+    // Resolve mix materials: re-derive the same deterministic choice as compact_surface_hits
+    GPU_Material resolvedMat;
+    int matIdx = resolve_mix_material(inst.materialIndex, index, sampleIndex, materials, resolvedMat);
+
     float3 geom_n;
     float2 hit_uv;
     float3 n;
-    
+
     if ((inst.vertexOffset & 0x80000000) != 0) {
         geom_n = hit.n;
         n = hit.n;
@@ -5744,14 +5798,14 @@ kernel void shade_surface_hair(
         uint i0 = indices[inst.indexOffset + hit.primitiveIndex * 3];
         uint i1 = indices[inst.indexOffset + hit.primitiveIndex * 3 + 1];
         uint i2 = indices[inst.indexOffset + hit.primitiveIndex * 3 + 2];
-        
+
         float3 p0 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i0], 1.0f)).xyz;
         float3 p1 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i1], 1.0f)).xyz;
         float3 p2 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i2], 1.0f)).xyz;
-        
+
         float3 cp = cross(p1 - p0, p2 - p0);
         geom_n = dot(cp, cp) > 0.0f ? normalize(cp) : float3(0, 1, 0);
-        
+
         float2 uv0 = uvs[inst.vertexOffset + i0];
         float2 uv1 = uvs[inst.vertexOffset + i1];
         float2 uv2 = uvs[inst.vertexOffset + i2];
@@ -5759,7 +5813,7 @@ kernel void shade_surface_hair(
         float b_v = hit.barycentrics.y;
         float b_w = 1.0f - b_u - b_v;
         hit_uv = b_w * uv0 + b_u * uv1 + b_v * uv2;
-        
+
         float3 n0 = normals[inst.vertexOffset + i0];
         float3 n1 = normals[inst.vertexOffset + i1];
         float3 n2 = normals[inst.vertexOffset + i2];
@@ -5767,14 +5821,14 @@ kernel void shade_surface_hair(
         float len_n_obj = length(n_obj);
         if (len_n_obj > 0.0f) n_obj /= len_n_obj;
         else n_obj = float3(0, 1, 0);
-        
+
         float3x3 normalMatrix = float3x3(inst.objectToWorld[0].xyz, inst.objectToWorld[1].xyz, inst.objectToWorld[2].xyz);
         n = normalize(normalMatrix * n_obj);
         if (length(n) < 0.1f || isnan(n.x)) { n = geom_n; }
         if (dot(n, geom_n) < 0.0f) { n = -n; }
 
         // Apply bump mapping if material has a bump texture
-        GPU_Material mat_tmp = materials[inst.materialIndex];
+        GPU_Material mat_tmp = materials[matIdx];
         if (mat_tmp.bumpTexIndex >= 0) {
             n = bump_normal(mat_tmp.bumpTexIndex, mat_tmp.bumpScale, hit_uv, p0, p1, p2, uv0, uv1, uv2, n, textures);
         }
@@ -5783,7 +5837,7 @@ kernel void shade_surface_hair(
     rays[index].prevSurfaceNormal = geom_n;
 
     // Shading
-    GPU_Material mat = materials[inst.materialIndex];
+    GPU_Material mat = materials[matIdx];
     uint emissiveSampleCount = max(emissiveNEESamples, 1u);
     
     float3 albedo = mat.albedo;
@@ -6073,11 +6127,15 @@ kernel void shade_surface_matte(
     
     // Link back to geometry and material via instanceData
     GPU_InstanceData inst = instanceData[hit.materialIndex];
-    
+
+    // Resolve mix materials: re-derive the same deterministic choice as compact_surface_hits
+    GPU_Material resolvedMat;
+    int matIdx = resolve_mix_material(inst.materialIndex, index, sampleIndex, materials, resolvedMat);
+
     float3 geom_n;
     float2 hit_uv;
     float3 n;
-    
+
     if ((inst.vertexOffset & 0x80000000) != 0) {
         geom_n = hit.n;
         n = hit.n;
@@ -6087,14 +6145,14 @@ kernel void shade_surface_matte(
         uint i0 = indices[inst.indexOffset + hit.primitiveIndex * 3];
         uint i1 = indices[inst.indexOffset + hit.primitiveIndex * 3 + 1];
         uint i2 = indices[inst.indexOffset + hit.primitiveIndex * 3 + 2];
-        
+
         float3 p0 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i0], 1.0f)).xyz;
         float3 p1 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i1], 1.0f)).xyz;
         float3 p2 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i2], 1.0f)).xyz;
-        
+
         float3 cp = cross(p1 - p0, p2 - p0);
         geom_n = dot(cp, cp) > 0.0f ? normalize(cp) : float3(0, 1, 0);
-        
+
         float2 uv0 = uvs[inst.vertexOffset + i0];
         float2 uv1 = uvs[inst.vertexOffset + i1];
         float2 uv2 = uvs[inst.vertexOffset + i2];
@@ -6102,7 +6160,7 @@ kernel void shade_surface_matte(
         float b_v = hit.barycentrics.y;
         float b_w = 1.0f - b_u - b_v;
         hit_uv = b_w * uv0 + b_u * uv1 + b_v * uv2;
-        
+
         float3 n0 = normals[inst.vertexOffset + i0];
         float3 n1 = normals[inst.vertexOffset + i1];
         float3 n2 = normals[inst.vertexOffset + i2];
@@ -6110,7 +6168,7 @@ kernel void shade_surface_matte(
         float len_n_obj = length(n_obj);
         if (len_n_obj > 0.0f) n_obj /= len_n_obj;
         else n_obj = float3(0, 1, 0);
-        
+
         float3x3 normalMatrix = float3x3(inst.objectToWorld[0].xyz, inst.objectToWorld[1].xyz, inst.objectToWorld[2].xyz);
         n = normalize(normalMatrix * n_obj);
         if (length(n) < 0.1f || isnan(n.x)) { n = geom_n; }
@@ -6119,7 +6177,7 @@ kernel void shade_surface_matte(
         if (dot(geom_n, ray.direction) > 0.0f) { geom_n = -geom_n; n = -n; }
 
         // Apply bump mapping if material has a bump texture
-        GPU_Material mat_tmp = materials[inst.materialIndex];
+        GPU_Material mat_tmp = materials[matIdx];
         if (mat_tmp.bumpTexIndex >= 0) {
             n = bump_normal(mat_tmp.bumpTexIndex, mat_tmp.bumpScale, hit_uv, p0, p1, p2, uv0, uv1, uv2, n, textures);
         }
@@ -6128,7 +6186,7 @@ kernel void shade_surface_matte(
     rays[index].prevSurfaceNormal = geom_n;
 
     // Shading
-    GPU_Material mat = materials[inst.materialIndex];
+    GPU_Material mat = materials[matIdx];
     uint emissiveSampleCount = max(emissiveNEESamples, 1u);
     
     float3 albedo = mat.albedo;

@@ -141,7 +141,8 @@ public struct GPU_Intersection {
     public var distance: Float
     public var primitiveIndex: Int32
     public var materialIndex: Int32
-    
+    public var materialOverrideIndex: Int32 = -1
+
     public init(p: simd_float3, n: simd_float3, uv: simd_float2, barycentrics: simd_float2, distance: Float, primitiveIndex: Int32, materialIndex: Int32) {
         self.p = p
         self.n = n
@@ -249,7 +250,7 @@ public struct GPU_EmissiveTriangle {
 
 public struct GPU_Material {
     public var albedo: simd_float3
-    public var type: Int32 // 0: Matte, 1: Mirror, 2: Glass/Dielectric, 3: Metal, 4: Plastic, 5: ThinDielectric, 6: Hair, 7: CoatedDiffuse
+    public var type: Int32 // 0: Matte, 1: Mirror, 2: Glass/Dielectric, 3: Metal, 4: Plastic, 5: ThinDielectric, 6: Hair, 7: CoatedDiffuse, 8: CoatedConductor, 9: Mix
     public var albedoTexIndex: Int32
     public var roughness: simd_float2
     public var eta: simd_float3
