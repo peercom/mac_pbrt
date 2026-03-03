@@ -6,7 +6,7 @@ using namespace metal;
 
 // Verify struct sizes match between Metal and Swift
 static_assert(sizeof(GPU_Intersection) == 64, "GPU_Intersection size mismatch");
-static_assert(sizeof(GPU_Material) == 128, "GPU_Material size mismatch");
+static_assert(sizeof(GPU_Material) == 144, "GPU_Material size mismatch");
 
 // Resolve mix materials (type 9) by deterministic probabilistic selection.
 // Uses a hash of (pixelIndex, sampleIndex, materialIndex) to pick sub-material.
@@ -321,16 +321,25 @@ inline float3 spectral_packet_to_sensor_rgb(float4 L,
     float imagingRatio = 1.0f;
     if (rgb2specData) imagingRatio = max(1e-6f, rgb2specData[SENSOR_PARAM_BASE + 0]);
     float3 sensorRGB = float3(X, Y, Z) * (imagingRatio * 0.25f);
+    // Note: maxComponentValue clamping moved to pixel accumulation sites.
+    // Clamping here was incorrect because intermediate spectral estimates (NEE)
+    // haven't been divided by MIS weights yet, causing massive energy loss.
+    return sensorRGB;
+}
+
+/// Clamp per-sample contribution to maxComponentValue before pixel accumulation.
+/// This prevents fireflies while preserving energy in the MIS estimator.
+inline float3 clamp_max_component(float3 v, device const float *rgb2specData) {
     if (rgb2specData) {
         float maxComponent = rgb2specData[SENSOR_PARAM_BASE + SENSOR_MAX_COMPONENT_OFFSET];
         if (maxComponent > 0.0f) {
-            float m = max(sensorRGB.x, max(sensorRGB.y, sensorRGB.z));
+            float m = max(v.x, max(v.y, v.z));
             if (m > maxComponent) {
-                sensorRGB *= maxComponent / max(m, 1e-8f);
+                v *= maxComponent / max(m, 1e-8f);
             }
         }
     }
-    return sensorRGB;
+    return v;
 }
 
 inline float3 sensor_rgb_to_output_rgb(float3 sensorRGB,
@@ -2496,7 +2505,7 @@ kernel void handle_escaped_rays_queued(
         missRadianceLambda = float4(0.0f);
     }
 
-    float3 addedLight = spectral_packet_to_rgb(missRadianceLambda, ray.lambda.lambda, ray.lambda.pdf, rgb2specData);
+    float3 addedLight = clamp_max_component(spectral_packet_to_rgb(missRadianceLambda, ray.lambda.lambda, ray.lambda.pdf, rgb2specData), rgb2specData);
 
     if (!isnan(addedLight.x) && !isnan(addedLight.y) && !isnan(addedLight.z) &&
         !isinf(addedLight.x) && !isinf(addedLight.y) && !isinf(addedLight.z)) {
@@ -2579,7 +2588,7 @@ kernel void handle_emissive_hits_queued(
 
         float4 emitLambda = sample_rgb_illuminant_spectrum_runtime(mat.emission, ray.lambda.lambda, rgb2specData);
         float4 contribLambda = ray.throughput.values * emitLambda * weight;
-        float3 addedLight = spectral_packet_to_rgb(contribLambda, ray.lambda.lambda, ray.lambda.pdf, rgb2specData);
+        float3 addedLight = clamp_max_component(spectral_packet_to_rgb(contribLambda, ray.lambda.lambda, ray.lambda.pdf, rgb2specData), rgb2specData);
         if (!isnan(addedLight.x) && !isinf(addedLight.x) &&
             !isnan(addedLight.y) && !isinf(addedLight.y) &&
             !isnan(addedLight.z) && !isinf(addedLight.z)) {
@@ -3120,7 +3129,7 @@ kernel void accumulate_shadow_contributions_queued(
     float4 r_l = max(s.r_l, float4(0.0f));
     float denom = max(1e-8f, spectrum_average(r_u + r_l));
     
-    float3 contrib = s.contribution / denom;
+    float3 contrib = clamp_max_component(s.contribution / denom, rgb2specData);
     if (!isnan(contrib.x) && !isnan(contrib.y) && !isnan(contrib.z) &&
         !isinf(contrib.x) && !isinf(contrib.y) && !isinf(contrib.z)) {
         pixels[s.pixelIndex].color += float4(contrib, 1.0f);
@@ -3292,8 +3301,9 @@ kernel void shade_surface_mirror(
     float3 albedo = mat.albedo;
     if (mat.albedoTexIndex >= 0) {
         constexpr sampler textureSampler(mag_filter::linear, min_filter::linear, mip_filter::linear, address::repeat);
-        float4 texColor = textures[mat.albedoTexIndex].sample(textureSampler, hit_uv);
-        albedo = texColor.rgb;
+        float2 scaled_uv = hit_uv * float2(mat.texUScale, mat.texVScale);
+        float4 texColor = textures[mat.albedoTexIndex].sample(textureSampler, scaled_uv);
+        albedo = texColor.rgb * float3(mat.texScaleR, mat.texScaleG, mat.texScaleB);
     }
     
  // Mirror
@@ -3467,8 +3477,9 @@ kernel void shade_surface_glass(
     float3 albedo = mat.albedo;
     if (mat.albedoTexIndex >= 0) {
         constexpr sampler textureSampler(mag_filter::linear, min_filter::linear, mip_filter::linear, address::repeat);
-        float4 texColor = textures[mat.albedoTexIndex].sample(textureSampler, hit_uv);
-        albedo = texColor.rgb;
+        float2 scaled_uv = hit_uv * float2(mat.texUScale, mat.texVScale);
+        float4 texColor = textures[mat.albedoTexIndex].sample(textureSampler, scaled_uv);
+        albedo = texColor.rgb * float3(mat.texScaleR, mat.texScaleG, mat.texScaleB);
     }
     
 
@@ -3718,7 +3729,7 @@ kernel void shade_surface_glass(
                 }
             }
 
-            float3 addedLight = radiance;
+            float3 addedLight = clamp_max_component(radiance, rgb2specData);
             if (!isnan(addedLight.x) && !isnan(addedLight.y) && !isnan(addedLight.z) &&
                 !isinf(addedLight.x) && !isinf(addedLight.y) && !isinf(addedLight.z)) {
                 pixels[index].color += float4(addedLight, 1.0f);
@@ -4110,11 +4121,36 @@ kernel void shade_surface_metal(
     float3 albedo = mat.albedo;
     if (mat.albedoTexIndex >= 0) {
         constexpr sampler textureSampler(mag_filter::linear, min_filter::linear, mip_filter::linear, address::repeat);
-        float4 texColor = textures[mat.albedoTexIndex].sample(textureSampler, hit_uv);
-        albedo = texColor.rgb;
+        float2 scaled_uv = hit_uv * float2(mat.texUScale, mat.texVScale);
+        float4 texColor = textures[mat.albedoTexIndex].sample(textureSampler, scaled_uv);
+        albedo = texColor.rgb * float3(mat.texScaleR, mat.texScaleG, mat.texScaleB);
     }
     
  // Metal
+        float3 wo = -ray.direction;
+
+        // Effectively smooth conductor: use delta reflection with conductor Fresnel
+        bool effectivelySmooth = (max(mat.roughness.x, mat.roughness.y) < 1e-3f);
+        if (effectivelySmooth && !ray.anyNonSpecularBounces) {
+            float3 wi = reflect(-wo, n);
+            float cosTheta = abs(dot(wo, n));
+            float3 F = fresnel_conductor(cosTheta, float3(1.0f), mat.eta, mat.k);
+            rays[index].origin = spawn_surface_ray_origin(hit.p, geom_n, n, wi);
+            rays[index].direction = wi;
+            rays[index].tMax = 1e30f;
+            rays[index].throughput.values *= sample_rgb_unbounded_spectrum_runtime(F, ray.lambda.lambda, rgb2specData);
+            rays[index].lastSpecularBounce = 1;
+            rays[index].prevRU = ray.prevRU;
+            rays[index].prevRL = float4(0.0f);
+            rays[index].anyNonSpecularBounces = false;
+            RNG rng_smooth;
+            init_rng(&rng_smooth, index, sampleIndex * 3812497ULL + as_type<uint>(ray.direction.x));
+            if (!apply_russian_roulette(&rng_smooth, pathDepth, &rays[index].throughput, rays[index].lambda.pdf)) {
+                rays[index].active = false;
+            }
+            return;
+        }
+
         float3 ss = (abs(n.x) > 0.1f) ? normalize(cross(n, float3(0, 1, 0))) : normalize(cross(n, float3(1, 0, 0)));
         float3 ts = cross(n, ss);
 
@@ -4125,7 +4161,6 @@ kernel void shade_surface_metal(
             regularize_distribution(alphax, alphay);
         }
 
-        float3 wo = -ray.direction;
         float3 wo_l = float3(dot(wo, ss), dot(wo, ts), dot(wo, n));
         
         // Direct Lighting (Shadow Rays)
@@ -4420,18 +4455,18 @@ kernel void shade_surface_metal(
                 }
             }
         }
-        float3 addedLight = radiance;
+        float3 addedLight = clamp_max_component(radiance, rgb2specData);
         if (!isnan(addedLight.x) && !isnan(addedLight.y) && !isnan(addedLight.z) &&
             !isinf(addedLight.x) && !isinf(addedLight.y) && !isinf(addedLight.z)) {
             pixels[index].color += float4(addedLight, 1.0f);
         }
-        
+
         // Indirect Lighting (Bounce)
         RNG rng;
         init_rng(&rng, index, sampleIndex * 3812497ULL + as_type<uint>(ray.direction.x) + as_type<uint>(ray.direction.y));
         float rnd1 = rand_float(&rng);
         float rnd2 = rand_float(&rng);
-        
+
         float3 wh_l = sample_trowbridge_reitz_visible_normal(wo_l, alphax, alphay, rnd1, rnd2);
         if (wo_l.z * wh_l.z < 0.0f) wh_l = -wh_l;
         
@@ -5299,8 +5334,9 @@ kernel void shade_surface_plastic_coated(
     float3 albedo = mat.albedo;
     if (mat.albedoTexIndex >= 0) {
         constexpr sampler textureSampler(mag_filter::linear, min_filter::linear, mip_filter::linear, address::repeat);
-        float4 texColor = textures[mat.albedoTexIndex].sample(textureSampler, hit_uv);
-        albedo = texColor.rgb;
+        float2 scaled_uv = hit_uv * float2(mat.texUScale, mat.texVScale);
+        float4 texColor = textures[mat.albedoTexIndex].sample(textureSampler, scaled_uv);
+        albedo = texColor.rgb * float3(mat.texScaleR, mat.texScaleG, mat.texScaleB);
     }
     
  // Plastic / CoatedDiffuse / CoatedConductor (explicit split behavior)
@@ -5706,12 +5742,12 @@ kernel void shade_surface_plastic_coated(
             }
         }
         
-        float3 addedLight = radiance;
+        float3 addedLight = clamp_max_component(radiance, rgb2specData);
         if (!isnan(addedLight.x) && !isnan(addedLight.y) && !isnan(addedLight.z) &&
             !isinf(addedLight.x) && !isinf(addedLight.y) && !isinf(addedLight.z)) {
             pixels[index].color += float4(addedLight, 1.0f);
         }
-        
+
         // Indirect Lighting (Bounce)
         RNG rng;
         init_rng(&rng, index, sampleIndex * 3812497ULL + as_type<uint>(ray.direction.x) + as_type<uint>(ray.direction.y));
@@ -5934,8 +5970,9 @@ kernel void shade_surface_hair(
     float3 albedo = mat.albedo;
     if (mat.albedoTexIndex >= 0) {
         constexpr sampler textureSampler(mag_filter::linear, min_filter::linear, mip_filter::linear, address::repeat);
-        float4 texColor = textures[mat.albedoTexIndex].sample(textureSampler, hit_uv);
-        albedo = texColor.rgb;
+        float2 scaled_uv = hit_uv * float2(mat.texUScale, mat.texVScale);
+        float4 texColor = textures[mat.albedoTexIndex].sample(textureSampler, scaled_uv);
+        albedo = texColor.rgb * float3(mat.texScaleR, mat.texScaleG, mat.texScaleB);
     }
     
  // Hair
@@ -6097,12 +6134,12 @@ kernel void shade_surface_hair(
             }
         }
 
-        float3 addedLight = radiance;
+        float3 addedLight = clamp_max_component(radiance, rgb2specData);
         if (!isnan(addedLight.x) && !isnan(addedLight.y) && !isnan(addedLight.z) &&
             !isinf(addedLight.x) && !isinf(addedLight.y) && !isinf(addedLight.z)) {
             pixels[index].color += float4(addedLight, 1.0f);
         }
-        
+
         HairApPDF apPdf = CalcApPDF(cosTheta_o, eta, h, sigma_a);
         int p = 3;
         float cdf = 0.0f;
@@ -6283,15 +6320,17 @@ kernel void shade_surface_matte(
     float3 albedo = mat.albedo;
     if (mat.albedoTexIndex >= 0) {
         constexpr sampler textureSampler(mag_filter::linear, min_filter::linear, mip_filter::linear, address::repeat);
-        float4 texColor = textures[mat.albedoTexIndex].sample(textureSampler, hit_uv);
-        albedo = texColor.rgb;
+        float2 scaled_uv = hit_uv * float2(mat.texUScale, mat.texVScale);
+        float4 texColor = textures[mat.albedoTexIndex].sample(textureSampler, scaled_uv);
+        albedo = texColor.rgb * float3(mat.texScaleR, mat.texScaleG, mat.texScaleB);
     }
     // DiffuseTransmission: sample transmittance texture into mat.k if present
     if (mat.type == 11) {
         int transTexIdx = as_type<int>(mat.roughness.x);
         if (transTexIdx >= 0) {
             constexpr sampler textureSampler(mag_filter::linear, min_filter::linear, mip_filter::linear, address::repeat);
-            float4 transTexColor = textures[transTexIdx].sample(textureSampler, hit_uv);
+            float2 trans_uv = hit_uv * float2(mat.texUScale, mat.texVScale);
+            float4 transTexColor = textures[transTexIdx].sample(textureSampler, trans_uv);
             mat.k = transTexColor.rgb;
         }
     }
@@ -6622,19 +6661,19 @@ kernel void shade_surface_matte(
         }
         
         
-        float3 addedLight = radiance;
-        
+        float3 addedLight = clamp_max_component(radiance, rgb2specData);
+
         if (!isnan(addedLight.x) && !isnan(addedLight.y) && !isnan(addedLight.z) &&
             !isinf(addedLight.x) && !isinf(addedLight.y) && !isinf(addedLight.z)) {
             pixels[index].color += float4(addedLight, 1.0f);
         }
-        
+
         // Indirect Lighting (Bounce)
         RNG rng;
         init_rng(&rng, index, sampleIndex * 3812497ULL + as_type<uint>(ray.direction.x) + as_type<uint>(ray.direction.y));
         float rnd1 = rand_float(&rng);
         float rnd2 = rand_float(&rng);
-        
+
         float r_diff = sqrt(rnd1);
         float theta_diff = 2.0f * M_PI_F * rnd2;
         float x_diff = r_diff * cos(theta_diff);

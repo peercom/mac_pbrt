@@ -232,16 +232,21 @@ inline float3 spectral_packet_to_sensor_rgb(float4 L,
     float imagingRatio = 1.0f;
     if (rgb2specData) imagingRatio = max(1e-6f, rgb2specData[SENSOR_PARAM_BASE + 0]);
     float3 sensorRGB = float3(X, Y, Z) * (imagingRatio * 0.25f);
+    // Note: maxComponentValue clamping moved to pixel accumulation sites.
+    return sensorRGB;
+}
+
+inline float3 clamp_max_component(float3 v, device const float *rgb2specData) {
     if (rgb2specData) {
         float maxComponent = rgb2specData[SENSOR_PARAM_BASE + SENSOR_MAX_COMPONENT_OFFSET];
         if (maxComponent > 0.0f) {
-            float m = max(sensorRGB.x, max(sensorRGB.y, sensorRGB.z));
+            float m = max(v.x, max(v.y, v.z));
             if (m > maxComponent) {
-                sensorRGB *= maxComponent / max(m, 1e-8f);
+                v *= maxComponent / max(m, 1e-8f);
             }
         }
     }
-    return sensorRGB;
+    return v;
 }
 
 inline float3 sensor_rgb_to_output_rgb(float3 sensorRGB,
@@ -2196,8 +2201,9 @@ uint hitCount = atomic_load_explicit(&surfaceHitCount[0], memory_order_relaxed);
     float3 albedo = mat.albedo;
     if (mat.albedoTexIndex >= 0) {
         constexpr sampler textureSampler(mag_filter::linear, min_filter::linear, mip_filter::linear, address::repeat);
-        float4 texColor = textures[mat.albedoTexIndex].sample(textureSampler, hit_uv);
-        albedo = texColor.rgb;
+        float2 scaled_uv = hit_uv * float2(mat.texUScale, mat.texVScale);
+        float4 texColor = textures[mat.albedoTexIndex].sample(textureSampler, scaled_uv);
+        albedo = texColor.rgb * float3(mat.texScaleR, mat.texScaleG, mat.texScaleB);
     }
     
 
@@ -2621,13 +2627,36 @@ uint hitCount = atomic_load_explicit(&surfaceHitCount[0], memory_order_relaxed);
         }
         return;
     } else if (mat.type == 3) { // Metal
+        float3 wo = -ray.direction;
+
+        // Effectively smooth conductor: use delta reflection with conductor Fresnel
+        bool effectivelySmooth = (max(mat.roughness.x, mat.roughness.y) < 1e-3f);
+        if (effectivelySmooth && !ray.anyNonSpecularBounces) {
+            float3 wi = reflect(-wo, n);
+            float cosTheta = abs(dot(wo, n));
+            float3 F = fresnel_conductor(cosTheta, float3(1.0f), mat.eta, mat.k);
+            rays[index].origin = hit.p + n * 0.001f;
+            rays[index].direction = wi;
+            rays[index].tMax = 1e30f;
+            rays[index].throughput.values *= sample_rgb_unbounded_spectrum_runtime(F, ray.lambda.lambda, rgb2specData);
+            rays[index].lastSpecularBounce = 1;
+            rays[index].prevRU = ray.prevRU;
+            rays[index].prevRL = float4(0.0f);
+            rays[index].anyNonSpecularBounces = false;
+            RNG rng_smooth;
+            init_rng(&rng_smooth, index, sampleIndex * 3812497ULL + as_type<uint>(ray.direction.x));
+            if (!apply_russian_roulette(&rng_smooth, pathDepth, &rays[index].throughput, rays[index].lambda.pdf)) {
+                rays[index].active = false;
+            }
+            return;
+        }
+
         float3 ss = (abs(n.x) > 0.1f) ? normalize(cross(n, float3(0, 1, 0))) : normalize(cross(n, float3(1, 0, 0)));
         float3 ts = cross(n, ss);
-        
+
         float alphax = max(0.001f, mat.roughness.x);
         float alphay = max(0.001f, mat.roughness.y);
-        
-        float3 wo = -ray.direction;
+
         float3 wo_l = float3(dot(wo, ss), dot(wo, ts), dot(wo, n));
         
         // Direct Lighting (Shadow Rays)
@@ -4198,8 +4227,9 @@ uint hitCount = atomic_load_explicit(&surfaceHitCount[0], memory_order_relaxed);
     float3 albedo = mat.albedo;
     if (mat.albedoTexIndex >= 0) {
         constexpr sampler textureSampler(mag_filter::linear, min_filter::linear, mip_filter::linear, address::repeat);
-        float4 texColor = textures[mat.albedoTexIndex].sample(textureSampler, hit_uv);
-        albedo = texColor.rgb;
+        float2 scaled_uv = hit_uv * float2(mat.texUScale, mat.texVScale);
+        float4 texColor = textures[mat.albedoTexIndex].sample(textureSampler, scaled_uv);
+        albedo = texColor.rgb * float3(mat.texScaleR, mat.texScaleG, mat.texScaleB);
     }
     
 
@@ -4791,8 +4821,9 @@ uint hitCount = atomic_load_explicit(&surfaceHitCount[0], memory_order_relaxed);
     float3 albedo = mat.albedo;
     if (mat.albedoTexIndex >= 0) {
         constexpr sampler textureSampler(mag_filter::linear, min_filter::linear, mip_filter::linear, address::repeat);
-        float4 texColor = textures[mat.albedoTexIndex].sample(textureSampler, hit_uv);
-        albedo = texColor.rgb;
+        float2 scaled_uv = hit_uv * float2(mat.texUScale, mat.texVScale);
+        float4 texColor = textures[mat.albedoTexIndex].sample(textureSampler, scaled_uv);
+        albedo = texColor.rgb * float3(mat.texScaleR, mat.texScaleG, mat.texScaleB);
     }
     
 
@@ -5564,13 +5595,36 @@ uint hitCount = atomic_load_explicit(&surfaceHitCount[0], memory_order_relaxed);
         }
         return;
     } else if (mat.type == 3) { // Metal
+        float3 wo = -ray.direction;
+
+        // Effectively smooth conductor: use delta reflection with conductor Fresnel
+        bool effectivelySmooth = (max(mat.roughness.x, mat.roughness.y) < 1e-3f);
+        if (effectivelySmooth && !ray.anyNonSpecularBounces) {
+            float3 wi = reflect(-wo, n);
+            float cosTheta = abs(dot(wo, n));
+            float3 F = fresnel_conductor(cosTheta, float3(1.0f), mat.eta, mat.k);
+            rays[index].origin = hit.p + n * 0.001f;
+            rays[index].direction = wi;
+            rays[index].tMax = 1e30f;
+            rays[index].throughput.values *= sample_rgb_unbounded_spectrum_runtime(F, ray.lambda.lambda, rgb2specData);
+            rays[index].lastSpecularBounce = 1;
+            rays[index].prevRU = ray.prevRU;
+            rays[index].prevRL = float4(0.0f);
+            rays[index].anyNonSpecularBounces = false;
+            RNG rng_smooth;
+            init_rng(&rng_smooth, index, sampleIndex * 3812497ULL + as_type<uint>(ray.direction.x));
+            if (!apply_russian_roulette(&rng_smooth, pathDepth, &rays[index].throughput, rays[index].lambda.pdf)) {
+                rays[index].active = false;
+            }
+            return;
+        }
+
         float3 ss = (abs(n.x) > 0.1f) ? normalize(cross(n, float3(0, 1, 0))) : normalize(cross(n, float3(1, 0, 0)));
         float3 ts = cross(n, ss);
-        
+
         float alphax = max(0.001f, mat.roughness.x);
         float alphay = max(0.001f, mat.roughness.y);
-        
-        float3 wo = -ray.direction;
+
         float3 wo_l = float3(dot(wo, ss), dot(wo, ts), dot(wo, n));
         
         // Direct Lighting (Shadow Rays)
@@ -7141,8 +7195,9 @@ uint hitCount = atomic_load_explicit(&surfaceHitCount[0], memory_order_relaxed);
     float3 albedo = mat.albedo;
     if (mat.albedoTexIndex >= 0) {
         constexpr sampler textureSampler(mag_filter::linear, min_filter::linear, mip_filter::linear, address::repeat);
-        float4 texColor = textures[mat.albedoTexIndex].sample(textureSampler, hit_uv);
-        albedo = texColor.rgb;
+        float2 scaled_uv = hit_uv * float2(mat.texUScale, mat.texVScale);
+        float4 texColor = textures[mat.albedoTexIndex].sample(textureSampler, scaled_uv);
+        albedo = texColor.rgb * float3(mat.texScaleR, mat.texScaleG, mat.texScaleB);
     }
     
 
@@ -8083,13 +8138,36 @@ uint hitCount = atomic_load_explicit(&surfaceHitCount[0], memory_order_relaxed);
         }
         return;
     } else if (mat.type == 3) { // Metal
+        float3 wo = -ray.direction;
+
+        // Effectively smooth conductor: use delta reflection with conductor Fresnel
+        bool effectivelySmooth = (max(mat.roughness.x, mat.roughness.y) < 1e-3f);
+        if (effectivelySmooth && !ray.anyNonSpecularBounces) {
+            float3 wi = reflect(-wo, n);
+            float cosTheta = abs(dot(wo, n));
+            float3 F = fresnel_conductor(cosTheta, float3(1.0f), mat.eta, mat.k);
+            rays[index].origin = hit.p + n * 0.001f;
+            rays[index].direction = wi;
+            rays[index].tMax = 1e30f;
+            rays[index].throughput.values *= sample_rgb_unbounded_spectrum_runtime(F, ray.lambda.lambda, rgb2specData);
+            rays[index].lastSpecularBounce = 1;
+            rays[index].prevRU = ray.prevRU;
+            rays[index].prevRL = float4(0.0f);
+            rays[index].anyNonSpecularBounces = false;
+            RNG rng_smooth;
+            init_rng(&rng_smooth, index, sampleIndex * 3812497ULL + as_type<uint>(ray.direction.x));
+            if (!apply_russian_roulette(&rng_smooth, pathDepth, &rays[index].throughput, rays[index].lambda.pdf)) {
+                rays[index].active = false;
+            }
+            return;
+        }
+
         float3 ss = (abs(n.x) > 0.1f) ? normalize(cross(n, float3(0, 1, 0))) : normalize(cross(n, float3(1, 0, 0)));
         float3 ts = cross(n, ss);
-        
+
         float alphax = max(0.001f, mat.roughness.x);
         float alphay = max(0.001f, mat.roughness.y);
-        
-        float3 wo = -ray.direction;
+
         float3 wo_l = float3(dot(wo, ss), dot(wo, ts), dot(wo, n));
         
         // Direct Lighting (Shadow Rays)
@@ -9660,8 +9738,9 @@ uint hitCount = atomic_load_explicit(&surfaceHitCount[0], memory_order_relaxed);
     float3 albedo = mat.albedo;
     if (mat.albedoTexIndex >= 0) {
         constexpr sampler textureSampler(mag_filter::linear, min_filter::linear, mip_filter::linear, address::repeat);
-        float4 texColor = textures[mat.albedoTexIndex].sample(textureSampler, hit_uv);
-        albedo = texColor.rgb;
+        float2 scaled_uv = hit_uv * float2(mat.texUScale, mat.texVScale);
+        float4 texColor = textures[mat.albedoTexIndex].sample(textureSampler, scaled_uv);
+        albedo = texColor.rgb * float3(mat.texScaleR, mat.texScaleG, mat.texScaleB);
     }
     
 
@@ -10295,13 +10374,36 @@ uint hitCount = atomic_load_explicit(&surfaceHitCount[0], memory_order_relaxed);
         }
         return;
     } else if (mat.type == 3) { // Metal
+        float3 wo = -ray.direction;
+
+        // Effectively smooth conductor: use delta reflection with conductor Fresnel
+        bool effectivelySmooth = (max(mat.roughness.x, mat.roughness.y) < 1e-3f);
+        if (effectivelySmooth && !ray.anyNonSpecularBounces) {
+            float3 wi = reflect(-wo, n);
+            float cosTheta = abs(dot(wo, n));
+            float3 F = fresnel_conductor(cosTheta, float3(1.0f), mat.eta, mat.k);
+            rays[index].origin = hit.p + n * 0.001f;
+            rays[index].direction = wi;
+            rays[index].tMax = 1e30f;
+            rays[index].throughput.values *= sample_rgb_unbounded_spectrum_runtime(F, ray.lambda.lambda, rgb2specData);
+            rays[index].lastSpecularBounce = 1;
+            rays[index].prevRU = ray.prevRU;
+            rays[index].prevRL = float4(0.0f);
+            rays[index].anyNonSpecularBounces = false;
+            RNG rng_smooth;
+            init_rng(&rng_smooth, index, sampleIndex * 3812497ULL + as_type<uint>(ray.direction.x));
+            if (!apply_russian_roulette(&rng_smooth, pathDepth, &rays[index].throughput, rays[index].lambda.pdf)) {
+                rays[index].active = false;
+            }
+            return;
+        }
+
         float3 ss = (abs(n.x) > 0.1f) ? normalize(cross(n, float3(0, 1, 0))) : normalize(cross(n, float3(1, 0, 0)));
         float3 ts = cross(n, ss);
-        
+
         float alphax = max(0.001f, mat.roughness.x);
         float alphay = max(0.001f, mat.roughness.y);
-        
-        float3 wo = -ray.direction;
+
         float3 wo_l = float3(dot(wo, ss), dot(wo, ts), dot(wo, n));
         
         // Direct Lighting (Shadow Rays)
@@ -11872,8 +11974,9 @@ uint hitCount = atomic_load_explicit(&surfaceHitCount[0], memory_order_relaxed);
     float3 albedo = mat.albedo;
     if (mat.albedoTexIndex >= 0) {
         constexpr sampler textureSampler(mag_filter::linear, min_filter::linear, mip_filter::linear, address::repeat);
-        float4 texColor = textures[mat.albedoTexIndex].sample(textureSampler, hit_uv);
-        albedo = texColor.rgb;
+        float2 scaled_uv = hit_uv * float2(mat.texUScale, mat.texVScale);
+        float4 texColor = textures[mat.albedoTexIndex].sample(textureSampler, scaled_uv);
+        albedo = texColor.rgb * float3(mat.texScaleR, mat.texScaleG, mat.texScaleB);
     }
     
 
@@ -12276,13 +12379,36 @@ uint hitCount = atomic_load_explicit(&surfaceHitCount[0], memory_order_relaxed);
         }
         return;
     } else if (mat.type == 3) { // Metal
+        float3 wo = -ray.direction;
+
+        // Effectively smooth conductor: use delta reflection with conductor Fresnel
+        bool effectivelySmooth = (max(mat.roughness.x, mat.roughness.y) < 1e-3f);
+        if (effectivelySmooth && !ray.anyNonSpecularBounces) {
+            float3 wi = reflect(-wo, n);
+            float cosTheta = abs(dot(wo, n));
+            float3 F = fresnel_conductor(cosTheta, float3(1.0f), mat.eta, mat.k);
+            rays[index].origin = hit.p + n * 0.001f;
+            rays[index].direction = wi;
+            rays[index].tMax = 1e30f;
+            rays[index].throughput.values *= sample_rgb_unbounded_spectrum_runtime(F, ray.lambda.lambda, rgb2specData);
+            rays[index].lastSpecularBounce = 1;
+            rays[index].prevRU = ray.prevRU;
+            rays[index].prevRL = float4(0.0f);
+            rays[index].anyNonSpecularBounces = false;
+            RNG rng_smooth;
+            init_rng(&rng_smooth, index, sampleIndex * 3812497ULL + as_type<uint>(ray.direction.x));
+            if (!apply_russian_roulette(&rng_smooth, pathDepth, &rays[index].throughput, rays[index].lambda.pdf)) {
+                rays[index].active = false;
+            }
+            return;
+        }
+
         float3 ss = (abs(n.x) > 0.1f) ? normalize(cross(n, float3(0, 1, 0))) : normalize(cross(n, float3(1, 0, 0)));
         float3 ts = cross(n, ss);
-        
+
         float alphax = max(0.001f, mat.roughness.x);
         float alphay = max(0.001f, mat.roughness.y);
-        
-        float3 wo = -ray.direction;
+
         float3 wo_l = float3(dot(wo, ss), dot(wo, ts), dot(wo, n));
         
         // Direct Lighting (Shadow Rays)

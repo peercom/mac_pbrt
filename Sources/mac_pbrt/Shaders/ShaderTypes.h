@@ -108,7 +108,11 @@ typedef struct {
   int bumpTexIndex;
   float bumpScale;
   int alphaTexIndex; // -1 if unused, index into texture cache for alpha cutout
-  int pad_bump1;
+  float texUScale;   // UV scale for albedo texture (default 1.0)
+  float texVScale;   // UV scale for albedo texture (default 1.0)
+  float texScaleR;   // RGB multiplier from ScaleTexture wrapper (default 1.0)
+  float texScaleG;
+  float texScaleB;
 } GPU_Material;
 
 typedef struct {

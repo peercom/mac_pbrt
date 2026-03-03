@@ -283,9 +283,13 @@ public struct GPU_Material {
     public var bumpTexIndex: Int32
     public var bumpScale: Float
     public var alphaTexIndex: Int32 = -1
-    private var pad_bump1: Int32 = 0
+    public var texUScale: Float = 1.0
+    public var texVScale: Float = 1.0
+    public var texScaleR: Float = 1.0
+    public var texScaleG: Float = 1.0
+    public var texScaleB: Float = 1.0
 
-    public init(albedo: simd_float3, type: Int32, albedoTexIndex: Int32 = -1, roughness: simd_float2 = .zero, eta: simd_float3 = .zero, k: simd_float3 = .zero, emission: simd_float3 = .zero, sigmaA: simd_float3 = .zero, betaM: Float = 0.0, betaN: Float = 0.0, hairEta: Float = 0.0, alpha: Float = 0.0, bumpTexIndex: Int32 = -1, bumpScale: Float = 1.0, alphaTexIndex: Int32 = -1) {
+    public init(albedo: simd_float3, type: Int32, albedoTexIndex: Int32 = -1, roughness: simd_float2 = .zero, eta: simd_float3 = .zero, k: simd_float3 = .zero, emission: simd_float3 = .zero, sigmaA: simd_float3 = .zero, betaM: Float = 0.0, betaN: Float = 0.0, hairEta: Float = 0.0, alpha: Float = 0.0, bumpTexIndex: Int32 = -1, bumpScale: Float = 1.0, alphaTexIndex: Int32 = -1, texUScale: Float = 1.0, texVScale: Float = 1.0, texScaleR: Float = 1.0, texScaleG: Float = 1.0, texScaleB: Float = 1.0) {
         self.albedo = albedo
         self.type = type
         self.albedoTexIndex = albedoTexIndex
@@ -301,6 +305,11 @@ public struct GPU_Material {
         self.bumpTexIndex = bumpTexIndex
         self.bumpScale = bumpScale
         self.alphaTexIndex = alphaTexIndex
+        self.texUScale = texUScale
+        self.texVScale = texVScale
+        self.texScaleR = texScaleR
+        self.texScaleG = texScaleG
+        self.texScaleB = texScaleB
     }
 }
 

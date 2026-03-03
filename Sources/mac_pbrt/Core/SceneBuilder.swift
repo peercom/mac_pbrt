@@ -179,8 +179,15 @@ public class SceneBuilder {
         } else if type == "conductor" {
             let eta = getSpectrumTexture(name: "eta", params: params, defaultVal: Spectrumf(values: [0.15, 0.15, 0.15, 1.0]))
             let k = getSpectrumTexture(name: "k", params: params, defaultVal: Spectrumf(values: [3.0, 3.0, 3.0, 1.0]))
-            let uRoughness = getFloatTexture(name: "uroughness", params: params, defaultVal: 0.0)
-            let vRoughness = getFloatTexture(name: "vroughness", params: params, defaultVal: 0.0)
+            var uRoughness = getFloatTexture(name: "uroughness", params: params, defaultVal: 0.0)
+            var vRoughness = getFloatTexture(name: "vroughness", params: params, defaultVal: 0.0)
+            // Fall back to "roughness" when "uroughness"/"vroughness" aren't specified
+            if paramValue("uroughness", params: params) == nil {
+                uRoughness = getFloatTexture(name: "roughness", params: params, defaultVal: 0.0)
+            }
+            if paramValue("vroughness", params: params) == nil {
+                vRoughness = getFloatTexture(name: "roughness", params: params, defaultVal: 0.0)
+            }
             let remap = (params["remaproughness"] as? Bool) ?? true
             material = MetalMaterial(eta: eta, k: k, uRoughness: uRoughness, vRoughness: vRoughness, remapRoughness: remap)
         } else if type == "plastic" {
@@ -423,6 +430,7 @@ public class SceneBuilder {
             if let spec = Spectrumf.loadSPDSpectrum(from: resolvedPath) {
                 return ConstantTexture(value: spec)
             }
+            print("[WARNING] getSpectrumTexture: '\(texName)' not found in namedSpectrumTextures, named spectra, or SPD files (param '\(name)') — falling back to default \(defaultVal)")
         } else if let val = paramValue(name, params: params) as? Spectrumf {
             return ConstantTexture(value: val)
         } else if let val = paramValue(name, params: params) as? Float {
@@ -677,7 +685,11 @@ public class SceneBuilder {
             )
             
             let matName = state.graphicsState.currentMaterial
-            let material = namedMaterials[matName] ?? makeMaterial(type: matName, params: [:])
+            let material: Material = {
+                if let m = namedMaterials[matName] { return m }
+                print("[WARNING] Named material '\(matName)' not found in namedMaterials (have \(namedMaterials.count) materials), using fallback")
+                return makeMaterial(type: matName, params: [:])
+            }()
             if let alphaTexName = paramValue("alpha", params: params) as? String,
                let alphaTex = namedFloatTextures[alphaTexName] {
                 material.alphaTexture = alphaTex
@@ -760,7 +772,11 @@ public class SceneBuilder {
                 )
                 
                 let matName = state.graphicsState.currentMaterial
-                let material = namedMaterials[matName] ?? makeMaterial(type: matName, params: [:])
+                let material: Material = {
+                if let m = namedMaterials[matName] { return m }
+                print("[WARNING] Named material '\(matName)' not found in namedMaterials (have \(namedMaterials.count) materials), using fallback")
+                return makeMaterial(type: matName, params: [:])
+            }()
                 
                 var areaEmission: Spectrumf? = nil
                 var areaTwoSided = false
@@ -816,7 +832,11 @@ public class SceneBuilder {
             }
             
             let matName = state.graphicsState.currentMaterial
-            let material = namedMaterials[matName] ?? makeMaterial(type: matName, params: [:])
+            let material: Material = {
+                if let m = namedMaterials[matName] { return m }
+                print("[WARNING] Named material '\(matName)' not found in namedMaterials (have \(namedMaterials.count) materials), using fallback")
+                return makeMaterial(type: matName, params: [:])
+            }()
             // Attach alpha texture from shape params to material
             if let alphaTexName = paramValue("alpha", params: params) as? String,
                let alphaTex = namedFloatTextures[alphaTexName] {
@@ -869,7 +889,11 @@ public class SceneBuilder {
             )
 
             let matName = state.graphicsState.currentMaterial
-            let material = namedMaterials[matName] ?? makeMaterial(type: matName, params: [:])
+            let material: Material = {
+                if let m = namedMaterials[matName] { return m }
+                print("[WARNING] Named material '\(matName)' not found in namedMaterials (have \(namedMaterials.count) materials), using fallback")
+                return makeMaterial(type: matName, params: [:])
+            }()
 
             var areaEmission: Spectrumf? = nil
             var areaTwoSided = false
@@ -900,7 +924,11 @@ public class SceneBuilder {
         
         if let s = shape {
             let matName = state.graphicsState.currentMaterial
-            let material = namedMaterials[matName] ?? makeMaterial(type: matName, params: [:])
+            let material: Material = {
+                if let m = namedMaterials[matName] { return m }
+                print("[WARNING] Named material '\(matName)' not found in namedMaterials (have \(namedMaterials.count) materials), using fallback")
+                return makeMaterial(type: matName, params: [:])
+            }()
             
             var areaLight: AreaLight?
             if let lightParams = state.graphicsState.currentAreaLight {
@@ -1108,6 +1136,15 @@ public class SceneBuilder {
         self.integratorName = name
         if let depth = params["maxdepth"] as? Int {
             self.maxDepth = depth
+        }
+        // Non-path-tracing integrators (sppm, bdpt, mlt) specify lower maxDepth
+        // values suited to their algorithms. Our GPU path tracer needs more bounces,
+        // especially for enclosed interiors where light must scatter many times.
+        let nonPTIntegrators = ["sppm", "bdpt", "mlt", "lightpath"]
+        if nonPTIntegrators.contains(name.lowercased()) && self.maxDepth < 8 {
+            let original = self.maxDepth
+            self.maxDepth = 8
+            print("Overriding maxDepth \(original) → \(self.maxDepth) for path tracing (scene uses '\(name)')")
         }
         print("Configured Integrator '\(name)' with max depth \(self.maxDepth).")
     }
