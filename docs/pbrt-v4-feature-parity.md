@@ -31,7 +31,7 @@
 | `mirror` | Implemented | 1 | Perfect specular reflection |
 | `glass` / `dielectric` | Implemented | 2 | Smooth + rough variants |
 | `metal` / `conductor` | Implemented | 3 | Artist + measured eta/k spectra |
-| `plastic` | **Parser gap** | 4 | `PlasticMaterial` class, GPU type 4, and shade kernel all exist — but `SceneBuilder.makeMaterial()` has no `"plastic"` case, so scenes fall to `warnUnimplemented` |
+| `plastic` | Implemented | 4 | Diffuse + specular coat (CoatedDiffuse-style). Supports `Kd`/`reflectance`, `Ks`, `roughness` params |
 | `coateddiffuse` | Implemented | 7 | LayeredBxDF with diffuse bottom |
 | `coatedconductor` | Implemented | 8 | LayeredBxDF with conductor bottom |
 | `thindielectric` | Implemented | 5 | Thin-film approximation |
@@ -42,7 +42,7 @@
 | `diffusetransmission` | **Stub** | 0 | Mapped to `MatteMaterial` — no transmission component |
 | `measured` | **Missing** | — | No parser case, no BSDF implementation |
 
-**Summary:** 10 fully implemented, 1 parser gap (plastic), 1 CPU-only (mix), 2 stubs, 1 missing.
+**Summary:** 11 fully implemented, 1 CPU-only (mix), 2 stubs, 1 missing.
 
 ---
 
@@ -92,11 +92,11 @@
 | `perspective` | Implemented | GPU + CPU paths |
 | `orthographic` | Implemented | GPU + CPU paths |
 | `spherical` | Implemented | Equirectangular + equal-area |
-| Depth of Field | **Parser gap** | GPU camera struct has `lensRadius`/`focalDistance` fields, and `WavefrontIntegrator` passes them to GPU — but `Parser.swift` hardcodes `lensRadius: 0` and `focalDistance: 10`, ignoring scene file values |
+| Depth of Field | Implemented | `lensradius`/`focaldistance` parsed from camera params and passed through to GPU thin-lens DoF |
 | `realistic` | **Missing** | Lens-element simulation not implemented |
 | `fisheye` | **Missing** | No fisheye projection |
 
-**Summary:** 3 camera types working. DoF infrastructure exists but is disconnected at the parser. Realistic and fisheye cameras missing.
+**Summary:** 3 camera types working with full DoF support. Realistic and fisheye cameras missing.
 
 ---
 
@@ -220,8 +220,8 @@ These fixes unlock many existing PBRT v4 scenes with minimal code changes.
 
 | Feature | Impact | Effort | Details |
 |---|---|---|---|
-| **Fix DoF parsing** | High | Very Low | `Parser.swift` hardcodes `lensRadius: 0`. Read `lensradius` and `focaldistance` from camera params and pass to camera constructor. ~10 lines. |
-| **Wire up plastic material** | High | Very Low | Add `case "plastic"` to `SceneBuilder.makeMaterial()` constructing `PlasticMaterial`. GPU type 4 and shade kernel already exist. ~20 lines. |
+| ~~Fix DoF parsing~~ | ~~High~~ | ~~Very Low~~ | **Done.** Parser now reads `lensradius`/`focaldistance` from camera params. Also wired through Loom format. |
+| ~~Wire up plastic material~~ | ~~High~~ | ~~Very Low~~ | **Done.** Added `"plastic"` case to `SceneBuilder.makeMaterial()` with `Kd`/`reflectance` fallback, `Ks`, `roughness`. |
 | **Fix mix material on GPU** | High | Medium | Option A: Flatten at build time — resolve the mix to one of the two sub-materials based on the mix amount. Option B: Encode both sub-materials and add GPU dispatch. Option A is simpler but lossy for spatially-varying mix textures. |
 | **Sobol sampler** | Medium | Medium | Replace Halton alias with a proper Sobol sequence. Requires Sobol direction vectors and scrambling. Benefits convergence for many-sample renders. |
 | **Subsurface → diffuse transmission** | Medium | Medium | Replace the Matte stub with a diffuse-transmission approximation (Christensen-Burley or dipole). More correct than pure Lambertian for translucent materials. |
@@ -274,10 +274,10 @@ Academic interest or specialized use cases. Not needed for scene compatibility.
 
 | Subsystem | Implemented | Stub/Alias | Missing | Parity |
 |---|---|---|---|---|
-| Materials | 10 | 3 | 1 | ~71% |
+| Materials | 11 | 2 | 1 | ~79% |
 | Lights | 8 | — | 1 | ~89% |
 | Shapes | 10 | — | 2 | ~83% |
-| Cameras | 3 (+DoF infra) | — | 2 | ~60% |
+| Cameras | 3 + DoF | — | 2 | ~75% |
 | Samplers | 2 | 1 | 4 | ~29% |
 | Integrators | 1 (full GPU) | 1 (minimal CPU) | 3 | ~33% |
 | Textures | 7 | — | 6 | ~54% |
@@ -285,5 +285,5 @@ Academic interest or specialized use cases. Not needed for scene compatibility.
 | Filters | 5 | — | 0 | 100% |
 | Film | Core done | — | 3 | ~60% |
 
-**Overall estimated parity: ~70%** of PBRT v4 features that matter for rendering standard scenes.
-Tier 1 fixes alone would push this to ~80%.
+**Overall estimated parity: ~73%** of PBRT v4 features that matter for rendering standard scenes.
+Completing the remaining Tier 1 items would push this to ~80%.
