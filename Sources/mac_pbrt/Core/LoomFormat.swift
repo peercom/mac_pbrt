@@ -589,6 +589,8 @@ public class LoomWriter {
         w.writeFloat(state.fov)
         w.writeFloat(state.shutterOpen)
         w.writeFloat(state.shutterClose)
+        w.writeFloat(state.lensRadius)
+        w.writeFloat(state.focalDistance)
         w.writeString(state.cameraMediumName)
         // LookAt
         w.writePoint3f(state.lookAt.eye)
@@ -1263,6 +1265,8 @@ public class LoomReader {
         state.fov = r.readFloat()
         state.shutterOpen = r.readFloat()
         state.shutterClose = r.readFloat()
+        state.lensRadius = r.readFloat()
+        state.focalDistance = r.readFloat()
         state.cameraMediumName = r.readString()
         let eye = r.readPoint3f()
         let look = r.readPoint3f()
@@ -1802,8 +1806,8 @@ public class LoomReader {
                 screenWindow: screenWindow,
                 shutterOpen: state.shutterOpen,
                 shutterClose: state.shutterClose,
-                lensRadius: 0,
-                focalDistance: 10,
+                lensRadius: state.lensRadius,
+                focalDistance: state.focalDistance,
                 fullResolution: resolution,
                 mediumName: state.cameraMediumName
             )
@@ -1821,8 +1825,8 @@ public class LoomReader {
                 screenWindow: screenWindow,
                 shutterOpen: state.shutterOpen,
                 shutterClose: state.shutterClose,
-                lensRadius: 0,
-                focalDistance: 10,
+                lensRadius: state.lensRadius,
+                focalDistance: state.focalDistance,
                 fov: state.fov,
                 fullResolution: resolution,
                 mediumName: state.cameraMediumName

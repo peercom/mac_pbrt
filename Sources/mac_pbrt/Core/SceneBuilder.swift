@@ -177,6 +177,14 @@ public class SceneBuilder {
             let vRoughness = getFloatTexture(name: "vroughness", params: params, defaultVal: 0.0)
             let remap = (params["remaproughness"] as? Bool) ?? true
             material = MetalMaterial(eta: eta, k: k, uRoughness: uRoughness, vRoughness: vRoughness, remapRoughness: remap)
+        } else if type == "plastic" {
+            var kd = getSpectrumTexture(name: "Kd", params: params, defaultVal: Spectrumf(constant: 0.25))
+            if paramValue("Kd", params: params) == nil && paramValue("reflectance", params: params) != nil {
+                kd = getSpectrumTexture(name: "reflectance", params: params, defaultVal: Spectrumf(constant: 0.25))
+            }
+            let ks = getSpectrumTexture(name: "Ks", params: params, defaultVal: Spectrumf(constant: 0.25))
+            let roughness = getFloatTexture(name: "roughness", params: params, defaultVal: 0.1)
+            material = PlasticMaterial(kd: kd, ks: ks, roughness: roughness)
         } else if type == "coatedconductor" {
             // Conductor base eta/k
             let defaultCuEta = Spectrumf(values: [0.15, 0.15, 0.15, 1.0])

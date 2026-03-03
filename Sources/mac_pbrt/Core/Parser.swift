@@ -310,8 +310,8 @@ public class PBRTParser {
                 screenWindow: screenWindow,
                 shutterOpen: state.shutterOpen,
                 shutterClose: state.shutterClose,
-                lensRadius: 0,
-                focalDistance: 10,
+                lensRadius: state.lensRadius,
+                focalDistance: state.focalDistance,
                 fullResolution: state.filmResolution,
                 mediumName: state.cameraMediumName
             )
@@ -329,8 +329,8 @@ public class PBRTParser {
                 screenWindow: screenWindow,
                 shutterOpen: state.shutterOpen,
                 shutterClose: state.shutterClose,
-                lensRadius: 0,
-                focalDistance: 10,
+                lensRadius: state.lensRadius,
+                focalDistance: state.focalDistance,
                 fov: state.fov,
                 fullResolution: state.filmResolution,
                 mediumName: state.cameraMediumName
@@ -361,6 +361,12 @@ public class PBRTParser {
             }
             if let close = cameraParams["shutterclose"] as? Float {
                 state.shutterClose = close
+            }
+            if let lr = cameraParams["lensradius"] as? Float {
+                state.lensRadius = lr
+            }
+            if let fd = cameraParams["focaldistance"] as? Float {
+                state.focalDistance = fd
             }
             
         case "Film":
