@@ -328,6 +328,32 @@ public class SceneBuilder {
                 index: ConstantTexture(value: 1.0),
                 etaSpectrum: ConstantTexture(value: Spectrumf(constant: 1.0)),
                 remapRoughness: false)
+        } else if type == "measured" {
+            // Approximate measured BSDFs as coateddiffuse.
+            // Use filename hint to pick a reasonable reflectance color.
+            var reflColor = Spectrumf(values: [0.8, 0.8, 0.8, 1.0]) // default: light grey
+            var roughVal: Float = 0.05
+            if let fn = params["filename"] as? String {
+                let fnLower = fn.lowercased()
+                if fnLower.contains("white") || fnLower.contains("porcelain") || fnLower.contains("satin") {
+                    reflColor = Spectrumf(values: [0.9, 0.9, 0.9, 1.0])
+                    roughVal = 0.02
+                } else if fnLower.contains("metal") || fnLower.contains("chrome") || fnLower.contains("steel") {
+                    reflColor = Spectrumf(values: [0.7, 0.7, 0.7, 1.0])
+                    roughVal = 0.01
+                }
+                print("  [Measured] Approximating '\(fn)' as coateddiffuse reflectance=\(reflColor.toSIMD3()), roughness=\(roughVal)")
+            }
+            material = CoatedDiffuseMaterial(
+                reflectance: ConstantTexture(value: reflColor),
+                uRoughness: ConstantTexture(value: roughVal),
+                vRoughness: ConstantTexture(value: roughVal),
+                thickness: ConstantTexture(value: 0.01),
+                eta: ConstantTexture(value: 1.5),
+                albedo: ConstantTexture(value: Spectrumf(constant: 0.0)),
+                g: ConstantTexture(value: 0.0),
+                maxDepth: 10, nSamples: 1,
+                remapRoughness: true)
         } else {
             // Default to parsed reflectance if available
             if let paramsRefl = params["reflectance"] as? Spectrumf {
