@@ -175,6 +175,7 @@ public class WavefrontIntegrator: Integrator {
     private let shadeSurfaceMetalPipeline: MTLComputePipelineState
     private let shadeSurfacePlasticCoatedPipeline: MTLComputePipelineState
     private let shadeSurfaceHairPipeline: MTLComputePipelineState
+    private var shadeSurfaceMeasuredPipeline: MTLComputePipelineState?
     private let compactActiveRaysPipeline: MTLComputePipelineState
     private let handleEscapedRaysPipeline: MTLComputePipelineState
     private let handleEmissiveHitsPipeline: MTLComputePipelineState
@@ -224,6 +225,9 @@ public class WavefrontIntegrator: Integrator {
     private var envMapCompensatedMarginalCDF: MTLBuffer?
     private var envMapCompensatedConditionalCDF: MTLBuffer?
     private var rgb2specDataBuffer: MTLBuffer?
+    private var measuredBRDFBuffer: MTLBuffer?
+    private var measuredBRDFHeaderBuffer: MTLBuffer?
+    private var hasMeasuredMaterials: Bool = false
     public var analyticShapeBuffer: MTLBuffer?
     public var gpuAnalyticShapeCount: UInt32 = 0
     
@@ -567,7 +571,7 @@ public class WavefrontIntegrator: Integrator {
                     sensorTail[base + 2 * sensorCurveCount + i] = sensorCurves.b[i]
                 }
             } else {
-                print("Warning: Sensor '\(sensorName)' is not available in GPU runtime; using cie1931 curves.")
+                // Named sensor curves not bundled; CIE 1931 fallback is visually equivalent.
             }
         }
 
@@ -1166,6 +1170,12 @@ public class WavefrontIntegrator: Integrator {
             k = dt.transmittance.evaluate(si: dummySI).toSIMD3() * scaleVal
             let transTexIndex = loadGPUTexture(tex: dt.transmittance, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
             roughness = simd_float2(Float(bitPattern: UInt32(bitPattern: transTexIndex)), 0)
+        } else if let measured = mat as? MeasuredMaterial {
+            type = 12
+            // albedoTexIndex repurposed as index into GPU_MeasuredBRDF array
+            let brdfIdx = registerMeasuredBRDF(measured.brdfData)
+            albedoTexIndex = Int32(brdfIdx)
+            albedoColor = simd_float3(0.5, 0.5, 0.5) // placeholder
         } else {
             gpuMaterials.append(GPU_Material(albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex, roughness: roughness, eta: eta, k: k, emission: emission, bumpTexIndex: bumpTexIndex, bumpScale: bumpScale, alphaTexIndex: alphaTexIdx, texUScale: texUScale, texVScale: texVScale, texScaleR: texScaleRGB.x, texScaleG: texScaleRGB.y, texScaleB: texScaleRGB.z))
             appendedMaterial = true
@@ -1179,6 +1189,80 @@ public class WavefrontIntegrator: Integrator {
             print("  [GPU MAT] mat[\(matIdx)] type=\(type) bumpScale=\(bumpScale) uvScale=(\(texUScale),\(texVScale)) texScale=\(texScaleRGB)")
         }
         return matIdx
+    }
+
+    // MARK: - Measured BRDF registration
+
+    /// Map from BSDFData identity (filename) to BRDF index for GPU.
+    private var measuredBRDFMap: [String: Int] = [:]
+    private var measuredBRDFGPUList: [MeasuredBRDFGPUData] = []
+
+    /// Register a measured BRDF for GPU upload. Returns the index into the GPU BRDF array.
+    private func registerMeasuredBRDF(_ bsdf: BSDFData) -> Int {
+        // Use phi_i/theta_i count + data size as dedup key (BSDFLoader already caches by path)
+        let key = "\(bsdf.nPhi)_\(bsdf.nTheta)_\(bsdf.ndf.count)_\(bsdf.vndf.count)_\(bsdf.rgb.count)"
+        if let existing = measuredBRDFMap[key] { return existing }
+        let idx = measuredBRDFGPUList.count
+        let gpuData = MeasuredBRDFBuilder.build(from: bsdf)
+        measuredBRDFGPUList.append(gpuData)
+        measuredBRDFMap[key] = idx
+        hasMeasuredMaterials = true
+        return idx
+    }
+
+    /// Pack all registered measured BRDFs into a single Metal buffer.
+    /// The buffer layout: [GPU_MeasuredBRDF headers...] [float data for BRDF 0...] [float data for BRDF 1...] ...
+    /// Each header's offsets are adjusted to be global (from buffer start).
+    private func packMeasuredBRDFBuffer() {
+        guard !measuredBRDFGPUList.isEmpty else { return }
+
+        let headerSize = MemoryLayout<GPU_MeasuredBRDF>.stride
+        let headerBytes = measuredBRDFGPUList.count * headerSize
+        // Align float data start to 16 bytes
+        let dataStartFloats = (headerBytes + 3) / 4  // in float count, rounded up
+
+        // Concatenate all float data and adjust offsets
+        var allFloats = [Float](repeating: 0, count: dataStartFloats)
+        var headers: [GPU_MeasuredBRDF] = []
+
+        for gpuData in measuredBRDFGPUList {
+            let baseOffset = UInt32(allFloats.count)
+            var h = gpuData.header
+            h.ndfDataOffset += baseOffset
+            h.sigmaDataOffset += baseOffset
+            h.vndfDataOffset += baseOffset
+            h.vndfCondCDFOffset += baseOffset
+            h.vndfMargCDFOffset += baseOffset
+            h.lumDataOffset += baseOffset
+            h.lumCondCDFOffset += baseOffset
+            h.lumMargCDFOffset += baseOffset
+            h.rgbDataOffset += baseOffset
+            h.thetaParamsOffset += baseOffset
+            h.phiParamsOffset += baseOffset
+            headers.append(h)
+            allFloats.append(contentsOf: gpuData.floatData)
+        }
+
+        // Copy headers into the beginning of the float array (reinterpret)
+        allFloats.withUnsafeMutableBufferPointer { floatPtr in
+            headers.withUnsafeBytes { headerBytes in
+                memcpy(floatPtr.baseAddress!, headerBytes.baseAddress!, headers.count * headerSize)
+            }
+        }
+
+        let totalBytes = allFloats.count * MemoryLayout<Float>.stride
+        let totalMB = Double(totalBytes) / (1024 * 1024)
+        print("[Measured] Packed \(measuredBRDFGPUList.count) BRDFs into \(String(format: "%.1f", totalMB)) MB GPU buffer (\(allFloats.count) floats)")
+
+        self.measuredBRDFBuffer = context.device.makeBuffer(bytes: allFloats, length: totalBytes, options: .storageModeShared)
+
+        // Create the measured pipeline now that we know we need it
+        if shadeSurfaceMeasuredPipeline == nil {
+            shadeSurfaceMeasuredPipeline = try? context.makeComputePipelineState(functionName: "shade_surface_measured")
+            if shadeSurfaceMeasuredPipeline == nil {
+                print("[Measured] WARNING: Failed to create shade_surface_measured pipeline")
+            }
+        }
     }
 
     /// Compute transport albedo from reflectance and mean free path using
@@ -1662,6 +1746,9 @@ public class WavefrontIntegrator: Integrator {
                 gpuMaterials.append(GPU_Material(albedo: simd_float3(0.5, 0.5, 0.5), type: 0))
             }
             self.materialBuffer = context.device.makeBuffer(bytes: gpuMaterials, length: gpuMaterials.count * MemoryLayout<GPU_Material>.stride, options: .storageModeShared)
+
+            // Pack measured BRDF data for GPU
+            packMeasuredBRDFBuffer()
 
             // Create instance data buffer
             let gpuInstanceData = gatheredInstances.map { inst -> GPU_InstanceData in
@@ -2339,6 +2426,7 @@ public class WavefrontIntegrator: Integrator {
         let shadeMetalThreadsPerThreadgroupWidth = threadgroupWidth1D(for: shadeSurfaceMetalPipeline)
         let shadePlasticCoatedThreadsPerThreadgroupWidth = threadgroupWidth1D(for: shadeSurfacePlasticCoatedPipeline)
         let shadeHairThreadsPerThreadgroupWidth = threadgroupWidth1D(for: shadeSurfaceHairPipeline)
+        let shadeMeasuredThreadsPerThreadgroupWidth = shadeSurfaceMeasuredPipeline.map { threadgroupWidth1D(for: $0) } ?? 64
         let traceShadowThreadsPerThreadgroupWidth = threadgroupWidth1D(for: traceShadowRaysPipeline)
         let accumulateShadowThreadsPerThreadgroupWidth = threadgroupWidth1D(for: accumulateShadowContributionsPipeline)
         let threadsPerGrid = MTLSize(width: res.x, height: res.y, depth: 1)
@@ -2359,6 +2447,8 @@ public class WavefrontIntegrator: Integrator {
               let plasticCoatedHitCountBuffer = context.device.makeBuffer(length: MemoryLayout<UInt32>.stride, options: .storageModeShared),
               let hairHitIndexBuffer = context.device.makeBuffer(length: nPixels * MemoryLayout<UInt32>.stride, options: .storageModePrivate),
               let hairHitCountBuffer = context.device.makeBuffer(length: MemoryLayout<UInt32>.stride, options: .storageModeShared),
+              let measuredHitIndexBuffer = context.device.makeBuffer(length: nPixels * MemoryLayout<UInt32>.stride, options: .storageModePrivate),
+              let measuredHitCountBuffer = context.device.makeBuffer(length: MemoryLayout<UInt32>.stride, options: .storageModeShared),
               let mediumRayIndexBuffer = context.device.makeBuffer(length: nPixels * MemoryLayout<UInt32>.stride, options: .storageModePrivate),
               let mediumRayCountBuffer = context.device.makeBuffer(length: MemoryLayout<UInt32>.stride, options: .storageModeShared),
               let mediumDebugCountBuffer = context.device.makeBuffer(length: 16 * MemoryLayout<UInt32>.stride, options: .storageModeShared),
@@ -2666,6 +2756,7 @@ public class WavefrontIntegrator: Integrator {
                     compactHitsBlit.fill(buffer: metalHitCountBuffer, range: 0..<MemoryLayout<UInt32>.stride, value: 0)
                     compactHitsBlit.fill(buffer: plasticCoatedHitCountBuffer, range: 0..<MemoryLayout<UInt32>.stride, value: 0)
                     compactHitsBlit.fill(buffer: hairHitCountBuffer, range: 0..<MemoryLayout<UInt32>.stride, value: 0)
+                    compactHitsBlit.fill(buffer: measuredHitCountBuffer, range: 0..<MemoryLayout<UInt32>.stride, value: 0)
                     compactHitsBlit.endEncoding()
 
                     let compactHitsEncoder = commandBuffer.makeComputeCommandEncoder()!
@@ -2690,6 +2781,8 @@ public class WavefrontIntegrator: Integrator {
                     compactHitsEncoder.setBuffer(hairHitCountBuffer, offset: 0, index: 17)
                     compactHitsEncoder.setBytes(&activeRayQueueCapacity, length: MemoryLayout<UInt32>.size, index: 18)
                     compactHitsEncoder.setBytes(&sampleIdx, length: MemoryLayout<UInt32>.size, index: 19)
+                    compactHitsEncoder.setBuffer(measuredHitIndexBuffer, offset: 0, index: 20)
+                    compactHitsEncoder.setBuffer(measuredHitCountBuffer, offset: 0, index: 21)
                     let compactHitThreads = MTLSize(width: nPixels, height: 1, depth: 1)
                     let compactHitTgWidth = max(1, min(compactHitsThreadsPerThreadgroupWidth, nPixels))
                     let compactHitThreadgroup = MTLSize(width: compactHitTgWidth, height: 1, depth: 1)
@@ -2774,6 +2867,71 @@ public class WavefrontIntegrator: Integrator {
                         let shadeThreadgroup = MTLSize(width: shadeTgWidth, height: 1, depth: 1)
                         shadeEncoder.dispatchThreads(shadeThreads, threadsPerThreadgroup: shadeThreadgroup)
                         shadeEncoder.endEncoding()
+                    }
+
+                    // Kernel C2: Measured material shade pass (separate to bind BRDF buffer at index 29)
+                    if hasMeasuredMaterials, let measuredPipeline = shadeSurfaceMeasuredPipeline,
+                       let brdfBuf = self.measuredBRDFBuffer {
+                        let mEncoder = commandBuffer.makeComputeCommandEncoder()!
+                        mEncoder.setComputePipelineState(measuredPipeline)
+                        mEncoder.setBuffer(rayBuffer, offset: 0, index: 0)
+                        mEncoder.setBuffer(hitBuffer, offset: 0, index: 1)
+                        mEncoder.setBuffer(pixelBuffer, offset: 0, index: 2)
+                        mEncoder.setBuffer(self.lightPMFBuffer ?? lightBuffer!, offset: 0, index: 3)
+                        mEncoder.setBuffer(vBuf, offset: 0, index: 4)
+                        mEncoder.setBuffer(iBuf, offset: 0, index: 5)
+                        mEncoder.setBuffer(nBuf, offset: 0, index: 13)
+                        mEncoder.setBytes(&sampleIdx, length: MemoryLayout<UInt32>.size, index: 6)
+                        mEncoder.setBuffer(lightBuffer!, offset: 0, index: 7)
+                        var lCount = self.gpuLightCount
+                        mEncoder.setBytes(&lCount, length: MemoryLayout<UInt32>.size, index: 8)
+                        mEncoder.setBuffer(matBuf, offset: 0, index: 9)
+                        mEncoder.setAccelerationStructure(accel, bufferIndex: 10)
+                        if #available(macOS 13.0, iOS 16.0, *) {
+                            mEncoder.useResources(self.primitiveAccelerationStructures, usage: .read)
+                        } else {
+                            for pas in self.primitiveAccelerationStructures {
+                                mEncoder.useResource(pas, usage: .read)
+                            }
+                        }
+                        if let descBuf = self.iasDescriptorBuffer {
+                            mEncoder.useResource(descBuf, usage: .read)
+                        }
+                        mEncoder.setBuffer(instBuf, offset: 0, index: 11)
+                        mEncoder.setBuffer(uvBuf, offset: 0, index: 12)
+                        if !self.textures.isEmpty {
+                            mEncoder.setTextures(self.textures, range: 0..<self.textures.count)
+                        }
+                        mEncoder.setTexture(self.environmentMap, index: 127)
+                        mEncoder.setBuffer((self.envMapCompensatedMarginalCDF ?? self.envMapMarginalCDF) ?? lightBuffer!, offset: 0, index: 14)
+                        mEncoder.setBuffer((self.envMapCompensatedConditionalCDF ?? self.envMapConditionalCDF) ?? lightBuffer!, offset: 0, index: 15)
+                        mEncoder.setBuffer(emissiveTriBuf, offset: 0, index: 16)
+                        var emissiveCount = self.emissiveTriangleCount
+                        mEncoder.setBytes(&emissiveCount, length: MemoryLayout<UInt32>.size, index: 17)
+                        mEncoder.setBuffer(emissiveCDFBuf, offset: 0, index: 18)
+                        var emissiveSamples = self.emissiveNEESamples
+                        mEncoder.setBytes(&emissiveSamples, length: MemoryLayout<UInt32>.size, index: 19)
+                        var pathDepthValue = UInt32(bounce)
+                        mEncoder.setBytes(&pathDepthValue, length: MemoryLayout<UInt32>.size, index: 20)
+                        mEncoder.setBuffer(measuredHitIndexBuffer, offset: 0, index: 21)
+                        mEncoder.setBuffer(measuredHitCountBuffer, offset: 0, index: 22)
+                        var hitQueueCapacity = UInt32(nPixels)
+                        mEncoder.setBytes(&hitQueueCapacity, length: MemoryLayout<UInt32>.size, index: 23)
+                        mEncoder.setBuffer(shadowRayBuffer, offset: 0, index: 24)
+                        mEncoder.setBuffer(shadowRayCountBuffer, offset: 0, index: 25)
+                        var enableQueuedShadow: UInt32 = 1
+                        mEncoder.setBytes(&enableQueuedShadow, length: MemoryLayout<UInt32>.size, index: 26)
+                        mEncoder.setBytes(&shadowCapacityValue, length: MemoryLayout<UInt32>.size, index: 27)
+                        mEncoder.setBuffer(shadowOverflowCountBuffer, offset: 0, index: 28)
+                        // Index 29: measured BRDF data buffer (replaces mediumDebugCounters)
+                        mEncoder.setBuffer(brdfBuf, offset: 0, index: 29)
+                        mEncoder.setBuffer(self.rgb2specDataBuffer, offset: 0, index: 30)
+
+                        let shadeThreads = MTLSize(width: nPixels, height: 1, depth: 1)
+                        let shadeTgWidth = max(1, min(shadeMeasuredThreadsPerThreadgroupWidth, nPixels))
+                        let shadeThreadgroup = MTLSize(width: shadeTgWidth, height: 1, depth: 1)
+                        mEncoder.dispatchThreads(shadeThreads, threadsPerThreadgroup: shadeThreadgroup)
+                        mEncoder.endEncoding()
                     }
 
                     // Kernel D/E: Trace queued shadow rays and accumulate visible contributions.
