@@ -55,6 +55,9 @@ func materialFingerprint(_ mat: Material) -> String {
     if let m = mat as? HairMaterial {
         return "hair(\(textureFingerprint(m.sigmaA)),\(textureFingerprint(m.color)),\(textureFingerprint(m.eumelanin)),\(textureFingerprint(m.pheomelanin)),\(textureFingerprint(m.eta)),\(textureFingerprint(m.betaM)),\(textureFingerprint(m.betaN)),\(textureFingerprint(m.alpha)),\(base(m)))"
     }
+    if let m = mat as? SubsurfaceMaterial {
+        return "subsurface(\(textureFingerprint(m.reflectance)),\(textureFingerprint(m.mfp)),\(textureFingerprint(m.eta)),\(textureFingerprint(m.uRoughness)),\(textureFingerprint(m.vRoughness)),\(m.remapRoughness),\(m.scale.bitPattern),\(base(m)))"
+    }
 
     // Unknown material type — use identity (no dedup)
     return "unknown(\(ObjectIdentifier(mat)))"
@@ -237,6 +240,7 @@ func materialTypeName(_ mat: Material) -> String {
     case is CoatedDiffuseMaterial: return "coateddiffuse"
     case is CoatedConductorMaterial: return "coatedconductor"
     case is HairMaterial: return "hair"
+    case is SubsurfaceMaterial: return "subsurface"
     default: return "unknown"
     }
 }
@@ -325,6 +329,14 @@ func materialProperties(_ mat: Material, materialName: String? = nil) -> [SceneG
         if let pheomelanin = m.pheomelanin {
             props.append(SceneGraphProperty(key: "pheomelanin", value: describeTexture(pheomelanin)))
         }
+    } else if let m = mat as? SubsurfaceMaterial {
+        props.append(spectrumProp("reflectance", m.reflectance, materialName: materialName))
+        props.append(spectrumProp("mfp", m.mfp, materialName: materialName))
+        props.append(SceneGraphProperty(key: "eta", value: describeTexture(m.eta)))
+        props.append(SceneGraphProperty(key: "uRoughness", value: describeTexture(m.uRoughness)))
+        props.append(SceneGraphProperty(key: "vRoughness", value: describeTexture(m.vRoughness)))
+        props.append(SceneGraphProperty(key: "remapRoughness", value: "\(m.remapRoughness)"))
+        props.append(SceneGraphProperty(key: "scale", value: "\(m.scale)"))
     } else if let m = mat as? MixMaterial {
         props.append(SceneGraphProperty(key: "amount", value: describeTexture(m.amount)))
         props.append(SceneGraphProperty(key: "m1", value: materialTypeName(m.m1)))
@@ -393,6 +405,12 @@ func getMaterialColor(_ material: Material, propertyKey: String) -> (r: Float, g
         default: break
         }
     }
+    if let m = material as? SubsurfaceMaterial {
+        switch propertyKey {
+        case "reflectance": return extract(m.reflectance)
+        default: break
+        }
+    }
     return nil
 }
 
@@ -438,6 +456,11 @@ func setMaterialColor(_ material: Material, propertyKey: String, r: Float, g: Fl
         switch propertyKey {
         case "sigmaA": m.sigmaA = newTex; return true
         case "color": m.color = newTex; return true
+        default: break
+        }
+    } else if let m = material as? SubsurfaceMaterial {
+        switch propertyKey {
+        case "reflectance": m.reflectance = newTex; return true
         default: break
         }
     }

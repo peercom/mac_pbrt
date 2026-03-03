@@ -904,6 +904,15 @@ public class LoomWriter {
             w.writeUInt32(writeFloatTextureRef(m.betaM))
             w.writeUInt32(writeFloatTextureRef(m.betaN))
             w.writeUInt32(writeFloatTextureRef(m.alpha))
+        } else if let m = mat as? SubsurfaceMaterial {
+            w.writeUInt32(10)
+            w.writeUInt32(writeSpectrumTextureRef(m.reflectance))
+            w.writeUInt32(writeSpectrumTextureRef(m.mfp))
+            w.writeUInt32(writeFloatTextureRef(m.eta))
+            w.writeUInt32(writeFloatTextureRef(m.uRoughness))
+            w.writeUInt32(writeFloatTextureRef(m.vRoughness))
+            w.writeBool(m.remapRoughness)
+            w.writeFloat(m.scale)
         } else {
             // Unknown material → matte fallback
             w.writeUInt32(0)
@@ -1562,6 +1571,15 @@ public class LoomReader {
             let m1Idx = Int(r.readUInt32()), m2Idx = Int(r.readUInt32())
             let amtIdx = Int(r.readUInt32())
             mat = MixMaterial(m1: getMaterial(m1Idx) ?? MatteMaterial(kd: ConstantTexture(value: Spectrumf(constant: 0.5)), sigma: ConstantTexture(value: 0)), m2: getMaterial(m2Idx) ?? MatteMaterial(kd: ConstantTexture(value: Spectrumf(constant: 0.5)), sigma: ConstantTexture(value: 0)), amount: getFloatTex(amtIdx))
+        case 10: // subsurface
+            let refIdx = Int(r.readUInt32())
+            let mfpIdx = Int(r.readUInt32())
+            let etaIdx = Int(r.readUInt32())
+            let urIdx = Int(r.readUInt32())
+            let vrIdx = Int(r.readUInt32())
+            let remap = r.readBool()
+            let scale = r.readFloat()
+            mat = SubsurfaceMaterial(reflectance: getSpecTex(refIdx), mfp: getSpecTex(mfpIdx), eta: getFloatTex(etaIdx), uRoughness: getFloatTex(urIdx), vRoughness: getFloatTex(vrIdx), remapRoughness: remap, scale: scale)
         case 9: // hair
             let hasSigmaA = r.readBool()
             let sigmaA: Texture<Spectrumf>? = hasSigmaA ? getSpecTex(Int(r.readUInt32())) : nil

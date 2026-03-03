@@ -184,6 +184,37 @@ public struct ScaledBxDF: BxDF {
     }
 }
 
+public class SubsurfaceMaterial: Material {
+    public var displacement: Texture<Float>?
+    public var alphaTexture: Texture<Float>?
+    public var reflectance: Texture<Spectrumf>
+    public let mfp: Texture<Spectrumf>
+    public let eta: Texture<Float>
+    public let uRoughness: Texture<Float>
+    public let vRoughness: Texture<Float>
+    public let remapRoughness: Bool
+    public let scale: Float
+
+    public init(reflectance: Texture<Spectrumf>, mfp: Texture<Spectrumf>, eta: Texture<Float>,
+                uRoughness: Texture<Float>, vRoughness: Texture<Float>,
+                remapRoughness: Bool, scale: Float) {
+        self.reflectance = reflectance
+        self.mfp = mfp
+        self.eta = eta
+        self.uRoughness = uRoughness
+        self.vRoughness = vRoughness
+        self.remapRoughness = remapRoughness
+        self.scale = scale
+    }
+
+    public func computeBSDF(si: inout SurfaceInteraction) {
+        let bsdf = BSDF(si: si)
+        let r = reflectance.evaluate(si: si)
+        bsdf.add(LambertianReflection(r: r))
+        si.bsdf = bsdf
+    }
+}
+
 public class MixMaterial: Material {
     public var displacement: Texture<Float>?
     public var alphaTexture: Texture<Float>?

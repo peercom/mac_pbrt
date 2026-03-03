@@ -1069,6 +1069,30 @@ public class WavefrontIntegrator: Integrator {
             let e = hair.eta.evaluate(si: dummySI)
             gpuMaterials.append(GPU_Material(albedo: simd_float3(0,0,0), type: type, albedoTexIndex: -1, roughness: .zero, eta: .zero, k: .zero, emission: emission, sigmaA: sigA, betaM: bm, betaN: bn, hairEta: e, alpha: a, bumpTexIndex: bumpTexIndex, alphaTexIndex: alphaTexIdx))
             appendedMaterial = true
+        } else if let sss = mat as? SubsurfaceMaterial {
+            type = 10
+            let reflColor = evaluateOrDefault(sss.reflectance, si: dummySI)
+            albedoTexIndex = loadGPUTexture(tex: sss.reflectance, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
+            let mfpColor = sss.mfp.evaluate(si: dummySI).toSIMD3() * sss.scale
+            let etaVal = sss.eta.evaluate(si: dummySI)
+            albedoColor = computeTransportAlbedo(reflectance: reflColor, mfp: mfpColor, eta: etaVal)
+            var ur = sss.uRoughness.evaluate(si: dummySI)
+            var vr = sss.vRoughness.evaluate(si: dummySI)
+            if sss.remapRoughness {
+                ur = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: ur)
+                vr = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: vr)
+            }
+            roughness = simd_float2(ur, vr)
+            eta = simd_float3(etaVal, etaVal, etaVal)
+            k = simd_float3(1.0, 1.0, 1.0)
+            gpuMaterials.append(
+                GPU_Material(
+                    albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex,
+                    roughness: roughness, eta: eta, k: k, emission: emission,
+                    sigmaA: mfpColor, betaM: 0, betaN: 0,
+                    hairEta: 10, alpha: 1,
+                    bumpTexIndex: bumpTexIndex, alphaTexIndex: alphaTexIdx))
+            appendedMaterial = true
         } else {
             gpuMaterials.append(GPU_Material(albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex, roughness: roughness, eta: eta, k: k, emission: emission, bumpTexIndex: bumpTexIndex, alphaTexIndex: alphaTexIdx))
             appendedMaterial = true
@@ -1078,6 +1102,52 @@ public class WavefrontIntegrator: Integrator {
             gpuMaterials.append(GPU_Material(albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex, roughness: roughness, eta: eta, k: k, emission: emission, bumpTexIndex: bumpTexIndex, alphaTexIndex: alphaTexIdx))
         }
         return matIdx
+    }
+
+    /// Compute transport albedo from reflectance and mean free path using
+    /// the Christensen-Burley diffusion approximation (Grosjean's method).
+    private func computeTransportAlbedo(reflectance: simd_float3, mfp: simd_float3, eta: Float) -> simd_float3 {
+        // Diffuse Fresnel reflectance (Grosjean approximation)
+        let fdr = -1.440 / (eta * eta) + 0.710 / eta + 0.668 + 0.0636 * eta
+        let A = (1.0 + 3.0 * fdr) / (1.0 - 2.0 * fdr)
+
+        var result = simd_float3(0, 0, 0)
+        for ch in 0..<3 {
+            let R = min(max(reflectance[ch], 0.0), 0.999)
+            let m = mfp[ch]
+
+            // Very small mfp → pure diffuse (no subsurface effect)
+            if m < 1e-6 {
+                result[ch] = R
+                continue
+            }
+
+            // Bisection to invert diffusion reflectance Rd(a) ≈ R
+            var lo: Float = 0.0
+            var hi: Float = 1.0
+            for _ in 0..<32 {
+                let mid = 0.5 * (lo + hi)
+                let sigmaTPrime = 1.0 / max(m, 1e-10)
+                let sigmaSPrime = mid * sigmaTPrime
+                let sigmaA = sigmaTPrime - sigmaSPrime
+                let effectiveAlbedo = sigmaSPrime / max(sigmaTPrime, 1e-10)
+                let sqrtTerm = sqrt(3.0 * (1.0 - effectiveAlbedo))
+                let rd: Float
+                if sqrtTerm < 1e-8 {
+                    rd = 1.0
+                } else {
+                    rd = (effectiveAlbedo * 0.5) * (1.0 + exp(-4.0 / 3.0 * A * sqrtTerm)) / (A * sqrtTerm)
+                }
+                if rd < R {
+                    lo = mid
+                } else {
+                    hi = mid
+                }
+                _ = sigmaA  // suppress unused warning
+            }
+            result[ch] = min(0.5 * (lo + hi), 1.0)
+        }
+        return result
     }
 
     /// Cached instance data for a processed prototype (accel + metadata, without transform).

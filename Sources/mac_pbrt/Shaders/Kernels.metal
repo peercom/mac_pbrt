@@ -2550,7 +2550,7 @@ kernel void compact_surface_hits(
     } else if (mat.type == 3) { // Metal
         uint outIndex = atomic_fetch_add_explicit(&metalHitCount[0], 1u, memory_order_relaxed);
         metalHitIndices[outIndex] = index;
-    } else if (mat.type == 4 || mat.type == 7 || mat.type == 8) { // Plastic / Coated / CoatedConductor
+    } else if (mat.type == 4 || mat.type == 7 || mat.type == 8 || mat.type == 10) { // Plastic / Coated / CoatedConductor / Subsurface
         uint outIndex = atomic_fetch_add_explicit(&plasticCoatedHitCount[0], 1u, memory_order_relaxed);
         plasticCoatedHitIndices[outIndex] = index;
     } else if (mat.type == 6) { // Hair
@@ -5216,7 +5216,7 @@ kernel void shade_surface_plastic_coated(
         float3 wo = -ray.direction;
         float4 lambdaPDFLocal = ray.lambda.pdf;
         float etaMaterial = mat.eta.x;
-        if (mat.type == 7 || mat.type == 8) {
+        if (mat.type == 7 || mat.type == 8 || mat.type == 10) {
             float etaChromaticDelta = max(abs(mat.eta.x - mat.eta.y), abs(mat.eta.y - mat.eta.z));
             if (etaChromaticDelta > 1e-6f) {
                 lambdaPDFLocal = terminate_secondary_wavelengths(lambdaPDFLocal);
@@ -5247,7 +5247,7 @@ kernel void shade_surface_plastic_coated(
         int coatMaxDepth = max(1, int(round(mat.hairEta)));
         int coatNSamples = max(1, int(round(mat.alpha)));
         float3 diffuseReflectance = clamp(albedo, float3(0.0f), float3(1.0f));
-        float3 specularColor = (mat.type == 7 || mat.type == 8) ? float3(1.0f) : mat.k;
+        float3 specularColor = (mat.type == 7 || mat.type == 8 || mat.type == 10) ? float3(1.0f) : mat.k;
         // CoatedConductor (type 8) specific: conductor base params
         // albedo field stores conductor eta, k field stores conductor k,
         // emission.xy stores conductor base roughness
@@ -5401,7 +5401,7 @@ kernel void shade_surface_plastic_coated(
                 
                 if (mat.type == 8) {
                     f_diffuse = layered_bxdf_f_conductor(wo_l, wi_l, coatThickness, coatAlbedo, coatG, coatMaxDepth, coatNSamples, etaMaterial, conductorEta, conductorK, condAlphax, condAlphay, alphax, alphay, &rng_dl);
-                } else if (mat.type == 7) {
+                } else if (mat.type == 7 || mat.type == 10) {
                     f_diffuse = layered_bxdf_f(wo_l, wi_l, coatThickness, coatAlbedo, coatG, coatMaxDepth, coatNSamples, etaMaterial, diffuseReflectance, alphax, alphay, &rng_dl);
                     // p_diffuse and p_spec are implicit in the layered_bxdf_pdf
                 } else {
@@ -5438,7 +5438,7 @@ kernel void shade_surface_plastic_coated(
                     // Use the same structural mix for coated-diffuse/conductor NEE PDF evaluation.
                     if (mat.type == 8) {
                         bsdfPDF = layered_bxdf_pdf_conductor(wo_l, wi_l, coatThickness, coatAlbedo, coatG, coatMaxDepth, coatNSamples, etaMaterial, conductorEta, conductorK, condAlphax, condAlphay, alphax, alphay, &rng_dl);
-                    } else if (mat.type == 7) {
+                    } else if (mat.type == 7 || mat.type == 10) {
                         bsdfPDF = layered_bxdf_pdf(wo_l, wi_l, coatThickness, coatAlbedo, coatG, coatMaxDepth, coatNSamples, etaMaterial, diffuseReflectance, alphax, alphay, &rng_dl);
                     } else {
                         bsdfPDF = basePdf;
@@ -5530,7 +5530,7 @@ kernel void shade_surface_plastic_coated(
                             float bsdfPdf = layered_bxdf_pdf_conductor(wo_l, wi_l, coatThickness, coatAlbedo, coatG, coatMaxDepth, coatNSamples, etaMaterial, conductorEta, conductorK, condAlphax, condAlphay, alphax, alphay, &rng_dl);
                             float w_layered = p_light / max(1e-8f, p_light + bsdfPdf);
                             f_diffuse = layered_bxdf_f_conductor(wo_l, wi_l, coatThickness, coatAlbedo, coatG, coatMaxDepth, coatNSamples, etaMaterial, conductorEta, conductorK, condAlphax, condAlphay, alphax, alphay, &rng_dl) * w_layered;
-                        } else if (mat.type == 7) {
+                        } else if (mat.type == 7 || mat.type == 10) {
                             float bsdfPdf = layered_bxdf_pdf(wo_l, wi_l, coatThickness, coatAlbedo, coatG, coatMaxDepth, coatNSamples, etaMaterial, diffuseReflectance, alphax, alphay, &rng_dl);
                             float w_layered = p_light / max(1e-8f, p_light + bsdfPdf);
                             f_diffuse = layered_bxdf_f(wo_l, wi_l, coatThickness, coatAlbedo, coatG, coatMaxDepth, coatNSamples, etaMaterial, diffuseReflectance, alphax, alphay, &rng_dl) * w_layered;
@@ -5642,7 +5642,7 @@ kernel void shade_surface_plastic_coated(
             } else {
                 rays[index].active = false; return;
             }
-        } else if (mat.type == 7) {
+        } else if (mat.type == 7 || mat.type == 10) {
             f_bounce = layered_bxdf_sample_f(wo_l, &wi_l, &pdf, coatThickness, coatAlbedo, coatG, coatMaxDepth, coatNSamples, etaMaterial, diffuseReflectance, alphax, alphay, &rng);
             if (pdf > 0.0f && wi_l.z != 0.0f) {
                 wi = normalize(wi_l.x * ss + wi_l.y * ts + wi_l.z * nShade);
@@ -5705,7 +5705,7 @@ kernel void shade_surface_plastic_coated(
         float pdfForMIS = pdf;
         if (mat.type == 8) {
             pdfForMIS = layered_bxdf_pdf_conductor(wo_l, wi_l, coatThickness, coatAlbedo, coatG, coatMaxDepth, coatNSamples, etaMaterial, conductorEta, conductorK, condAlphax, condAlphay, alphax, alphay, &rng);
-        } else if (mat.type == 7) {
+        } else if (mat.type == 7 || mat.type == 10) {
             pdfForMIS = layered_bxdf_pdf(wo_l, wi_l, coatThickness, coatAlbedo, coatG, coatMaxDepth, coatNSamples, etaMaterial, diffuseReflectance, alphax, alphay, &rng);
         }
         if (!(pdfForMIS > 0.0f) || !isfinite(pdfForMIS)) {

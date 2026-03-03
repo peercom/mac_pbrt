@@ -116,15 +116,16 @@ public class SceneBuilder {
             let kr = getSpectrumTexture(name: "Kr", params: params, defaultVal: Spectrumf(constant: 1))
             material = MirrorMaterial(kr: kr)
         } else if type == "subsurface" {
-            let sigma = getFloatTexture(name: "sigma", params: params, defaultVal: 0.0)
-            if let texName = paramValue("reflectance", params: params) as? String, let tex = namedSpectrumTextures[texName] {
-                material = MatteMaterial(kd: tex, sigma: sigma)
-            } else if let val = paramValue("reflectance", params: params) as? Spectrumf {
-                material = MatteMaterial(kd: ConstantTexture(value: val), sigma: sigma)
-            } else {
-                let kd = getSpectrumTexture(name: "Kd", params: params, defaultVal: Spectrumf(constant: 0.5))
-                material = MatteMaterial(kd: kd, sigma: sigma)
-            }
+            let reflectance = getSpectrumTexture(name: "reflectance", params: params, defaultVal: Spectrumf(constant: 0.5))
+            let mfp = getSpectrumTexture(name: "mfp", params: params, defaultVal: Spectrumf(constant: 1.0))
+            let eta = getFloatTexture(name: "eta", params: params, defaultVal: 1.33)
+            let uRoughness = getFloatTexture(name: "uroughness", params: params, defaultVal: 0.0)
+            let vRoughness = getFloatTexture(name: "vroughness", params: params, defaultVal: 0.0)
+            let remap = (params["remaproughness"] as? Bool) ?? true
+            let scale = (params["scale"] as? Float) ?? 1.0
+            material = SubsurfaceMaterial(reflectance: reflectance, mfp: mfp, eta: eta,
+                                          uRoughness: uRoughness, vRoughness: vRoughness,
+                                          remapRoughness: remap, scale: scale)
         } else if type == "metal" {
             let eta = getSpectrumTexture(name: "eta", params: params, defaultVal: Spectrumf(values: [0.15, 0.15, 0.15, 1.0])) // copper-ish fallback
             let k = getSpectrumTexture(name: "k", params: params, defaultVal: Spectrumf(values: [3.0, 3.0, 3.0, 1.0]))
