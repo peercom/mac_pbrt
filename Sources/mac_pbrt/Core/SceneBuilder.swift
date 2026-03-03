@@ -142,7 +142,12 @@ public class SceneBuilder {
             let etaSpectrum = getSpectrumTexture(name: "eta", params: params, defaultVal: Spectrumf(constant: 1.5))
             let remap = (params["remaproughness"] as? Bool) ?? true
             material = GlassMaterial(kr: kr, kt: kt, uRoughness: uRoughness, vRoughness: vRoughness, index: index, etaSpectrum: etaSpectrum, remapRoughness: remap)
-        } else if type == "diffuse" || type == "matte" || type == "diffusetransmission" {
+        } else if type == "diffusetransmission" {
+            let reflectance = getSpectrumTexture(name: "reflectance", params: params, defaultVal: Spectrumf(constant: 0.5))
+            let transmittance = getSpectrumTexture(name: "transmittance", params: params, defaultVal: Spectrumf(constant: 0.5))
+            let scale = getFloatTexture(name: "scale", params: params, defaultVal: 1.0)
+            material = DiffuseTransmissionMaterial(reflectance: reflectance, transmittance: transmittance, scale: scale)
+        } else if type == "diffuse" || type == "matte" {
             var kd = getSpectrumTexture(name: "Kd", params: params, defaultVal: Spectrumf(constant: 0.5))
             if paramValue("Kd", params: params) == nil && paramValue("reflectance", params: params) != nil {
                 kd = getSpectrumTexture(name: "reflectance", params: params, defaultVal: Spectrumf(constant: 0.5))

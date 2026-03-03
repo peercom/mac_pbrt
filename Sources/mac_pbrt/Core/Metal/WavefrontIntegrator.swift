@@ -1093,6 +1093,14 @@ public class WavefrontIntegrator: Integrator {
                     hairEta: 10, alpha: 1,
                     bumpTexIndex: bumpTexIndex, alphaTexIndex: alphaTexIdx))
             appendedMaterial = true
+        } else if let dt = mat as? DiffuseTransmissionMaterial {
+            type = 11
+            let scaleVal = dt.scale.evaluate(si: dummySI)
+            albedoColor = evaluateOrDefault(dt.reflectance, si: dummySI) * scaleVal
+            albedoTexIndex = loadGPUTexture(tex: dt.reflectance, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
+            k = dt.transmittance.evaluate(si: dummySI).toSIMD3() * scaleVal
+            let transTexIndex = loadGPUTexture(tex: dt.transmittance, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
+            roughness = simd_float2(Float(bitPattern: UInt32(bitPattern: transTexIndex)), 0)
         } else {
             gpuMaterials.append(GPU_Material(albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex, roughness: roughness, eta: eta, k: k, emission: emission, bumpTexIndex: bumpTexIndex, alphaTexIndex: alphaTexIdx))
             appendedMaterial = true

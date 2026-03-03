@@ -215,6 +215,27 @@ public class SubsurfaceMaterial: Material {
     }
 }
 
+public class DiffuseTransmissionMaterial: Material {
+    public var displacement: Texture<Float>?
+    public var alphaTexture: Texture<Float>?
+    public var reflectance: Texture<Spectrumf>
+    public var transmittance: Texture<Spectrumf>
+    public let scale: Texture<Float>
+
+    public init(reflectance: Texture<Spectrumf>, transmittance: Texture<Spectrumf>, scale: Texture<Float>) {
+        self.reflectance = reflectance
+        self.transmittance = transmittance
+        self.scale = scale
+    }
+
+    public func computeBSDF(si: inout SurfaceInteraction) {
+        let bsdf = BSDF(si: si)
+        let r = reflectance.evaluate(si: si)
+        bsdf.add(LambertianReflection(r: r))
+        si.bsdf = bsdf
+    }
+}
+
 public class MixMaterial: Material {
     public var displacement: Texture<Float>?
     public var alphaTexture: Texture<Float>?

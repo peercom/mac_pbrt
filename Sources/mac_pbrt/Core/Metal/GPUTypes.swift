@@ -250,7 +250,7 @@ public struct GPU_EmissiveTriangle {
 
 public struct GPU_Material {
     public var albedo: simd_float3
-    public var type: Int32 // 0: Matte, 1: Mirror, 2: Glass/Dielectric, 3: Metal, 4: Plastic, 5: ThinDielectric, 6: Hair, 7: CoatedDiffuse, 8: CoatedConductor, 9: Mix, 10: Subsurface
+    public var type: Int32 // 0: Matte, 1: Mirror, 2: Glass/Dielectric, 3: Metal, 4: Plastic, 5: ThinDielectric, 6: Hair, 7: CoatedDiffuse, 8: CoatedConductor, 9: Mix, 10: Subsurface, 11: DiffuseTransmission
     public var albedoTexIndex: Int32
     public var roughness: simd_float2
     public var eta: simd_float3

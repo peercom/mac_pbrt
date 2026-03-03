@@ -6195,7 +6195,16 @@ kernel void shade_surface_matte(
         float4 texColor = textures[mat.albedoTexIndex].sample(textureSampler, hit_uv);
         albedo = texColor.rgb;
     }
-    
+    // DiffuseTransmission: sample transmittance texture into mat.k if present
+    if (mat.type == 11) {
+        int transTexIdx = as_type<int>(mat.roughness.x);
+        if (transTexIdx >= 0) {
+            constexpr sampler textureSampler(mag_filter::linear, min_filter::linear, mip_filter::linear, address::repeat);
+            float4 transTexColor = textures[transTexIdx].sample(textureSampler, hit_uv);
+            mat.k = transTexColor.rgb;
+        }
+    }
+
  // Matte (Diffuse)
         float3 radiance = float3(0, 0, 0);
 
@@ -6356,7 +6365,16 @@ kernel void shade_surface_matte(
                 Li = light.color;
                 dist = 1e30f;
             }
-            float cosTheta = max(0.0f, dot(n, L));
+            float nDotL = dot(n, L);
+            float cosTheta;
+            float3 bsdfColor;
+            if (mat.type == 11) {
+                cosTheta = abs(nDotL);
+                bsdfColor = (nDotL >= 0.0f) ? albedo : mat.k;
+            } else {
+                cosTheta = max(0.0f, nDotL);
+                bsdfColor = albedo;
+            }
             bool useMIS = (lights[i].type == 2 || lights[i].type == 6);
             float lightPDF = lightChoicePMF;
             if (lights[i].type == 2) lightPDF = p_light_infinite * lightChoicePMF;
@@ -6365,7 +6383,7 @@ kernel void shade_surface_matte(
             float bsdfPDF = useMIS ? p_bsdf : 0.0f;
             float4 r_u_shadow = max(ray.prevRU, float4(0.0f)) * bsdfPDF;
             float4 r_l_shadow = max(ray.prevRU, float4(0.0f)) * lightPDF;
-            float3 fCosWeighted = albedo * cosTheta * (1.0f / M_PI_F);
+            float3 fCosWeighted = bsdfColor * cosTheta * (1.0f / M_PI_F);
             float3 unoccluded = spectral_direct_estimate_runtime(ray.throughput.values, ray.lambda.lambda, ray.lambda.pdf, Li, fCosWeighted, rgb2specData);
 
             // DEBUG: capture after spectral estimate for spot light
@@ -6381,10 +6399,17 @@ kernel void shade_surface_matte(
                 }
             }
 
+            // For DiffuseTransmission (type 11) with light behind surface, flip normals for shadow origin
+            float3 shadow_geom_n = geom_n;
+            float3 shadow_n = n;
+            if (mat.type == 11 && nDotL < 0.0f) {
+                shadow_geom_n = -geom_n;
+                shadow_n = -n;
+            }
             float3 shadowOrigin;
             float3 shadowDirection;
             float shadowMaxDistance;
-            setup_shadow_segment(hit.p, geom_n, n, L, dist, hasLightEndpoint, lightPoint, lightNormal,
+            setup_shadow_segment(hit.p, shadow_geom_n, shadow_n, L, dist, hasLightEndpoint, lightPoint, lightNormal,
                                  shadowOrigin, shadowDirection, shadowMaxDistance);
 
             bool useQueuedShadow = (enableQueuedShadowRays != 0u);
@@ -6409,11 +6434,11 @@ kernel void shade_surface_matte(
                     shadowRay.direction = shadowDirection;
                     shadowRay.min_distance = 0.0f;
                     shadowRay.max_distance = shadowMaxDistance;
-                    
+
                     raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
                     typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
                     result = inter.intersect(shadowRay, accel, 0xFF);
-                    
+
                     if (result.type == raytracing::intersection_type::none) {
                         float denomMIS = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
                         radiance += unoccluded / denomMIS;
@@ -6524,35 +6549,75 @@ kernel void shade_surface_matte(
         float x_diff = r_diff * cos(theta_diff);
         float y_diff = r_diff * sin(theta_diff);
         float z_diff = sqrt(max(0.0f, 1.0f - x_diff * x_diff - y_diff * y_diff));
-        
+
+        // DiffuseTransmission (type 11): probabilistically choose reflect vs transmit
+        float3 f_bounce = albedo / M_PI_F;
+        bool isTransmission = false;
+        if (mat.type == 11) {
+            float3 transmittance = mat.k;
+            float rE = dot(albedo, float3(0.333f));
+            float tE = dot(transmittance, float3(0.333f));
+            float total = rE + tE;
+            if (total < 1e-7f) { rays[index].active = false; return; }
+            float rndChoice = rand_float(&rng);
+            isTransmission = (rndChoice < tE / total);
+            if (isTransmission) {
+                z_diff = -z_diff;
+                f_bounce = transmittance / M_PI_F;
+                float prob = tE / total;
+                f_bounce /= prob;
+            } else {
+                float prob = rE / total;
+                f_bounce = albedo / M_PI_F / prob;
+            }
+        }
+
         float3 ss = (abs(n.x) > 0.1f) ? normalize(cross(n, float3(0, 1, 0))) : normalize(cross(n, float3(1, 0, 0)));
         float3 ts = cross(n, ss);
-        
+
         float3 wi_l = float3(x_diff, y_diff, z_diff);
         float3 wi = normalize(wi_l.x * ss + wi_l.y * ts + wi_l.z * n);
-        
-        rays[index].origin = spawn_surface_ray_origin(hit.p, geom_n, n, wi);
+
+        // For transmission, spawn from back side
+        float3 bounce_geom_n = geom_n;
+        float3 bounce_n = n;
+        if (isTransmission) {
+            bounce_geom_n = -geom_n;
+            bounce_n = -n;
+        }
+        rays[index].origin = spawn_surface_ray_origin(hit.p, bounce_geom_n, bounce_n, wi);
         rays[index].direction = wi;
         rays[index].tMax = 1e30f;
         rays[index].lastSpecularBounce = 0;
-        rays[index].anyNonSpecularBounces = true; // Matte is always non-specular
+        rays[index].anyNonSpecularBounces = true; // Matte/DiffuseTransmission is always non-specular
 
-        float pdf = z_diff / M_PI_F; // cos(theta) / pi
+        float pdf = abs(z_diff) / M_PI_F; // cos(theta) / pi
         if (pdf <= 1e-6f) {
             rays[index].active = false;
             return;
         }
         rays[index].prevRU = ray.prevRU;
         rays[index].prevRL = ray.prevRU / max(pdf, 1e-8f);
-        
-        float3 f_bounce = albedo / M_PI_F;
+
+        // For non-type-11 (regular matte), f_bounce is already albedo/pi without prob adjustment
+        if (mat.type != 11) {
+            f_bounce = albedo / M_PI_F;
+        }
         rays[index].throughput.values *= sample_rgb_unbounded_spectrum_runtime(f_bounce, ray.lambda.lambda, rgb2specData) * abs(z_diff) / pdf;
-        
-        if (isnan(rays[index].throughput.values.x) || isnan(rays[index].throughput.values.y) || isnan(rays[index].throughput.values.z) || 
+
+        if (isnan(rays[index].throughput.values.x) || isnan(rays[index].throughput.values.y) || isnan(rays[index].throughput.values.z) ||
             isinf(rays[index].throughput.values.x) || isinf(rays[index].throughput.values.y) || isinf(rays[index].throughput.values.z)) {
             rays[index].active = false;
             return;
         }
+
+        // Medium switching on transmission
+        if (isTransmission) {
+            GPU_InstanceData bounce_inst = instanceData[hit.materialIndex];
+            bool entering = dot(ray.direction, geom_n) < 0.0f;
+            rays[index].mediumIndex = resolve_transmitted_medium(entering, ray.mediumIndex, bounce_inst.insideMediumIndex, bounce_inst.outsideMediumIndex);
+        }
+
         if (!apply_russian_roulette(&rng, pathDepth, &rays[index].throughput, rays[index].lambda.pdf)) {
             rays[index].active = false;
             return;

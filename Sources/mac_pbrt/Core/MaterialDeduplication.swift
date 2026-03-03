@@ -58,6 +58,9 @@ func materialFingerprint(_ mat: Material) -> String {
     if let m = mat as? SubsurfaceMaterial {
         return "subsurface(\(textureFingerprint(m.reflectance)),\(textureFingerprint(m.mfp)),\(textureFingerprint(m.eta)),\(textureFingerprint(m.uRoughness)),\(textureFingerprint(m.vRoughness)),\(m.remapRoughness),\(m.scale.bitPattern),\(base(m)))"
     }
+    if let m = mat as? DiffuseTransmissionMaterial {
+        return "diffusetransmission(\(textureFingerprint(m.reflectance)),\(textureFingerprint(m.transmittance)),\(textureFingerprint(m.scale)),\(base(m)))"
+    }
 
     // Unknown material type — use identity (no dedup)
     return "unknown(\(ObjectIdentifier(mat)))"
@@ -241,6 +244,7 @@ func materialTypeName(_ mat: Material) -> String {
     case is CoatedConductorMaterial: return "coatedconductor"
     case is HairMaterial: return "hair"
     case is SubsurfaceMaterial: return "subsurface"
+    case is DiffuseTransmissionMaterial: return "diffusetransmission"
     default: return "unknown"
     }
 }
@@ -337,6 +341,10 @@ func materialProperties(_ mat: Material, materialName: String? = nil) -> [SceneG
         props.append(SceneGraphProperty(key: "vRoughness", value: describeTexture(m.vRoughness)))
         props.append(SceneGraphProperty(key: "remapRoughness", value: "\(m.remapRoughness)"))
         props.append(SceneGraphProperty(key: "scale", value: "\(m.scale)"))
+    } else if let m = mat as? DiffuseTransmissionMaterial {
+        props.append(spectrumProp("reflectance", m.reflectance, materialName: materialName))
+        props.append(spectrumProp("transmittance", m.transmittance, materialName: materialName))
+        props.append(SceneGraphProperty(key: "scale", value: describeTexture(m.scale)))
     } else if let m = mat as? MixMaterial {
         props.append(SceneGraphProperty(key: "amount", value: describeTexture(m.amount)))
         props.append(SceneGraphProperty(key: "m1", value: materialTypeName(m.m1)))
@@ -411,6 +419,13 @@ func getMaterialColor(_ material: Material, propertyKey: String) -> (r: Float, g
         default: break
         }
     }
+    if let m = material as? DiffuseTransmissionMaterial {
+        switch propertyKey {
+        case "reflectance": return extract(m.reflectance)
+        case "transmittance": return extract(m.transmittance)
+        default: break
+        }
+    }
     return nil
 }
 
@@ -461,6 +476,12 @@ func setMaterialColor(_ material: Material, propertyKey: String, r: Float, g: Fl
     } else if let m = material as? SubsurfaceMaterial {
         switch propertyKey {
         case "reflectance": m.reflectance = newTex; return true
+        default: break
+        }
+    } else if let m = material as? DiffuseTransmissionMaterial {
+        switch propertyKey {
+        case "reflectance": m.reflectance = newTex; return true
+        case "transmittance": m.transmittance = newTex; return true
         default: break
         }
     }
