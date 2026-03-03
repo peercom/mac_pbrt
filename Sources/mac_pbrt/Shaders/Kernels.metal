@@ -1452,28 +1452,113 @@ inline float3 light_to_world_dir(GPU_Light light, float3 wLight) {
     return transpose(w2l) * wLight;
 }
 
-inline void sample_infinite_light(thread RNG* rng, float3 n, GPU_Light light, texture2d<float> envMap, device float *envMapMarginalCDF, device float *envMapConditionalCDF, thread float3& L, thread float3& Li, thread float& dist, thread float& p_light) {
+// Portal sampling helpers for infinite environment lights
+// Sample a uniform point on the portal quad (two-triangle decomposition)
+inline float3 sample_portal_point(thread RNG* rng, GPU_Light light) {
+    float u1 = rand_float(rng);
+    float u2 = rand_float(rng);
+    // Bilinear interpolation on quad: v0--v1 / v3--v2
+    return (1.0f - u1) * ((1.0f - u2) * light.portalV0 + u2 * light.portalV1)
+         + u1 * ((1.0f - u2) * light.portalV3 + u2 * light.portalV2);
+}
+
+// Compute the solid-angle PDF for a direction through the portal from hitP
+inline float portal_direction_pdf(float3 hitP, float3 dir, GPU_Light light) {
+    // Ray-plane intersection: t = dot(portalV0 - hitP, portalNormal) / dot(dir, portalNormal)
+    float denom = dot(dir, light.portalNormal);
+    if (abs(denom) < 1e-8f) return 0.0f;
+    float t = dot(light.portalV0 - hitP, light.portalNormal) / denom;
+    if (t <= 0.0f) return 0.0f;
+
+    float3 p = hitP + t * dir;
+
+    // Check if p is inside the quad by projecting onto the two edge vectors
+    float3 e1 = light.portalV1 - light.portalV0;
+    float3 e2 = light.portalV3 - light.portalV0;
+    float3 d = p - light.portalV0;
+    float u = dot(d, e1) / dot(e1, e1);
+    float v = dot(d, e2) / dot(e2, e2);
+    if (u < 0.0f || u > 1.0f || v < 0.0f || v > 1.0f) return 0.0f;
+
+    // Convert area PDF to solid-angle PDF: p_sa = d^2 / (cos_theta * area)
+    float dist2 = t * t; // |p - hitP|^2 = t^2 since dir is normalized
+    float cosTheta = abs(denom);
+    return dist2 / (cosTheta * light.portalArea);
+}
+
+inline void sample_infinite_light(thread RNG* rng, float3 n, GPU_Light light, texture2d<float> envMap, device float *envMapMarginalCDF, device float *envMapConditionalCDF, float3 hitP, thread float3& L, thread float3& Li, thread float& dist, thread float& p_light) {
     
     if (light.envMapSizeIntegral.z > 0.0f && envMapMarginalCDF && envMapConditionalCDF) {
-        // Alias Table Importance Sampling
-        float2 u = float2(rand_float(rng), rand_float(rng));
         int nx = (int)light.envMapSizeIntegral.x;
         int ny = (int)light.envMapSizeIntegral.y;
-        Sample2DResult sample2D = samplePiecewiseConstant2D(envMapMarginalCDF, ny, envMapConditionalCDF, nx, u);
-
-        float2 uv = sample2D.value;
-        float3 wLight = equal_area_square_to_sphere(uv);
-        L = normalize(light_to_world_dir(light, wLight));
-        p_light = sample2D.pdf / (4.0f * M_PI_F);
-        
-        if (p_light == 0.0f || isinf(p_light) || isnan(p_light)) {
-            Li = float3(0.0f);
-            return;
-        }
-        
         constexpr sampler linearSampler(coord::normalized, filter::linear, address::clamp_to_edge);
-        float4 texel = envMap.sample(linearSampler, uv);
-        Li = texel.xyz * light.color;
+
+        if (light.hasPortal && light.portalArea > 0.0f) {
+            // One-sample MIS: 50/50 portal vs env map CDF
+            float selectU = rand_float(rng);
+            if (selectU < 0.5f) {
+                // Portal branch: sample uniform point on portal quad
+                float3 portalP = sample_portal_point(rng, light);
+                float3 dir = normalize(portalP - hitP);
+                L = dir;
+
+                // Env map lookup
+                float3 wl = normalize((light.worldToLight * float4(dir, 0.0f)).xyz);
+                float2 uv = equal_area_sphere_to_square(wl);
+                float4 texel = envMap.sample(linearSampler, uv);
+                Li = texel.xyz * light.color;
+
+                // Portal solid-angle PDF
+                float portalPdf = portal_direction_pdf(hitP, dir, light);
+                // Env map PDF
+                int iy = min(max((int)floor(uv.y * ny), 0), ny - 1);
+                int ix = min(max((int)floor(uv.x * nx), 0), nx - 1);
+                float c0y = envMapMarginalCDF[iy];
+                float c1y = envMapMarginalCDF[iy + 1];
+                float pdfY = max(0.0f, (c1y - c0y) * ny);
+                int rowOffset = iy * (nx + 1);
+                float c0x = envMapConditionalCDF[rowOffset + ix];
+                float c1x = envMapConditionalCDF[rowOffset + ix + 1];
+                float pdfX = max(0.0f, (c1x - c0x) * nx);
+                float envPdf = (pdfX * pdfY) / (4.0f * M_PI_F);
+
+                p_light = 0.5f * portalPdf + 0.5f * envPdf;
+            } else {
+                // Env map CDF branch (existing logic)
+                float2 u = float2(rand_float(rng), rand_float(rng));
+                Sample2DResult sample2D = samplePiecewiseConstant2D(envMapMarginalCDF, ny, envMapConditionalCDF, nx, u);
+                float2 uv = sample2D.value;
+                float3 wLight = equal_area_square_to_sphere(uv);
+                L = normalize(light_to_world_dir(light, wLight));
+                float4 texel = envMap.sample(linearSampler, uv);
+                Li = texel.xyz * light.color;
+
+                float envPdf = sample2D.pdf / (4.0f * M_PI_F);
+                float portalPdf = portal_direction_pdf(hitP, L, light);
+                p_light = 0.5f * portalPdf + 0.5f * envPdf;
+            }
+
+            if (p_light <= 0.0f || isinf(p_light) || isnan(p_light)) {
+                Li = float3(0.0f);
+                return;
+            }
+        } else {
+            // No portal: standard env map importance sampling
+            float2 u = float2(rand_float(rng), rand_float(rng));
+            Sample2DResult sample2D = samplePiecewiseConstant2D(envMapMarginalCDF, ny, envMapConditionalCDF, nx, u);
+            float2 uv = sample2D.value;
+            float3 wLight = equal_area_square_to_sphere(uv);
+            L = normalize(light_to_world_dir(light, wLight));
+            p_light = sample2D.pdf / (4.0f * M_PI_F);
+
+            if (p_light == 0.0f || isinf(p_light) || isnan(p_light)) {
+                Li = float3(0.0f);
+                return;
+            }
+
+            float4 texel = envMap.sample(linearSampler, uv);
+            Li = texel.xyz * light.color;
+        }
     } else {
         // Fallback uniform sphere sampling for infinite lights.
         float u1 = rand_float(rng);
@@ -1841,7 +1926,8 @@ inline float infinite_light_direction_pdf(float3 wWorld,
                                           GPU_Light light,
                                           texture2d<float> envMap,
                                           device float *envMapMarginalCDF,
-                                          device float *envMapConditionalCDF) {
+                                          device float *envMapConditionalCDF,
+                                          float3 hitP) {
     if (light.type != 2) return 0.0f;
     if (is_null_texture(envMap)) return 0.0f;
     if (!envMapMarginalCDF || !envMapConditionalCDF) return 0.0f;
@@ -1868,8 +1954,13 @@ inline float infinite_light_direction_pdf(float3 wWorld,
     float c1x = envMapConditionalCDF[rowOffset + ix + 1];
     float pdfX = max(0.0f, (c1x - c0x) * nx);
 
-    float mapPdf = pdfX * pdfY;
-    return mapPdf / (4.0f * M_PI_F);
+    float envPdf = (pdfX * pdfY) / (4.0f * M_PI_F);
+
+    if (light.hasPortal && light.portalArea > 0.0f) {
+        float pPdf = portal_direction_pdf(hitP, normalize(wWorld), light);
+        return 0.5f * pPdf + 0.5f * envPdf;
+    }
+    return envPdf;
 }
 
 inline int resolve_transmitted_medium(bool entering, int currentMediumIndex, int insideMediumIndex, int outsideMediumIndex) {
@@ -2388,7 +2479,7 @@ kernel void handle_escaped_rays_queued(
         if (pathDepth == 0u || ray.lastSpecularBounce != 0u) {
             Le /= max(1e-8f, spectrum_average(r_u));
         } else {
-            float p_l = infinite_light_direction_pdf(ray.direction, light, envMap, envMapMarginalCDF, envMapConditionalCDF);
+            float p_l = infinite_light_direction_pdf(ray.direction, light, envMap, envMapMarginalCDF, envMapConditionalCDF, ray.prevSurfacePoint);
             float3 ctxN = ray.prevSurfaceNormal;
             float lightChoicePDF = (dot(ctxN, ctxN) > 1e-8f)
                 ? light_context_pmf_at(lightPMF, lightCount, lights, ray.prevSurfacePoint, normalize(ctxN), 0u, i)
@@ -2723,7 +2814,7 @@ kernel void process_medium_rays_queued(
                     if (l.type == 2) { // Infinite env light
                         float p_light_inf = 0.0f;
                         if (!is_null_texture(envMap)) {
-                            sample_infinite_light(&rng_local, float3(0,1,0), l, envMap, envMapMarginalCDF, envMapConditionalCDF, L_dir, Li, lightDist, p_light_inf);
+                            sample_infinite_light(&rng_local, float3(0,1,0), l, envMap, envMapMarginalCDF, envMapConditionalCDF, p, L_dir, Li, lightDist, p_light_inf);
                             p_light = p_light_inf;
                         } else {
                             Li = float3(0.0f);
@@ -2890,7 +2981,7 @@ kernel void process_medium_rays_queued(
             if (l.type == 2) { // Infinite env light
                 float p_light_inf = 0.0f;
                 if (!is_null_texture(envMap)) {
-                    sample_infinite_light(&rng_local, float3(0,1,0), l, envMap, envMapMarginalCDF, envMapConditionalCDF, L_dir, Li, lightDist, p_light_inf);
+                    sample_infinite_light(&rng_local, float3(0,1,0), l, envMap, envMapMarginalCDF, envMapConditionalCDF, p, L_dir, Li, lightDist, p_light_inf);
                     p_light = p_light_inf;
                 } else {
                     Li = float3(0.0f);
@@ -3456,7 +3547,7 @@ kernel void shade_surface_glass(
                     if (is_null_texture(envMap)) {
                         continue;
                     }
-                    sample_infinite_light(&rng_dl, n, light, envMap, envMapMarginalCDF, envMapConditionalCDF, L, Li, dist, p_light_infinite);
+                    sample_infinite_light(&rng_dl, n, light, envMap, envMapMarginalCDF, envMapConditionalCDF, hit.p, L, Li, dist, p_light_infinite);
                 } else if (light.type == 0) {
                     float3 toLight = light.position - hit.p;
                     dist = length(toLight);
@@ -4068,7 +4159,7 @@ kernel void shade_surface_metal(
                 if (is_null_texture(envMap)) {
                     continue;
                 }
-                sample_infinite_light(&rng_dl, n, light, envMap, envMapMarginalCDF, envMapConditionalCDF, L, Li, dist, p_light_infinite);
+                sample_infinite_light(&rng_dl, n, light, envMap, envMapMarginalCDF, envMapConditionalCDF, hit.p, L, Li, dist, p_light_infinite);
             } else if (light.type == 0) {
                 float3 toLight = light.position - hit.p;
                 dist = length(toLight);
@@ -5288,7 +5379,7 @@ kernel void shade_surface_plastic_coated(
                 if (is_null_texture(envMap)) {
                     continue;
                 }
-                sample_infinite_light(&rng_dl, n, light, envMap, envMapMarginalCDF, envMapConditionalCDF, L, Li, dist, p_light_infinite);
+                sample_infinite_light(&rng_dl, n, light, envMap, envMapMarginalCDF, envMapConditionalCDF, hit.p, L, Li, dist, p_light_infinite);
             } else if (light.type == 0) {
                 float3 toLight = light.position - hit.p;
                 dist = length(toLight);
@@ -5902,7 +5993,7 @@ kernel void shade_surface_hair(
 
             if (light.type == 2) {
                 if (is_null_texture(envMap)) continue;
-                sample_infinite_light(&rng_dl, n, light, envMap, envMapMarginalCDF, envMapConditionalCDF, L, Li, dist, p_light_infinite);
+                sample_infinite_light(&rng_dl, n, light, envMap, envMapMarginalCDF, envMapConditionalCDF, hit.p, L, Li, dist, p_light_infinite);
             } else if (light.type == 0) {
                 float3 toLight = light.position - hit.p;
                 dist = length(toLight);
@@ -6246,7 +6337,7 @@ kernel void shade_surface_matte(
                 if (is_null_texture(envMap)) {
                     continue;
                 }
-                sample_infinite_light(&rng_dl, n, light, envMap, envMapMarginalCDF, envMapConditionalCDF, L, Li, dist, p_light_infinite);
+                sample_infinite_light(&rng_dl, n, light, envMap, envMapMarginalCDF, envMapConditionalCDF, hit.p, L, Li, dist, p_light_infinite);
             } else if (light.type == 0) { // Point
                 float3 toLight = light.position - hit.p;
                 dist = length(toLight);

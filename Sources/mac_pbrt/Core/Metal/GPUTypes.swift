@@ -209,12 +209,24 @@ public struct GPU_Light {
     private var padding1: Bool = false
     private var padding2: Bool = false
     private var padding3: Bool = false
-    
-    public init(color: simd_float3, position: simd_float3, direction: simd_float3, type: Int32, 
-                worldToLight: simd_float4x4 = matrix_identity_float4x4, 
+    // Portal fields for infinite environment lights
+    public var portalV0: simd_float3 = .zero
+    public var portalV1: simd_float3 = .zero
+    public var portalV2: simd_float3 = .zero
+    public var portalV3: simd_float3 = .zero
+    public var portalNormal: simd_float3 = .zero
+    public var portalArea: Float = 0
+    public var hasPortal: Int32 = 0
+    public var portalPad: Int32 = 0
+
+    public init(color: simd_float3, position: simd_float3, direction: simd_float3, type: Int32,
+                worldToLight: simd_float4x4 = matrix_identity_float4x4,
                 coneAngles: simd_float2 = .zero, texIndex: Int32 = -1,
                 envMapSizeIntegral: simd_float3 = .zero,
-                phi: Float = 0, cosTheta_o: Float = 1, cosTheta_e: Float = 1, twoSided: Bool = false) {
+                phi: Float = 0, cosTheta_o: Float = 1, cosTheta_e: Float = 1, twoSided: Bool = false,
+                portalV0: simd_float3 = .zero, portalV1: simd_float3 = .zero,
+                portalV2: simd_float3 = .zero, portalV3: simd_float3 = .zero,
+                portalNormal: simd_float3 = .zero, portalArea: Float = 0, hasPortal: Int32 = 0) {
         self.worldToLight = worldToLight
         self.color = color
         self.position = position
@@ -227,6 +239,13 @@ public struct GPU_Light {
         self.cosTheta_o = cosTheta_o
         self.cosTheta_e = cosTheta_e
         self.twoSided = twoSided
+        self.portalV0 = portalV0
+        self.portalV1 = portalV1
+        self.portalV2 = portalV2
+        self.portalV3 = portalV3
+        self.portalNormal = portalNormal
+        self.portalArea = portalArea
+        self.hasPortal = hasPortal
     }
 }
 

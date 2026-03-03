@@ -1830,7 +1830,27 @@ public class WavefrontIntegrator: Integrator {
                     
                     let w2l = envLight.worldToLight.m.toSIMD4x4()
                     print("[DEBUG] Infinite light GPU_Light.color = \(lightL), envMapData = \(envMapData), hasEnvMap = \(self.environmentMap != nil)")
-                    return GPU_Light(color: lightL, position: simd_float3(0,0,0), direction: simd_float3(0,1,0), type: 2, worldToLight: w2l, envMapSizeIntegral: envMapData)
+                    // Encode portal data if available
+                    var pV0 = simd_float3.zero, pV1 = simd_float3.zero, pV2 = simd_float3.zero, pV3 = simd_float3.zero
+                    var pNormal = simd_float3.zero
+                    var pArea: Float = 0
+                    var pHasPortal: Int32 = 0
+                    if let imageLight = envLight as? ImageInfiniteLight,
+                       let verts = imageLight.portalVertices, verts.count == 4,
+                       let normal = imageLight.portalNormal,
+                       let area = imageLight.portalArea {
+                        pV0 = verts[0].toSIMD3()
+                        pV1 = verts[1].toSIMD3()
+                        pV2 = verts[2].toSIMD3()
+                        pV3 = verts[3].toSIMD3()
+                        pNormal = normal.toSIMD3()
+                        pArea = area
+                        pHasPortal = 1
+                        print("[DEBUG] Portal encoded: v0=\(pV0), v1=\(pV1), v2=\(pV2), v3=\(pV3), normal=\(pNormal), area=\(pArea)")
+                    }
+                    return GPU_Light(color: lightL, position: simd_float3(0,0,0), direction: simd_float3(0,1,0), type: 2, worldToLight: w2l, envMapSizeIntegral: envMapData,
+                                     portalV0: pV0, portalV1: pV1, portalV2: pV2, portalV3: pV3,
+                                     portalNormal: pNormal, portalArea: pArea, hasPortal: pHasPortal)
                 } else if let spot = light as? SpotLight {
                     let totalWidth = spot.cosTotalWidth
                     let falloffStart = spot.cosFalloffStart

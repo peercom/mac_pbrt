@@ -88,6 +88,11 @@ public class ImageInfiniteLight: EnvironmentLight {
 
     public var worldCenter: Point3f = Point3f(0, 0, 0)
     public var worldRadius: Float = 1.0
+
+    // Portal sampling: 4 world-space corners of a portal quad (window/opening)
+    public var portalVertices: [Point3f]?
+    public var portalNormal: Vector3f?
+    public var portalArea: Float?
     
     public let lightToWorld: Transform
     public let worldToLight: Transform
@@ -221,6 +226,20 @@ public class ImageInfiniteLight: EnvironmentLight {
         self.compensatedDistribution = PiecewiseConstant2D(data: compensated, nx: Int(res.x), ny: Int(res.y))
     }
     
+    /// Set portal quad vertices (4 world-space corners). Computes normal and area.
+    public func setPortal(vertices: [Point3f]) {
+        guard vertices.count == 4 else { return }
+        self.portalVertices = vertices
+        let e1 = vertices[1].toSIMD3() - vertices[0].toSIMD3()
+        let e2 = vertices[3].toSIMD3() - vertices[0].toSIMD3()
+        let crossProduct = simd_cross(e1, e2)
+        let area = simd_length(crossProduct)
+        let n = simd_normalize(crossProduct)
+        self.portalNormal = Vector3f(n.x, n.y, n.z)
+        self.portalArea = area
+        print("  [ImageInfiniteLight] Portal: area=\(area), normal=\(n)")
+    }
+
     public func unoccluded(scene: PBRTScene, p0: Interaction, p1: Interaction) -> Bool {
         return VisibilityTester(p0: p0, p1: p1).unoccluded(scene: scene)
     }

@@ -71,6 +71,15 @@ typedef struct {
   float cosTheta_o;
   float cosTheta_e;
   bool twoSided;
+  // Portal fields for infinite environment lights
+  simd_float3 portalV0;
+  simd_float3 portalV1;
+  simd_float3 portalV2;
+  simd_float3 portalV3;
+  simd_float3 portalNormal;
+  float portalArea;
+  int hasPortal;
+  int portalPad;
 } GPU_Light;
 
 typedef struct {

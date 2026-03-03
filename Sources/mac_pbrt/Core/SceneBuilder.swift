@@ -827,6 +827,47 @@ public class SceneBuilder {
             }
             
             return
+        case "loopsubdiv":
+            let nLevels = (params["levels"] as? Int) ?? (params["nlevels"] as? Int) ?? 3
+            guard let loopIndices = params["indices"] as? [Int],
+                  let loopPoints = params["P"] as? [Point3f] else {
+                print("Warning: Missing 'indices' or 'P' for loopsubdiv")
+                return
+            }
+            let mesh = loopSubdivide(
+                nLevels: nLevels,
+                indices: loopIndices,
+                points: loopPoints,
+                objectToWorld: currentTransform,
+                reverseOrientation: state.graphicsState.reverseOrientation
+            )
+
+            let matName = state.graphicsState.currentMaterial
+            let material = namedMaterials[matName] ?? makeMaterial(type: matName, params: [:])
+
+            var areaEmission: Spectrumf? = nil
+            var areaTwoSided = false
+            if let lightParams = state.graphicsState.currentAreaLight {
+                var L = (lightParams["L"] as? Spectrumf) ?? Spectrumf(constant: 400.0)
+                let scale = (lightParams["scale"] as? Float) ?? 1.0
+                L = L * lightScale(params: lightParams, paramName: "L", scale: scale)
+                areaEmission = L
+                areaTwoSided = (lightParams["twosided"] as? Bool) ?? false
+            }
+
+            let meshPrim = MeshPrimitive(mesh: mesh,
+                                         material: material,
+                                         objectToWorld: currentTransform,
+                                         worldToObject: currentTransform.inverse(),
+                                         areaLightEmission: areaEmission,
+                                         areaLightTwoSided: areaTwoSided)
+
+            if let activeInstance = activeInstanceName {
+                instancedPrimitives[activeInstance, default: []].append(meshPrim)
+            } else {
+                primitives.append(meshPrim)
+            }
+            return
         default:
             warnUnimplemented("Shape '\(type)'")
         }
@@ -916,6 +957,11 @@ public class SceneBuilder {
             }
             if let fn = filename {
                 let light = ImageInfiniteLight(lightToWorld: currentTransform, L: L * lightScale(params: params, paramName: "L", scale: scale), filename: fn)
+                // Parse portal quad vertices if specified
+                if let portalPts = params["portal"] as? [Point3f], portalPts.count == 4 {
+                    let worldPortal = portalPts.map { currentTransform.apply($0) }
+                    light.setPortal(vertices: worldPortal)
+                }
                 lights.append(light)
             } else {
                 L = L * lightScale(params: params, paramName: "L", scale: scale)
