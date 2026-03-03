@@ -457,6 +457,7 @@ public class PBRTParser {
             let name = parseString()
             let params = parseParamList()
             let matType = (params["type"] as? String) ?? "matte"
+            print("[MakeNamedMaterial] '\(name)' type='\(matType)'")
             let mat = builder.makeMaterial(type: matType, params: params)
             builder.namedMaterials[name] = mat
         case "NamedMaterial":

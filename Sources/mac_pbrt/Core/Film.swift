@@ -145,63 +145,55 @@ public class Film: @unchecked Sendable {
     /// Generates a display-ready Low Dynamic Range (LDR) representation of the Film.
     ///
     /// > Note: **UI Preview Semantics vs Metric Radiometric Export**
-    /// > This method applies a simple piece-wise OETF (Optical Electro-Transfer Function)
-    /// > and exposure tone-mapping to produce an 8-bit sRGB display preview.
+    /// > This method applies ACES filmic tone mapping (Narkowicz approximation,
+    /// > matching pbrt-v4 imgtool `--acesfilmic`) and sRGB encoding to produce an 8-bit display preview.
     /// > **It does not represent raw PBRT-equivalent radiometric output.**
     /// > To obtain reference metric outputs aligned with PBRT standards, utilize `makeHDRImage()`.
     public func makeImage(exposure: Float = 1.0) -> CGImage? {
         let width = fullResolution.x
         let height = fullResolution.y
-        var data = [UInt8]()
-        data.reserveCapacity(width * height * 4)
-        
-        for (index, pixel) in pixels.enumerated() {
+
+        // Use CGContext to create the image — it owns its pixel storage independently,
+        // avoiding CGDataProvider lifetime issues when Core Animation copies the image
+        // for display while the next progressive update replaces the renderedImage.
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
+        guard let ctx = CGContext(data: nil, width: width, height: height,
+                                  bitsPerComponent: 8, bytesPerRow: width * 4,
+                                  space: colorSpace, bitmapInfo: bitmapInfo) else { return nil }
+        guard let baseAddress = ctx.data else { return nil }
+        let buf = baseAddress.bindMemory(to: UInt8.self, capacity: width * height * 4)
+
+        @inline(__always) func acesFilmic(_ x: Float) -> Float {
+            let a: Float = 2.51, b: Float = 0.03, c: Float = 2.43, d: Float = 0.59, e: Float = 0.14
+            return min(max((x * (a * x + b)) / (x * (c * x + d) + e), 0), 1)
+        }
+
+        let pixelCount = min(pixels.count, width * height)
+        for index in 0..<pixelCount {
+            let pixel = pixels[index]
             let weight = weights[index]
             let normalizedPixel = weight > 0 ? (pixel * (1.0 / weight)) : pixel
-            
-            // Convert from configured film output color space to display-linear sRGB for UI preview.
+
             let converted = outputColorToLinearSRGB(simd_float3(normalizedPixel.values[0], normalizedPixel.values[1], normalizedPixel.values[2]),
                                                     from: outputColorSpaceName)
 
-            // Sanitize values
-            let valR = converted.x.isNaN || converted.x.isInfinite ? 0.0 : converted.x
-            let valG = converted.y.isNaN || converted.y.isInfinite ? 0.0 : converted.y
-            let valB = converted.z.isNaN || converted.z.isInfinite ? 0.0 : converted.z
-            
-            // Simple Exposure Tone Mapping
-            var r = 1.0 - exp(-valR * exposure)
-            var g = 1.0 - exp(-valG * exposure)
-            var b = 1.0 - exp(-valB * exposure)
-            
-            // PBRT-like sRGB output encoding (piecewise OETF).
-            r = linearToSRGB(r)
-            g = linearToSRGB(g)
-            b = linearToSRGB(b)
-            
-            data.append(UInt8(max(0, min(255, r * 255))))
-            data.append(UInt8(max(0, min(255, g * 255))))
-            data.append(UInt8(max(0, min(255, b * 255))))
-            data.append(255) // Alpha
+            var valR = converted.x.isNaN || converted.x.isInfinite ? 0.0 : max(0, converted.x) * exposure
+            var valG = converted.y.isNaN || converted.y.isInfinite ? 0.0 : max(0, converted.y) * exposure
+            var valB = converted.z.isNaN || converted.z.isInfinite ? 0.0 : max(0, converted.z) * exposure
+
+            valR = acesFilmic(valR)
+            valG = acesFilmic(valG)
+            valB = acesFilmic(valB)
+
+            let off = index * 4
+            buf[off]     = UInt8(max(0, min(255, linearToSRGB(valR) * 255)))
+            buf[off + 1] = UInt8(max(0, min(255, linearToSRGB(valG) * 255)))
+            buf[off + 2] = UInt8(max(0, min(255, linearToSRGB(valB) * 255)))
+            buf[off + 3] = 255
         }
 
-        let colorSpace = CGColorSpaceCreateDeviceRGB()
-        let bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue)
-        
-        guard let provider = CGDataProvider(data: Data(data) as CFData) else { return nil }
-        
-        return CGImage(
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bitsPerPixel: 32,
-            bytesPerRow: width * 4,
-            space: colorSpace,
-            bitmapInfo: bitmapInfo,
-            provider: provider,
-            decode: nil,
-            shouldInterpolate: false,
-            intent: .defaultIntent
-        )
+        return ctx.makeImage()
     }
 
     /// Generates a Metric Reference High Dynamic Range (HDR) representation of the Film.

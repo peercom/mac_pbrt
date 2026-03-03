@@ -74,7 +74,7 @@ public class DiffuseAreaLight: AreaLight {
     }
     
     public func L(it: Interaction, w: Vector3f) -> Spectrumf {
-        if !twoSided && it.n.toVector().dot(w) > 0 {
+        if !twoSided && it.n.toVector().dot(w) < 0 {
             return Spectrumf(constant: 0)
         }
         return Lemit

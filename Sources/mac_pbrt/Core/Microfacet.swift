@@ -85,8 +85,7 @@ public struct TrowbridgeReitzDistribution: MicrofacetDistribution {
     }
     
     public static func roughnessToAlpha(roughness: Float) -> Float {
-        let r = max(roughness, 1e-4)
-        return sqrt(r)
+        return sqrt(max(roughness, 0))
     }
     
     public var effectivelySmooth: Bool {

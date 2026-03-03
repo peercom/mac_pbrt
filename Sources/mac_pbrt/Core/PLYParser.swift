@@ -177,8 +177,8 @@ public class PLYParser {
                             case "nx": nx = val; hasNormal = true
                             case "ny": ny = val
                             case "nz": nz = val
-                            case "u", "s": u = val; hasUV = true
-                            case "v", "t": v = val
+                            case "u", "s", "texture_u": u = val; hasUV = true
+                            case "v", "t", "texture_v": v = val
                             default: break
                             }
                         }
@@ -304,8 +304,8 @@ public class PLYParser {
                             case "nx": nx = val; hasNormal = true
                             case "ny": ny = val
                             case "nz": nz = val
-                            case "u", "s": u = val; hasUV = true
-                            case "v", "t": v = val
+                            case "u", "s", "texture_u": u = val; hasUV = true
+                            case "v", "t", "texture_v": v = val
                             default: break
                             }
                         }

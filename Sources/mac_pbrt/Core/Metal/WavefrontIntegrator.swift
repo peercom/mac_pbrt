@@ -759,6 +759,14 @@ public class WavefrontIntegrator: Integrator {
             result.rgbScale = scaleVal
         }
 
+        // Debug: log non-default scales
+        if result.uScale != 1.0 || result.vScale != 1.0 {
+            print("  [GPU TEX] UV scale: (\(result.uScale), \(result.vScale)) for tex type \(type(of: tex))")
+        }
+        if result.rgbScale != simd_float3(1, 1, 1) {
+            print("  [GPU TEX] RGB scale: \(result.rgbScale) for tex type \(type(of: tex))")
+        }
+
         return result
     }
 
@@ -833,7 +841,7 @@ public class WavefrontIntegrator: Integrator {
             }
         }
 
-        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: texRes, height: texRes, mipmapped: false)
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm_srgb, width: texRes, height: texRes, mipmapped: false)
         desc.usage = .shaderRead
         desc.storageMode = .shared
 
@@ -842,7 +850,7 @@ public class WavefrontIntegrator: Integrator {
         let region = MTLRegionMake2D(0, 0, texRes, texRes)
         mtlTex.replace(region: region, mipmapLevel: 0, withBytes: ptr, bytesPerRow: texRes * 4)
 
-        print("[TextureCache] Baked procedural color texture \(texRes)x\(texRes) as rgba8Unorm (\(texRes * texRes * 4 / 1024) KB)")
+        print("[TextureCache] Baked procedural color texture \(texRes)x\(texRes) as rgba8Unorm_srgb (\(texRes * texRes * 4 / 1024) KB)")
         let targetIndex = Int32(textures.count)
         textures.append(mtlTex)
         return targetIndex
@@ -1166,6 +1174,10 @@ public class WavefrontIntegrator: Integrator {
         if !appendedMaterial {
             gpuMaterials.append(GPU_Material(albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex, roughness: roughness, eta: eta, k: k, emission: emission, bumpTexIndex: bumpTexIndex, bumpScale: bumpScale, alphaTexIndex: alphaTexIdx, texUScale: texUScale, texVScale: texVScale, texScaleR: texScaleRGB.x, texScaleG: texScaleRGB.y, texScaleB: texScaleRGB.z))
         }
+        // Debug: log non-default material texture params
+        if bumpScale != 1.0 || texUScale != 1.0 || texVScale != 1.0 || texScaleRGB != simd_float3(1, 1, 1) {
+            print("  [GPU MAT] mat[\(matIdx)] type=\(type) bumpScale=\(bumpScale) uvScale=(\(texUScale),\(texVScale)) texScale=\(texScaleRGB)")
+        }
         return matIdx
     }
 
@@ -1297,7 +1309,32 @@ public class WavefrontIntegrator: Integrator {
             if let meshNormals = mesh.n {
                 allNormals.append(contentsOf: meshNormals)
             } else {
-                allNormals.append(contentsOf: [Normal3f](repeating: Normal3f(0,1,0), count: mesh.p.count))
+                // Compute per-vertex normals from face geometry (area-weighted average)
+                var nx = [Float](repeating: 0, count: mesh.p.count)
+                var ny = [Float](repeating: 0, count: mesh.p.count)
+                var nz = [Float](repeating: 0, count: mesh.p.count)
+                let indices = mesh.vertexIndices
+                for f in stride(from: 0, to: indices.count, by: 3) {
+                    let i0 = indices[f], i1 = indices[f+1], i2 = indices[f+2]
+                    let p0 = mesh.p[i0], p1 = mesh.p[i1], p2 = mesh.p[i2]
+                    let ex = p1.x-p0.x, ey = p1.y-p0.y, ez = p1.z-p0.z
+                    let fx = p2.x-p0.x, fy = p2.y-p0.y, fz = p2.z-p0.z
+                    let cx = ey*fz - ez*fy, cy = ez*fx - ex*fz, cz = ex*fy - ey*fx
+                    for idx in [i0, i1, i2] {
+                        nx[idx] += cx; ny[idx] += cy; nz[idx] += cz
+                    }
+                }
+                var computedNormals = [Normal3f]()
+                computedNormals.reserveCapacity(mesh.p.count)
+                for i in 0..<mesh.p.count {
+                    let len = sqrt(nx[i]*nx[i] + ny[i]*ny[i] + nz[i]*nz[i])
+                    if len > 0 {
+                        computedNormals.append(Normal3f(nx[i]/len, ny[i]/len, nz[i]/len))
+                    } else {
+                        computedNormals.append(Normal3f(0, 1, 0))
+                    }
+                }
+                allNormals.append(contentsOf: computedNormals)
             }
             allIndices.append(contentsOf: mesh.vertexIndices.map { UInt32($0) })
             
@@ -1405,7 +1442,32 @@ public class WavefrontIntegrator: Integrator {
                 if let meshNormals = mesh.n {
                     allNormals.append(contentsOf: meshNormals)
                 } else {
-                    allNormals.append(contentsOf: [Normal3f](repeating: Normal3f(0,1,0), count: mesh.p.count))
+                    // Compute per-vertex normals from face geometry (area-weighted average)
+                    var cnx = [Float](repeating: 0, count: mesh.p.count)
+                    var cny = [Float](repeating: 0, count: mesh.p.count)
+                    var cnz = [Float](repeating: 0, count: mesh.p.count)
+                    let tIndices = mesh.vertexIndices
+                    for f in stride(from: 0, to: tIndices.count, by: 3) {
+                        let i0 = tIndices[f], i1 = tIndices[f+1], i2 = tIndices[f+2]
+                        let p0 = mesh.p[i0], p1 = mesh.p[i1], p2 = mesh.p[i2]
+                        let ex = p1.x-p0.x, ey = p1.y-p0.y, ez = p1.z-p0.z
+                        let fx = p2.x-p0.x, fy = p2.y-p0.y, fz = p2.z-p0.z
+                        let cx = ey*fz - ez*fy, cy = ez*fx - ex*fz, cz = ex*fy - ey*fx
+                        for idx in [i0, i1, i2] {
+                            cnx[idx] += cx; cny[idx] += cy; cnz[idx] += cz
+                        }
+                    }
+                    var computedNormals = [Normal3f]()
+                    computedNormals.reserveCapacity(mesh.p.count)
+                    for i in 0..<mesh.p.count {
+                        let len = sqrt(cnx[i]*cnx[i] + cny[i]*cny[i] + cnz[i]*cnz[i])
+                        if len > 0 {
+                            computedNormals.append(Normal3f(cnx[i]/len, cny[i]/len, cnz[i]/len))
+                        } else {
+                            computedNormals.append(Normal3f(0, 1, 0))
+                        }
+                    }
+                    allNormals.append(contentsOf: computedNormals)
                 }
                 allIndices.append(contentsOf: mesh.vertexIndices.map { UInt32($0) })
                 

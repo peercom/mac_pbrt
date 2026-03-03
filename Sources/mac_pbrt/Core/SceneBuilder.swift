@@ -463,7 +463,13 @@ public class SceneBuilder {
                 } else {
                     url = URL(fileURLWithPath: filename)
                 }
-                return ImageTexture<Spectrumf>(mapping: mapping, filename: url.path) { spec in spec }
+                let imgTex = ImageTexture<Spectrumf>(mapping: mapping, filename: url.path) { spec in spec }
+                if let scale = params["scale"] as? Float, scale != 1.0 {
+                    return ScaleTexture<Spectrumf>(tex: imgTex, scale: ConstantTexture(value: Spectrumf(constant: scale)), multiply: { a, b in a * b })
+                } else if let scaleSpec = params["scale"] as? Spectrumf {
+                    return ScaleTexture<Spectrumf>(tex: imgTex, scale: ConstantTexture(value: scaleSpec), multiply: { a, b in a * b })
+                }
+                return imgTex
             }
         } else if texClass == "constant" {
             if let value = params["value"] as? Spectrumf {
@@ -503,7 +509,11 @@ public class SceneBuilder {
                 } else {
                     url = URL(fileURLWithPath: filename)
                 }
-                return ImageTexture<Float>(mapping: mapping, filename: url.path) { spec in spec.values[0] }
+                let imgTex = ImageTexture<Float>(mapping: mapping, filename: url.path) { spec in spec.values[0] }
+                if let scale = params["scale"] as? Float, scale != 1.0 {
+                    return ScaleTexture<Float>(tex: imgTex, scale: ConstantTexture(value: scale), multiply: { a, b in a * b })
+                }
+                return imgTex
             }
         } else if texClass == "constant" {
             if let value = params["value"] as? Float {
@@ -952,24 +962,25 @@ public class SceneBuilder {
         }
     }
     
-    // PBRT-v4 explicitly normalizes light sources during creation by their photometric
-    // luminance. For RGB Illuminants (like D65), this is the color-space Y
-    // luminance multiplied by the D65 integral (106.856895). Without this, our
-    // sampled D65 illuminants are ~106x too bright for basic modeled lights.
-    // NOTE: In PBRT-v4 `SpectrumToPhotometric(RGBIlluminantSpectrum)` specifically ignores the 
-    // RGB amplitude and only evaluates `InnerProduct(&Spectra::Y(), &illuminant)`, which 
-    // ALWAYS equals `106.856895` for D65. Previously we mistakenly evaluated `y * 106` resulting in too dark logic.
+    // PBRT-v4 normalizes light sources by SpectrumToPhotometric(illuminant), which
+    // for RGBIlluminantSpectrum extracts just the D65 illuminant and computes
+    // InnerProduct(CIE_Y, D65) = sum_1nm(Y_bar(λ) * D65(λ)) ≈ 10567.08.
+    // This is NOT the same as CIE_Y_integral (sum of Y_bar alone = 106.857).
+    // The D65 values are normalized with D65(560nm) = 100, so the inner product
+    // with Y_bar is roughly 100× larger than CIE_Y_integral.
+    private static let spectrumToPhotometricD65: Float = 10567.084
+
     private func normalizeLightPower(_ spectrum: Spectrumf, _ originalScale: Float) -> Float {
-        return originalScale / 106.856895
+        return originalScale / Self.spectrumToPhotometricD65
     }
 
-    /// For blackbody spectra, fromInterleavedSpectrum already normalizes by CIE yIntegral (~106.856).
-    /// So we only need to apply the user's scale — no additional division by 106.856.
+    /// For blackbody spectra, fromInterleavedSpectrum already normalizes by the
+    /// photometric integral. So we only need to apply the user's scale.
     private func lightScale(params: [String: Any], paramName: String, scale: Float) -> Float {
         if params["__blackbody_\(paramName)"] != nil {
             return scale
         }
-        return scale / 106.856895
+        return scale / Self.spectrumToPhotometricD65
     }
 
     public func addLightSource(type: String, params: [String: Any]) {

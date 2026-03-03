@@ -3706,7 +3706,7 @@ kernel void shade_surface_glass(
 
                         raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
                         typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-                        result = inter.intersect(shadowRay, accel, 0xFF);
+                        result = inter.intersect(shadowRay, accel, 0xFD);
                         if (result.type == raytracing::intersection_type::none) {
                             float denom = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
                             radiance += unoccluded / denom;
@@ -3721,7 +3721,7 @@ kernel void shade_surface_glass(
 
                     raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
                     typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-                    result = inter.intersect(shadowRay, accel, 0xFF);
+                    result = inter.intersect(shadowRay, accel, 0xFD);
                     if (result.type == raytracing::intersection_type::none) {
                         float denom = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
                         radiance += unoccluded / denom;
@@ -4349,7 +4349,7 @@ kernel void shade_surface_metal(
                             
                             raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
                             typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-                            result = inter.intersect(shadowRay, accel, 0xFF);
+                            result = inter.intersect(shadowRay, accel, 0xFD);
                             
                             if (result.type == raytracing::intersection_type::none) {
                                 float denomMIS = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
@@ -4365,7 +4365,7 @@ kernel void shade_surface_metal(
                         
                         raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
                         typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-                        result = inter.intersect(shadowRay, accel, 0xFF);
+                        result = inter.intersect(shadowRay, accel, 0xFD);
                         
                         if (result.type == raytracing::intersection_type::none) {
                             float denomMIS = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
@@ -4429,7 +4429,7 @@ kernel void shade_surface_metal(
                                     
                                     raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
                                     typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-                                    result = inter.intersect(shadowRay, accel, 0xFF);
+                                    result = inter.intersect(shadowRay, accel, 0xFD);
                                     
                                     if (result.type == raytracing::intersection_type::none) {
                                         radiance += unoccludedEmit;
@@ -4444,7 +4444,7 @@ kernel void shade_surface_metal(
                                 
                                 raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
                                 typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-                                result = inter.intersect(shadowRay, accel, 0xFF);
+                                result = inter.intersect(shadowRay, accel, 0xFD);
                                 
                                 if (result.type == raytracing::intersection_type::none) {
                                     radiance += unoccludedEmit;
@@ -4877,16 +4877,12 @@ inline float3 layered_bxdf_sample_f(float3 wo, thread float3* wi_out, thread flo
         if (intf.isTransmission) {
             *wi_out = w;
             *pdf_out = pdf;
-            // Un-weight the throughput to return standard f: we accrued AbsCosTheta, so f represents throughput.
-            // PBRT: BSDFSample returns f = F / AbsCosTheta(wi_out) ??? Wait.
-            // Actually, if we're exiting, f accumulated during the walk is throughput.
-            // PBRT scale `f *= AbsCosTheta(bs->wi)` but then when exiting returns `f`.
-            // Wait, standard BSDF returns `f` such that Radiance = f * L * cosTheta.
-            // Because w exits, it must not carry the final interface cosine if standard BSDF returns non-cos-weighted f.
-            // BUT wait! Transport inside the layer scales by cosTheta. PBRT's LayeredBxDF::Sample_f returns `f` which includes the final interface transmission. But it then gets divided by AbsCosTheta outside? Let's assume returned f is just throughput / cosTheta.
-            return f / max(1e-8f, abs(w.z));
+            // PBRT v4 LayeredBxDF::Sample_f returns the accumulated walk throughput
+            // directly (without dividing by AbsCosTheta). The caller multiplies by
+            // AbsCosTheta(wi) / pdf, which supplies the missing exit cosine.
+            return f;
         }
-        
+
         f *= abs(intf.wi.z);
     }
     return float3(0.0f);
@@ -5121,7 +5117,8 @@ inline float3 layered_bxdf_sample_f_conductor(float3 wo, thread float3* wi_out, 
         if (intf.isTransmission) {
             *wi_out = w;
             *pdf_out = pdf;
-            return f / max(1e-8f, abs(w.z));
+            // PBRT v4: return accumulated throughput directly, caller applies exit cosine.
+            return f;
         }
 
         f *= abs(intf.wi.z);
@@ -5606,7 +5603,7 @@ kernel void shade_surface_plastic_coated(
                         
                         raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
                         typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-                        result = inter.intersect(shadowRay, accel, 0xFF);
+                        result = inter.intersect(shadowRay, accel, 0xFD);
                         
                         if (result.type == raytracing::intersection_type::none) {
                             float denomMIS = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
@@ -5622,7 +5619,7 @@ kernel void shade_surface_plastic_coated(
                     
                     raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
                     typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-                    result = inter.intersect(shadowRay, accel, 0xFF);
+                    result = inter.intersect(shadowRay, accel, 0xFD);
                     
                     if (result.type == raytracing::intersection_type::none) {
                         float denomMIS = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
@@ -5715,7 +5712,7 @@ kernel void shade_surface_plastic_coated(
                                 
                                 raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
                                 typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-                                result = inter.intersect(shadowRay, accel, 0xFF);
+                                result = inter.intersect(shadowRay, accel, 0xFD);
                                 
                                 if (result.type == raytracing::intersection_type::none) {
                                     radiance += unoccludedEmit;
@@ -5731,7 +5728,7 @@ kernel void shade_surface_plastic_coated(
                             
                             raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
                             typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-                            result = inter.intersect(shadowRay, accel, 0xFF);
+                            result = inter.intersect(shadowRay, accel, 0xFD);
                             
                             if (result.type == raytracing::intersection_type::none) {
                                 radiance += unoccludedEmit;
@@ -6111,7 +6108,7 @@ kernel void shade_surface_hair(
 
                     raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
                     typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-                    result = inter.intersect(shadowRay, accel, 0xFF);
+                    result = inter.intersect(shadowRay, accel, 0xFD);
                     if (result.type == raytracing::intersection_type::none) {
                         float denomMIS = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
                         radiance += unoccluded / denomMIS;
@@ -6126,7 +6123,7 @@ kernel void shade_surface_hair(
 
                 raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
                 typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-                result = inter.intersect(shadowRay, accel, 0xFF);
+                result = inter.intersect(shadowRay, accel, 0xFD);
                 if (result.type == raytracing::intersection_type::none) {
                     float denomMIS = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
                     radiance += unoccluded / denomMIS;
@@ -6567,7 +6564,7 @@ kernel void shade_surface_matte(
 
                     raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
                     typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-                    result = inter.intersect(shadowRay, accel, 0xFF);
+                    result = inter.intersect(shadowRay, accel, 0xFD);
 
                     if (result.type == raytracing::intersection_type::none) {
                         float denomMIS = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
@@ -6584,7 +6581,7 @@ kernel void shade_surface_matte(
                 
                 raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
                 typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-                result = inter.intersect(shadowRay, accel, 0xFF);
+                result = inter.intersect(shadowRay, accel, 0xFD);
                 
                 if (result.type == raytracing::intersection_type::none) {
                     float denomMIS = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
@@ -6635,7 +6632,7 @@ kernel void shade_surface_matte(
                             
                             raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
                             typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-                            result = inter.intersect(shadowRay, accel, 0xFF);
+                            result = inter.intersect(shadowRay, accel, 0xFD);
                             
                             if (result.type == raytracing::intersection_type::none) {
                                 radiance += unoccludedEmit;
@@ -6650,7 +6647,7 @@ kernel void shade_surface_matte(
                         
                         raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
                         typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-                        result = inter.intersect(shadowRay, accel, 0xFF);
+                        result = inter.intersect(shadowRay, accel, 0xFD);
                         
                         if (result.type == raytracing::intersection_type::none) {
                             radiance += unoccludedEmit;

@@ -93,7 +93,7 @@ struct FilmSettingsView: View {
                 TextField("Height:", value: $height, format: .number)
             }
             
-            Section(header: Text("Tone Mapping")) {
+            Section(header: Text("Tone Mapping (ACES Filmic)")) {
                 Slider(value: $exposure, in: 0.1...5.0, step: 0.1) {
                     Text("Exposure")
                 }

@@ -96,8 +96,8 @@ struct ContentView: View {
     @AppStorage("pixelSamples") private var samples: Int = 16
     @AppStorage("renderWidth") private var width: Int = 400
     @AppStorage("renderHeight") private var height: Int = 300
-    @AppStorage("exposure") private var exposure: Double = 1.0 / 106.856895
-    @AppStorage("exposureMigrationV2Complete") private var exposureMigrationV2Complete: Bool = false
+    @AppStorage("exposure") private var exposure: Double = 1.0
+    @AppStorage("exposureMigrationV3Complete") private var exposureMigrationV3Complete: Bool = false
     @AppStorage("renderEngine") private var renderEngine = "GPU"
     @State private var denoiserEnabled = false
     @AppStorage("maxDepth") private var maxBounceDepth: Int = 5
@@ -296,14 +296,11 @@ struct ContentView: View {
     // MARK: - Lifecycle
 
     private func applyExposureMigrationIfNeeded() {
-        guard !exposureMigrationV2Complete else { return }
-        let calibratedExposure = 1.0 / 106.856895
-        let isLegacyDefault = abs(exposure - 1.0) < 0.0001
-        let isClearlyLegacyOverbright = exposure > 0.1
-        if isLegacyDefault || isClearlyLegacyOverbright {
-            exposure = calibratedExposure
-        }
-        exposureMigrationV2Complete = true
+        guard !exposureMigrationV3Complete else { return }
+        // Migrate from v2 (exponential tonemap with 1/106.856895 default)
+        // to v3 (Reinhard tonemap with maxLuminance=1.0 default).
+        exposure = 1.0
+        exposureMigrationV3Complete = true
     }
 
     private func openSceneFile() {
