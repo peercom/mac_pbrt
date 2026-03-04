@@ -32,9 +32,10 @@ public struct GPU_Ray {
     public var prevSurfaceNormal: simd_float3
     public var prevRU: simd_float4
     public var prevRL: simd_float4
+    public var etaScale: Float
     public var lambda: GPU_SampledWavelengths
     
-    public init(origin: simd_float3, direction: simd_float3, prevSurfacePoint: simd_float3 = .zero, throughput: GPU_SampledSpectrum = GPU_SampledSpectrum(values: simd_float4(1,1,1,1)), tMax: Float, active: Bool, anyNonSpecularBounces: Bool = false, lastSpecularBounce: UInt32 = 1, mediumIndex: Int32 = -1, prevSurfaceNormal: simd_float3 = .zero, prevRU: simd_float4 = simd_float4(1, 1, 1, 1), prevRL: simd_float4 = simd_float4(1, 1, 1, 1), lambda: GPU_SampledWavelengths = GPU_SampledWavelengths()) {
+    public init(origin: simd_float3, direction: simd_float3, prevSurfacePoint: simd_float3 = .zero, throughput: GPU_SampledSpectrum = GPU_SampledSpectrum(values: simd_float4(1,1,1,1)), tMax: Float, active: Bool, anyNonSpecularBounces: Bool = false, lastSpecularBounce: UInt32 = 1, mediumIndex: Int32 = -1, prevSurfaceNormal: simd_float3 = .zero, prevRU: simd_float4 = simd_float4(1, 1, 1, 1), prevRL: simd_float4 = simd_float4(1, 1, 1, 1), etaScale: Float = 1.0, lambda: GPU_SampledWavelengths = GPU_SampledWavelengths()) {
         self.origin = origin
         self.direction = direction
         self.prevSurfacePoint = prevSurfacePoint
@@ -47,6 +48,7 @@ public struct GPU_Ray {
         self.prevSurfaceNormal = prevSurfaceNormal
         self.prevRU = prevRU
         self.prevRL = prevRL
+        self.etaScale = etaScale
         self.lambda = lambda
     }
 }
@@ -269,7 +271,7 @@ public struct GPU_EmissiveTriangle {
 
 public struct GPU_Material {
     public var albedo: simd_float3
-    public var type: Int32 // 0: Matte, 1: Mirror, 2: Glass/Dielectric, 3: Metal, 4: Plastic, 5: ThinDielectric, 6: Hair, 7: CoatedDiffuse, 8: CoatedConductor, 9: Mix, 10: Subsurface, 11: DiffuseTransmission
+    public var type: Int32 // 0: Matte, 1: Mirror, 2: Glass/Dielectric, 3: Metal, 4: Plastic, 5: ThinDielectric, 6: Hair, 7: CoatedDiffuse, 8: CoatedConductor, 9: Mix, 10: Subsurface, 11: DiffuseTransmission, 12: Measured
     public var albedoTexIndex: Int32
     public var roughness: simd_float2
     public var eta: simd_float3
@@ -354,3 +356,114 @@ public struct GPU_ShadowRay {
         self.lambda = lambda
     }
 }
+
+public struct GPU_MeasuredBRDF {
+    public var ndfDataOffset: UInt32
+    public var sigmaDataOffset: UInt32
+    public var vndfDataOffset: UInt32
+    public var vndfCondCDFOffset: UInt32
+    public var vndfMargCDFOffset: UInt32
+    public var lumDataOffset: UInt32
+    public var lumCondCDFOffset: UInt32
+    public var lumMargCDFOffset: UInt32
+    public var rgbDataOffset: UInt32
+    public var thetaParamsOffset: UInt32
+    public var phiParamsOffset: UInt32
+    public var ndfXSize: UInt32
+    public var ndfYSize: UInt32
+    public var vndfXSize: UInt32
+    public var vndfYSize: UInt32
+    public var lumXSize: UInt32
+    public var lumYSize: UInt32
+    public var nTheta: UInt32
+    public var nPhi: UInt32
+    public var isotropic: UInt32
+    public var phiStride: UInt32
+    public var thetaStride: UInt32
+    public var pad0: UInt32
+
+    public init(ndfDataOffset: UInt32 = 0, sigmaDataOffset: UInt32 = 0,
+                vndfDataOffset: UInt32 = 0, vndfCondCDFOffset: UInt32 = 0, vndfMargCDFOffset: UInt32 = 0,
+                lumDataOffset: UInt32 = 0, lumCondCDFOffset: UInt32 = 0, lumMargCDFOffset: UInt32 = 0,
+                rgbDataOffset: UInt32 = 0,
+                thetaParamsOffset: UInt32 = 0, phiParamsOffset: UInt32 = 0,
+                ndfXSize: UInt32 = 0, ndfYSize: UInt32 = 0,
+                vndfXSize: UInt32 = 0, vndfYSize: UInt32 = 0,
+                lumXSize: UInt32 = 0, lumYSize: UInt32 = 0,
+                nTheta: UInt32 = 0, nPhi: UInt32 = 0,
+                isotropic: UInt32 = 0, phiStride: UInt32 = 0, thetaStride: UInt32 = 0,
+                pad0: UInt32 = 0) {
+        self.ndfDataOffset = ndfDataOffset
+        self.sigmaDataOffset = sigmaDataOffset
+        self.vndfDataOffset = vndfDataOffset
+        self.vndfCondCDFOffset = vndfCondCDFOffset
+        self.vndfMargCDFOffset = vndfMargCDFOffset
+        self.lumDataOffset = lumDataOffset
+        self.lumCondCDFOffset = lumCondCDFOffset
+        self.lumMargCDFOffset = lumMargCDFOffset
+        self.rgbDataOffset = rgbDataOffset
+        self.thetaParamsOffset = thetaParamsOffset
+        self.phiParamsOffset = phiParamsOffset
+        self.ndfXSize = ndfXSize
+        self.ndfYSize = ndfYSize
+        self.vndfXSize = vndfXSize
+        self.vndfYSize = vndfYSize
+        self.lumXSize = lumXSize
+        self.lumYSize = lumYSize
+        self.nTheta = nTheta
+        self.nPhi = nPhi
+        self.isotropic = isotropic
+        self.phiStride = phiStride
+        self.thetaStride = thetaStride
+        self.pad0 = pad0
+    }
+}
+
+public struct GPU_SPPMVisiblePoint {
+    public var position: simd_float3
+    public var searchRadius: Float
+    public var normal: simd_float3
+    public var N: Float
+    public var wo: simd_float3
+    public var M: Float
+    public var throughput: simd_float4
+    public var lambda: GPU_SampledWavelengths
+    public var materialIndex: Int32
+    public var valid: Int32
+    public var uv: simd_float2
+    public var tau: simd_float3
+    public var pad0: Float
+    public var phi_x: Float
+    public var phi_y: Float
+    public var phi_z: Float
+    public var pad1: Float
+
+    public init() {
+        self.position = .zero
+        self.searchRadius = 0
+        self.normal = .zero
+        self.N = 0
+        self.wo = .zero
+        self.M = 0
+        self.throughput = .zero
+        self.lambda = GPU_SampledWavelengths()
+        self.materialIndex = 0
+        self.valid = 0
+        self.uv = .zero
+        self.tau = .zero
+        self.pad0 = 0
+        self.phi_x = 0
+        self.phi_y = 0
+        self.phi_z = 0
+        self.pad1 = 0
+    }
+}
+
+public struct GPU_SPPMHashCell {
+    public var head: Int32
+
+    public init() {
+        self.head = -1
+    }
+}
+

@@ -25,6 +25,7 @@ typedef struct {
   simd_float3 prevSurfaceNormal;
   simd_float4 prevRU;
   simd_float4 prevRL;
+  float etaScale;
   GPU_SampledWavelengths lambda;
 } GPU_Ray;
 
@@ -94,7 +95,7 @@ typedef struct {
 typedef struct {
   simd_float3 albedo;
   int type;           // 0: Matte, 1: Mirror, 2: Glass, 3: Metal, 4: Plastic, 5:
-                      // ThinDielectric, 6: Hair, 7: CoatedDiffuse, 8: CoatedConductor, 9: Mix, 10: Subsurface, 11: DiffuseTransmission
+                      // ThinDielectric, 6: Hair, 7: CoatedDiffuse, 8: CoatedConductor, 9: Mix, 10: Subsurface, 11: DiffuseTransmission, 12: Measured
   int albedoTexIndex; // -1 if unused
   simd_float2 roughness;
   simd_float3 eta;
@@ -171,5 +172,55 @@ typedef struct {
   simd_float4 r_l;
   GPU_SampledWavelengths lambda;
 } GPU_ShadowRay;
+
+typedef struct {
+  unsigned int ndfDataOffset;
+  unsigned int sigmaDataOffset;
+  unsigned int vndfDataOffset;
+  unsigned int vndfCondCDFOffset;
+  unsigned int vndfMargCDFOffset;
+  unsigned int lumDataOffset;
+  unsigned int lumCondCDFOffset;
+  unsigned int lumMargCDFOffset;
+  unsigned int rgbDataOffset;
+  unsigned int thetaParamsOffset;
+  unsigned int phiParamsOffset;
+  unsigned int ndfXSize;
+  unsigned int ndfYSize;
+  unsigned int vndfXSize;
+  unsigned int vndfYSize;
+  unsigned int lumXSize;
+  unsigned int lumYSize;
+  unsigned int nTheta;
+  unsigned int nPhi;
+  unsigned int isotropic;
+  unsigned int phiStride;
+  unsigned int thetaStride;
+  unsigned int pad0;
+} GPU_MeasuredBRDF;
+
+typedef struct {
+    simd_float3 position;
+    float searchRadius;
+    simd_float3 normal;
+    float N;               // accumulated photon count
+    simd_float3 wo;
+    float M;               // new photons this iteration
+    simd_float4 throughput; // spectral 4-channel camera throughput
+    GPU_SampledWavelengths lambda;
+    int materialIndex;
+    int valid;
+    simd_float2 uv;
+    simd_float3 tau;        // accumulated flux (RGB)
+    float pad0;
+    float phi_x;            // new flux this iteration (separate floats for atomic addressability)
+    float phi_y;
+    float phi_z;
+    float pad1;
+} GPU_SPPMVisiblePoint;
+
+typedef struct {
+    int head;               // linked list head (-1 = empty)
+} GPU_SPPMHashCell;
 
 #endif /* ShaderTypes_h */
