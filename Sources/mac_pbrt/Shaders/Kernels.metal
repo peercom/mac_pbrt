@@ -8335,11 +8335,12 @@ kernel void sppm_trace_photons(
     constant uint &maxDepth                      [[buffer(22)]],
     device GPU_AnalyticShape *analyticShapes     [[buffer(23)]],
     constant uint &numAnalyticShapes             [[buffer(24)]],
+    constant uint &nPhotons                      [[buffer(25)]],
     array<texture2d<float>, 127> textures        [[texture(0)]],
     texture2d<float> envMap                      [[texture(127)]],
     uint tid [[thread_position_in_grid]]
 ) {
-    if (tid >= nPixels) return; // nPhotons = nPixels by default
+    if (tid >= nPhotons) return;
     if (lightCount == 0 && emissiveTriangleCount == 0) return;
 
     RNG rng;

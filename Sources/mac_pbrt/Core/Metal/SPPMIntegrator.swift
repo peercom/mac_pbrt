@@ -367,6 +367,8 @@ public class SPPMIntegrator: Integrator {
                     enc.setBytes(&maxDepthVal, length: MemoryLayout<UInt32>.stride, index: 22)
                     enc.setBuffer(analyticBuf, offset: 0, index: 23)
                     enc.setBytes(&analyticShapeCount, length: MemoryLayout<UInt32>.stride, index: 24)
+                    var nPhotonsVal = UInt32(photonsPerIteration)
+                    enc.setBytes(&nPhotonsVal, length: MemoryLayout<UInt32>.stride, index: 25)
 
                     if !textureArray.isEmpty {
                         enc.setTextures(textureArray, range: 0..<min(textureArray.count, 127))

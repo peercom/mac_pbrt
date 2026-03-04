@@ -1312,7 +1312,7 @@ public class WavefrontIntegrator: Integrator {
     }
 
     /// Cached instance data for a processed prototype (accel + metadata, without transform).
-    typealias PrototypeInstanceEntry = (accel: MTLAccelerationStructure, vertexOffset: UInt32, indexOffset: UInt32, materialIndex: Int32, insideMediumIndex: Int32, outsideMediumIndex: Int32, areaLightTwoSided: Bool)
+    typealias PrototypeInstanceEntry = (accel: MTLAccelerationStructure, vertexOffset: UInt32, indexOffset: UInt32, indexCount: UInt32, materialIndex: Int32, insideMediumIndex: Int32, outsideMediumIndex: Int32, areaLightTwoSided: Bool)
 
     func collectPrimitives(primitive: Primitive,
                                    allVertices: inout [Point3f],
@@ -1325,7 +1325,7 @@ public class WavefrontIntegrator: Integrator {
                                    textures: inout [MTLTexture],
                                    textureMap: inout [String: Int32],
                                    textureLoader: MTKTextureLoader,
-                                   instances: inout [(accel: MTLAccelerationStructure, transform: Transform, vertexOffset: UInt32, indexOffset: UInt32, materialIndex: Int32, insideMediumIndex: Int32, outsideMediumIndex: Int32, areaLightTwoSided: Bool)],
+                                   instances: inout [(accel: MTLAccelerationStructure, transform: Transform, vertexOffset: UInt32, indexOffset: UInt32, indexCount: UInt32, materialIndex: Int32, insideMediumIndex: Int32, outsideMediumIndex: Int32, areaLightTwoSided: Bool)],
                                    instanceTransform: Transform = Transform(),
                                    prototypeCache: inout [ObjectIdentifier: [PrototypeInstanceEntry]]) {
 
@@ -1352,7 +1352,7 @@ public class WavefrontIntegrator: Integrator {
             if let cachedEntries = prototypeCache[protoId] {
                 // Reuse previously processed prototype — just add new instances with this transform
                 for entry in cachedEntries {
-                    instances.append((accel: entry.accel, transform: composedTransform, vertexOffset: entry.vertexOffset, indexOffset: entry.indexOffset, materialIndex: entry.materialIndex, insideMediumIndex: entry.insideMediumIndex, outsideMediumIndex: entry.outsideMediumIndex, areaLightTwoSided: entry.areaLightTwoSided))
+                    instances.append((accel: entry.accel, transform: composedTransform, vertexOffset: entry.vertexOffset, indexOffset: entry.indexOffset, indexCount: entry.indexCount, materialIndex: entry.materialIndex, insideMediumIndex: entry.insideMediumIndex, outsideMediumIndex: entry.outsideMediumIndex, areaLightTwoSided: entry.areaLightTwoSided))
                 }
             } else if allVertices.count > maxVertices {
                 // Budget exceeded — skip this prototype to prevent OOM
@@ -1370,7 +1370,7 @@ public class WavefrontIntegrator: Integrator {
                 var cached: [PrototypeInstanceEntry] = []
                 for i in instancesBefore..<instancesAfter {
                     let inst = instances[i]
-                    cached.append((accel: inst.accel, vertexOffset: inst.vertexOffset, indexOffset: inst.indexOffset, materialIndex: inst.materialIndex, insideMediumIndex: inst.insideMediumIndex, outsideMediumIndex: inst.outsideMediumIndex, areaLightTwoSided: inst.areaLightTwoSided))
+                    cached.append((accel: inst.accel, vertexOffset: inst.vertexOffset, indexOffset: inst.indexOffset, indexCount: inst.indexCount, materialIndex: inst.materialIndex, insideMediumIndex: inst.insideMediumIndex, outsideMediumIndex: inst.outsideMediumIndex, areaLightTwoSided: inst.areaLightTwoSided))
                 }
                 prototypeCache[protoId] = cached
                 let addedVerts = allVertices.count - vertsBefore
@@ -1440,7 +1440,7 @@ public class WavefrontIntegrator: Integrator {
             let insideMediumIndex = mediumNameToSlot[meshPrim.insideMedium] ?? -1
             let outsideMediumIndex = mediumNameToSlot[meshPrim.outsideMedium] ?? -1
             let finalTransform = instanceTransform * meshPrim.objectToWorld
-            instances.append((accel: buildResult.accel, transform: finalTransform, vertexOffset: vOffset, indexOffset: iOffset, materialIndex: matIdx, insideMediumIndex: insideMediumIndex, outsideMediumIndex: outsideMediumIndex, areaLightTwoSided: meshPrim.areaLightTwoSided))
+            instances.append((accel: buildResult.accel, transform: finalTransform, vertexOffset: vOffset, indexOffset: iOffset, indexCount: UInt32(mesh.vertexIndices.count), materialIndex: matIdx, insideMediumIndex: insideMediumIndex, outsideMediumIndex: outsideMediumIndex, areaLightTwoSided: meshPrim.areaLightTwoSided))
         } else if let geo = primitive as? GeometricPrimitive {
             var matIdx: Int32 = -1
             if let mat = geo.material {
@@ -1510,7 +1510,7 @@ public class WavefrontIntegrator: Integrator {
                 // For analytic shapes, encode the analytic index into the Instance UserID mask.
                 // We use vertexOffset to store this since it isn't a triangle mesh.
                 let twoSidedAreaLight = geo.areaLight != nil ? (geo.areaLight as! DiffuseAreaLight).twoSided : false
-                instances.append((accel: buildResult.accel, transform: instanceTransform, vertexOffset: 0x8000_0000 | analyticIdx, indexOffset: 0, materialIndex: matIdx, insideMediumIndex: insideMediumIndex, outsideMediumIndex: outsideMediumIndex, areaLightTwoSided: twoSidedAreaLight))
+                instances.append((accel: buildResult.accel, transform: instanceTransform, vertexOffset: 0x8000_0000 | analyticIdx, indexOffset: 0, indexCount: 0, materialIndex: matIdx, insideMediumIndex: insideMediumIndex, outsideMediumIndex: outsideMediumIndex, areaLightTwoSided: twoSidedAreaLight))
             } else {
                 // Legacy execution: Tessellate other obscure shapes like Hyperboloid/Cone to TriangleMesh
                 let mesh = geo.shape.tesselate()
@@ -1562,7 +1562,7 @@ public class WavefrontIntegrator: Integrator {
                 }
                 
                 let twoSidedAreaLight = geo.areaLight != nil ? (geo.areaLight as! DiffuseAreaLight).twoSided : false
-                instances.append((accel: buildResult.accel, transform: instanceTransform * geo.shape.objectToWorld, vertexOffset: vOffset, indexOffset: iOffset, materialIndex: matIdx, insideMediumIndex: insideMediumIndex, outsideMediumIndex: outsideMediumIndex, areaLightTwoSided: twoSidedAreaLight))
+                instances.append((accel: buildResult.accel, transform: instanceTransform * geo.shape.objectToWorld, vertexOffset: vOffset, indexOffset: iOffset, indexCount: UInt32(mesh.vertexIndices.count), materialIndex: matIdx, insideMediumIndex: insideMediumIndex, outsideMediumIndex: outsideMediumIndex, areaLightTwoSided: twoSidedAreaLight))
             }
         }
     }
@@ -1696,7 +1696,7 @@ public class WavefrontIntegrator: Integrator {
             var allUVs: [simd_float2] = []
             var gpuMaterials: [GPU_Material] = []
             var materialMap: [MaterialCacheKey: Int32] = [:]
-            var gatheredInstances: [(accel: MTLAccelerationStructure, transform: Transform, vertexOffset: UInt32, indexOffset: UInt32, materialIndex: Int32, insideMediumIndex: Int32, outsideMediumIndex: Int32, areaLightTwoSided: Bool)] = []
+            var gatheredInstances: [(accel: MTLAccelerationStructure, transform: Transform, vertexOffset: UInt32, indexOffset: UInt32, indexCount: UInt32, materialIndex: Int32, insideMediumIndex: Int32, outsideMediumIndex: Int32, areaLightTwoSided: Bool)] = []
             var gatheredTextures: [MTLTexture] = []
             var textureMap: [String: Int32] = [:]
             let textureLoader = MTKTextureLoader(device: context.device)
@@ -1709,11 +1709,7 @@ public class WavefrontIntegrator: Integrator {
             let iMB = Double(allIndices.count * MemoryLayout<UInt32>.stride) / 1_048_576.0
             let uvMB = Double(allUVs.count * MemoryLayout<simd_float2>.stride) / 1_048_576.0
             // Debug: print materials with non-zero emission
-            for (i, mat) in gpuMaterials.enumerated() {
-                if simd_length(mat.emission) > 0 {
-                    print("[EMISSIVE MAT] idx=\(i) type=\(mat.type) emission=\(mat.emission) albedo=\(mat.albedo)")
-                }
-            }
+
             print("\n[Memory Tracker] Primitive Collection Complete.")
             print("[Memory Tracker] Vertices: \(allVertices.count) (\(String(format: "%.2f", vMB)) MB)")
             print("[Memory Tracker] Normals : \(allNormals.count) (\(String(format: "%.2f", nMB)) MB)")
@@ -1791,19 +1787,14 @@ public class WavefrontIntegrator: Integrator {
                 if length(emission) <= 0 { continue }
                 // type 8 (coatedConductor) reuses emission.xy for conductor roughness — skip
                 if gpuMaterials[matIdx].type == 8 { continue }
-                
+
                 // Skip analytic shapes for emissive triangle sampling
                 if (inst.vertexOffset & 0x8000_0000) != 0 { continue }
-                
+
                 let start = Int(inst.indexOffset)
-                let end: Int
-                if instIndex + 1 < gatheredInstances.count {
-                    end = Int(gatheredInstances[instIndex + 1].indexOffset)
-                } else {
-                    end = allIndices.count
-                }
+                let end = start + Int(inst.indexCount)
                 if end <= start { continue }
-                
+
                 let vOffset = Int(inst.vertexOffset)
                 var triBase = start
                 while triBase + 2 < end {
@@ -1811,11 +1802,11 @@ public class WavefrontIntegrator: Integrator {
                     let i0 = Int(allIndices[triBase + 0])
                     let i1 = Int(allIndices[triBase + 1])
                     let i2 = Int(allIndices[triBase + 2])
-                    
+
                     let p0 = inst.transform.apply(allVertices[vOffset + i0]).toSIMD3()
                     let p1 = inst.transform.apply(allVertices[vOffset + i1]).toSIMD3()
                     let p2 = inst.transform.apply(allVertices[vOffset + i2]).toSIMD3()
-                    
+
                     let e1 = p1 - p0
                     let e2 = p2 - p0
                     let area = 0.5 * length(cross(e1, e2))
