@@ -122,22 +122,38 @@ public class SPPMIntegrator: Integrator {
             return
         }
 
-        // Hash grid sizing
-        let maxRadius = initialRadius
-        let cellSize = max(maxRadius * 2.0, 1e-6)
-        let invCellSize = 1.0 / cellSize
-        let gridRes = min(256, max(1, Int(ceil(diagonal / cellSize))))
-        let gridSize = UInt32(gridRes * gridRes * gridRes)
+        // Hash grid sizing — will be recomputed per iteration from VP positions/radii
+        // For iteration 0, use scene bounds + initial radius
+        let baseGridRes = 256
+        // Use next prime >= nPixels for hash size (better distribution than gridRes^3)
+        func nextPrime(after n: Int) -> Int {
+            var candidate = max(n, 2)
+            if candidate % 2 == 0 { candidate += 1 }
+            outer: while true {
+                let limit = Int(sqrt(Double(candidate))) + 1
+                for d in 2...limit {
+                    if candidate % d == 0 { candidate += 2; continue outer }
+                }
+                return candidate
+            }
+        }
+        let hashSize = UInt32(nextPrime(after: nPixels))
         let hashCellStride = MemoryLayout<GPU_SPPMHashCell>.stride
-        let hashGridBufferSize = Int(gridSize) * hashCellStride
-        guard let hashGridBuffer = context.device.makeBuffer(length: hashGridBufferSize, options: .storageModeShared) else {
-            print("[SPPM] Failed to allocate hash grid buffer (\(hashGridBufferSize) bytes)")
+        let hashGridBufferSize = Int(hashSize) * hashCellStride
+        let hashGridBuffer = context.device.makeBuffer(length: hashGridBufferSize, options: .storageModeShared)!
+
+        // List node pool for multi-cell VP insertion (each VP can be in up to 27 cells)
+        let maxNodes = UInt32(nPixels * 27)
+        let listNodeStride = MemoryLayout<GPU_SPPMListNode>.stride
+        let listNodePoolSize = Int(maxNodes) * listNodeStride
+        guard let listNodePoolBuffer = context.device.makeBuffer(length: listNodePoolSize, options: .storageModeShared) else {
+            print("[SPPM] Failed to allocate list node pool buffer (\(listNodePoolSize) bytes)")
             return
         }
 
-        // Next pointers for linked list (one per pixel)
-        guard let nextPointersBuffer = context.device.makeBuffer(length: nPixels * MemoryLayout<Int32>.stride, options: .storageModeShared) else {
-            print("[SPPM] Failed to allocate next pointers buffer")
+        // Atomic counter for node pool allocation
+        guard let nodeCounterBuffer = context.device.makeBuffer(length: MemoryLayout<UInt32>.stride, options: .storageModeShared) else {
+            print("[SPPM] Failed to allocate node counter buffer")
             return
         }
 
@@ -148,11 +164,12 @@ public class SPPMIntegrator: Integrator {
             return
         }
 
-        // Grid bounds
-        let gridMinVal = simd_float3(worldBounds.pMin.x, worldBounds.pMin.y, worldBounds.pMin.z) - simd_float3(maxRadius)
-        var gridMin = gridMinVal
-        var invCellSizeVal = invCellSize
-        var gridSizeVal = gridSize
+        // Grid parameters — recomputed per iteration from VP positions/radii
+        // Initial values use scene bounds + initialRadius (for iteration 0)
+        var gridMin = simd_float3(worldBounds.pMin.x, worldBounds.pMin.y, worldBounds.pMin.z) - simd_float3(initialRadius)
+        var invCellSizeVal: Float = 1.0 / max(initialRadius, 1e-6)
+        var gridSizeVal = hashSize
+        var maxNodesVal = maxNodes
         var nPixelsVal = UInt32(nPixels)
 
         // Camera setup
@@ -223,11 +240,47 @@ public class SPPMIntegrator: Integrator {
 
                 guard let cmdBuf = context.commandQueue.makeCommandBuffer() else { return }
 
-                // Blit: clear pixel buffer and hash grid
+                // === Per-iteration grid recomputation ===
+                // After iteration 0, recompute grid from actual VP positions and current maxRadius
+                if iteration > 0 {
+                    let vpPtr = visiblePointBuffer.contents().assumingMemoryBound(to: GPU_SPPMVisiblePoint.self)
+                    var maxR: Float = 0
+                    var boundsMin = simd_float3(Float.greatestFiniteMagnitude)
+                    var boundsMax = simd_float3(-Float.greatestFiniteMagnitude)
+                    var anyValid = false
+                    for i in 0..<nPixels {
+                        if vpPtr[i].valid != 0 {
+                            anyValid = true
+                            let p = vpPtr[i].position
+                            let r = vpPtr[i].searchRadius
+                            maxR = max(maxR, r)
+                            boundsMin = simd_min(boundsMin, p)
+                            boundsMax = simd_max(boundsMax, p)
+                        }
+                    }
+                    if anyValid && maxR > 1e-8 {
+                        // cellSize = maxRadius (matches pbrt-v4)
+                        let cellSize = maxR
+                        invCellSizeVal = 1.0 / cellSize
+                        // Expand bounds by maxRadius so edge VPs are fully covered
+                        gridMin = boundsMin - simd_float3(maxR)
+                        let gridMax = boundsMax + simd_float3(maxR)
+                        let diag = gridMax - gridMin
+                        let maxDiag = max(max(diag.x, diag.y), diag.z)
+                        // Per-axis resolution like pbrt-v4
+                        let resX = max(1, Int(Float(baseGridRes) * diag.x / maxDiag))
+                        let resY = max(1, Int(Float(baseGridRes) * diag.y / maxDiag))
+                        let resZ = max(1, Int(Float(baseGridRes) * diag.z / maxDiag))
+                        // hashSize = next prime >= nPixels (unchanged unless we want to adapt)
+                        _ = (resX, resY, resZ) // grid res informs cell size, hash uses prime
+                    }
+                }
+
+                // Blit: clear pixel buffer, hash grid, and node counter
                 let blit = cmdBuf.makeBlitCommandEncoder()!
                 blit.fill(buffer: pixelBuffer, range: 0..<pixelBufferSize, value: 0)
                 blit.fill(buffer: hashGridBuffer, range: 0..<hashGridBufferSize, value: 0xFF)
-                blit.fill(buffer: nextPointersBuffer, range: 0..<(nPixels * MemoryLayout<Int32>.stride), value: 0xFF)
+                blit.fill(buffer: nodeCounterBuffer, range: 0..<MemoryLayout<UInt32>.stride, value: 0)
                 blit.endEncoding()
 
                 // === Phase 1: Generate visible points ===
@@ -287,7 +340,9 @@ public class SPPMIntegrator: Integrator {
                     enc.setBytes(&gridSizeVal, length: MemoryLayout<UInt32>.stride, index: 3)
                     enc.setBytes(&gridMin, length: MemoryLayout<simd_float3>.stride, index: 4)
                     enc.setBytes(&invCellSizeVal, length: MemoryLayout<Float>.stride, index: 5)
-                    enc.setBuffer(nextPointersBuffer, offset: 0, index: 6)
+                    enc.setBuffer(listNodePoolBuffer, offset: 0, index: 6)
+                    enc.setBuffer(nodeCounterBuffer, offset: 0, index: 7)
+                    enc.setBytes(&maxNodesVal, length: MemoryLayout<UInt32>.stride, index: 8)
 
                     let tw = threadgroupWidth1D(for: buildHashGridPipeline)
                     enc.dispatchThreads(MTLSize(width: nPixels, height: 1, depth: 1),
@@ -305,24 +360,25 @@ public class SPPMIntegrator: Integrator {
                     enc.setBytes(&gridSizeVal, length: MemoryLayout<UInt32>.stride, index: 3)
                     enc.setBytes(&gridMin, length: MemoryLayout<simd_float3>.stride, index: 4)
                     enc.setBytes(&invCellSizeVal, length: MemoryLayout<Float>.stride, index: 5)
-                    enc.setBuffer(nextPointersBuffer, offset: 0, index: 6)
-                    enc.setBuffer(matBuf, offset: 0, index: 7)
-                    enc.setAccelerationStructure(accel, bufferIndex: 8)
-                    enc.setBuffer(instBuf, offset: 0, index: 9)
-                    enc.setBuffer(vBuf, offset: 0, index: 10)
-                    enc.setBuffer(iBuf, offset: 0, index: 11)
-                    enc.setBuffer(nBuf, offset: 0, index: 12)
-                    enc.setBuffer(uvBuf, offset: 0, index: 13)
-                    enc.setBuffer(lightBuf, offset: 0, index: 14)
-                    enc.setBytes(&lightCount, length: MemoryLayout<UInt32>.stride, index: 15)
-                    enc.setBuffer(lightPMFBuf, offset: 0, index: 16)
-                    enc.setBuffer(emissiveTriBuf, offset: 0, index: 17)
-                    enc.setBytes(&emissiveTriCount, length: MemoryLayout<UInt32>.stride, index: 18)
-                    enc.setBuffer(emissiveCDFBuf, offset: 0, index: 19)
-                    enc.setBytes(&iterationIndex, length: MemoryLayout<UInt32>.stride, index: 20)
-                    enc.setBytes(&maxDepthVal, length: MemoryLayout<UInt32>.stride, index: 21)
-                    enc.setBuffer(analyticBuf, offset: 0, index: 22)
-                    enc.setBytes(&analyticShapeCount, length: MemoryLayout<UInt32>.stride, index: 23)
+                    enc.setBuffer(listNodePoolBuffer, offset: 0, index: 6)
+                    enc.setBytes(&maxNodesVal, length: MemoryLayout<UInt32>.stride, index: 7)
+                    enc.setBuffer(matBuf, offset: 0, index: 8)
+                    enc.setAccelerationStructure(accel, bufferIndex: 9)
+                    enc.setBuffer(instBuf, offset: 0, index: 10)
+                    enc.setBuffer(vBuf, offset: 0, index: 11)
+                    enc.setBuffer(iBuf, offset: 0, index: 12)
+                    enc.setBuffer(nBuf, offset: 0, index: 13)
+                    enc.setBuffer(uvBuf, offset: 0, index: 14)
+                    enc.setBuffer(lightBuf, offset: 0, index: 15)
+                    enc.setBytes(&lightCount, length: MemoryLayout<UInt32>.stride, index: 16)
+                    enc.setBuffer(lightPMFBuf, offset: 0, index: 17)
+                    enc.setBuffer(emissiveTriBuf, offset: 0, index: 18)
+                    enc.setBytes(&emissiveTriCount, length: MemoryLayout<UInt32>.stride, index: 19)
+                    enc.setBuffer(emissiveCDFBuf, offset: 0, index: 20)
+                    enc.setBytes(&iterationIndex, length: MemoryLayout<UInt32>.stride, index: 21)
+                    enc.setBytes(&maxDepthVal, length: MemoryLayout<UInt32>.stride, index: 22)
+                    enc.setBuffer(analyticBuf, offset: 0, index: 23)
+                    enc.setBytes(&analyticShapeCount, length: MemoryLayout<UInt32>.stride, index: 24)
 
                     if !textureArray.isEmpty {
                         enc.setTextures(textureArray, range: 0..<min(textureArray.count, 127))
@@ -402,6 +458,7 @@ public class SPPMIntegrator: Integrator {
                 var sumPhoton = simd_float3.zero
                 var totalM: Float = 0
                 var totalRadius: Float = 0
+                var maxR: Float = 0
                 var validCount = 0
                 for i in 0..<nPixels {
                     let d = directLightAccum[i] * invIterations
@@ -410,6 +467,7 @@ public class SPPMIntegrator: Integrator {
                         validCount += 1
                         totalM += vpPtr[i].M
                         totalRadius += vpPtr[i].searchRadius
+                        maxR = max(maxR, vpPtr[i].searchRadius)
                         let r = vpPtr[i].searchRadius
                         let tau = simd_float3(vpPtr[i].tau.x, vpPtr[i].tau.y, vpPtr[i].tau.z)
                         let area = Float.pi * r * r
@@ -422,7 +480,7 @@ public class SPPMIntegrator: Integrator {
                 let avgP = sumPhoton / Float(max(nPixels, 1))
                 let avgM = validCount > 0 ? totalM / Float(validCount) : 0
                 let avgR = validCount > 0 ? totalRadius / Float(validCount) : 0
-                print("[SPPM] Iter \(iteration+1): direct=\(avgD) photon=\(avgP) avgM=\(avgM) avgR=\(avgR) valid=\(validCount)/\(nPixels)")
+                print("[SPPM] Iter \(iteration+1): direct=\(avgD) photon=\(avgP) avgM=\(avgM) avgR=\(avgR) maxR=\(maxR) valid=\(validCount)/\(nPixels)")
             }
 
             let frac = Double(iteration + 1) / Double(totalIterations)

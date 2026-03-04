@@ -467,3 +467,13 @@ public struct GPU_SPPMHashCell {
     }
 }
 
+public struct GPU_SPPMListNode {
+    public var vpIndex: Int32
+    public var nextNode: Int32
+
+    public init() {
+        self.vpIndex = 0
+        self.nextNode = -1
+    }
+}
+

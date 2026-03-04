@@ -223,4 +223,9 @@ typedef struct {
     int head;               // linked list head (-1 = empty)
 } GPU_SPPMHashCell;
 
+typedef struct {
+    int vpIndex;            // which visible point this node refers to
+    int nextNode;           // next node index in this cell's linked list (-1 = end)
+} GPU_SPPMListNode;
+
 #endif /* ShaderTypes_h */

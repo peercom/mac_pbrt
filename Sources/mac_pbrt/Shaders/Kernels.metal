@@ -8263,6 +8263,8 @@ kernel void sppm_generate_visible_points(
 }
 
 // Kernel 2: Build hash grid from visible points
+// Each VP is inserted into ALL grid cells overlapping its search radius.
+// This allows photons to do a single-cell lookup instead of searching 27 neighbors.
 kernel void sppm_build_hash_grid(
     device GPU_SPPMVisiblePoint *visiblePoints  [[buffer(0)]],
     device GPU_SPPMHashCell *hashGrid            [[buffer(1)]],
@@ -8270,21 +8272,40 @@ kernel void sppm_build_hash_grid(
     constant uint &gridSize                      [[buffer(3)]],
     constant float3 &gridMin                     [[buffer(4)]],
     constant float &invCellSize                  [[buffer(5)]],
-    device atomic_int *nextPointers              [[buffer(6)]],
+    device GPU_SPPMListNode *listNodes           [[buffer(6)]],
+    device atomic_uint &nodeCounter              [[buffer(7)]],
+    constant uint &maxNodes                      [[buffer(8)]],
     uint tid [[thread_position_in_grid]]
 ) {
     if (tid >= nPixels) return;
     if (visiblePoints[tid].valid == 0) return;
 
     float3 pos = visiblePoints[tid].position;
+    float r = visiblePoints[tid].searchRadius;
 
-    // Insert VP into its own cell only (single cell per VP preserves linked list integrity)
-    int3 gridPos = sppm_to_grid(pos, gridMin, invCellSize);
-    uint cell = sppm_hash(gridPos, gridSize);
-    int prev = atomic_exchange_explicit(
-        (device atomic_int*)&hashGrid[cell].head,
-        (int)tid, memory_order_relaxed);
-    atomic_store_explicit(&nextPointers[tid], prev, memory_order_relaxed);
+    // Compute the range of grid cells overlapping this VP's search sphere
+    int3 pMin = sppm_to_grid(pos - float3(r), gridMin, invCellSize);
+    int3 pMax = sppm_to_grid(pos + float3(r), gridMin, invCellSize);
+
+    for (int z = pMin.z; z <= pMax.z; z++) {
+    for (int y = pMin.y; y <= pMax.y; y++) {
+    for (int x = pMin.x; x <= pMax.x; x++) {
+        // Allocate a node from the pool
+        uint nodeIdx = atomic_fetch_add_explicit(&nodeCounter, 1, memory_order_relaxed);
+        if (nodeIdx >= maxNodes) return; // pool exhausted
+
+        listNodes[nodeIdx].vpIndex = (int)tid;
+
+        // Insert node at head of this cell's linked list
+        int3 gridPos = int3(x, y, z);
+        uint cell = sppm_hash(gridPos, gridSize);
+        int prev = atomic_exchange_explicit(
+            (device atomic_int*)&hashGrid[cell].head,
+            (int)nodeIdx, memory_order_relaxed);
+        listNodes[nodeIdx].nextNode = prev;
+    }
+    }
+    }
 }
 
 // Kernel 3: Photon tracing megakernel
@@ -8295,24 +8316,25 @@ kernel void sppm_trace_photons(
     constant uint &gridSize                      [[buffer(3)]],
     constant float3 &gridMin                     [[buffer(4)]],
     constant float &invCellSize                  [[buffer(5)]],
-    device atomic_int *nextPointers              [[buffer(6)]],
-    device GPU_Material *materials               [[buffer(7)]],
-    raytracing::instance_acceleration_structure accel [[buffer(8)]],
-    device GPU_InstanceData *instanceData        [[buffer(9)]],
-    device packed_float3 *vertices               [[buffer(10)]],
-    device uint *indices_buf                     [[buffer(11)]],
-    device packed_float3 *normals                [[buffer(12)]],
-    device float2 *uvs                           [[buffer(13)]],
-    device GPU_Light *lights                     [[buffer(14)]],
-    constant uint &lightCount                    [[buffer(15)]],
-    device const float *lightPMF                 [[buffer(16)]],
-    device GPU_EmissiveTriangle *emissiveTriangles [[buffer(17)]],
-    constant uint &emissiveTriangleCount         [[buffer(18)]],
-    device float *emissiveTriangleCDF            [[buffer(19)]],
-    constant uint &iterationIndex                [[buffer(20)]],
-    constant uint &maxDepth                      [[buffer(21)]],
-    device GPU_AnalyticShape *analyticShapes     [[buffer(22)]],
-    constant uint &numAnalyticShapes             [[buffer(23)]],
+    device GPU_SPPMListNode *listNodes           [[buffer(6)]],
+    constant uint &maxNodes                      [[buffer(7)]],
+    device GPU_Material *materials               [[buffer(8)]],
+    raytracing::instance_acceleration_structure accel [[buffer(9)]],
+    device GPU_InstanceData *instanceData        [[buffer(10)]],
+    device packed_float3 *vertices               [[buffer(11)]],
+    device uint *indices_buf                     [[buffer(12)]],
+    device packed_float3 *normals                [[buffer(13)]],
+    device float2 *uvs                           [[buffer(14)]],
+    device GPU_Light *lights                     [[buffer(15)]],
+    constant uint &lightCount                    [[buffer(16)]],
+    device const float *lightPMF                 [[buffer(17)]],
+    device GPU_EmissiveTriangle *emissiveTriangles [[buffer(18)]],
+    constant uint &emissiveTriangleCount         [[buffer(19)]],
+    device float *emissiveTriangleCDF            [[buffer(20)]],
+    constant uint &iterationIndex                [[buffer(21)]],
+    constant uint &maxDepth                      [[buffer(22)]],
+    device GPU_AnalyticShape *analyticShapes     [[buffer(23)]],
+    constant uint &numAnalyticShapes             [[buffer(24)]],
     array<texture2d<float>, 127> textures        [[texture(0)]],
     texture2d<float> envMap                      [[texture(127)]],
     uint tid [[thread_position_in_grid]]
@@ -8562,56 +8584,48 @@ kernel void sppm_trace_photons(
 
         // At non-specular surfaces, contribute to nearby visible points
         // Skip depth 0 (direct lighting) — handled by camera pass NEE to avoid double-counting
-        // Search neighboring cells since VPs are inserted into their own cell only
+        // Single cell lookup — VPs already inserted into all relevant cells by build kernel
         if (depth > 0 && is_diffuse_material(mat.type)) {
-            // We need to search cells that could contain VPs within their search radius.
-            // Use a conservative neighborhood based on cellSize (which is 2×initialRadius).
-            int3 baseGridPos = sppm_to_grid(hitP, gridMin, invCellSize);
-            for (int dz = -1; dz <= 1; dz++) {
-            for (int dy = -1; dy <= 1; dy++) {
-            for (int dx = -1; dx <= 1; dx++) {
-                int3 gridPos = baseGridPos + int3(dx, dy, dz);
-                uint cell = sppm_hash(gridPos, gridSize);
-                int vpIdx = atomic_load_explicit((device atomic_int*)&hashGrid[cell].head, memory_order_relaxed);
+            int3 gridPos = sppm_to_grid(hitP, gridMin, invCellSize);
+            uint cell = sppm_hash(gridPos, gridSize);
+            int nodeIdx = atomic_load_explicit((device atomic_int*)&hashGrid[cell].head, memory_order_relaxed);
 
-                while (vpIdx >= 0 && vpIdx < (int)nPixels) {
-                    GPU_SPPMVisiblePoint vp = visiblePoints[vpIdx];
-                    if (vp.valid != 0) {
-                        float3 diff = hitP - vp.position;
-                        float dist2 = dot(diff, diff);
-                        float r2 = vp.searchRadius * vp.searchRadius;
-                        if (dist2 <= r2) {
-                            // Evaluate BSDF at visible point for this photon direction
-                            GPU_Material vpMat = materials[vp.materialIndex];
-                            float3 wi_world = -dir;
-                            // Use the visible point's own local frame
-                            float3 vpTangent, vpBitangent;
-                            if (abs(vp.normal.x) > 0.9f) {
-                                vpTangent = normalize(cross(float3(0, 1, 0), vp.normal));
-                            } else {
-                                vpTangent = normalize(cross(float3(1, 0, 0), vp.normal));
-                            }
-                            vpBitangent = cross(vp.normal, vpTangent);
-                            float3 vpWiLocal = float3(
-                                dot(wi_world, vpTangent),
-                                dot(wi_world, vpBitangent),
-                                dot(wi_world, vp.normal)
-                            );
-
-                            float3 bsdfVal = evaluate_bsdf_for_sppm(vpMat, vp.wo, vpWiLocal, vp.uv, textures);
-                            float3 contrib = beta * bsdfVal;
-
-                            // Atomically accumulate phi and M
-                            atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].phi_x, contrib.x);
-                            atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].phi_y, contrib.y);
-                            atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].phi_z, contrib.z);
-                            atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].M, 1.0f);
+            while (nodeIdx >= 0 && nodeIdx < (int)maxNodes) {
+                int vpIdx = listNodes[nodeIdx].vpIndex;
+                GPU_SPPMVisiblePoint vp = visiblePoints[vpIdx];
+                if (vp.valid != 0) {
+                    float3 diff = hitP - vp.position;
+                    float dist2 = dot(diff, diff);
+                    float r2 = vp.searchRadius * vp.searchRadius;
+                    if (dist2 <= r2) {
+                        // Evaluate BSDF at visible point for this photon direction
+                        GPU_Material vpMat = materials[vp.materialIndex];
+                        float3 wi_world = -dir;
+                        // Use the visible point's own local frame
+                        float3 vpTangent, vpBitangent;
+                        if (abs(vp.normal.x) > 0.9f) {
+                            vpTangent = normalize(cross(float3(0, 1, 0), vp.normal));
+                        } else {
+                            vpTangent = normalize(cross(float3(1, 0, 0), vp.normal));
                         }
+                        vpBitangent = cross(vp.normal, vpTangent);
+                        float3 vpWiLocal = float3(
+                            dot(wi_world, vpTangent),
+                            dot(wi_world, vpBitangent),
+                            dot(wi_world, vp.normal)
+                        );
+
+                        float3 bsdfVal = evaluate_bsdf_for_sppm(vpMat, vp.wo, vpWiLocal, vp.uv, textures);
+                        float3 contrib = beta * bsdfVal;
+
+                        // Atomically accumulate phi and M
+                        atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].phi_x, contrib.x);
+                        atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].phi_y, contrib.y);
+                        atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].phi_z, contrib.z);
+                        atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].M, 1.0f);
                     }
-                    vpIdx = atomic_load_explicit(&nextPointers[vpIdx], memory_order_relaxed);
                 }
-            }
-            }
+                nodeIdx = listNodes[nodeIdx].nextNode;
             }
         }
 
