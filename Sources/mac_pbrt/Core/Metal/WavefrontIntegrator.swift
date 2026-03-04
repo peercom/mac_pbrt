@@ -159,14 +159,14 @@ public class WavefrontIntegrator: Integrator {
         }
     }
 
-    private let camera: Camera
-    private let film: Film
-    private let sampler: Sampler
-    private let maxDepth: Int
-    
+    let camera: Camera
+    let film: Film
+    let sampler: Sampler
+    let maxDepth: Int
+
     // Metal resources
-    private let context: MetalContext
-    private let asBuilder: MetalAccelerationStructureBuilder
+    let context: MetalContext
+    let asBuilder: MetalAccelerationStructureBuilder
     private let generateRaysPipeline: MTLComputePipelineState
     private let intersectRaysPipeline: MTLComputePipelineState
     private let shadeSurfaceMattePipeline: MTLComputePipelineState
@@ -192,42 +192,42 @@ public class WavefrontIntegrator: Integrator {
 
     public var denoiserEnabled: Bool = false
 
-    // Cached AS and Geometry
-    private var ias: MTLAccelerationStructure?
-    private var iasDescriptorBuffer: MTLBuffer?
-    private var primitiveAccelerationStructures: [MTLAccelerationStructure] = []
-    private var gpuAnalyticShapes: [GPU_AnalyticShape] = []
-    
-    private var primitiveGeometryBuffers: [(vBuf: MTLBuffer, iBuf: MTLBuffer)] = []
-    private var vertexBuffer: MTLBuffer?
-    private var normalBuffer: MTLBuffer?
-    private var indexBuffer: MTLBuffer?
-    private var uvBuffer: MTLBuffer?
-    private var lightBuffer: MTLBuffer?
-    private var lightPMFBuffer: MTLBuffer?
-    private var lightBVHNodeBuffer: MTLBuffer?
-    private var lightToBVHIndexBuffer: MTLBuffer?
-    private var lightCDFBuffer: MTLBuffer?
-    private var gpuLightCount: UInt32 = 0
-    private var emissiveTriangleBuffer: MTLBuffer?
-    private var emissiveTriangleCount: UInt32 = 0
-    private var emissiveTriangleCDFBuffer: MTLBuffer?
-    private var emissiveTriangleToAreaLightIndexBuffer: MTLBuffer?
-    private var emissivePrimitiveToLightIndexBuffer: MTLBuffer?
-    private var emissivePrimitiveCount: UInt32 = 0
-    private var emissiveNEESamples: UInt32 = 2
-    private var materialBuffer: MTLBuffer?
-    private var instanceDataBuffer: MTLBuffer?
-    private var textures: [MTLTexture] = []
-    private var environmentMap: MTLTexture?
-    private var envMapMarginalCDF: MTLBuffer?
-    private var envMapConditionalCDF: MTLBuffer?
-    private var envMapCompensatedMarginalCDF: MTLBuffer?
-    private var envMapCompensatedConditionalCDF: MTLBuffer?
-    private var rgb2specDataBuffer: MTLBuffer?
-    private var measuredBRDFBuffer: MTLBuffer?
-    private var measuredBRDFHeaderBuffer: MTLBuffer?
-    private var hasMeasuredMaterials: Bool = false
+    // Cached AS and Geometry (internal for SPPMIntegrator access)
+    var ias: MTLAccelerationStructure?
+    var iasDescriptorBuffer: MTLBuffer?
+    var primitiveAccelerationStructures: [MTLAccelerationStructure] = []
+    var gpuAnalyticShapes: [GPU_AnalyticShape] = []
+
+    var primitiveGeometryBuffers: [(vBuf: MTLBuffer, iBuf: MTLBuffer)] = []
+    var vertexBuffer: MTLBuffer?
+    var normalBuffer: MTLBuffer?
+    var indexBuffer: MTLBuffer?
+    var uvBuffer: MTLBuffer?
+    var lightBuffer: MTLBuffer?
+    var lightPMFBuffer: MTLBuffer?
+    var lightBVHNodeBuffer: MTLBuffer?
+    var lightToBVHIndexBuffer: MTLBuffer?
+    var lightCDFBuffer: MTLBuffer?
+    var gpuLightCount: UInt32 = 0
+    var emissiveTriangleBuffer: MTLBuffer?
+    var emissiveTriangleCount: UInt32 = 0
+    var emissiveTriangleCDFBuffer: MTLBuffer?
+    var emissiveTriangleToAreaLightIndexBuffer: MTLBuffer?
+    var emissivePrimitiveToLightIndexBuffer: MTLBuffer?
+    var emissivePrimitiveCount: UInt32 = 0
+    var emissiveNEESamples: UInt32 = 2
+    var materialBuffer: MTLBuffer?
+    var instanceDataBuffer: MTLBuffer?
+    var textures: [MTLTexture] = []
+    var environmentMap: MTLTexture?
+    var envMapMarginalCDF: MTLBuffer?
+    var envMapConditionalCDF: MTLBuffer?
+    var envMapCompensatedMarginalCDF: MTLBuffer?
+    var envMapCompensatedConditionalCDF: MTLBuffer?
+    var rgb2specDataBuffer: MTLBuffer?
+    var measuredBRDFBuffer: MTLBuffer?
+    var measuredBRDFHeaderBuffer: MTLBuffer?
+    var hasMeasuredMaterials: Bool = false
     public var analyticShapeBuffer: MTLBuffer?
     public var gpuAnalyticShapeCount: UInt32 = 0
     
@@ -352,7 +352,7 @@ public class WavefrontIntegrator: Integrator {
         return max(1, min(pipeline.maxTotalThreadsPerThreadgroup, width * 4))
     }
 
-    private static func daylightWhitePointXY(temperature: Float) -> simd_float2 {
+    static func daylightWhitePointXY(temperature: Float) -> simd_float2 {
         let t = max(4000.0, min(25000.0, temperature))
         let x: Float
         if t <= 7000.0 {
@@ -375,7 +375,7 @@ public class WavefrontIntegrator: Integrator {
         return simd_float3(xy.x / y, 1.0, (1.0 - xy.x - xy.y) / y)
     }
 
-    private static func whiteBalanceMatrix(sourceWhiteXY: simd_float2,
+    static func whiteBalanceMatrix(sourceWhiteXY: simd_float2,
                                            targetWhiteXY: simd_float2) -> simd_float3x3 {
         let bradford = simd_float3x3(rows: [
             simd_float3(0.8951, 0.2664, -0.1614),
@@ -413,7 +413,7 @@ public class WavefrontIntegrator: Integrator {
         return xyzFromRGB.inverse
     }
 
-    private static func outputColorSpaceRGBFromXYZ(named nameIn: String) -> (matrix: simd_float3x3, white: simd_float2, canonicalName: String) {
+    static func outputColorSpaceRGBFromXYZ(named nameIn: String) -> (matrix: simd_float3x3, white: simd_float2, canonicalName: String) {
         let name = nameIn.lowercased()
         switch name {
         case "dci-p3":
@@ -452,9 +452,9 @@ public class WavefrontIntegrator: Integrator {
         }
     }
 
-    private static func loadRGB2SpecBuffer(device: MTLDevice,
-                                           cameraExposureTime: Float?,
-                                           sensorSettings: FilmSensorSettings) -> MTLBuffer? {
+    static func loadRGB2SpecBuffer(device: MTLDevice,
+                                    cameraExposureTime: Float?,
+                                    sensorSettings: FilmSensorSettings) -> MTLBuffer? {
         let expectedScaleBytes = 64 * MemoryLayout<Float>.stride
         let expectedCoeffCount = 3 * 64 * 64 * 64 * 3
         let expectedCoeffBytes = expectedCoeffCount * MemoryLayout<Float>.stride
@@ -621,13 +621,13 @@ public class WavefrontIntegrator: Integrator {
         }
     }
 
-    private struct NamedSensorCurves {
+    struct NamedSensorCurves {
         var r: [Float]
         var g: [Float]
         var b: [Float]
     }
 
-    private static func loadPBRTNamedSensorCurves(sensorName: String) -> NamedSensorCurves? {
+    static func loadPBRTNamedSensorCurves(sensorName: String) -> NamedSensorCurves? {
         let sourceRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent() // Metal
             .deletingLastPathComponent() // Core
@@ -942,7 +942,7 @@ public class WavefrontIntegrator: Integrator {
 
     /// Encode a Material into the GPU material array, returning its index.
     /// Handles MixMaterial recursively by encoding sub-materials first.
-    private func encodeGPUMaterialIndex(
+    func encodeGPUMaterialIndex(
         _ mat: Material,
         emission: simd_float3,
         gpuMaterials: inout [GPU_Material],
@@ -1312,9 +1312,9 @@ public class WavefrontIntegrator: Integrator {
     }
 
     /// Cached instance data for a processed prototype (accel + metadata, without transform).
-    private typealias PrototypeInstanceEntry = (accel: MTLAccelerationStructure, vertexOffset: UInt32, indexOffset: UInt32, materialIndex: Int32, insideMediumIndex: Int32, outsideMediumIndex: Int32, areaLightTwoSided: Bool)
+    typealias PrototypeInstanceEntry = (accel: MTLAccelerationStructure, vertexOffset: UInt32, indexOffset: UInt32, materialIndex: Int32, insideMediumIndex: Int32, outsideMediumIndex: Int32, areaLightTwoSided: Bool)
 
-    private func collectPrimitives(primitive: Primitive,
+    func collectPrimitives(primitive: Primitive,
                                    allVertices: inout [Point3f],
                                    allNormals: inout [Normal3f],
                                    allIndices: inout [UInt32],

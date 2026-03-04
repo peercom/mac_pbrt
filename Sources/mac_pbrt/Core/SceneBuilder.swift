@@ -18,6 +18,7 @@ public class SceneBuilder {
     public var pixelFilter: Filter?
     public var integratorName: String = "path"
     public var maxDepth: Int = 5
+    public var sppmSettings: SPPMSettings = SPPMSettings()
     
     public init(state: ParserState) {
         self.state = state
@@ -336,31 +337,28 @@ public class SceneBuilder {
                 etaSpectrum: ConstantTexture(value: Spectrumf(constant: 1.0)),
                 remapRoughness: false)
         } else if type == "measured" {
-            // Approximate measured BSDFs as coateddiffuse.
-            // Use filename hint to pick a reasonable reflectance color.
-            var reflColor = Spectrumf(values: [0.8, 0.8, 0.8, 1.0]) // default: light grey
-            var roughVal: Float = 0.05
             if let fn = params["filename"] as? String {
-                let fnLower = fn.lowercased()
-                if fnLower.contains("white") || fnLower.contains("porcelain") || fnLower.contains("satin") {
-                    reflColor = Spectrumf(values: [0.9, 0.9, 0.9, 1.0])
-                    roughVal = 0.02
-                } else if fnLower.contains("metal") || fnLower.contains("chrome") || fnLower.contains("steel") {
-                    reflColor = Spectrumf(values: [0.7, 0.7, 0.7, 1.0])
-                    roughVal = 0.01
+                // Resolve path relative to scene file
+                let resolvedPath: String
+                if fn.hasPrefix("/") {
+                    resolvedPath = fn
+                } else if let base = baseURL {
+                    resolvedPath = base.deletingLastPathComponent().appendingPathComponent(fn).path
+                } else {
+                    resolvedPath = fn
                 }
-                print("  [Measured] Approximating '\(fn)' as coateddiffuse reflectance=\(reflColor.toSIMD3()), roughness=\(roughVal)")
+                if let brdfData = BSDFLoader.load(path: resolvedPath) {
+                    material = MeasuredMaterial(filename: fn, brdfData: brdfData)
+                } else {
+                    print("  [Measured] WARNING: Failed to load '\(fn)', falling back to grey matte")
+                    material = MatteMaterial(kd: ConstantTexture(value: Spectrumf(constant: 0.5)),
+                                           sigma: ConstantTexture(value: 0.0))
+                }
+            } else {
+                print("  [Measured] WARNING: No filename parameter, falling back to grey matte")
+                material = MatteMaterial(kd: ConstantTexture(value: Spectrumf(constant: 0.5)),
+                                       sigma: ConstantTexture(value: 0.0))
             }
-            material = CoatedDiffuseMaterial(
-                reflectance: ConstantTexture(value: reflColor),
-                uRoughness: ConstantTexture(value: roughVal),
-                vRoughness: ConstantTexture(value: roughVal),
-                thickness: ConstantTexture(value: 0.01),
-                eta: ConstantTexture(value: 1.5),
-                albedo: ConstantTexture(value: Spectrumf(constant: 0.0)),
-                g: ConstantTexture(value: 0.0),
-                maxDepth: 10, nSamples: 1,
-                remapRoughness: true)
         } else {
             // Default to parsed reflectance if available
             if let paramsRefl = params["reflectance"] as? Spectrumf {
@@ -1148,14 +1146,28 @@ public class SceneBuilder {
         if let depth = params["maxdepth"] as? Int {
             self.maxDepth = depth
         }
-        // Non-path-tracing integrators (sppm, bdpt, mlt) specify lower maxDepth
-        // values suited to their algorithms. Our GPU path tracer needs more bounces,
-        // especially for enclosed interiors where light must scatter many times.
-        let nonPTIntegrators = ["sppm", "bdpt", "mlt", "lightpath"]
-        if nonPTIntegrators.contains(name.lowercased()) && self.maxDepth < 8 {
-            let original = self.maxDepth
-            self.maxDepth = 8
-            print("Overriding maxDepth \(original) → \(self.maxDepth) for path tracing (scene uses '\(name)')")
+        if name.lowercased() == "sppm" {
+            if let photons = params["photonsperiteration"] as? Int {
+                sppmSettings.photonsPerIteration = photons
+            }
+            if let radius = params["radius"] as? Float {
+                sppmSettings.initialRadius = radius
+            }
+            if let a = params["alpha"] as? Float {
+                sppmSettings.alpha = a
+            }
+            // SPPM uses its own depth default (typically 5), don't override
+            print("Configured SPPM Integrator: photonsPerIteration=\(sppmSettings.photonsPerIteration), radius=\(sppmSettings.initialRadius), alpha=\(sppmSettings.alpha), maxDepth=\(self.maxDepth)")
+        } else {
+            // Non-path-tracing integrators (bdpt, mlt) specify lower maxDepth
+            // values suited to their algorithms. Our GPU path tracer needs more bounces,
+            // especially for enclosed interiors where light must scatter many times.
+            let nonPTIntegrators = ["bdpt", "mlt", "lightpath"]
+            if nonPTIntegrators.contains(name.lowercased()) && self.maxDepth < 8 {
+                let original = self.maxDepth
+                self.maxDepth = 8
+                print("Overriding maxDepth \(original) → \(self.maxDepth) for path tracing (scene uses '\(name)')")
+            }
         }
         print("Configured Integrator '\(name)' with max depth \(self.maxDepth).")
     }
@@ -1180,6 +1192,7 @@ public class SceneBuilder {
                          pixelFilter: pixelFilter,
                          integratorName: integratorName,
                          maxDepth: maxDepth,
-                         filmSensorSettings: state.filmSensorSettings)
+                         filmSensorSettings: state.filmSensorSettings,
+                         sppmSettings: sppmSettings)
     }
 }

@@ -3,6 +3,7 @@ import AppKit
 import Observation
 
 @Observable
+@MainActor
 final class SceneEditManager {
     let undoManager = UndoManager()
 

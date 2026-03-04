@@ -236,6 +236,25 @@ public class DiffuseTransmissionMaterial: Material {
     }
 }
 
+public class MeasuredMaterial: Material {
+    public var displacement: Texture<Float>?
+    public var alphaTexture: Texture<Float>?
+    public let filename: String
+    public let brdfData: BSDFData
+
+    public init(filename: String, brdfData: BSDFData) {
+        self.filename = filename
+        self.brdfData = brdfData
+    }
+
+    public func computeBSDF(si: inout SurfaceInteraction) {
+        // GPU-only material; CPU path falls back to grey Lambertian
+        let bsdf = BSDF(si: si)
+        bsdf.add(LambertianReflection(r: Spectrumf(constant: 0.5)))
+        si.bsdf = bsdf
+    }
+}
+
 public class MixMaterial: Material {
     public var displacement: Texture<Float>?
     public var alphaTexture: Texture<Float>?

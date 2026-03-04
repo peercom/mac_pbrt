@@ -1135,13 +1135,22 @@ struct ContentView: View {
 
             let integrator: Integrator
             do {
-                integrator = isGPU
-                    ? try WavefrontIntegrator(camera: camera,
-                                              sampler: sampler,
-                                              film: film,
-                                              maxDepth: scene.maxDepth,
-                                              sensorSettings: scene.filmSensorSettings)
-                    : SamplerIntegrator(camera: camera, sampler: sampler, film: film, maxDepth: scene.maxDepth)
+                if isGPU && scene.integratorName.lowercased() == "sppm" {
+                    integrator = try SPPMIntegrator(camera: camera,
+                                                     sampler: sampler,
+                                                     film: film,
+                                                     maxDepth: scene.maxDepth,
+                                                     sensorSettings: scene.filmSensorSettings,
+                                                     sppmSettings: scene.sppmSettings)
+                } else if isGPU {
+                    integrator = try WavefrontIntegrator(camera: camera,
+                                                         sampler: sampler,
+                                                         film: film,
+                                                         maxDepth: scene.maxDepth,
+                                                         sensorSettings: scene.filmSensorSettings)
+                } else {
+                    integrator = SamplerIntegrator(camera: camera, sampler: sampler, film: film, maxDepth: scene.maxDepth)
+                }
             } catch {
                 let message = Self.gpuSetupMessage(for: error)
                 await MainActor.run {

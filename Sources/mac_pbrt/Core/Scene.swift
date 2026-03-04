@@ -21,6 +21,17 @@ public struct FilmSensorSettings {
     }
 }
 
+public struct SPPMSettings {
+    public var photonsPerIteration: Int = -1     // -1 = auto (nPixels)
+    public var initialRadius: Float = -1.0       // -1 = auto (diagonal/1000)
+    public var alpha: Float = 2.0 / 3.0
+    public init(photonsPerIteration: Int = -1, initialRadius: Float = -1.0, alpha: Float = 2.0 / 3.0) {
+        self.photonsPerIteration = photonsPerIteration
+        self.initialRadius = initialRadius
+        self.alpha = alpha
+    }
+}
+
 public class PBRTScene {
     public let aggregate: Primitive
     public var lights: [Light]
@@ -33,6 +44,7 @@ public class PBRTScene {
     public let integratorName: String
     public let maxDepth: Int
     public let filmSensorSettings: FilmSensorSettings
+    public let sppmSettings: SPPMSettings
 
     public init(aggregate: Primitive,
                 lights: [Light] = [],
@@ -42,7 +54,8 @@ public class PBRTScene {
                 pixelFilter: Filter? = nil,
                 integratorName: String = "path",
                 maxDepth: Int = 5,
-                filmSensorSettings: FilmSensorSettings = FilmSensorSettings()) {
+                filmSensorSettings: FilmSensorSettings = FilmSensorSettings(),
+                sppmSettings: SPPMSettings = SPPMSettings()) {
         self.aggregate = aggregate
         self.lights = lights
         self.namedMedia = namedMedia
@@ -52,7 +65,8 @@ public class PBRTScene {
         self.integratorName = integratorName
         self.maxDepth = maxDepth
         self.filmSensorSettings = filmSensorSettings
-        
+        self.sppmSettings = sppmSettings
+
         var infLights: [EnvironmentLight] = []
         for light in lights {
             if let infLight = light as? EnvironmentLight {

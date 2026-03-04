@@ -19,6 +19,11 @@ struct mac_pbrtApp: App {
                 }
                 .keyboardShortcut("o", modifiers: [.command, .shift])
                 
+                Button("Import Blender Scene...") {
+                    NotificationCenter.default.post(name: .importBlenderNotification, object: nil)
+                }
+                .keyboardShortcut("b", modifiers: [.command, .shift])
+                
                 Button("Save Image...") {
                     NotificationCenter.default.post(name: .saveImageNotification, object: nil)
                 }
@@ -181,11 +186,21 @@ enum MainLoader {
             let integrator: Integrator
             if isGPU {
                 do {
-                    integrator = try WavefrontIntegrator(camera: camera,
+                    if scene.integratorName.lowercased() == "sppm" {
+                        integrator = try SPPMIntegrator(camera: camera,
                                                          sampler: sampler,
                                                          film: film,
                                                          maxDepth: scene.maxDepth,
-                                                         sensorSettings: scene.filmSensorSettings)
+                                                         sensorSettings: scene.filmSensorSettings,
+                                                         sppmSettings: scene.sppmSettings)
+                        print("Using SPPM Integrator")
+                    } else {
+                        integrator = try WavefrontIntegrator(camera: camera,
+                                                             sampler: sampler,
+                                                             film: film,
+                                                             maxDepth: scene.maxDepth,
+                                                             sensorSettings: scene.filmSensorSettings)
+                    }
                 } catch {
                     print("A compatible GPU is required.")
                     print("GPU setup failed: \(error.localizedDescription)")

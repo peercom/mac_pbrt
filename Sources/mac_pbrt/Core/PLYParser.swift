@@ -62,7 +62,7 @@ public class PLYParser {
     }
 
     private static func loadPLYData(_ url: URL) throws -> Data {
-        return try Data(contentsOf: url)
+        return try loadDataFromPossiblyGzippedFile(url)
     }
     
     private static func parseHeader(data: Data, format: inout PLYFormat, elements: inout [Element], endOffset: inout Int) -> Bool {
