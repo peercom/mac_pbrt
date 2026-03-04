@@ -1105,7 +1105,9 @@ struct ContentView: View {
                 self.activeEngine = isGPU ? "GPU (Metal)" : "CPU"
                 self.activeResolution = resolvedRes
                 self.activeSamples = samplesPerPixel
-                self.activeMaxDepth = sceneMaxDepth
+                let overrideMaxDepthFlag = UserDefaults.standard.bool(forKey: "overrideMaxDepth")
+                let maxDepthFromSettings = UserDefaults.standard.integer(forKey: "maxDepth")
+                self.activeMaxDepth = overrideMaxDepthFlag ? max(maxDepthFromSettings, 1) : sceneMaxDepth
                 self.estimatedRendererMemoryBytes = estimateRendererMemoryBytes(isGPU: isGPU, resolution: resolvedRes)
                 self.appResidentMemoryBytes = currentResidentMemoryBytes()
                 self.currentStep = "Building acceleration structures..."
@@ -1116,9 +1118,15 @@ struct ContentView: View {
                             filename: "output.png",
                             filter: scene.pixelFilter,
                             outputColorSpaceName: scene.filmSensorSettings.outputColorSpaceName)
-            // Always use UI sample count, but preserve scene sampler type
+            // Sampler: override from settings, or preserve scene sampler type
+            let samplerOverride = UserDefaults.standard.string(forKey: "samplerOverride") ?? "scene"
             let sampler: Sampler
-            if let sceneSampler = scene.sampler {
+            if samplerOverride == "halton" {
+                sampler = HaltonSampler(samplesPerPixel: samplesPerPixel,
+                                        fullResolution: simd_int2(Int32(res.x), Int32(res.y)))
+            } else if samplerOverride == "independent" {
+                sampler = IndependentSampler(samplesPerPixel: samplesPerPixel)
+            } else if let sceneSampler = scene.sampler {
                 if sceneSampler is HaltonSampler {
                     sampler = HaltonSampler(samplesPerPixel: samplesPerPixel,
                                             fullResolution: simd_int2(Int32(res.x), Int32(res.y)))
@@ -1133,23 +1141,30 @@ struct ContentView: View {
                 self.currentFilm = film
             }
 
+            // Integrator + max depth overrides from Settings
+            let integratorOverride = UserDefaults.standard.string(forKey: "integratorOverride") ?? "scene"
+            let effectiveIntegratorName = (integratorOverride == "scene") ? scene.integratorName.lowercased() : integratorOverride
+            let shouldOverrideMaxDepth = UserDefaults.standard.bool(forKey: "overrideMaxDepth")
+            let maxDepthSetting = UserDefaults.standard.integer(forKey: "maxDepth")
+            let effectiveMaxDepth = shouldOverrideMaxDepth ? max(maxDepthSetting, 1) : scene.maxDepth
+
             let integrator: Integrator
             do {
-                if isGPU && scene.integratorName.lowercased() == "sppm" {
+                if isGPU && effectiveIntegratorName == "sppm" {
                     integrator = try SPPMIntegrator(camera: camera,
                                                      sampler: sampler,
                                                      film: film,
-                                                     maxDepth: scene.maxDepth,
+                                                     maxDepth: effectiveMaxDepth,
                                                      sensorSettings: scene.filmSensorSettings,
                                                      sppmSettings: scene.sppmSettings)
                 } else if isGPU {
                     integrator = try WavefrontIntegrator(camera: camera,
                                                          sampler: sampler,
                                                          film: film,
-                                                         maxDepth: scene.maxDepth,
+                                                         maxDepth: effectiveMaxDepth,
                                                          sensorSettings: scene.filmSensorSettings)
                 } else {
-                    integrator = SamplerIntegrator(camera: camera, sampler: sampler, film: film, maxDepth: scene.maxDepth)
+                    integrator = SamplerIntegrator(camera: camera, sampler: sampler, film: film, maxDepth: effectiveMaxDepth)
                 }
             } catch {
                 let message = Self.gpuSetupMessage(for: error)

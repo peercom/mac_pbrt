@@ -1,5 +1,6 @@
 import SwiftUI
 import Foundation
+import simd
 
 struct mac_pbrtApp: App {
     var body: some Scene {
@@ -181,16 +182,36 @@ enum MainLoader {
                             filename: "output.png",
                             filter: scene.pixelFilter,
                             outputColorSpaceName: scene.filmSensorSettings.outputColorSpaceName)
-            let sampler = samplesOverride != nil ? IndependentSampler(samplesPerPixel: samplesOverride!) : (scene.sampler ?? IndependentSampler(samplesPerPixel: samplesPerPixel))
-            
+
+            // Sampler override from settings
+            let samplerOverrideSetting = UserDefaults.standard.string(forKey: "samplerOverride") ?? "scene"
+            let sampler: Sampler
+            if samplesOverride != nil {
+                sampler = IndependentSampler(samplesPerPixel: samplesOverride!)
+            } else if samplerOverrideSetting == "halton" {
+                sampler = HaltonSampler(samplesPerPixel: samplesPerPixel,
+                                        fullResolution: simd_int2(Int32(res.x), Int32(res.y)))
+            } else if samplerOverrideSetting == "independent" {
+                sampler = IndependentSampler(samplesPerPixel: samplesPerPixel)
+            } else {
+                sampler = scene.sampler ?? IndependentSampler(samplesPerPixel: samplesPerPixel)
+            }
+
+            // Integrator + max depth overrides from settings
+            let integratorOverrideSetting = UserDefaults.standard.string(forKey: "integratorOverride") ?? "scene"
+            let effectiveIntegratorName = (integratorOverrideSetting == "scene") ? scene.integratorName.lowercased() : integratorOverrideSetting
+            let shouldOverrideMaxDepth = UserDefaults.standard.bool(forKey: "overrideMaxDepth")
+            let maxDepthFromSettings = UserDefaults.standard.integer(forKey: "maxDepth")
+            let effectiveMaxDepth = shouldOverrideMaxDepth ? max(maxDepthFromSettings, 1) : scene.maxDepth
+
             let integrator: Integrator
             if isGPU {
                 do {
-                    if scene.integratorName.lowercased() == "sppm" {
+                    if effectiveIntegratorName == "sppm" {
                         integrator = try SPPMIntegrator(camera: camera,
                                                          sampler: sampler,
                                                          film: film,
-                                                         maxDepth: scene.maxDepth,
+                                                         maxDepth: effectiveMaxDepth,
                                                          sensorSettings: scene.filmSensorSettings,
                                                          sppmSettings: scene.sppmSettings)
                         print("Using SPPM Integrator")
@@ -198,7 +219,7 @@ enum MainLoader {
                         integrator = try WavefrontIntegrator(camera: camera,
                                                              sampler: sampler,
                                                              film: film,
-                                                             maxDepth: scene.maxDepth,
+                                                             maxDepth: effectiveMaxDepth,
                                                              sensorSettings: scene.filmSensorSettings)
                     }
                 } catch {
@@ -207,7 +228,7 @@ enum MainLoader {
                     return
                 }
             } else {
-                integrator = SamplerIntegrator(camera: camera, sampler: sampler, film: film, maxDepth: scene.maxDepth)
+                integrator = SamplerIntegrator(camera: camera, sampler: sampler, film: film, maxDepth: effectiveMaxDepth)
             }
             
             print("Building Acceleration Structures & Tracing Rays...")
