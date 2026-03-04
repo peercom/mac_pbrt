@@ -123,8 +123,6 @@ public class SPPMIntegrator: Integrator {
         }
 
         // Hash grid sizing — will be recomputed per iteration from VP positions/radii
-        // For iteration 0, use scene bounds + initial radius
-        let baseGridRes = 256
         // Use next prime >= nPixels for hash size (better distribution than gridRes^3)
         func nextPrime(after n: Int) -> Int {
             var candidate = max(n, 2)
@@ -260,19 +258,9 @@ public class SPPMIntegrator: Integrator {
                     }
                     if anyValid && maxR > 1e-8 {
                         // cellSize = maxRadius (matches pbrt-v4)
-                        let cellSize = maxR
-                        invCellSizeVal = 1.0 / cellSize
+                        invCellSizeVal = 1.0 / maxR
                         // Expand bounds by maxRadius so edge VPs are fully covered
                         gridMin = boundsMin - simd_float3(maxR)
-                        let gridMax = boundsMax + simd_float3(maxR)
-                        let diag = gridMax - gridMin
-                        let maxDiag = max(max(diag.x, diag.y), diag.z)
-                        // Per-axis resolution like pbrt-v4
-                        let resX = max(1, Int(Float(baseGridRes) * diag.x / maxDiag))
-                        let resY = max(1, Int(Float(baseGridRes) * diag.y / maxDiag))
-                        let resZ = max(1, Int(Float(baseGridRes) * diag.z / maxDiag))
-                        // hashSize = next prime >= nPixels (unchanged unless we want to adapt)
-                        _ = (resX, resY, resZ) // grid res informs cell size, hash uses prime
                     }
                 }
 
@@ -418,6 +406,7 @@ public class SPPMIntegrator: Integrator {
                 cmdBuf.waitUntilCompleted()
 
                 totalPhotonsEmitted += UInt32(photonsPerIteration)
+
             }
 
             // Read back pixel buffer and accumulate direct lighting
