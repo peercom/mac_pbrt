@@ -62,11 +62,15 @@ public struct GPU_Medium {
     public var type: Int32            // 0 = homogeneous, 1 = grid
     public var densityTexIndex: Int32  // index into 3D texture array, -1 if homogeneous
     public var scale: Float
-    public var pad1: Int32
+    public var majorantGridBufferOffset: Int32  // Byte offset into majorant grid buffer (-1 if none)
+    public var majorantRes: simd_int3           // Coarse majorant grid dimensions (mx, my, mz)
+    public var pad2: Int32
 
     public init(sigma_a: simd_float3 = .zero, g: Float = 0, sigma_s: simd_float3 = .zero,
                 maxDensity: Float = 0, worldToMedium: simd_float4x4 = matrix_identity_float4x4,
-                type: Int32 = 0, densityTexIndex: Int32 = -1, scale: Float = 1.0, pad1: Int32 = 0) {
+                type: Int32 = 0, densityTexIndex: Int32 = -1, scale: Float = 1.0,
+                majorantGridBufferOffset: Int32 = -1, majorantRes: simd_int3 = simd_int3(0, 0, 0),
+                pad2: Int32 = 0) {
         self.sigma_a = sigma_a
         self.g = g
         self.sigma_s = sigma_s
@@ -75,7 +79,9 @@ public struct GPU_Medium {
         self.type = type
         self.densityTexIndex = densityTexIndex
         self.scale = scale
-        self.pad1 = pad1
+        self.majorantGridBufferOffset = majorantGridBufferOffset
+        self.majorantRes = majorantRes
+        self.pad2 = pad2
     }
 }
 

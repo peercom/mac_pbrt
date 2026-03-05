@@ -151,7 +151,9 @@ typedef struct {
   int type;            // 0 = homogeneous, 1 = grid
   int densityTexIndex; // index into 3D texture array, -1 if homogeneous
   float scale;
-  int pad1;
+  int majorantGridBufferOffset; // Byte offset into majorant grid buffer (-1 if none)
+  simd_int3 majorantRes;        // Coarse majorant grid dimensions (mx, my, mz)
+  int pad2;
 } GPU_Medium;
 
 typedef struct {

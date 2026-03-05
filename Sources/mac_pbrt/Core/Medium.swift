@@ -29,6 +29,8 @@ public struct GridMedium: Medium {
     public let mediumToWorld: simd_float4x4
     public let worldToMedium: simd_float4x4
     public let scale: Float
+    public let majorantGrid: [Float]
+    public let majorantRes: (Int, Int, Int)
 
     public init(sigma_a: Spectrumf, sigma_s: Spectrumf, g: Float,
                 densityGrid: [Float], nx: Int, ny: Int, nz: Int,
@@ -42,5 +44,39 @@ public struct GridMedium: Medium {
         self.scale = scale
         self.mediumToWorld = mediumToWorld
         self.worldToMedium = worldToMedium
+
+        // Build per-block majorant grid (8³ voxel blocks)
+        let blockSize = 8
+        let mx = (nx + blockSize - 1) / blockSize
+        let my = (ny + blockSize - 1) / blockSize
+        let mz = (nz + blockSize - 1) / blockSize
+        let sigma_t = (sigma_a + sigma_s).toSIMD3()
+        let sigma_t_max = max(sigma_t.x, max(sigma_t.y, sigma_t.z))
+        var grid = [Float](repeating: 0, count: mx * my * mz)
+        for bz in 0..<mz {
+            // Pad by 1 voxel on each side to cover trilinear interpolation at block boundaries
+            let z0 = max(0, bz * blockSize - 1)
+            let z1 = min(bz * blockSize + blockSize + 1, nz)
+            for by in 0..<my {
+                let y0 = max(0, by * blockSize - 1)
+                let y1 = min(by * blockSize + blockSize + 1, ny)
+                for bx in 0..<mx {
+                    let x0 = max(0, bx * blockSize - 1)
+                    let x1 = min(bx * blockSize + blockSize + 1, nx)
+                    var dMax: Float = 0
+                    for z in z0..<z1 {
+                        for y in y0..<y1 {
+                            for x in x0..<x1 {
+                                let d = densityGrid[x + nx * (y + ny * z)]
+                                if d > dMax { dMax = d }
+                            }
+                        }
+                    }
+                    grid[bx + mx * (by + my * bz)] = dMax * scale * sigma_t_max
+                }
+            }
+        }
+        self.majorantGrid = grid
+        self.majorantRes = (mx, my, mz)
     }
 }

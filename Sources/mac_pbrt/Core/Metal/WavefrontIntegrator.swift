@@ -1607,6 +1607,7 @@ public class WavefrontIntegrator: Integrator {
         var mediumNameToSlot: [String: Int32] = [:]
         var gpuMedia: [GPU_Medium] = []
         var densityTextures: [MTLTexture] = []
+        var allMajorantData: [Float] = []  // Concatenated majorant grids for all grid media
         gpuMedia.reserveCapacity(sortedMediaNames.count)
         for (slot, name) in sortedMediaNames.enumerated() {
             guard let medium = scene.namedMedia[name] else { continue }
@@ -1656,8 +1657,13 @@ public class WavefrontIntegrator: Integrator {
                 m.maxDensity = gm.maxDensity
                 m.scale = gm.scale
                 m.worldToMedium = gm.worldToMedium
+                // Majorant grid
+                let byteOffset = allMajorantData.count * MemoryLayout<Float>.stride
+                m.majorantGridBufferOffset = Int32(byteOffset)
+                m.majorantRes = simd_int3(Int32(gm.majorantRes.0), Int32(gm.majorantRes.1), Int32(gm.majorantRes.2))
+                allMajorantData.append(contentsOf: gm.majorantGrid)
                 gpuMedia.append(m)
-                print("[GridMedium] '\(name)': \(gm.nx)x\(gm.ny)x\(gm.nz)")
+                print("[GridMedium] '\(name)': \(gm.nx)x\(gm.ny)x\(gm.nz), majorant grid \(gm.majorantRes.0)x\(gm.majorantRes.1)x\(gm.majorantRes.2)")
                 print("  sigma_a=\(m.sigma_a), sigma_s=\(m.sigma_s), g=\(m.g)")
                 print("  maxDensity=\(gm.maxDensity), scale=\(gm.scale), texIndex=\(texIndex)")
                 print("  worldToMedium col0=\(m.worldToMedium.columns.0)")
@@ -1723,12 +1729,33 @@ public class WavefrontIntegrator: Integrator {
             // Free CPU-side MIPMap texture cache — GPU textures have the data now
             clearMIPMapCache()
 
-            // Create global geometry buffers
+            // Create global geometry buffers (use minimum 1-element placeholder when empty
+            // so makeBuffer doesn't return nil — needed for analytic-shape-only scenes)
             print("[Memory Tracker] Allocating Metal Geometry Buffers...")
-            self.vertexBuffer = context.device.makeBuffer(bytes: allVertices, length: allVertices.count * MemoryLayout<Point3f>.stride, options: .storageModeShared)
-            self.normalBuffer = context.device.makeBuffer(bytes: allNormals, length: allNormals.count * MemoryLayout<Normal3f>.stride, options: .storageModeShared)
-            self.indexBuffer = context.device.makeBuffer(bytes: allIndices, length: allIndices.count * MemoryLayout<UInt32>.stride, options: .storageModeShared)
-            self.uvBuffer = context.device.makeBuffer(bytes: allUVs, length: allUVs.count * MemoryLayout<simd_float2>.stride, options: .storageModeShared)
+            if allVertices.isEmpty {
+                var dummyVtx = Point3f(0, 0, 0)
+                self.vertexBuffer = context.device.makeBuffer(bytes: &dummyVtx, length: MemoryLayout<Point3f>.stride, options: .storageModeShared)
+            } else {
+                self.vertexBuffer = context.device.makeBuffer(bytes: allVertices, length: allVertices.count * MemoryLayout<Point3f>.stride, options: .storageModeShared)
+            }
+            if allNormals.isEmpty {
+                var dummyN = Normal3f(0, 1, 0)
+                self.normalBuffer = context.device.makeBuffer(bytes: &dummyN, length: MemoryLayout<Normal3f>.stride, options: .storageModeShared)
+            } else {
+                self.normalBuffer = context.device.makeBuffer(bytes: allNormals, length: allNormals.count * MemoryLayout<Normal3f>.stride, options: .storageModeShared)
+            }
+            if allIndices.isEmpty {
+                var dummyIdx: UInt32 = 0
+                self.indexBuffer = context.device.makeBuffer(bytes: &dummyIdx, length: MemoryLayout<UInt32>.stride, options: .storageModeShared)
+            } else {
+                self.indexBuffer = context.device.makeBuffer(bytes: allIndices, length: allIndices.count * MemoryLayout<UInt32>.stride, options: .storageModeShared)
+            }
+            if allUVs.isEmpty {
+                var dummyUV = simd_float2(0, 0)
+                self.uvBuffer = context.device.makeBuffer(bytes: &dummyUV, length: MemoryLayout<simd_float2>.stride, options: .storageModeShared)
+            } else {
+                self.uvBuffer = context.device.makeBuffer(bytes: allUVs, length: allUVs.count * MemoryLayout<simd_float2>.stride, options: .storageModeShared)
+            }
 
             // Free CPU-side normals and UVs — makeBuffer already copied the data
             let normalsMB = Double(allNormals.count * MemoryLayout<Normal3f>.stride) / (1024 * 1024)
@@ -2366,12 +2393,20 @@ public class WavefrontIntegrator: Integrator {
         guard let rayBuffer = context.device.makeBuffer(length: rayBufferSize, options: .storageModePrivate),
               let hitBuffer = context.device.makeBuffer(length: hitBufferSize, options: .storageModePrivate),
               let pixelBuffer = context.device.makeBuffer(length: pixelBufferSize, options: .storageModeShared) else {
-            return
+            print("[RENDER GUARD] Ray/hit/pixel buffer alloc failed!"); return
         }
 
         let mediumUpload = gpuMedia.isEmpty ? [GPU_Medium()] : gpuMedia
         guard let mediumBuffer = context.device.makeBuffer(bytes: mediumUpload, length: mediumUpload.count * MemoryLayout<GPU_Medium>.stride, options: .storageModeShared) else {
-            return
+            print("[RENDER GUARD] Medium buffer alloc failed!"); return
+        }
+        // Create majorant grid buffer for grid media DDA traversal
+        let majorantUpload = allMajorantData.isEmpty ? [Float(0)] : allMajorantData
+        guard let majorantGridBuffer = context.device.makeBuffer(bytes: majorantUpload, length: majorantUpload.count * MemoryLayout<Float>.stride, options: .storageModeShared) else {
+            print("[RENDER GUARD] Majorant grid buffer alloc failed!"); return
+        }
+        if !allMajorantData.isEmpty {
+            print("[MajorantGrid] Buffer: \(allMajorantData.count) floats (\(allMajorantData.count * 4) bytes)")
         }
         let debugMediumTransitions = (ProcessInfo.processInfo.environment["PBRT_DEBUG_MEDIUM"] == "1")
 
@@ -2447,6 +2482,7 @@ public class WavefrontIntegrator: Integrator {
               let shadowVisibilityBuffer = context.device.makeBuffer(length: shadowQueueCapacity * MemoryLayout<UInt32>.stride, options: .storageModePrivate),
               let shadowRayCountBuffer = context.device.makeBuffer(length: MemoryLayout<UInt32>.stride, options: .storageModeShared),
               let shadowOverflowCountBuffer = context.device.makeBuffer(length: MemoryLayout<UInt32>.stride, options: .storageModeShared) else {
+            print("[RENDER GUARD] Buffer alloc failed in main guard — bailing!")
             return
         }
         
@@ -2466,11 +2502,13 @@ public class WavefrontIntegrator: Integrator {
                 bytes: filterConditional,
                 length: filterConditional.count * MemoryLayout<Float>.stride,
                 options: .storageModeShared) else {
+            print("[RENDER GUARD] Filter buffer alloc failed — bailing!")
             return
         }
 
+        print("[RENDER] Starting \(totalSamples) samples, \(res.x)x\(res.y), maxBounces=\(maxDepth)")
         for s in 0..<totalSamples {
-            if shouldCancel?() == true { return }
+            if shouldCancel?() == true { print("[RENDER] Cancelled at sample \(s)"); return }
             autoreleasepool {
                 if shouldCancel?() == true { return }
                 var resValue = simd_uint2(UInt32(res.x), UInt32(res.y))
@@ -2668,6 +2706,7 @@ public class WavefrontIntegrator: Integrator {
                     processMediumEncoder.setTexture(self.environmentMap, index: 4)
                     processMediumEncoder.setBuffer((self.envMapCompensatedMarginalCDF ?? self.envMapMarginalCDF) ?? lightBuffer!, offset: 0, index: 24)
                     processMediumEncoder.setBuffer((self.envMapCompensatedConditionalCDF ?? self.envMapConditionalCDF) ?? lightBuffer!, offset: 0, index: 25)
+                    processMediumEncoder.setBuffer(majorantGridBuffer, offset: 0, index: 27)
 
                     let mediumThreads = MTLSize(width: nPixels, height: 1, depth: 1)
                     let mediumTgWidth = max(1, min(processMediumThreadsPerThreadgroupWidth, nPixels))
@@ -2996,6 +3035,11 @@ public class WavefrontIntegrator: Integrator {
                     if shadowOverflowCount > 0 {
                         print("[WavefrontIntegrator] Shadow queue overflow at bounce \(bounce): \(shadowOverflowCount) rays spilled to inline fallback.")
                     }
+                    // Print shadow ray count for first sample, first few bounces
+                    if s == 0 && bounce <= 4 {
+                        let shadowCount = shadowRayCountBuffer.contents().load(as: UInt32.self)
+                        print("[SHADOW DEBUG] s=\(s) bounce=\(bounce): shadowRays=\(shadowCount)")
+                    }
                     // Always print medium debug for first sample, first few bounces
                     if s == 0 && bounce <= 4 {
                         let mediumDebug = mediumDebugCountBuffer.contents().assumingMemoryBound(to: UInt32.self)
@@ -3026,7 +3070,12 @@ public class WavefrontIntegrator: Integrator {
                             }
                         }
                     }
-                    if surfaceHitCount == 0 {
+                    // Must also check medium ray count: medium-scattered rays are still
+                    // active (new direction, distance=-1) but don't contribute to
+                    // surfaceHitCount. Without this check, the bounce loop terminates
+                    // prematurely for volume-heavy scenes like disney-cloud.
+                    let mediumRayCount = mediumRayCountBuffer.contents().load(as: UInt32.self)
+                    if surfaceHitCount == 0 && mediumRayCount == 0 {
                         break
                     }
                 }

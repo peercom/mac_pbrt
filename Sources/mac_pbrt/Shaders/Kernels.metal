@@ -2721,6 +2721,7 @@ kernel void process_medium_rays_queued(
     texture2d<float> envMap [[texture(4)]],
     device float *envMapMarginalCDF [[buffer(24)]],
     device float *envMapConditionalCDF [[buffer(25)]],
+    device const float *majorantGridData [[buffer(27)]],
     uint tid [[thread_position_in_grid]]
 ) {
     uint count = atomic_load_explicit(&mediumRayCount[0], memory_order_relaxed);
@@ -2755,199 +2756,397 @@ kernel void process_medium_rays_queued(
 
     if (medium.type == 1) {
         atomic_fetch_add_explicit(&mediumDebugCounters[2], 1u, memory_order_relaxed);
-        // ---- Grid medium: null-collision delta tracking ----
+        // ---- Grid medium: DDA-based delta tracking with local majorants ----
         float3 sigma_t_base = sigma_t;
         float sigma_t_max = max(sigma_t_base.x, max(sigma_t_base.y, sigma_t_base.z));
-        float majorant = medium.maxDensity * sigma_t_max;
 
-        if (majorant <= 1e-8f) {
-            // Transparent grid — passthrough
+        // Check for transparent grid using global majorant
+        float globalMajorant = medium.maxDensity * sigma_t_max;
+        if (globalMajorant <= 1e-8f) {
             atomic_fetch_add_explicit(&mediumDebugCounters[5], 1u, memory_order_relaxed);
             rays[index] = ray;
             return;
         }
 
         constexpr sampler linearSampler(coord::normalized, filter::linear, address::clamp_to_zero);
-        float t = 0.0f;
+
+        // Transform ray to medium space [0,1]³
+        float3 oMed = (medium.worldToMedium * float4(ray.origin, 1.0f)).xyz;
+        float3 dMed = (medium.worldToMedium * float4(ray.direction, 0.0f)).xyz;
+
+        // Majorant grid resolution
+        int3 mRes = medium.majorantRes;
+        bool hasMajorantGrid = (medium.majorantGridBufferOffset >= 0 && mRes.x > 0 && mRes.y > 0 && mRes.z > 0);
+        int majOffset4 = medium.majorantGridBufferOffset / 4; // float offset
+
+        // Clip ray to [0,1]³ in medium space → [tMin, tMaxClip] in world space
+        float tMin = 0.0f;
+        float tMaxClip = tMax;
+        for (int ax = 0; ax < 3; ax++) {
+            if (abs(dMed[ax]) > 1e-12f) {
+                float invD = 1.0f / dMed[ax];
+                float t0 = (0.0f - oMed[ax]) * invD;
+                float t1 = (1.0f - oMed[ax]) * invD;
+                if (t0 > t1) { float tmp = t0; t0 = t1; t1 = tmp; }
+                tMin = max(tMin, t0);
+                tMaxClip = min(tMaxClip, t1);
+            } else {
+                // Ray parallel to slab — check if origin is inside
+                if (oMed[ax] < 0.0f || oMed[ax] > 1.0f) {
+                    tMin = tMax + 1.0f; // No intersection
+                    break;
+                }
+            }
+        }
+        tMaxClip = min(tMaxClip, tMax);
+
         float3 Tr_ratio = float3(1.0f);
         bool scattered = false;
 
-        while (true) {
-            t += -log(max(1e-8f, 1.0f - rand_float(&rng_local))) / majorant;
-            if (t >= tMax) break;
-
-            // Sample density at world position
-            float3 pWorld = ray.origin + ray.direction * t;
-            float4 pMedium4 = medium.worldToMedium * float4(pWorld, 1.0f);
-            float3 uvw = pMedium4.xyz;
-
-            float density = 0.0f;
-            // Sample from the correct 3D texture based on densityTexIndex
-            if (medium.densityTexIndex == 0) {
-                density = densityTex0.sample(linearSampler, uvw).r;
-            } else if (medium.densityTexIndex == 1) {
-                density = densityTex1.sample(linearSampler, uvw).r;
-            } else if (medium.densityTexIndex == 2) {
-                density = densityTex2.sample(linearSampler, uvw).r;
-            } else if (medium.densityTexIndex == 3) {
-                density = densityTex3.sample(linearSampler, uvw).r;
+        if (tMin < tMaxClip && hasMajorantGrid) {
+            // DDA traversal through majorant grid
+            float3 fRes = float3(mRes);
+            // Entry point in grid coordinates
+            float3 pEntry = oMed + dMed * tMin;
+            int3 voxel = clamp(int3(pEntry * fRes), int3(0), mRes - 1);
+            int3 step = int3(sign(dMed));
+            // tDelta: world-space t to cross one voxel in each axis
+            float3 tDelta;
+            float3 tNext;
+            for (int ax = 0; ax < 3; ax++) {
+                if (abs(dMed[ax]) > 1e-12f) {
+                    tDelta[ax] = abs(1.0f / (dMed[ax] * fRes[ax]));
+                    float boundary = (step[ax] > 0) ? float(voxel[ax] + 1) / fRes[ax]
+                                                     : float(voxel[ax]) / fRes[ax];
+                    tNext[ax] = (boundary - oMed[ax]) / dMed[ax];
+                } else {
+                    tDelta[ax] = 1e30f;
+                    tNext[ax] = 1e30f;
+                }
             }
-            density *= medium.scale;
 
-            float3 sigma_t_local = sigma_t_base * density;
-            float sigma_t_local_max = max(sigma_t_local.x, max(sigma_t_local.y, sigma_t_local.z));
+            float tSegStart = tMin;
+            // Outer DDA loop
+            for (int ddaIter = 0; ddaIter < 2048 && !scattered; ddaIter++) {
+                // Exit conditions
+                if (any(voxel < int3(0)) || any(voxel >= mRes)) break;
 
-            // Null-collision probability
-            float p_real = sigma_t_local_max / majorant;
-
-            if (rand_float(&rng_local) < p_real) {
-                // Real scatter event
-                float3 sigma_s_local = sigma_s * density;
-                float3 sigma_a_local = sigma_a * density;
-                float3 sigma_t_loc = sigma_a_local + sigma_s_local;
-                float sigma_t_loc_max = max(sigma_t_loc.x, max(sigma_t_loc.y, sigma_t_loc.z));
-
-                float3 p = ray.origin + ray.direction * t;
-                float3 wo = -ray.direction;
-
-                // Throughput weight: sigma_s_local / sigma_t_local
-                float3 albedo_local = select(float3(0.0f), sigma_s_local / sigma_t_loc,
-                                             sigma_t_loc > float3(1e-10f));
-                ray.throughput.values *= sample_rgb_spectrum_runtime(
-                    Tr_ratio * albedo_local, ray.lambda.lambda, rgb2specData);
-
-                // NEE
-                float uLight = rand_float(&rng_local);
-                uint sampledLightIndex = 0;
-                float lightPMF_val = 1.0f;
-                sample_light_index_contextual(lightPMF, lightCount, lights, p,
-                    float3(0,1,0), emissiveTriangleCount, uLight, sampledLightIndex, lightPMF_val);
-
-                if (sampledLightIndex > 0 && lightPMF_val > 0.0f) {
-                    uint li = sampledLightIndex - 1;
-                    GPU_Light l = lights[li];
-                    float3 L_dir, Li;
-                    float lightDist, p_light = 0.0f;
-
-                    if (l.type == 2) { // Infinite env light
-                        float p_light_inf = 0.0f;
-                        if (!is_null_texture(envMap)) {
-                            sample_infinite_light(&rng_local, float3(0,1,0), l, envMap, envMapMarginalCDF, envMapConditionalCDF, p, L_dir, Li, lightDist, p_light_inf);
-                            p_light = p_light_inf;
-                        } else {
-                            Li = float3(0.0f);
-                        }
-                    } else if (l.type == 0) { // Point
-                        float3 toLight = l.position - p;
-                        lightDist = length(toLight);
-                        L_dir = toLight / lightDist;
-                        Li = l.color / (lightDist * lightDist);
-                        p_light = 1.0f;
-                    } else if (l.type == 1) { // Distant
-                        L_dir = normalize(l.direction);
-                        Li = l.color;
-                        lightDist = 1e30f;
-                        p_light = 1.0f;
-                    } else if (l.type == 6) { // Area
-                        float3 pLightOut, nLightOut;
-                        if (emissiveTriangleCount > 0) {
-                            float uPick = rand_float(&rng_local);
-                            uint rangeStart = uint(max(0.0f, floor(l.position.x + 0.5f)));
-                            uint rangeEnd = uint(max(0.0f, floor(l.position.y + 0.5f)));
-                            if (rangeStart < rangeEnd && rangeEnd <= emissiveTriangleCount) {
-                                sample_emissive_triangle_for_light(&rng_local, p, emissiveTriangles,
-                                    emissiveTriangleCDF, emissiveTriangleCount,
-                                    rangeStart, rangeEnd, uPick,
-                                    L_dir, Li, lightDist, p_light, pLightOut, nLightOut);
-                            } else {
-                                sample_emissive_triangle(&rng_local, p, emissiveTriangles, emissiveTriangleCDF,
-                                    emissiveTriangleCount, uPick, L_dir, Li, lightDist, p_light, pLightOut, nLightOut);
-                            }
-                        } else {
-                            sample_area_light(&rng_local, p, l, L_dir, Li, lightDist, p_light, pLightOut, nLightOut);
-                        }
-                    } else { // Spot, Gonio, Projection, etc.
-                        float3 toLight = l.position - p;
-                        lightDist = length(toLight);
-                        L_dir = toLight / lightDist;
-                        Li = l.color / (lightDist * lightDist);
-                        p_light = 1.0f;
+                // Segment end = min(tNext across axes, tMaxClip)
+                float tSegEnd = min(min(tNext.x, min(tNext.y, tNext.z)), tMaxClip);
+                if (tSegEnd <= tSegStart) {
+                    // Advance DDA
+                    if (tNext.x <= tNext.y && tNext.x <= tNext.z) {
+                        voxel.x += step.x; tNext.x += tDelta.x;
+                    } else if (tNext.y <= tNext.z) {
+                        voxel.y += step.y; tNext.y += tDelta.y;
+                    } else {
+                        voxel.z += step.z; tNext.z += tDelta.z;
                     }
-
-                    if (p_light > 0.0f && any(Li > 0.0f)) {
-                        float p_phase = hg_p(-wo, L_dir, medium.g);
-
-                        // Ratio-tracking transmittance for shadow ray through grid
-                        float3 shadowTr = float3(1.0f);
-                        float t_shadow = 0.0f;
-                        while (t_shadow < lightDist) {
-                            t_shadow += -log(max(1e-8f, 1.0f - rand_float(&rng_local))) / majorant;
-                            if (t_shadow >= lightDist) break;
-                            float3 pShadow = p + L_dir * t_shadow;
-                            float4 pMed = medium.worldToMedium * float4(pShadow, 1.0f);
-                            float d = 0.0f;
-                            if (medium.densityTexIndex == 0) {
-                                d = densityTex0.sample(linearSampler, pMed.xyz).r;
-                            } else if (medium.densityTexIndex == 1) {
-                                d = densityTex1.sample(linearSampler, pMed.xyz).r;
-                            } else if (medium.densityTexIndex == 2) {
-                                d = densityTex2.sample(linearSampler, pMed.xyz).r;
-                            } else if (medium.densityTexIndex == 3) {
-                                d = densityTex3.sample(linearSampler, pMed.xyz).r;
-                            }
-                            d *= medium.scale;
-                            float3 st_local = sigma_t_base * d;
-                            shadowTr *= max(float3(0.0f), 1.0f - st_local / majorant);
-                        }
-
-                        // Match surface shader pattern: contribution = throughput * Li * phaseVal
-                        // NO division by lightPDF (r_u/r_l handle MIS in accumulator)
-                        GPU_SampledSpectrum Ld;
-                        Ld.values = ray.throughput.values *
-                            sample_rgb_illuminant_spectrum_runtime(Li, ray.lambda.lambda, rgb2specData) *
-                            sample_rgb_spectrum_runtime(shadowTr, ray.lambda.lambda, rgb2specData) *
-                            p_phase;
-
-                        float pLightTotal = p_light * lightPMF_val;
-                        uint sIdx = atomic_fetch_add_explicit(&shadowRayCount[0], 1, memory_order_relaxed);
-                        if (sIdx < shadowQueueCapacity) {
-                            GPU_ShadowRay sr;
-                            sr.origin = p;
-                            sr.direction = L_dir;
-                            sr.maxDistance = lightDist * 0.999f;
-                            sr.pixelIndex = index;
-                            sr.contribution = spectral_packet_to_rgb(Ld.values, ray.lambda.lambda, ray.lambda.pdf, rgb2specData);
-                            sr.r_u = max(ray.prevRU, float4(0.0f)) * p_phase;
-                            sr.r_l = max(ray.prevRU, float4(0.0f)) * pLightTotal;
-                            shadowRays[sIdx] = sr;
-                        }
-                    }
+                    tSegStart = tSegEnd;
+                    continue;
                 }
 
-                // Next bounce via phase function
-                float p_phase;
-                float3 wi = hg_sample_p(-wo, medium.g,
-                    float2(rand_float(&rng_local), rand_float(&rng_local)), &p_phase);
-                ray.origin = p;
-                ray.direction = wi;
-                ray.prevSurfacePoint = p;
-                ray.anyNonSpecularBounces = true;
+                // Look up local majorant for this voxel
+                float localMajorant = majorantGridData[majOffset4 + voxel.x + mRes.x * (voxel.y + mRes.y * voxel.z)];
 
-                // Write scattered ray back to the SAME slot (not a new one).
-                // Mark hit as handled so surface/emissive kernels skip this ray.
-                rays[index] = ray;
-                hits[index].distance = -1.0f;
-                scattered = true;
-                atomic_fetch_add_explicit(&mediumDebugCounters[3], 1u, memory_order_relaxed);
-                break;
+                if (localMajorant <= 1e-8f) {
+                    // Empty voxel — free flight, no transmittance change
+                    tSegStart = tSegEnd;
+                    // Advance DDA
+                    if (tNext.x <= tNext.y && tNext.x <= tNext.z) {
+                        voxel.x += step.x; tNext.x += tDelta.x;
+                    } else if (tNext.y <= tNext.z) {
+                        voxel.y += step.y; tNext.y += tDelta.y;
+                    } else {
+                        voxel.z += step.z; tNext.z += tDelta.z;
+                    }
+                    continue;
+                }
+
+                // Inner loop: delta tracking within this voxel segment
+                float t = tSegStart;
+                while (true) {
+                    t += -log(max(1e-8f, 1.0f - rand_float(&rng_local))) / localMajorant;
+                    if (t >= tSegEnd) break;
+                    if (t >= tMax) break;
+
+                    float3 pWorld = ray.origin + ray.direction * t;
+                    float3 uvw = (medium.worldToMedium * float4(pWorld, 1.0f)).xyz;
+
+                    float density = 0.0f;
+                    if (medium.densityTexIndex == 0) {
+                        density = densityTex0.sample(linearSampler, uvw).r;
+                    } else if (medium.densityTexIndex == 1) {
+                        density = densityTex1.sample(linearSampler, uvw).r;
+                    } else if (medium.densityTexIndex == 2) {
+                        density = densityTex2.sample(linearSampler, uvw).r;
+                    } else if (medium.densityTexIndex == 3) {
+                        density = densityTex3.sample(linearSampler, uvw).r;
+                    }
+                    density *= medium.scale;
+
+                    float3 sigma_t_local = sigma_t_base * density;
+                    float sigma_t_local_max = max(sigma_t_local.x, max(sigma_t_local.y, sigma_t_local.z));
+                    float p_real = sigma_t_local_max / localMajorant;
+
+                    if (rand_float(&rng_local) < p_real) {
+                        // Real scatter event
+                        float3 sigma_s_local = sigma_s * density;
+                        float3 sigma_a_local = sigma_a * density;
+                        float3 sigma_t_loc = sigma_a_local + sigma_s_local;
+
+                        float3 p = pWorld;
+                        float3 wo = -ray.direction;
+
+                        float3 albedo_local = select(float3(0.0f), sigma_s_local / sigma_t_loc,
+                                                     sigma_t_loc > float3(1e-10f));
+                        ray.throughput.values *= sample_rgb_spectrum_runtime(
+                            albedo_local, ray.lambda.lambda, rgb2specData);
+
+                        // NEE
+                        float uLight = rand_float(&rng_local);
+                        uint sampledLightIndex = 0;
+                        float lightPMF_val = 1.0f;
+                        sample_light_index_contextual(lightPMF, lightCount, lights, p,
+                            float3(0,1,0), emissiveTriangleCount, uLight, sampledLightIndex, lightPMF_val);
+
+                        if (lightPMF_val > 0.0f) {
+                            uint li = sampledLightIndex;
+                            GPU_Light l = lights[li];
+                            float3 L_dir, Li;
+                            float lightDist, p_light = 0.0f;
+
+                            if (l.type == 2) {
+                                float p_light_inf = 0.0f;
+                                if (!is_null_texture(envMap)) {
+                                    sample_infinite_light(&rng_local, float3(0,1,0), l, envMap, envMapMarginalCDF, envMapConditionalCDF, p, L_dir, Li, lightDist, p_light_inf);
+                                    p_light = p_light_inf;
+                                } else {
+                                    Li = float3(0.0f);
+                                }
+                            } else if (l.type == 0) {
+                                float3 toLight = l.position - p;
+                                lightDist = length(toLight);
+                                L_dir = toLight / lightDist;
+                                Li = l.color / (lightDist * lightDist);
+                                p_light = 1.0f;
+                            } else if (l.type == 1) {
+                                L_dir = normalize(l.direction);
+                                Li = l.color;
+                                lightDist = 1e30f;
+                                p_light = 1.0f;
+                            } else if (l.type == 6) {
+                                float3 pLightOut, nLightOut;
+                                if (emissiveTriangleCount > 0) {
+                                    float uPick = rand_float(&rng_local);
+                                    uint rangeStart = uint(max(0.0f, floor(l.position.x + 0.5f)));
+                                    uint rangeEnd = uint(max(0.0f, floor(l.position.y + 0.5f)));
+                                    if (rangeStart < rangeEnd && rangeEnd <= emissiveTriangleCount) {
+                                        sample_emissive_triangle_for_light(&rng_local, p, emissiveTriangles,
+                                            emissiveTriangleCDF, emissiveTriangleCount,
+                                            rangeStart, rangeEnd, uPick,
+                                            L_dir, Li, lightDist, p_light, pLightOut, nLightOut);
+                                    } else {
+                                        sample_emissive_triangle(&rng_local, p, emissiveTriangles, emissiveTriangleCDF,
+                                            emissiveTriangleCount, uPick, L_dir, Li, lightDist, p_light, pLightOut, nLightOut);
+                                    }
+                                } else {
+                                    sample_area_light(&rng_local, p, l, L_dir, Li, lightDist, p_light, pLightOut, nLightOut);
+                                }
+                            } else {
+                                float3 toLight = l.position - p;
+                                lightDist = length(toLight);
+                                L_dir = toLight / lightDist;
+                                Li = l.color / (lightDist * lightDist);
+                                p_light = 1.0f;
+                            }
+
+                            if (p_light > 0.0f && any(Li > 0.0f)) {
+                                float p_phase = hg_p(-wo, L_dir, medium.g);
+
+                                // DDA ratio-tracking for shadow transmittance
+                                float3 shadowTr = float3(1.0f);
+                                {
+                                    float3 sOmed = (medium.worldToMedium * float4(p, 1.0f)).xyz;
+                                    float3 sDmed = (medium.worldToMedium * float4(L_dir, 0.0f)).xyz;
+                                    // Clip shadow ray to [0,1]³
+                                    float sTmin = 0.0f;
+                                    float sTmax = lightDist;
+                                    for (int ax = 0; ax < 3; ax++) {
+                                        if (abs(sDmed[ax]) > 1e-12f) {
+                                            float invD = 1.0f / sDmed[ax];
+                                            float t0 = (0.0f - sOmed[ax]) * invD;
+                                            float t1 = (1.0f - sOmed[ax]) * invD;
+                                            if (t0 > t1) { float tmp = t0; t0 = t1; t1 = tmp; }
+                                            sTmin = max(sTmin, t0);
+                                            sTmax = min(sTmax, t1);
+                                        } else {
+                                            if (sOmed[ax] < 0.0f || sOmed[ax] > 1.0f) {
+                                                sTmin = lightDist + 1.0f;
+                                                break;
+                                            }
+                                        }
+                                    }
+                                    sTmax = min(sTmax, lightDist);
+                                    if (sTmin < sTmax) {
+                                        float3 sPentry = sOmed + sDmed * sTmin;
+                                        int3 sVox = clamp(int3(sPentry * fRes), int3(0), mRes - 1);
+                                        int3 sStep = int3(sign(sDmed));
+                                        float3 sTdelta, sTnext;
+                                        for (int ax = 0; ax < 3; ax++) {
+                                            if (abs(sDmed[ax]) > 1e-12f) {
+                                                sTdelta[ax] = abs(1.0f / (sDmed[ax] * fRes[ax]));
+                                                float boundary = (sStep[ax] > 0) ? float(sVox[ax] + 1) / fRes[ax]
+                                                                                  : float(sVox[ax]) / fRes[ax];
+                                                sTnext[ax] = (boundary - sOmed[ax]) / sDmed[ax];
+                                            } else {
+                                                sTdelta[ax] = 1e30f;
+                                                sTnext[ax] = 1e30f;
+                                            }
+                                        }
+                                        float sSegStart = sTmin;
+                                        for (int si = 0; si < 2048; si++) {
+                                            if (any(sVox < int3(0)) || any(sVox >= mRes)) break;
+                                            if (all(shadowTr < float3(1e-6f))) break;
+                                            float sSegEnd = min(min(sTnext.x, min(sTnext.y, sTnext.z)), sTmax);
+                                            if (sSegEnd <= sSegStart) {
+                                                if (sTnext.x <= sTnext.y && sTnext.x <= sTnext.z) {
+                                                    sVox.x += sStep.x; sTnext.x += sTdelta.x;
+                                                } else if (sTnext.y <= sTnext.z) {
+                                                    sVox.y += sStep.y; sTnext.y += sTdelta.y;
+                                                } else {
+                                                    sVox.z += sStep.z; sTnext.z += sTdelta.z;
+                                                }
+                                                sSegStart = sSegEnd;
+                                                continue;
+                                            }
+                                            float sLocMaj = majorantGridData[majOffset4 + sVox.x + mRes.x * (sVox.y + mRes.y * sVox.z)];
+                                            if (sLocMaj > 1e-8f) {
+                                                float ts = sSegStart;
+                                                while (ts < sSegEnd) {
+                                                    ts += -log(max(1e-8f, 1.0f - rand_float(&rng_local))) / sLocMaj;
+                                                    if (ts >= sSegEnd || ts >= lightDist) break;
+                                                    float3 pShad = p + L_dir * ts;
+                                                    float3 sUvw = (medium.worldToMedium * float4(pShad, 1.0f)).xyz;
+                                                    float sd = 0.0f;
+                                                    if (medium.densityTexIndex == 0) {
+                                                        sd = densityTex0.sample(linearSampler, sUvw).r;
+                                                    } else if (medium.densityTexIndex == 1) {
+                                                        sd = densityTex1.sample(linearSampler, sUvw).r;
+                                                    } else if (medium.densityTexIndex == 2) {
+                                                        sd = densityTex2.sample(linearSampler, sUvw).r;
+                                                    } else if (medium.densityTexIndex == 3) {
+                                                        sd = densityTex3.sample(linearSampler, sUvw).r;
+                                                    }
+                                                    sd *= medium.scale;
+                                                    float3 sSigT = sigma_t_base * sd;
+                                                    shadowTr *= max(float3(0.0f), 1.0f - sSigT / sLocMaj);
+                                                }
+                                            }
+                                            // Advance DDA
+                                            sSegStart = sSegEnd;
+                                            if (sTnext.x <= sTnext.y && sTnext.x <= sTnext.z) {
+                                                sVox.x += sStep.x; sTnext.x += sTdelta.x;
+                                            } else if (sTnext.y <= sTnext.z) {
+                                                sVox.y += sStep.y; sTnext.y += sTdelta.y;
+                                            } else {
+                                                sVox.z += sStep.z; sTnext.z += sTdelta.z;
+                                            }
+                                        }
+                                    }
+                                }
+
+                                GPU_SampledSpectrum Ld;
+                                Ld.values = ray.throughput.values *
+                                    sample_rgb_illuminant_spectrum_runtime(Li, ray.lambda.lambda, rgb2specData) *
+                                    sample_rgb_spectrum_runtime(shadowTr, ray.lambda.lambda, rgb2specData) *
+                                    p_phase;
+
+                                float pLightTotal = p_light * lightPMF_val;
+                                uint sIdx = atomic_fetch_add_explicit(&shadowRayCount[0], 1, memory_order_relaxed);
+                                if (sIdx < shadowQueueCapacity) {
+                                    GPU_ShadowRay sr;
+                                    sr.origin = p;
+                                    sr.direction = L_dir;
+                                    sr.maxDistance = lightDist * 0.999f;
+                                    sr.pixelIndex = index;
+                                    sr.contribution = spectral_packet_to_rgb(Ld.values, ray.lambda.lambda, ray.lambda.pdf, rgb2specData);
+                                    sr.r_u = max(ray.prevRU, float4(0.0f)) * p_phase;
+                                    sr.r_l = max(ray.prevRU, float4(0.0f)) * pLightTotal;
+                                    shadowRays[sIdx] = sr;
+                                }
+                            }
+                        }
+
+                        // Next bounce via phase function
+                        float p_phase_bounce;
+                        float3 wi = hg_sample_p(-wo, medium.g,
+                            float2(rand_float(&rng_local), rand_float(&rng_local)), &p_phase_bounce);
+                        ray.origin = p;
+                        ray.direction = wi;
+                        ray.prevSurfacePoint = p;
+                        ray.anyNonSpecularBounces = true;
+
+                        rays[index] = ray;
+                        hits[index].distance = -1.0f;
+                        scattered = true;
+                        atomic_fetch_add_explicit(&mediumDebugCounters[3], 1u, memory_order_relaxed);
+                        break; // break inner loop
+                    }
+                    // Null collision — update ratio tracking transmittance
+                    Tr_ratio *= max(float3(0.0f), 1.0f - sigma_t_local / localMajorant);
+                }
+
+                // Advance DDA to next voxel
+                tSegStart = tSegEnd;
+                if (tNext.x <= tNext.y && tNext.x <= tNext.z) {
+                    voxel.x += step.x; tNext.x += tDelta.x;
+                } else if (tNext.y <= tNext.z) {
+                    voxel.y += step.y; tNext.y += tDelta.y;
+                } else {
+                    voxel.z += step.z; tNext.z += tDelta.z;
+                }
             }
-            // Null collision — update ratio tracking transmittance
-            Tr_ratio *= max(float3(0.0f), 1.0f - sigma_t_local / majorant);
+        }
+        // Fallback: if no majorant grid, use global majorant (original path)
+        else if (tMin < tMaxClip && !hasMajorantGrid) {
+            float majorant = globalMajorant;
+            float t = tMin;
+            while (true) {
+                t += -log(max(1e-8f, 1.0f - rand_float(&rng_local))) / majorant;
+                if (t >= tMax) break;
+
+                float3 pWorld = ray.origin + ray.direction * t;
+                float3 uvw = (medium.worldToMedium * float4(pWorld, 1.0f)).xyz;
+
+                float density = 0.0f;
+                if (medium.densityTexIndex == 0) {
+                    density = densityTex0.sample(linearSampler, uvw).r;
+                } else if (medium.densityTexIndex == 1) {
+                    density = densityTex1.sample(linearSampler, uvw).r;
+                } else if (medium.densityTexIndex == 2) {
+                    density = densityTex2.sample(linearSampler, uvw).r;
+                } else if (medium.densityTexIndex == 3) {
+                    density = densityTex3.sample(linearSampler, uvw).r;
+                }
+                density *= medium.scale;
+
+                float3 sigma_t_local = sigma_t_base * density;
+                float sigma_t_local_max = max(sigma_t_local.x, max(sigma_t_local.y, sigma_t_local.z));
+                float p_real = sigma_t_local_max / majorant;
+
+                if (rand_float(&rng_local) < p_real) {
+                    // Scatter — simplified: just kill the ray for the fallback
+                    // (This path should never be taken with proper majorant grid)
+                    scattered = true;
+                    break;
+                }
+                Tr_ratio *= max(float3(0.0f), 1.0f - sigma_t_local / majorant);
+            }
         }
 
         if (!scattered) {
             atomic_fetch_add_explicit(&mediumDebugCounters[4], 1u, memory_order_relaxed);
-            // Passed through — apply ratio-tracking transmittance
             ray.throughput.values *= sample_rgb_spectrum_runtime(Tr_ratio, ray.lambda.lambda, rgb2specData);
             rays[index] = ray;
         }
@@ -2989,8 +3188,8 @@ kernel void process_medium_rays_queued(
         float lightPMF_val = 1.0f;
         sample_light_index_contextual(lightPMF, lightCount, lights, p, float3(0,1,0), emissiveTriangleCount, uLight, sampledLightIndex, lightPMF_val);
 
-        if (sampledLightIndex > 0 && lightPMF_val > 0.0f) {
-            uint li = sampledLightIndex - 1;
+        if (lightPMF_val > 0.0f) {
+            uint li = sampledLightIndex;
             GPU_Light l = lights[li];
             float3 L_dir;
             float3 Li;
