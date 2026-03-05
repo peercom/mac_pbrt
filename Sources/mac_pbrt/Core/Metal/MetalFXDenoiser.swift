@@ -73,6 +73,7 @@ final class MetalFXDenoiser {
         desc.depthTextureFormat = .r32Float
         desc.motionTextureFormat = .rg16Float
         desc.outputTextureFormat = .rgba16Float
+        // Note: isAutoExposureEnabled crushes HDR path-traced values to black — leave disabled
 
         guard MTLFXTemporalScalerDescriptor.supportsDevice(device) else {
             print("[MetalFXDenoiser] Device does not support MetalFX temporal scaling.")
@@ -83,6 +84,9 @@ final class MetalFXDenoiser {
             print("[MetalFXDenoiser] Failed to create MTLFXTemporalScaler.")
             return nil
         }
+
+        // Our depth is linear ray distance: small = near, large = far (not reversed-Z)
+        scaler.isDepthReversed = false
 
         self.scaler = scaler
         self.colorInputTexture = colorIn

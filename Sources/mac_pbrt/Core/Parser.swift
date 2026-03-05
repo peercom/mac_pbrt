@@ -249,7 +249,10 @@ public class PBRTParser {
         Spectrumf.fromInterleavedSpectrum(values)
     }
 
-    private func blackbodySpectrum(temperatureKelvin: Float, scale: Float = 1.0) -> Spectrumf {
+    /// Returns (spectrum, photometricIntegral) where photometricIntegral = InnerProduct(Y_bar, BB_normalized).
+    /// The photometric integral is computed for the peak-normalized (scale=1) blackbody, before the user's
+    /// scale is applied — matching pbrt-v4's SpectrumToPhotometric(I) used in light normalization.
+    private func blackbodySpectrum(temperatureKelvin: Float, scale: Float = 1.0) -> (Spectrumf, Float) {
         let T = max(1.0, temperatureKelvin)
         var samples: [Float] = []
         samples.reserveCapacity(((830 - 360) / 5 + 1) * 2)
@@ -268,13 +271,35 @@ public class PBRTParser {
             samples.append(radiance)
         }
 
+        // Normalize to peak = 1 (before applying user scale)
         if maxRadiance > 0 {
-            let invMax = scale / maxRadiance
+            let invMax = 1.0 / maxRadiance
             for i in stride(from: 1, to: samples.count, by: 2) {
                 samples[i] *= invMax
             }
         }
-        return Spectrumf.fromInterleavedSpectrum(samples)
+
+        // Compute InnerProduct(Y_bar, BB_normalized) = SpectrumToPhotometric
+        var photometric: Float = 0
+        if let cie = Spectrumf.cieTables {
+            let pairs: [(w: Float, v: Float)] = stride(from: 0, to: samples.count, by: 2).map {
+                (w: samples[$0], v: samples[$0 + 1])
+            }
+            for lambdaNm in 360...830 {
+                let idx = lambdaNm - 360
+                let bb = Spectrumf.interpolatePairs(pairs, wavelength: Float(lambdaNm))
+                photometric += bb * cie.y[idx]
+            }
+        }
+
+        // Now apply user scale to the samples
+        if scale != 1.0 {
+            for i in stride(from: 1, to: samples.count, by: 2) {
+                samples[i] *= scale
+            }
+        }
+
+        return (Spectrumf.fromInterleavedSpectrum(samples), photometric)
     }
     
     /// Parse all world-block directives inline — used by Include
@@ -470,26 +495,19 @@ public class PBRTParser {
             var m = [[Float]](repeating: [Float](repeating: 0, count: 4), count: 4)
             for row in 0..<4 { for col in 0..<4 { m[row][col] = parseFloat() } }
             let _ = lexer.nextToken() // consume ']'
-            
-            // Auto-transpose column-major written matrices from specific exporters
-            if m[3][3] == 1 && m[0][3] == 0 && m[1][3] == 0 && m[2][3] == 0 && (m[3][0] != 0 || m[3][1] != 0 || m[3][2] != 0) {
-                var mt = [[Float]](repeating: [Float](repeating: 0, count: 4), count: 4)
-                for r in 0..<4 { for c in 0..<4 { mt[r][c] = m[c][r] } }
-                m = mt
-            }
-            state.concatTransform(Transform(Matrix4x4(m)))
+            // pbrt file format stores matrices column-major; transpose to row-major
+            var mt = [[Float]](repeating: [Float](repeating: 0, count: 4), count: 4)
+            for r in 0..<4 { for c in 0..<4 { mt[r][c] = m[c][r] } }
+            state.concatTransform(Transform(Matrix4x4(mt)))
         case "Transform":
             let _ = lexer.nextToken() // consume '['
             var m = [[Float]](repeating: [Float](repeating: 0, count: 4), count: 4)
             for row in 0..<4 { for col in 0..<4 { m[row][col] = parseFloat() } }
             let _ = lexer.nextToken() // consume ']'
-            
-            if m[3][3] == 1 && m[0][3] == 0 && m[1][3] == 0 && m[2][3] == 0 && (m[3][0] != 0 || m[3][1] != 0 || m[3][2] != 0) {
-                var mt = [[Float]](repeating: [Float](repeating: 0, count: 4), count: 4)
-                for r in 0..<4 { for c in 0..<4 { mt[r][c] = m[c][r] } }
-                m = mt
-            }
-            state.graphicsState.currentTransform = Transform(Matrix4x4(m))
+            // pbrt file format stores matrices column-major; transpose to row-major
+            var mt = [[Float]](repeating: [Float](repeating: 0, count: 4), count: 4)
+            for r in 0..<4 { for c in 0..<4 { mt[r][c] = m[c][r] } }
+            state.graphicsState.currentTransform = Transform(Matrix4x4(mt))
 
         // File Include
         case "Include":
@@ -820,21 +838,26 @@ public class PBRTParser {
                     }
                 }
             case "blackbody":
+                let bbResult: (Spectrumf, Float)
                 if isArray {
                     var vals: [Float] = []
                     while lexer.peekByte() != PBRTLexer.rbracketByte {
                         vals.append(parseFloat())
                     }
-                    if vals.count == 1 {
-                        params[name] = blackbodySpectrum(temperatureKelvin: vals[0], scale: 1.0)
-                    } else if vals.count == 2 {
-                        params[name] = blackbodySpectrum(temperatureKelvin: vals[0], scale: vals[1])
+                    if vals.count == 2 {
+                        bbResult = blackbodySpectrum(temperatureKelvin: vals[0], scale: vals[1])
+                    } else if vals.count >= 1 {
+                        bbResult = blackbodySpectrum(temperatureKelvin: vals[0], scale: 1.0)
+                    } else {
+                        bbResult = (Spectrumf(constant: 1), 1.0)
                     }
                 } else {
                     let temp = parseFloat()
-                    params[name] = blackbodySpectrum(temperatureKelvin: temp, scale: 1.0)
+                    bbResult = blackbodySpectrum(temperatureKelvin: temp, scale: 1.0)
                 }
+                params[name] = bbResult.0
                 params["__blackbody_\(name)"] = true
+                params["__blackbody_photometric_\(name)"] = bbResult.1
             default:
                 // Skip unhandled type values
                 if isArray {

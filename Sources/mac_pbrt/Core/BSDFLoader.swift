@@ -255,6 +255,18 @@ public final class BSDFLoader {
             [ 0.0557, -0.2040,  1.0570]
         ]
 
+        // CIE Y integral for normalization (matches pbrt-v4's CIE_Y_integral)
+        var cieYIntegral: Float = 0
+        for i in 0..<CIE_Y.count {
+            let lambda = 360.0 + Float(i) * 5.0
+            let dl: Float
+            if i == 0 { dl = 2.5 }
+            else if i == CIE_Y.count - 1 { dl = 2.5 }
+            else { dl = 5.0 }
+            cieYIntegral += CIE_Y[i] * dl
+        }
+        let invCIEY = 1.0 / max(1e-10, cieYIntegral)
+
         var rgbOut = [Float](repeating: 0, count: nSlicesOut * gridSize)
 
         for phi in 0..<nPhi {
@@ -270,6 +282,10 @@ public final class BSDFLoader {
                         Y += val * yWeights[wl]
                         Z += val * zWeights[wl]
                     }
+                    // Normalize by CIE Y integral (matches pbrt-v4 SpectrumToXYZ)
+                    X *= invCIEY
+                    Y *= invCIEY
+                    Z *= invCIEY
                     // XYZ → linear sRGB
                     let r = max(0, m[0][0]*X + m[0][1]*Y + m[0][2]*Z)
                     let g = max(0, m[1][0]*X + m[1][1]*Y + m[1][2]*Z)

@@ -144,7 +144,7 @@ extension SampledSpectrum where T == Float {
         simd_float3(0.0557, -0.2040, 1.0570)
     ])
 
-    private static let cieTables: (x: [Float], y: [Float], z: [Float], yIntegral: Float)? = loadCIETablesFromPBRT()
+    static let cieTables: (x: [Float], y: [Float], z: [Float], yIntegral: Float)? = loadCIETablesFromPBRT()
     nonisolated(unsafe) private static var spdFileCache: [String: Spectrumf] = [:]
 
     private static func loadCIETablesFromPBRT() -> (x: [Float], y: [Float], z: [Float], yIntegral: Float)? {
@@ -198,7 +198,7 @@ extension SampledSpectrum where T == Float {
         return numbers.isEmpty ? nil : numbers
     }
 
-    private static func interpolatePairs(_ pairs: [(w: Float, v: Float)], wavelength: Float) -> Float {
+    static func interpolatePairs(_ pairs: [(w: Float, v: Float)], wavelength: Float) -> Float {
         if pairs.isEmpty { return 0 }
         if wavelength <= pairs[0].w { return pairs[0].v }
         if wavelength >= pairs[pairs.count - 1].w { return pairs[pairs.count - 1].v }

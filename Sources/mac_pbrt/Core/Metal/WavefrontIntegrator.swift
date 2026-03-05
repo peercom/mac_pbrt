@@ -2425,6 +2425,10 @@ public class WavefrontIntegrator: Integrator {
             : nil
         if denoiserEnabled && denoiser == nil {
             print("[MetalFXDenoiser] Denoiser requested but unavailable — rendering without denoising.")
+            print("[MetalFXDenoiser]   capturePrimaryAOV: \(capturePrimaryAOVPipeline != nil), prepareInput: \(prepareDenoiserInputPipeline != nil), writeOutput: \(writeDenoiserOutputPipeline != nil)")
+            print("[MetalFXDenoiser]   isSupported: \(MetalFXDenoiser.isSupported(device: context.device)), res: \(res.x)x\(res.y)")
+        } else if denoiser != nil {
+            print("[MetalFXDenoiser] Temporal denoiser active (\(res.x)x\(res.y))")
         }
 
         // 3. Launch Kernels

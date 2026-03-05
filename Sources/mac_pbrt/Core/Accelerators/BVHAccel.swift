@@ -79,8 +79,6 @@ public class BVHAccel: Primitive {
             return
         }
         
-        print("BVHAccel initialized with \(tempPrimitives.count) primitives. First type is: \(type(of: tempPrimitives[0]))")
-        
         var primitiveInfo = [BVHPrimitiveInfo]()
         primitiveInfo.reserveCapacity(tempPrimitives.count)
         

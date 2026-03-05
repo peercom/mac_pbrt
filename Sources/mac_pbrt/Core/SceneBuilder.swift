@@ -99,11 +99,56 @@ public class SceneBuilder {
                                     mediumToWorld: mediumToWorld, worldToMedium: worldToMedium, scale: scale)
             namedMedia[name] = medium
             print("Registered Grid Medium: '\(name)' \(nx)x\(ny)x\(nz), scale=\(scale), maxDensity=\(medium.maxDensity)")
+        } else if type == "nanovdb" {
+            let sigma_a = (params["sigma_a"] as? Spectrumf) ?? Spectrumf(constant: 1.0)
+            let sigma_s = (params["sigma_s"] as? Spectrumf) ?? Spectrumf(constant: 1.0)
+            let g = (params["g"] as? Float) ?? 0.0
+            let scale = (params["scale"] as? Float) ?? 1.0
+
+            guard let filename = params["filename"] as? String else {
+                warnUnimplemented("nanovdb medium '\(name)' missing filename"); return
+            }
+            let gridname = (params["gridname"] as? String) ?? "density"
+
+            let fileURL: URL
+            if filename.hasPrefix("/") {
+                fileURL = URL(fileURLWithPath: filename)
+            } else if let base = self.baseURL {
+                fileURL = base.deletingLastPathComponent().appendingPathComponent(filename)
+            } else {
+                fileURL = URL(fileURLWithPath: filename)
+            }
+
+            guard let result = NanoVDBReader.readAndDensify(url: fileURL, gridName: gridname) else {
+                print("Warning: Failed to read NanoVDB file '\(filename)'")
+                return
+            }
+
+            let ctm = state.graphicsState.currentTransform
+            let s = result.indexToWorld
+            let mapMat = Matrix4x4([
+                [s[0][0], s[1][0], s[2][0], s[3][0]],
+                [s[0][1], s[1][1], s[2][1], s[3][1]],
+                [s[0][2], s[1][2], s[2][2], s[3][2]],
+                [s[0][3], s[1][3], s[2][3], s[3][3]]
+            ])
+            let nanovdbMap = Transform(mapMat)
+            let mediumToWorld = ctm * nanovdbMap
+            let worldToMedium = mediumToWorld.inverse()
+
+            let medium = GridMedium(sigma_a: sigma_a, sigma_s: sigma_s, g: g,
+                                    densityGrid: result.densityGrid,
+                                    nx: result.nx, ny: result.ny, nz: result.nz,
+                                    mediumToWorld: mediumToWorld.m.toSIMD4x4(),
+                                    worldToMedium: worldToMedium.m.toSIMD4x4(),
+                                    scale: scale)
+            namedMedia[name] = medium
+            print("Registered NanoVDB Medium: '\(name)' grid='\(gridname)' \(result.nx)x\(result.ny)x\(result.nz), maxDensity=\(result.maxDensity)")
         } else {
             warnUnimplemented("Medium type '\(type)'")
         }
     }
-    
+
     public func makeMediumInterface(inside: String, outside: String) {
         state.graphicsState.currentInsideMedium = inside
         state.graphicsState.currentOutsideMedium = outside
@@ -972,11 +1017,12 @@ public class SceneBuilder {
         return originalScale / Self.spectrumToPhotometricD65
     }
 
-    /// For blackbody spectra, fromInterleavedSpectrum already normalizes by the
-    /// photometric integral. So we only need to apply the user's scale.
+    /// Normalize light scale by SpectrumToPhotometric(illuminant), matching pbrt-v4.
+    /// For blackbody spectra, uses InnerProduct(Y_bar, BB_normalized).
+    /// For non-blackbody (D65 illuminant), uses the precomputed D65 constant.
     private func lightScale(params: [String: Any], paramName: String, scale: Float) -> Float {
-        if params["__blackbody_\(paramName)"] != nil {
-            return scale
+        if let photometric = params["__blackbody_photometric_\(paramName)"] as? Float, photometric > 0 {
+            return scale / photometric
         }
         return scale / Self.spectrumToPhotometricD65
     }
