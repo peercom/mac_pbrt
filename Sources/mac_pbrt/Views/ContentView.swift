@@ -643,7 +643,8 @@ struct ContentView: View {
                             initialUp: cameraState.map { simd_float3($0.upX, $0.upY, $0.upZ) },
                             fov: cameraState?.fov,
                             onCameraChanged: handleInteractiveCameraSync,
-                            frameAllTrigger: frameAllTrigger
+                            frameAllTrigger: frameAllTrigger,
+                            selectedNodeID: selectedNodeID
                         )
                             .clipShape(RoundedRectangle(cornerRadius: 12))
                             .padding(8)
@@ -1143,7 +1144,13 @@ struct ContentView: View {
 
             // Integrator + max depth overrides from Settings
             let integratorOverride = UserDefaults.standard.string(forKey: "integratorOverride") ?? "scene"
-            let effectiveIntegratorName = (integratorOverride == "scene") ? scene.integratorName.lowercased() : integratorOverride
+            let sceneIntegrator = scene.integratorName.lowercased()
+            let bidirectionalIntegrators = ["bdpt", "mlt", "lightpath"]
+            let mappedIntegrator = bidirectionalIntegrators.contains(sceneIntegrator) ? "sppm" : sceneIntegrator
+            let effectiveIntegratorName = (integratorOverride == "scene") ? mappedIntegrator : integratorOverride
+            if mappedIntegrator != sceneIntegrator {
+                print("Mapping integrator '\(sceneIntegrator)' → 'sppm' (best available for caustic-heavy scenes)")
+            }
             let shouldOverrideMaxDepth = UserDefaults.standard.bool(forKey: "overrideMaxDepth")
             let maxDepthSetting = UserDefaults.standard.integer(forKey: "maxDepth")
             let effectiveMaxDepth = shouldOverrideMaxDepth ? max(maxDepthSetting, 1) : scene.maxDepth

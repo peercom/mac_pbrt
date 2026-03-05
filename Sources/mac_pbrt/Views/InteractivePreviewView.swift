@@ -21,6 +21,10 @@ final class InteractivePreviewView: NSView {
     private var syncWorkItem: DispatchWorkItem?
     private static let syncDelay: TimeInterval = 0.3
 
+    /// Currently highlighted node and its saved original emission values
+    private var highlightedNode: SCNNode?
+    private var savedEmissions: [(SCNMaterial, Any?)] = []
+
     // MARK: - Init
 
     override init(frame frameRect: NSRect) {
@@ -149,6 +153,54 @@ final class InteractivePreviewView: NSView {
         }
         syncWorkItem = work
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.syncDelay, execute: work)
+    }
+
+    // MARK: - Highlight
+
+    func highlightNode(named id: String?) {
+        // Restore previous highlight
+        for (material, original) in savedEmissions {
+            material.emission.contents = original
+        }
+        savedEmissions.removeAll()
+        highlightedNode = nil
+
+        guard let id, let rootNode = scnView.scene?.rootNode else { return }
+
+        // Try exact match first, then strip .shape/.material/.areaLight suffix for child selections
+        let node = rootNode.childNode(withName: id, recursively: true)
+            ?? rootNode.childNode(withName: stripChildSuffix(id), recursively: true)
+
+        guard let node else { return }
+        highlightedNode = node
+
+        // Collect all geometry nodes (the node itself + descendants)
+        let geometryNodes = collectGeometryNodes(from: node)
+        for geoNode in geometryNodes {
+            guard let geometry = geoNode.geometry else { continue }
+            for material in geometry.materials {
+                savedEmissions.append((material, material.emission.contents))
+                material.emission.contents = NSColor(red: 1.0, green: 0.7, blue: 0.1, alpha: 1.0)
+            }
+        }
+    }
+
+    private func stripChildSuffix(_ path: String) -> String {
+        for suffix in [".shape", ".material", ".areaLight"] {
+            if path.hasSuffix(suffix) {
+                return String(path.dropLast(suffix.count))
+            }
+        }
+        return path
+    }
+
+    private func collectGeometryNodes(from node: SCNNode) -> [SCNNode] {
+        var result: [SCNNode] = []
+        if node.geometry != nil { result.append(node) }
+        for child in node.childNodes {
+            result.append(contentsOf: collectGeometryNodes(from: child))
+        }
+        return result
     }
 
     // MARK: - Frame All

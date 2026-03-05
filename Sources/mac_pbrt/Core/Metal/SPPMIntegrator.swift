@@ -298,6 +298,9 @@ public class SPPMIntegrator: Integrator {
                     enc.setBuffer(envMapMargCDF, offset: 0, index: 20)
                     enc.setBuffer(envMapCondCDF, offset: 0, index: 21)
                     enc.setBuffer(lightPMFBuf, offset: 0, index: 22)
+                    enc.setBuffer(emissiveTriBuf, offset: 0, index: 23)
+                    enc.setBytes(&emissiveTriCount, length: MemoryLayout<UInt32>.stride, index: 24)
+                    enc.setBuffer(emissiveCDFBuf, offset: 0, index: 25)
 
                     if !textureArray.isEmpty {
                         enc.setTextures(textureArray, range: 0..<min(textureArray.count, 127))
@@ -369,6 +372,7 @@ public class SPPMIntegrator: Integrator {
                     enc.setBytes(&analyticShapeCount, length: MemoryLayout<UInt32>.stride, index: 24)
                     var nPhotonsVal = UInt32(photonsPerIteration)
                     enc.setBytes(&nPhotonsVal, length: MemoryLayout<UInt32>.stride, index: 25)
+                    enc.setBuffer(rgb2specBuf, offset: 0, index: 26)
 
                     if !textureArray.isEmpty {
                         enc.setTextures(textureArray, range: 0..<min(textureArray.count, 127))

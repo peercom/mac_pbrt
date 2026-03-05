@@ -11,7 +11,7 @@ func buildPreviewScene(from pbrtScene: PBRTScene, camera: Camera?) -> SceneKitPr
     let rootNode = scnScene.rootNode
 
     // Walk primitive tree and add geometry
-    let geometryNode = buildNode(from: pbrtScene.aggregate)
+    let geometryNode = buildNode(from: pbrtScene.aggregate, path: "aggregate")
     rootNode.addChildNode(geometryNode)
 
     // Add lights
@@ -38,21 +38,22 @@ func buildPreviewScene(from pbrtScene: PBRTScene, camera: Camera?) -> SceneKitPr
 
 // MARK: - Primitive Tree Traversal
 
-private func buildNode(from primitive: Primitive) -> SCNNode {
+private func buildNode(from primitive: Primitive, path: String) -> SCNNode {
     let node = SCNNode()
 
     if let bvh = primitive as? BVHAccel {
-        for child in bvh.primitives {
-            node.addChildNode(buildNode(from: child))
+        for (idx, child) in bvh.primitives.enumerated() {
+            node.addChildNode(buildNode(from: child, path: "\(path).bvh.\(idx)"))
         }
     } else if let agg = primitive as? SimpleAggregate {
-        for child in agg.primitives {
-            node.addChildNode(buildNode(from: child))
+        for (idx, child) in agg.primitives.enumerated() {
+            node.addChildNode(buildNode(from: child, path: "\(path).simple.\(idx)"))
         }
     } else if let mesh = primitive as? MeshPrimitive {
         let geom = scnGeometry(from: mesh.mesh)
         geom.firstMaterial = scnMaterial(from: mesh.material, emission: mesh.areaLightEmission)
         let geomNode = SCNNode(geometry: geom)
+        geomNode.name = path
         geomNode.simdTransform = matrix4x4(from: mesh.objectToWorld)
         node.addChildNode(geomNode)
     } else if let geo = primitive as? GeometricPrimitive {
@@ -60,10 +61,12 @@ private func buildNode(from primitive: Primitive) -> SCNNode {
         let geom = scnGeometry(from: mesh)
         geom.firstMaterial = scnMaterial(from: geo.material, emission: nil)
         let geomNode = SCNNode(geometry: geom)
+        geomNode.name = path
         geomNode.simdTransform = matrix4x4(from: geo.shape.objectToWorld)
         node.addChildNode(geomNode)
     } else if let inst = primitive as? InstancePrimitive {
-        let protoNode = buildNode(from: inst.prototype)
+        let protoNode = buildNode(from: inst.prototype, path: "\(path).prototype")
+        protoNode.name = path
         protoNode.simdTransform = matrix4x4(from: inst.instanceToWorld) * protoNode.simdTransform
         node.addChildNode(protoNode)
     }

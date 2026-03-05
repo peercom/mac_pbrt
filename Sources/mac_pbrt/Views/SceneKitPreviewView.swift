@@ -12,6 +12,7 @@ struct SceneKitPreviewView: NSViewRepresentable {
     let fov: Float?
     var onCameraChanged: ((simd_float3, simd_float3, simd_float3, Float) -> Void)?
     var frameAllTrigger: UUID?
+    var selectedNodeID: String?
 
     func makeNSView(context: Context) -> InteractivePreviewView {
         let view = InteractivePreviewView(frame: .zero)
@@ -47,6 +48,12 @@ struct SceneKitPreviewView: NSViewRepresentable {
         // Update callback (closures can't be compared, always update)
         view.onCameraChanged = onCameraChanged
 
+        // Highlight selected node
+        if selectedNodeID != context.coordinator.lastSelectedNodeID {
+            context.coordinator.lastSelectedNodeID = selectedNodeID
+            view.highlightNode(named: selectedNodeID)
+        }
+
         // Frame-all trigger
         let previous = context.coordinator.lastFrameAllTrigger
         if let trigger = frameAllTrigger, trigger != previous {
@@ -59,6 +66,7 @@ struct SceneKitPreviewView: NSViewRepresentable {
 
     final class Coordinator {
         var lastFrameAllTrigger: UUID?
+        var lastSelectedNodeID: String?
     }
 
     // MARK: - Private

@@ -199,7 +199,13 @@ enum MainLoader {
 
             // Integrator + max depth overrides from settings
             let integratorOverrideSetting = UserDefaults.standard.string(forKey: "integratorOverride") ?? "scene"
-            let effectiveIntegratorName = (integratorOverrideSetting == "scene") ? scene.integratorName.lowercased() : integratorOverrideSetting
+            let sceneIntegrator = scene.integratorName.lowercased()
+            let bidirectionalIntegrators = ["bdpt", "mlt", "lightpath"]
+            let mappedIntegrator = bidirectionalIntegrators.contains(sceneIntegrator) ? "sppm" : sceneIntegrator
+            let effectiveIntegratorName = (integratorOverrideSetting == "scene") ? mappedIntegrator : integratorOverrideSetting
+            if mappedIntegrator != sceneIntegrator {
+                print("Mapping integrator '\(sceneIntegrator)' → 'sppm' (best available for caustic-heavy scenes)")
+            }
             let shouldOverrideMaxDepth = UserDefaults.standard.bool(forKey: "overrideMaxDepth")
             let maxDepthFromSettings = UserDefaults.standard.integer(forKey: "maxDepth")
             let effectiveMaxDepth = shouldOverrideMaxDepth ? max(maxDepthFromSettings, 1) : scene.maxDepth

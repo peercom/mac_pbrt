@@ -7852,22 +7852,70 @@ inline float3 evaluate_bsdf_for_sppm(GPU_Material mat, float3 wo, float3 wi, flo
         case 12: // Measured BSDF — diffuse approximation using albedo
             return albedo * M_1_PI_F;
 
-        // Specular materials: mirror (1), glass (2), metal (3), thinDielectric (5),
-        // coatedConductor (8) — photons should bounce through these, not accumulate
+        case 3: { // Conductor — rough metal GGX approximation
+            float cosWo = abs(wo.z);
+            float cosWi = abs(wi.z);
+            if (cosWo < 1e-7f || cosWi < 1e-7f) return float3(0.0f);
+            float3 wh = normalize(wo + wi);
+            if (wh.z < 0.0f) wh = -wh;
+            float cosWoH = abs(dot(wo, wh));
+            float3 F = fresnel_conductor(cosWoH, float3(1.0f), mat.eta, mat.k);
+            float ax = max(0.001f, mat.roughness.x);
+            float ay = max(0.001f, mat.roughness.y);
+            float D = trowbridge_reitz_D(wh, ax, ay);
+            float G = trowbridge_reitz_G(wo, wi, ax, ay);
+            return F * D * G / (4.0f * cosWo * cosWi);
+        }
+
+        case 8: { // CoatedConductor — same as conductor approximation
+            float cosWo = abs(wo.z);
+            float cosWi = abs(wi.z);
+            if (cosWo < 1e-7f || cosWi < 1e-7f) return float3(0.0f);
+            float3 wh = normalize(wo + wi);
+            if (wh.z < 0.0f) wh = -wh;
+            float cosWoH = abs(dot(wo, wh));
+            float3 F = fresnel_conductor(cosWoH, float3(1.0f), mat.eta, mat.k);
+            float ax = max(0.001f, mat.roughness.x);
+            float ay = max(0.001f, mat.roughness.y);
+            float D = trowbridge_reitz_D(wh, ax, ay);
+            float G = trowbridge_reitz_G(wo, wi, ax, ay);
+            return F * D * G / (4.0f * cosWo * cosWi);
+        }
+
+        // Specular materials: mirror (1), glass (2), thinDielectric (5)
+        // photons should bounce through these, not accumulate
         default:
             return float3(0.0f);
     }
 }
 
-// Returns true if material is specular (photons should bounce, not accumulate)
+// Returns true if material is specular for SPPM (photons bounce, not accumulate).
+// Rough conductors are treated as diffuse-like so they receive photon contributions.
 inline bool is_specular_material(int matType) {
-    return matType == 1 || matType == 2 || matType == 3 || matType == 5 || matType == 8;
+    return matType == 1 || matType == 2 || matType == 5;
+}
+inline bool is_specular_material_sppm(GPU_Material mat) {
+    if (mat.type == 1 || mat.type == 2 || mat.type == 5) return true; // mirror, glass, thinDielectric
+    if (mat.type == 3 || mat.type == 8) {
+        // Conductor/CoatedConductor: specular only if very smooth
+        return max(mat.roughness.x, mat.roughness.y) < 0.01f;
+    }
+    return false;
 }
 
 // Returns true if material is diffuse-like (photons should accumulate at visible points)
 inline bool is_diffuse_material(int matType) {
     return matType == 0 || matType == 4 || matType == 6 || matType == 7
         || matType == 10 || matType == 11 || matType == 12;
+}
+inline bool is_diffuse_material_sppm(GPU_Material mat) {
+    if (mat.type == 0 || mat.type == 4 || mat.type == 6 || mat.type == 7
+        || mat.type == 10 || mat.type == 11 || mat.type == 12) return true;
+    // Rough conductors/coated conductors are diffuse-like for SPPM
+    if (mat.type == 3 || mat.type == 8) {
+        return max(mat.roughness.x, mat.roughness.y) >= 0.01f;
+    }
+    return false;
 }
 
 // Sample a BSDF direction for photon scattering.
@@ -8078,6 +8126,9 @@ kernel void sppm_generate_visible_points(
     device float *envMapMarginalCDF             [[buffer(20)]],
     device float *envMapConditionalCDF          [[buffer(21)]],
     device const float *lightPMF                [[buffer(22)]],
+    device GPU_EmissiveTriangle *emissiveTriangles [[buffer(23)]],
+    constant uint &emissiveTriangleCount        [[buffer(24)]],
+    device float *emissiveTriangleCDF           [[buffer(25)]],
     array<texture2d<float>, 127> textures       [[texture(0)]],
     texture2d<float> envMap                     [[texture(127)]],
     uint2 id [[thread_position_in_grid]]
@@ -8278,8 +8329,10 @@ kernel void sppm_generate_visible_points(
             hitUV = bestAnalyticUV;
         }
 
-        // Flip normal to face ray direction
-        if (dot(hitN, -direction) < 0.0f) hitN = -hitN;
+        // Flip normal to face ray direction — but NOT for dielectrics,
+        // where the sign determines entering vs exiting for refraction
+        bool isGlassType = (mat.type == 2 || mat.type == 5);
+        if (!isGlassType && dot(hitN, -direction) < 0.0f) hitN = -hitN;
 
         // Add emissive contribution directly
         if (length(mat.emission) > 0.0f && mat.type != 8) {
@@ -8291,8 +8344,8 @@ kernel void sppm_generate_visible_points(
             pixels[pixelIndex].color += float4(outputEmit, 0.0f);
         }
 
-        // Check if diffuse — store visible point
-        if (is_diffuse_material(mat.type)) {
+        // Check if diffuse-like — store visible point
+        if (is_diffuse_material_sppm(mat)) {
             // Build local frame
             float3 wo_world = -direction;
             float3 tangent, bitangent;
@@ -8358,68 +8411,78 @@ kernel void sppm_generate_visible_points(
                     }
                     Li = light.color * falloff / (lightDist * lightDist);
                     p_light = 1.0f;
-                } else if (light.type == 6) { // area
-                    sample_area_light(&rng, hitP, light, L_dir, Li, lightDist, p_light);
+                } else if (light.type == 6) { // area (emissive triangles)
+                    if (emissiveTriangleCount > 0) {
+                        float uPick = rand_float(&rng);
+                        uint rangeStart = uint(max(0.0f, floor(light.position.x + 0.5f)));
+                        uint rangeEnd = uint(max(0.0f, floor(light.position.y + 0.5f)));
+                        float3 lightPoint, lightNormal;
+                        if (rangeStart < rangeEnd && rangeEnd <= emissiveTriangleCount) {
+                            sample_emissive_triangle_for_light(&rng, hitP, emissiveTriangles,
+                                                               emissiveTriangleCDF, emissiveTriangleCount,
+                                                               rangeStart, rangeEnd, uPick,
+                                                               L_dir, Li, lightDist, p_light, lightPoint, lightNormal);
+                        } else {
+                            p_light = 0.0f;
+                        }
+                    } else {
+                        sample_area_light(&rng, hitP, light, L_dir, Li, lightDist, p_light);
+                    }
                 }
 
                 if (p_light > 0.0f && pChoice > 0.0f && any(Li > 0.0f)) {
                     float cosTheta = dot(hitN, L_dir);
                     if (cosTheta > 0.0f) {
-                        // Shadow ray
-                        raytracing::ray shadowRay;
-                        shadowRay.origin = hitP + hitN * 1e-4f;
-                        shadowRay.direction = L_dir;
-                        shadowRay.min_distance = 0.0f;
-                        shadowRay.max_distance = lightDist - 2e-4f;
-
-                        raytracing::intersection_query<raytracing::instancing, raytracing::triangle_data> sq;
-                        sq.reset(shadowRay, accel, 0xFF);
+                        // Shadow ray — trace through glass/dielectric surfaces
                         bool occluded = false;
-                        while (sq.next()) {
-                            if (sq.get_candidate_intersection_type() == raytracing::intersection_type::triangle) {
-                                uint sInstId = sq.get_candidate_instance_id();
-                                GPU_InstanceData sInst = instanceData[sInstId];
-                                int sMatIdx = sInst.materialIndex;
-                                if (sMatIdx >= 0) {
-                                    GPU_Material sMat = materials[sMatIdx];
-                                    if (sMat.alphaTexIndex >= 0 && (sInst.vertexOffset & 0x80000000) == 0) {
-                                        uint sPrimId = sq.get_candidate_primitive_id();
-                                        float2 sBary = sq.get_candidate_triangle_barycentric_coord();
-                                        uint si0 = indices[sInst.indexOffset + sPrimId * 3];
-                                        uint si1 = indices[sInst.indexOffset + sPrimId * 3 + 1];
-                                        uint si2 = indices[sInst.indexOffset + sPrimId * 3 + 2];
-                                        float sB_w = 1.0f - sBary.x - sBary.y;
-                                        float2 sHitUV = sB_w * uvs[sInst.vertexOffset + si0] + sBary.x * uvs[sInst.vertexOffset + si1] + sBary.y * uvs[sInst.vertexOffset + si2];
-                                        float alphaVal = textures[sMat.alphaTexIndex].sample(alphaSampler, sHitUV).x;
-                                        if (alphaVal < 0.5f) continue;
-                                    }
-                                }
-                                occluded = true;
-                                break;
-                            } else {
-                                occluded = true;
-                                break;
+                        float3 shadowOrig = hitP + hitN * 1e-4f;
+                        float shadowMaxDist = lightDist - 2e-4f;
+                        for (int shadowBounce = 0; shadowBounce < 16; shadowBounce++) {
+                            raytracing::ray shadowRay;
+                            shadowRay.origin = shadowOrig;
+                            shadowRay.direction = L_dir;
+                            shadowRay.min_distance = 0.0f;
+                            shadowRay.max_distance = shadowMaxDist;
+
+                            raytracing::intersector<raytracing::triangle_data, raytracing::instancing> sInter;
+                            auto sResult = sInter.intersect(shadowRay, accel, 0xFF);
+                            if (sResult.type == raytracing::intersection_type::none) {
+                                break; // reached the light
                             }
-                        }
-                        if (sq.get_committed_intersection_type() != raytracing::intersection_type::none) {
+                            uint sInstId = sResult.instance_id;
+                            GPU_InstanceData sInst = instanceData[sInstId];
+                            int sMatIdx = sInst.materialIndex;
+                            if (sMatIdx >= 0) {
+                                GPU_Material sMat = materials[sMatIdx];
+                                // Glass/ThinDielectric — transmit shadow ray through
+                                if (sMat.type == 2 || sMat.type == 5) {
+                                    float t = sResult.distance;
+                                    shadowOrig = shadowOrig + L_dir * (t + 2e-4f);
+                                    shadowMaxDist -= (t + 2e-4f);
+                                    if (shadowMaxDist <= 0.0f) { occluded = true; break; }
+                                    continue;
+                                }
+                            }
                             occluded = true;
+                            break;
                         }
 
                         if (!occluded) {
-                            // Evaluate BSDF × cos(theta) — pure RGB, no spectral round-trip
+                            // Evaluate BSDF × cos(theta)
                             float3 wi_local = float3(dot(L_dir, tangent), dot(L_dir, bitangent), dot(L_dir, hitN));
                             float3 f = evaluate_bsdf_for_sppm(mat, wo_local, wi_local, hitUV, textures);
                             float cosTheta_i = abs(wi_local.z);
 
                             float p_l = pChoice * p_light;
-                            float3 directContrib = f * cosTheta_i * Li / p_l;
-                            // Clamp per-sample contribution to prevent outlier noise
-                            float maxComp = max(max(directContrib.x, directContrib.y), directContrib.z);
-                            if (maxComp > 20.0f) {
-                                directContrib *= 20.0f / maxComp;
-                            }
-                            // Weight by camera throughput (already in output RGB space)
-                            pixels[pixelIndex].color += float4(directContrib * throughputRGB, 0.0f);
+                            // Use spectral pipeline: treats Li as illuminant spectrum (compensates
+                            // for /10567 normalization) and f*cos as unbounded reflectance spectrum.
+                            // throughput is the spectral camera path throughput.
+                            float3 fCosWeighted = f * cosTheta_i;
+                            float3 directRGB = spectral_direct_estimate_runtime(
+                                throughput, wav.lambda, wav.pdf, Li, fCosWeighted, rgb2specData);
+                            directRGB = clamp_max_component(directRGB, rgb2specData);
+                            directRGB /= max(p_l, 1e-8f);
+                            pixels[pixelIndex].color += float4(directRGB, 0.0f);
                         }
                     }
                 }
@@ -8428,7 +8491,7 @@ kernel void sppm_generate_visible_points(
         }
 
         // Specular — bounce through
-        if (is_specular_material(mat.type)) {
+        if (is_specular_material_sppm(mat)) {
             float3 wo_world = -direction;
             float3 tangent, bitangent;
             if (abs(hitN.x) > 0.9f) {
@@ -8535,6 +8598,7 @@ kernel void sppm_trace_photons(
     device GPU_AnalyticShape *analyticShapes     [[buffer(23)]],
     constant uint &numAnalyticShapes             [[buffer(24)]],
     constant uint &nPhotons                      [[buffer(25)]],
+    device const float *rgb2specData             [[buffer(26)]],
     array<texture2d<float>, 127> textures        [[texture(0)]],
     texture2d<float> envMap                      [[texture(127)]],
     uint tid [[thread_position_in_grid]]
@@ -8670,8 +8734,31 @@ kernel void sppm_trace_photons(
         }
     }
 
-    // Normalize photon power by light selection PDF
-    float3 beta = photonPower / (lightPdf * emitPdf);
+    // Convert photon power through spectral illuminant pipeline.
+    // Light values in GPU buffers are divided by ~10567 (SpectrumToPhotometric).
+    // The illuminant spectrum conversion compensates for this normalization,
+    // matching how the wavefront PT handles light values.
+    float base = rand_float(&rng);
+    float4 pLambda = float4(
+        sample_visible_wavelength(fract(base + 0.00f)),
+        sample_visible_wavelength(fract(base + 0.25f)),
+        sample_visible_wavelength(fract(base + 0.50f)),
+        sample_visible_wavelength(fract(base + 0.75f))
+    );
+    float4 pPDF = float4(
+        max(1e-8f, visible_wavelengths_pdf(pLambda.x)),
+        max(1e-8f, visible_wavelengths_pdf(pLambda.y)),
+        max(1e-8f, visible_wavelengths_pdf(pLambda.z)),
+        max(1e-8f, visible_wavelengths_pdf(pLambda.w))
+    );
+    float4 spectralL;
+    spectralL.x = sample_rgb_illuminant_spectrum_runtime(photonPower, pLambda.x, rgb2specData);
+    spectralL.y = sample_rgb_illuminant_spectrum_runtime(photonPower, pLambda.y, rgb2specData);
+    spectralL.z = sample_rgb_illuminant_spectrum_runtime(photonPower, pLambda.z, rgb2specData);
+    spectralL.w = sample_rgb_illuminant_spectrum_runtime(photonPower, pLambda.w, rgb2specData);
+    float3 scaledPower = spectral_packet_to_rgb(spectralL, pLambda, pPDF, rgb2specData);
+
+    float3 beta = scaledPower / (lightPdf * emitPdf);
     if (any(isnan(beta)) || any(isinf(beta))) return;
     // Clamp initial photon power to prevent firefly contributions
     float maxBeta0 = max(max(beta.x, beta.y), beta.z);
@@ -8771,7 +8858,9 @@ kernel void sppm_trace_photons(
             hitUV = bestAnalyticUV;
         }
 
-        if (dot(hitN, -dir) < 0.0f) hitN = -hitN;
+        // Flip normal to face ray — but NOT for dielectrics (need entering/exiting info)
+        bool isGlassPhoton = (mat.type == 2 || mat.type == 5);
+        if (!isGlassPhoton && dot(hitN, -dir) < 0.0f) hitN = -hitN;
 
         // Build local frame at hit point
         float3 tangent, bitangent;
@@ -8785,7 +8874,7 @@ kernel void sppm_trace_photons(
         // At non-specular surfaces, contribute to nearby visible points
         // Skip depth 0 (direct lighting) — handled by camera pass NEE to avoid double-counting
         // Single cell lookup — VPs already inserted into all relevant cells by build kernel
-        if (depth > 0 && is_diffuse_material(mat.type)) {
+        if (depth > 0 && is_diffuse_material_sppm(mat)) {
             int3 gridPos = sppm_to_grid(hitP, gridMin, invCellSize);
             uint cell = sppm_hash(gridPos, gridSize);
             int nodeIdx = atomic_load_explicit((device atomic_int*)&hashGrid[cell].head, memory_order_relaxed);
