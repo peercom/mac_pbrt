@@ -11,8 +11,11 @@ func buildPreviewScene(from pbrtScene: PBRTScene, camera: Camera?) -> SceneKitPr
     let rootNode = scnScene.rootNode
 
     // Walk primitive tree and add geometry
-    let geometryNode = buildNode(from: pbrtScene.aggregate, path: "aggregate")
+    var nodeCount = 0
+    var triangleCount = 0
+    let geometryNode = buildNode(from: pbrtScene.aggregate, path: "aggregate", nodeCount: &nodeCount, triangleCount: &triangleCount)
     rootNode.addChildNode(geometryNode)
+    print("[SceneKit Preview] Nodes: \(nodeCount), Triangles: \(triangleCount)")
 
     // Add lights
     addLights(pbrtScene.lights, to: rootNode, scene: scnScene)
@@ -38,34 +41,59 @@ func buildPreviewScene(from pbrtScene: PBRTScene, camera: Camera?) -> SceneKitPr
 
 // MARK: - Primitive Tree Traversal
 
-private func buildNode(from primitive: Primitive, path: String) -> SCNNode {
+/// Max total triangles for SceneKit preview — meshes beyond this budget are QEM-simplified
+private let sceneKitPreviewTriangleBudget = 2_000_000
+/// Per-mesh simplification threshold: meshes above this get decimated
+private let perMeshSimplifyThreshold = 50_000
+
+private func previewMesh(_ mesh: TriangleMesh, triangleCount: inout Int) -> TriangleMesh {
+    let remaining = max(1, sceneKitPreviewTriangleBudget - triangleCount)
+    let tris = mesh.nTriangles
+    if tris > perMeshSimplifyThreshold || tris > remaining {
+        let target = min(tris, min(remaining, perMeshSimplifyThreshold))
+        return simplifyMesh(mesh, targetTriangles: target)
+    }
+    return mesh
+}
+
+private func buildNode(from primitive: Primitive, path: String, nodeCount: inout Int, triangleCount: inout Int) -> SCNNode {
     let node = SCNNode()
+
+    if triangleCount >= sceneKitPreviewTriangleBudget { return node }
 
     if let bvh = primitive as? BVHAccel {
         for (idx, child) in bvh.primitives.enumerated() {
-            node.addChildNode(buildNode(from: child, path: "\(path).bvh.\(idx)"))
+            if triangleCount >= sceneKitPreviewTriangleBudget { break }
+            node.addChildNode(buildNode(from: child, path: "\(path).bvh.\(idx)", nodeCount: &nodeCount, triangleCount: &triangleCount))
         }
     } else if let agg = primitive as? SimpleAggregate {
         for (idx, child) in agg.primitives.enumerated() {
-            node.addChildNode(buildNode(from: child, path: "\(path).simple.\(idx)"))
+            if triangleCount >= sceneKitPreviewTriangleBudget { break }
+            node.addChildNode(buildNode(from: child, path: "\(path).simple.\(idx)", nodeCount: &nodeCount, triangleCount: &triangleCount))
         }
     } else if let mesh = primitive as? MeshPrimitive {
-        let geom = scnGeometry(from: mesh.mesh)
+        let simplified = previewMesh(mesh.mesh, triangleCount: &triangleCount)
+        let geom = scnGeometry(from: simplified)
         geom.firstMaterial = scnMaterial(from: mesh.material, emission: mesh.areaLightEmission)
         let geomNode = SCNNode(geometry: geom)
         geomNode.name = path
         geomNode.simdTransform = matrix4x4(from: mesh.objectToWorld)
         node.addChildNode(geomNode)
+        nodeCount += 1
+        triangleCount += simplified.nTriangles
     } else if let geo = primitive as? GeometricPrimitive {
-        let mesh = geo.shape.tesselate()
-        let geom = scnGeometry(from: mesh)
+        let tessellated = geo.shape.tesselate()
+        let simplified = previewMesh(tessellated, triangleCount: &triangleCount)
+        let geom = scnGeometry(from: simplified)
         geom.firstMaterial = scnMaterial(from: geo.material, emission: nil)
         let geomNode = SCNNode(geometry: geom)
         geomNode.name = path
         geomNode.simdTransform = matrix4x4(from: geo.shape.objectToWorld)
         node.addChildNode(geomNode)
+        nodeCount += 1
+        triangleCount += simplified.nTriangles
     } else if let inst = primitive as? InstancePrimitive {
-        let protoNode = buildNode(from: inst.prototype, path: "\(path).prototype")
+        let protoNode = buildNode(from: inst.prototype, path: "\(path).prototype", nodeCount: &nodeCount, triangleCount: &triangleCount)
         protoNode.name = path
         protoNode.simdTransform = matrix4x4(from: inst.instanceToWorld) * protoNode.simdTransform
         node.addChildNode(protoNode)
@@ -265,12 +293,17 @@ private func addLights(_ lights: [Light], to rootNode: SCNNode, scene: SCNScene)
             // Build NSImage from imagePixels for environment map
             let w = Int(imgInf.resolution.x)
             let h = Int(imgInf.resolution.y)
-            if w > 0 && h > 0 {
+            print("[SceneKit Preview] ImageInfiniteLight: \(w)x\(h), pixels: \(imgInf.imagePixels.count)")
+            if w > 0 && h > 0 && !imgInf.imagePixels.isEmpty {
                 if let nsImage = buildNSImage(from: imgInf.imagePixels, width: w, height: h) {
                     scene.background.contents = nsImage
                     scene.lightingEnvironment.contents = nsImage
                     scene.lightingEnvironment.intensity = 1.0
+                } else {
+                    print("[SceneKit Preview] Warning: buildNSImage returned nil for env map")
                 }
+            } else {
+                print("[SceneKit Preview] Warning: env map pixels empty or invalid size")
             }
 
         } else if let inf = light as? InfiniteAreaLight {

@@ -62,6 +62,10 @@ public protocol Spectrum {
 public struct SampledSpectrum<T: PBRTFloat>: Spectrum {
     public static var nSpectralSamples: Int { 4 } // Simplified for now
     public var values: SampledValues<T>
+    /// Original interleaved [wavelength, value, wavelength, value, ...] spectral data.
+    /// Non-nil when created from spectral files (e.g. metal-Au-eta). Used by the GPU
+    /// conductor pipeline to get accurate per-wavelength eta/k values.
+    public var spectralPairs: [Float]?
 
     public init(constant: T) {
         self.values = SampledValues(repeating: constant)
@@ -149,9 +153,10 @@ extension SampledSpectrum where T == Float {
 
     private static func loadCIETablesFromPBRT() -> (x: [Float], y: [Float], z: [Float], yIntegral: Float)? {
         let sourceRoot = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent() // Core
-            .deletingLastPathComponent() // mac_pbrt
-            .deletingLastPathComponent() // Sources
+            .deletingLastPathComponent() // Spectrum.swift → Core/
+            .deletingLastPathComponent() // Core → mac_pbrt/
+            .deletingLastPathComponent() // mac_pbrt → Sources/
+            .deletingLastPathComponent() // Sources → project root
         let pbrtSpectrumPath = sourceRoot
             .appendingPathComponent("pbrt-v4/src/pbrt/util/spectrum.cpp")
             .path
@@ -169,7 +174,7 @@ extension SampledSpectrum where T == Float {
     }
 
     private static func extractFloatArray(named arrayName: String, in source: String) -> [Float]? {
-        let pattern = #"const\s+Float\s+"# + NSRegularExpression.escapedPattern(for: arrayName) + #"\[\]\s*=\s*\{([^}]*)\}\s*;"#
+        let pattern = #"const\s+Float\s+"# + NSRegularExpression.escapedPattern(for: arrayName) + #"\[[^\]]*\]\s*=\s*\{([^}]*)\}\s*;"#
         guard let regex = try? NSRegularExpression(pattern: pattern, options: [.dotMatchesLineSeparators]) else {
             return nil
         }
@@ -228,6 +233,9 @@ extension SampledSpectrum where T == Float {
         }
         pairs.sort { $0.w < $1.w }
 
+        // Store sorted spectral pairs for later GPU use (conductor eta/k)
+        let sortedInterleaved: [Float] = pairs.flatMap { [$0.w, $0.v] }
+
         if let cie = cieTables, cie.x.count >= 471 {
             var X: Float = 0
             var Y: Float = 0
@@ -241,14 +249,18 @@ extension SampledSpectrum where T == Float {
             }
             let xyz = simd_float3(X, Y, Z) * (1.0 / cie.yIntegral)
             let rgb = rgbFromXYZ_sRGB * xyz
-            return Spectrumf(values: [max(0, rgb.x), max(0, rgb.y), max(0, rgb.z), 1.0])
+            var result = Spectrumf(values: [max(0, rgb.x), max(0, rgb.y), max(0, rgb.z), 1.0])
+            result.spectralPairs = sortedInterleaved
+            return result
         }
 
         // Fallback if CIE tables are unavailable.
         let r = interpolatePairs(pairs, wavelength: 650)
         let g = interpolatePairs(pairs, wavelength: 550)
         let b = interpolatePairs(pairs, wavelength: 450)
-        return Spectrumf(values: [max(0, r), max(0, g), max(0, b), 1.0])
+        var result = Spectrumf(values: [max(0, r), max(0, g), max(0, b), 1.0])
+        result.spectralPairs = sortedInterleaved
+        return result
     }
 
     public static func getNamedSpectrum(_ name: String) -> Spectrumf? {
@@ -284,5 +296,13 @@ extension SampledSpectrum where T == Float {
         let spectrum = fromInterleavedSpectrum(numbers)
         spdFileCache[path] = spectrum
         return spectrum
+    }
+
+    public static func clearSPDCache() {
+        let count = spdFileCache.count
+        spdFileCache.removeAll()
+        if count > 0 {
+            print("[Memory] Cleared \(count) cached SPD spectra")
+        }
     }
 }

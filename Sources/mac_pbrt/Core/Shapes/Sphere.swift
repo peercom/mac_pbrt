@@ -113,8 +113,10 @@ public struct Sphere: Shape {
     }
 
     public func tesselate() -> TriangleMesh {
-        let nPhi = 32
-        let nTheta = 32
+        // Use higher tessellation for large spheres (e.g. environment spheres)
+        let base = radius > 10.0 ? 64 : 32
+        let nPhi = base
+        let nTheta = base
         var p: [Point3f] = []
         var n: [Normal3f] = []
         var uv: [(u: Float, v: Float)] = []

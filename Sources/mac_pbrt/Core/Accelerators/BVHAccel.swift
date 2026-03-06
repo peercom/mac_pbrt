@@ -101,6 +101,7 @@ public class BVHAccel: Primitive {
         self.primitives = orderedPrims
         
         self.nodes = [LinearBVHNode](repeating: LinearBVHNode(), count: totalNodes)
+        MemoryTracker.shared.track("BVH.nodes", bytes: totalNodes * MemoryLayout<LinearBVHNode>.stride)
         var offset = 0
         _ = flattenBVHTree(node: root, offset: &offset)
     }

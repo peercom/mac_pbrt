@@ -89,7 +89,9 @@ typedef struct {
   simd_float3 p2;
   simd_float3 emission;
   float area;
-  simd_float3 padding;
+  float twoSidedFlag;
+  float emitterSlot;
+  int outsideMediumIndex;
 } GPU_EmissiveTriangle;
 
 typedef struct {
@@ -218,7 +220,7 @@ typedef struct {
     float phi_x;            // new flux this iteration (separate floats for atomic addressability)
     float phi_y;
     float phi_z;
-    float pad1;
+    int mediumIndex;       // >= 0 for volumetric VP (index into media[]), -1 for surface VP
 } GPU_SPPMVisiblePoint;
 
 typedef struct {

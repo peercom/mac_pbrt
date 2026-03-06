@@ -57,6 +57,7 @@ struct mac_pbrtApp: App {
 enum MainLoader {
     static func main() async {
         setbuf(stdout, nil)
+        MemoryTracker.shared.start(interval: 10.0)
         
         let args = CommandLine.arguments
         var filePath: String? = nil

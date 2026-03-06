@@ -98,6 +98,7 @@ struct ContentView: View {
     @AppStorage("renderWidth") private var width: Int = 400
     @AppStorage("renderHeight") private var height: Int = 300
     @AppStorage("exposure") private var exposure: Double = 1.0
+    @AppStorage("useACESToneMap") private var useACESToneMap: Bool = false
     @AppStorage("exposureMigrationV3Complete") private var exposureMigrationV3Complete: Bool = false
     @AppStorage("renderEngine") private var renderEngine = "GPU"
     @State private var denoiserEnabled = false
@@ -1025,6 +1026,7 @@ struct ContentView: View {
         let isGPU = renderEngine == "GPU"
         let currentDenoiserEnabled = denoiserEnabled && isGPU
         let currentExposure = Float(exposure)
+        let currentUseACES = useACESToneMap
         let customSceneURL = loadedSceneURL
         let cached = cachedParse
         let taskEditedCamera = cameraState?.reconstructCamera()
@@ -1205,7 +1207,7 @@ struct ContentView: View {
 
                 // Throttle preview conversion; film->image is expensive relative to progress callbacks.
                 if now.timeIntervalSince(lastUpdateTime) >= 0.5 || p >= 1.0 {
-                    previewImage = film.makeImage(exposure: currentExposure)
+                    previewImage = film.makeImage(exposure: currentExposure, useACES: currentUseACES)
                     lastUpdateTime = now
                 }
 
@@ -1240,14 +1242,14 @@ struct ContentView: View {
                         CGImageDestinationFinalize(dest)
                     }
                 }
-            } else if let cgImage = film.makeImage(exposure: currentExposure) {
+            } else if let cgImage = film.makeImage(exposure: currentExposure, useACES: currentUseACES) {
                 let bitmapRep = NSBitmapImageRep(cgImage: cgImage)
                 if let pngData = bitmapRep.representation(using: .png, properties: [:]) {
                     try? pngData.write(to: URL(fileURLWithPath: outPath))
                 }
             }
 
-            let finalImage = film.makeImage(exposure: currentExposure)
+            let finalImage = film.makeImage(exposure: currentExposure, useACES: currentUseACES)
             await MainActor.run {
                 if let cgImage = finalImage {
                     self.renderedImage = NSImage(cgImage: cgImage, size: NSSize(width: resX, height: resY))

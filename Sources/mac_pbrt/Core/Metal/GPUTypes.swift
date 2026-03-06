@@ -263,15 +263,19 @@ public struct GPU_EmissiveTriangle {
     public var p2: simd_float3
     public var emission: simd_float3
     public var area: Float
-    public var padding: simd_float3
-    
-    public init(p0: simd_float3, p1: simd_float3, p2: simd_float3, emission: simd_float3, area: Float, padding: simd_float3 = .zero) {
+    public var twoSidedFlag: Float
+    public var emitterSlot: Float
+    public var outsideMediumIndex: Int32
+
+    public init(p0: simd_float3, p1: simd_float3, p2: simd_float3, emission: simd_float3, area: Float, twoSidedFlag: Float = 0, emitterSlot: Float = 0, outsideMediumIndex: Int32 = -1) {
         self.p0 = p0
         self.p1 = p1
         self.p2 = p2
         self.emission = emission
         self.area = area
-        self.padding = padding
+        self.twoSidedFlag = twoSidedFlag
+        self.emitterSlot = emitterSlot
+        self.outsideMediumIndex = outsideMediumIndex
     }
 }
 
@@ -442,7 +446,7 @@ public struct GPU_SPPMVisiblePoint {
     public var phi_x: Float
     public var phi_y: Float
     public var phi_z: Float
-    public var pad1: Float
+    public var mediumIndex: Int32
 
     public init() {
         self.position = .zero
@@ -461,7 +465,7 @@ public struct GPU_SPPMVisiblePoint {
         self.phi_x = 0
         self.phi_y = 0
         self.phi_z = 0
-        self.pad1 = 0
+        self.mediumIndex = -1
     }
 }
 

@@ -117,6 +117,7 @@ public struct MeasuredBRDFBuilder {
         var dataOut = [Float](repeating: 0, count: slices * nValues)
         var condCDF = [Float](repeating: 0, count: slices * nValues)
         var margCDF = [Float](repeating: 0, count: slices * ySize)
+        MemoryTracker.shared.track("Marginal2D.CDF", bytes: (2 * slices * nValues + slices * ySize) * MemoryLayout<Float>.stride)
 
         for slice in 0..<slices {
             let srcBase = slice * nValues

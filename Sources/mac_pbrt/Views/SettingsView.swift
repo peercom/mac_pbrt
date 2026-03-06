@@ -22,9 +22,14 @@ struct SettingsView: View {
                 .tabItem {
                     Label("Film", systemImage: "macwindow")
                 }
+
+            GeometrySettingsView()
+                .tabItem {
+                    Label("Geometry", systemImage: "cube")
+                }
         }
         .padding(20)
-        .frame(width: 500, height: 350)
+        .frame(width: 500, height: 380)
     }
 }
 
@@ -35,6 +40,7 @@ struct RenderingSettingsView: View {
     @AppStorage("integratorOverride") private var integratorOverride = "scene"
     @AppStorage("overrideMaxDepth") private var overrideMaxDepth = false
     @AppStorage("maxDepth") private var maxDepth: Int = 5
+    @AppStorage("maxTextureSize") private var maxTextureSize: Int = 0
 
     var body: some View {
         Form {
@@ -66,6 +72,22 @@ struct RenderingSettingsView: View {
                     }
                 } else {
                     Text("Using value from scene file")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+            }
+
+            Section(header: Text("Texture Memory")) {
+                Picker("Max Texture Size:", selection: $maxTextureSize) {
+                    Text("Unlimited").tag(0)
+                    Text("1024 px").tag(1024)
+                    Text("2048 px").tag(2048)
+                    Text("4096 px").tag(4096)
+                    Text("8192 px").tag(8192)
+                }
+                .pickerStyle(.menu)
+                if maxTextureSize > 0 {
+                    Text("Textures larger than \(maxTextureSize)px are downscaled before upload.")
                         .font(.caption)
                         .foregroundColor(.secondary)
                 }
@@ -138,10 +160,33 @@ struct CameraSettingsView: View {
     }
 }
 
+// MARK: - Geometry
+
+struct GeometrySettingsView: View {
+    @AppStorage("tessellateSpheres") private var tessellateSpheres = true
+    @AppStorage("tessellateCylinders") private var tessellateCylinders = false
+    @AppStorage("tessellateDisks") private var tessellateDisks = false
+
+    var body: some View {
+        Form {
+            Section(header: Text("Analytic Shape Handling")) {
+                Text("Analytic shapes use Metal bounding-box intersection. Tessellation converts them to triangle meshes instead, which is more robust (e.g. for large enclosing spheres) but uses more memory.")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+
+                Toggle("Tessellate Spheres", isOn: $tessellateSpheres)
+                Toggle("Tessellate Cylinders", isOn: $tessellateCylinders)
+                Toggle("Tessellate Disks", isOn: $tessellateDisks)
+            }
+        }
+    }
+}
+
 // MARK: - Film & Tone Mapping
 
 struct FilmSettingsView: View {
     @AppStorage("exposure") private var exposure: Double = 1.0
+    @AppStorage("useACESToneMap") private var useACESToneMap: Bool = false
 
     var body: some View {
         Form {
@@ -151,7 +196,8 @@ struct FilmSettingsView: View {
                     .foregroundColor(.secondary)
             }
 
-            Section(header: Text("Tone Mapping (ACES Filmic)")) {
+            Section(header: Text("Tone Mapping")) {
+                Toggle("ACES Filmic", isOn: $useACESToneMap)
                 Slider(value: $exposure, in: 0.1...5.0, step: 0.1) {
                     Text("Exposure")
                 }

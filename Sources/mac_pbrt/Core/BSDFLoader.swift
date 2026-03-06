@@ -39,6 +39,16 @@ public final class BSDFLoader {
     private static let cacheLock = NSLock()
     nonisolated(unsafe) private static var _cache: [String: BSDFData] = [:]
 
+    public static func clearCache() {
+        cacheLock.lock()
+        let count = _cache.count
+        _cache.removeAll()
+        cacheLock.unlock()
+        if count > 0 {
+            print("[Memory] Cleared \(count) cached BSDF datasets")
+        }
+    }
+
     public static func load(path: String) -> BSDFData? {
         cacheLock.lock()
         let cached = _cache[path]

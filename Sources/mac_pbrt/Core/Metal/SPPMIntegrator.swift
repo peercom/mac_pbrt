@@ -121,6 +121,7 @@ public class SPPMIntegrator: Integrator {
             print("[SPPM] Failed to allocate visible point buffer (\(vpBufferSize) bytes)")
             return
         }
+        MemoryTracker.shared.track("SPPM.visiblePoints", bytes: vpBufferSize)
 
         // Hash grid sizing — will be recomputed per iteration from VP positions/radii
         // Use next prime >= nPixels for hash size (better distribution than gridRes^3)
@@ -139,6 +140,7 @@ public class SPPMIntegrator: Integrator {
         let hashCellStride = MemoryLayout<GPU_SPPMHashCell>.stride
         let hashGridBufferSize = Int(hashSize) * hashCellStride
         let hashGridBuffer = context.device.makeBuffer(length: hashGridBufferSize, options: .storageModeShared)!
+        MemoryTracker.shared.track("SPPM.hashGrid", bytes: hashGridBufferSize)
 
         // List node pool for multi-cell VP insertion (each VP can be in up to 27 cells)
         let maxNodes = UInt32(nPixels * 27)
@@ -148,6 +150,7 @@ public class SPPMIntegrator: Integrator {
             print("[SPPM] Failed to allocate list node pool buffer (\(listNodePoolSize) bytes)")
             return
         }
+        MemoryTracker.shared.track("SPPM.listNodePool", bytes: listNodePoolSize)
 
         // Atomic counter for node pool allocation
         guard let nodeCounterBuffer = context.device.makeBuffer(length: MemoryLayout<UInt32>.stride, options: .storageModeShared) else {
@@ -203,7 +206,7 @@ public class SPPMIntegrator: Integrator {
         var lightCount = wavefront.gpuLightCount
         var emissiveTriCount = wavefront.emissiveTriangleCount
         var analyticShapeCount = wavefront.gpuAnalyticShapeCount
-        var initialMediumIndex: Int32 = -1
+        var initialMediumIndex: Int32 = wavefront.initialCameraMediumIndex
         var maxDepthVal = UInt32(maxDepth)
         var resValue = simd_uint2(UInt32(res.x), UInt32(res.y))
 
@@ -302,6 +305,12 @@ public class SPPMIntegrator: Integrator {
                     enc.setBytes(&emissiveTriCount, length: MemoryLayout<UInt32>.stride, index: 24)
                     enc.setBuffer(emissiveCDFBuf, offset: 0, index: 25)
 
+                    // Medium data for volumetric scattering
+                    let medBuf = wavefront.mediumBuffer ?? context.device.makeBuffer(length: MemoryLayout<GPU_Medium>.stride, options: .storageModeShared)!
+                    enc.setBuffer(medBuf, offset: 0, index: 26)
+                    var medSlotCount = wavefront.mediumSlotCount
+                    enc.setBytes(&medSlotCount, length: MemoryLayout<UInt32>.stride, index: 27)
+
                     if !textureArray.isEmpty {
                         enc.setTextures(textureArray, range: 0..<min(textureArray.count, 127))
                     }
@@ -374,6 +383,12 @@ public class SPPMIntegrator: Integrator {
                     enc.setBytes(&nPhotonsVal, length: MemoryLayout<UInt32>.stride, index: 25)
                     enc.setBuffer(rgb2specBuf, offset: 0, index: 26)
 
+                    // Medium data for volumetric scattering
+                    let photonMedBuf = wavefront.mediumBuffer ?? context.device.makeBuffer(length: MemoryLayout<GPU_Medium>.stride, options: .storageModeShared)!
+                    enc.setBuffer(photonMedBuf, offset: 0, index: 27)
+                    var photonMedSlotCount = wavefront.mediumSlotCount
+                    enc.setBytes(&photonMedSlotCount, length: MemoryLayout<UInt32>.stride, index: 28)
+
                     if !textureArray.isEmpty {
                         enc.setTextures(textureArray, range: 0..<min(textureArray.count, 127))
                     }
@@ -435,8 +450,10 @@ public class SPPMIntegrator: Integrator {
                     if vpPtr[idx].valid != 0 {
                         let r = vpPtr[idx].searchRadius
                         let tau = simd_float3(vpPtr[idx].tau.x, vpPtr[idx].tau.y, vpPtr[idx].tau.z)
-                        let area = Float.pi * r * r
-                        let denom = area * max(Float(totalPhotonsEmitted), 1.0)
+                        let isVolumetric = vpPtr[idx].mediumIndex >= 0
+                        // Surface VP: disk area = pi*r^2. Volumetric VP: sphere volume = (4/3)*pi*r^3
+                        let kernelSize = isVolumetric ? (4.0 / 3.0) * Float.pi * r * r * r : Float.pi * r * r
+                        let denom = kernelSize * max(Float(totalPhotonsEmitted), 1.0)
                         // throughput is already converted to output RGB on GPU
                         let tRGB = simd_float3(vpPtr[idx].throughput.x, vpPtr[idx].throughput.y, vpPtr[idx].throughput.z)
                         photon = tau / denom * tRGB
@@ -465,8 +482,9 @@ public class SPPMIntegrator: Integrator {
                         maxR = max(maxR, vpPtr[i].searchRadius)
                         let r = vpPtr[i].searchRadius
                         let tau = simd_float3(vpPtr[i].tau.x, vpPtr[i].tau.y, vpPtr[i].tau.z)
-                        let area = Float.pi * r * r
-                        let denom = area * max(Float(totalPhotonsEmitted), 1.0)
+                        let isVol = vpPtr[i].mediumIndex >= 0
+                        let ks = isVol ? (4.0 / 3.0) * Float.pi * r * r * r : Float.pi * r * r
+                        let denom = ks * max(Float(totalPhotonsEmitted), 1.0)
                         let tRGB = simd_float3(vpPtr[i].throughput.x, vpPtr[i].throughput.y, vpPtr[i].throughput.z)
                         sumPhoton += tau / denom * tRGB
                     }

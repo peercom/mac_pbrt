@@ -84,6 +84,8 @@ public class Film: @unchecked Sendable {
         self.outputColorSpaceName = outputColorSpaceName.lowercased()
         self.pixels = Array(repeating: Spectrumf(constant: 0), count: resolution.x * resolution.y)
         self.weights = Array(repeating: 0.0, count: resolution.x * resolution.y)
+        MemoryTracker.shared.track("Film.pixels", bytes: resolution.x * resolution.y * MemoryLayout<Spectrumf>.stride)
+        MemoryTracker.shared.track("Film.weights", bytes: resolution.x * resolution.y * MemoryLayout<Float>.stride)
     }
 
     public func addSample(pFilm: Point3f, L: Spectrumf, weight: Float = 1.0) {
@@ -149,7 +151,7 @@ public class Film: @unchecked Sendable {
     /// > matching pbrt-v4 imgtool `--acesfilmic`) and sRGB encoding to produce an 8-bit display preview.
     /// > **It does not represent raw PBRT-equivalent radiometric output.**
     /// > To obtain reference metric outputs aligned with PBRT standards, utilize `makeHDRImage()`.
-    public func makeImage(exposure: Float = 1.0) -> CGImage? {
+    public func makeImage(exposure: Float = 1.0, useACES: Bool = true) -> CGImage? {
         let width = fullResolution.x
         let height = fullResolution.y
 
@@ -182,9 +184,15 @@ public class Film: @unchecked Sendable {
             var valG = converted.y.isNaN || converted.y.isInfinite ? 0.0 : max(0, converted.y) * exposure
             var valB = converted.z.isNaN || converted.z.isInfinite ? 0.0 : max(0, converted.z) * exposure
 
-            valR = acesFilmic(valR)
-            valG = acesFilmic(valG)
-            valB = acesFilmic(valB)
+            if useACES {
+                valR = acesFilmic(valR)
+                valG = acesFilmic(valG)
+                valB = acesFilmic(valB)
+            } else {
+                valR = min(valR, 1.0)
+                valG = min(valG, 1.0)
+                valB = min(valB, 1.0)
+            }
 
             let off = index * 4
             buf[off]     = UInt8(max(0, min(255, linearToSRGB(valR) * 255)))

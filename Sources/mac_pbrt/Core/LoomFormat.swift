@@ -1145,7 +1145,13 @@ public class LoomReader {
     }
 
     public init(url: URL) throws {
-        self.data = try Data(contentsOf: url)
+        // Memory-map large files to avoid peak memory spike from full-file load
+        let fileSize = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+        if fileSize > 10 * 1024 * 1024 {
+            self.data = try Data(contentsOf: url, options: .mappedIfSafe)
+        } else {
+            self.data = try Data(contentsOf: url)
+        }
     }
 
     public func read() throws -> (builder: SceneBuilder, state: ParserState, camera: Camera, resolution: (x: Int, y: Int)) {

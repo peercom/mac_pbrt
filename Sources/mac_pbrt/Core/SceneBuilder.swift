@@ -1018,12 +1018,9 @@ public class SceneBuilder {
     }
 
     /// Normalize light scale by SpectrumToPhotometric(illuminant), matching pbrt-v4.
-    /// For blackbody spectra, uses InnerProduct(Y_bar, BB_normalized).
-    /// For non-blackbody (D65 illuminant), uses the precomputed D65 constant.
+    /// GPU reconstructs ALL lights as RGBIlluminantSpectrum(rgb, D65), so the
+    /// photometric normalization is always InnerProduct(CIE_Y, D65) = 10567.
     private func lightScale(params: [String: Any], paramName: String, scale: Float) -> Float {
-        if let photometric = params["__blackbody_photometric_\(paramName)"] as? Float, photometric > 0 {
-            return scale / photometric
-        }
         return scale / Self.spectrumToPhotometricD65
     }
 
