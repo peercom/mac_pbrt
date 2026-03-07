@@ -167,7 +167,7 @@ public class SPPMIntegrator: Integrator {
 
         // Grid parameters — recomputed per iteration from VP positions/radii
         // Initial values use scene bounds + initialRadius (for iteration 0)
-        var gridMin = simd_float3(worldBounds.pMin.x, worldBounds.pMin.y, worldBounds.pMin.z) - simd_float3(initialRadius)
+        var gridMin = simd_float3(worldBounds.pMin.x, worldBounds.pMin.y, worldBounds.pMin.z) - simd_float3(repeating: initialRadius)
         var invCellSizeVal: Float = 1.0 / max(initialRadius, 1e-6)
         var gridSizeVal = hashSize
         var maxNodesVal = maxNodes
@@ -246,8 +246,8 @@ public class SPPMIntegrator: Integrator {
                 if iteration > 0 {
                     let vpPtr = visiblePointBuffer.contents().assumingMemoryBound(to: GPU_SPPMVisiblePoint.self)
                     var maxR: Float = 0
-                    var boundsMin = simd_float3(Float.greatestFiniteMagnitude)
-                    var boundsMax = simd_float3(-Float.greatestFiniteMagnitude)
+                    var boundsMin = simd_float3(repeating: Float.greatestFiniteMagnitude)
+                    var boundsMax = simd_float3(repeating: -Float.greatestFiniteMagnitude)
                     var anyValid = false
                     for i in 0..<nPixels {
                         if vpPtr[i].valid != 0 {
@@ -263,7 +263,7 @@ public class SPPMIntegrator: Integrator {
                         // cellSize = maxRadius (matches pbrt-v4)
                         invCellSizeVal = 1.0 / maxR
                         // Expand bounds by maxRadius so edge VPs are fully covered
-                        gridMin = boundsMin - simd_float3(maxR)
+                        gridMin = boundsMin - simd_float3(repeating: maxR)
                     }
                 }
 

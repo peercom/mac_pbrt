@@ -223,8 +223,10 @@ public class SceneBuilder {
             let eta = getFloatTexture(name: "eta", params: params, defaultVal: 1.5)
             material = ThinDielectricMaterial(index: eta)
         } else if type == "conductor" {
-            let eta = getSpectrumTexture(name: "eta", params: params, defaultVal: Spectrumf(values: [0.15, 0.15, 0.15, 1.0]))
-            let k = getSpectrumTexture(name: "k", params: params, defaultVal: Spectrumf(values: [3.0, 3.0, 3.0, 1.0]))
+            let defaultCuEta = Spectrumf.getNamedSpectrum("metal-Cu-eta") ?? Spectrumf(values: [0.15, 0.15, 0.15, 1.0])
+            let defaultCuK = Spectrumf.getNamedSpectrum("metal-Cu-k") ?? Spectrumf(values: [3.0, 3.0, 3.0, 1.0])
+            let eta = getSpectrumTexture(name: "eta", params: params, defaultVal: defaultCuEta)
+            let k = getSpectrumTexture(name: "k", params: params, defaultVal: defaultCuK)
             var uRoughness = getFloatTexture(name: "uroughness", params: params, defaultVal: 0.0)
             var vRoughness = getFloatTexture(name: "vroughness", params: params, defaultVal: 0.0)
             // Fall back to "roughness" when "uroughness"/"vroughness" aren't specified
@@ -245,9 +247,9 @@ public class SceneBuilder {
             let roughness = getFloatTexture(name: "roughness", params: params, defaultVal: 0.1)
             material = PlasticMaterial(kd: kd, ks: ks, roughness: roughness)
         } else if type == "coatedconductor" {
-            // Conductor base eta/k
-            let defaultCuEta = Spectrumf(values: [0.15, 0.15, 0.15, 1.0])
-            let defaultCuK = Spectrumf(values: [3.0, 3.0, 3.0, 1.0])
+            // Conductor base eta/k — default to copper spectral data (matches pbrt-v4)
+            let defaultCuEta = Spectrumf.getNamedSpectrum("metal-Cu-eta") ?? Spectrumf(values: [0.15, 0.15, 0.15, 1.0])
+            let defaultCuK = Spectrumf.getNamedSpectrum("metal-Cu-k") ?? Spectrumf(values: [3.0, 3.0, 3.0, 1.0])
             var cEta: Texture<Spectrumf>
             if paramValue("conductor.eta", params: params) != nil {
                 cEta = getSpectrumTexture(name: "conductor.eta", params: params, defaultVal: defaultCuEta)
@@ -310,11 +312,20 @@ public class SceneBuilder {
         } else if type == "coateddiffuse" {
             let reflectance = getSpectrumTexture(name: "reflectance", params: params, defaultVal: Spectrumf(constant: 0.5))
 
-            var ur = getFloatTexture(name: "uroughness", params: params, defaultVal: 0.0)
-            var vr = getFloatTexture(name: "vroughness", params: params, defaultVal: 0.0)
-            if paramValue("roughness", params: params) != nil {
-                ur = getFloatTexture(name: "roughness", params: params, defaultVal: 0.0)
-                vr = ur
+            // pbrt-v4: uroughness defaults to roughness, vroughness defaults to roughness, roughness defaults to 0.5
+            // pbrt-v4: uroughness defaults to roughness, vroughness defaults to roughness, roughness defaults to 0
+            let roughnessFallback = getFloatTexture(name: "roughness", params: params, defaultVal: 0.0)
+            var ur: Texture<Float>
+            var vr: Texture<Float>
+            if paramValue("uroughness", params: params) != nil {
+                ur = getFloatTexture(name: "uroughness", params: params, defaultVal: 0.0)
+            } else {
+                ur = roughnessFallback
+            }
+            if paramValue("vroughness", params: params) != nil {
+                vr = getFloatTexture(name: "vroughness", params: params, defaultVal: 0.0)
+            } else {
+                vr = roughnessFallback
             }
 
             let thickness = getFloatTexture(name: "thickness", params: params, defaultVal: 0.01)
@@ -751,11 +762,10 @@ public class SceneBuilder {
             var areaEmission: Spectrumf? = nil
             var areaTwoSided = false
             if let lightParams = state.graphicsState.currentAreaLight {
-                var L = (lightParams["L"] as? Spectrumf) ?? Spectrumf(constant: 400.0)
-                let scale = (lightParams["scale"] as? Float) ?? 1.0
-                L = L * lightScale(params: lightParams, paramName: "L", scale: scale)
+                let area = (lightParams["power"] != nil) ? meshArea(mesh, transform: currentTransform) : Float(0)
+                let (L, ts) = areaLightEmission(params: lightParams, shapeArea: area)!
                 areaEmission = L
-                areaTwoSided = (lightParams["twosided"] as? Bool) ?? false
+                areaTwoSided = ts
             }
 
             let meshPrim = MeshPrimitive(mesh: mesh,
@@ -764,7 +774,7 @@ public class SceneBuilder {
                                          worldToObject: currentTransform.inverse(),
                                          areaLightEmission: areaEmission,
                                          areaLightTwoSided: areaTwoSided)
-            
+
             if let activeInstance = activeInstanceName {
                 instancedPrimitives[activeInstance, default: []].append(meshPrim)
             } else {
@@ -834,11 +844,10 @@ public class SceneBuilder {
                 var areaEmission: Spectrumf? = nil
                 var areaTwoSided = false
                 if let lightParams = state.graphicsState.currentAreaLight {
-                    var L = (lightParams["L"] as? Spectrumf) ?? Spectrumf(constant: 400.0)
-                    let scale = (lightParams["scale"] as? Float) ?? 1.0
-                    L = L * lightScale(params: lightParams, paramName: "L", scale: scale)
+                    let area = (lightParams["power"] != nil) ? meshArea(mesh, transform: currentTransform) : Float(0)
+                    let (L, ts) = areaLightEmission(params: lightParams, shapeArea: area)!
                     areaEmission = L
-                    areaTwoSided = (lightParams["twosided"] as? Bool) ?? false
+                    areaTwoSided = ts
                 }
 
                 let meshPrim = MeshPrimitive(mesh: mesh,
@@ -900,11 +909,10 @@ public class SceneBuilder {
             var areaEmission: Spectrumf? = nil
             var areaTwoSided = false
             if let lightParams = state.graphicsState.currentAreaLight {
-                var L = (lightParams["L"] as? Spectrumf) ?? Spectrumf(constant: 400.0)
-                let scale = (lightParams["scale"] as? Float) ?? 1.0
-                L = L * lightScale(params: lightParams, paramName: "L", scale: scale)
+                let area = (lightParams["power"] != nil) ? meshArea(mesh, transform: currentTransform) : Float(0)
+                let (L, ts) = areaLightEmission(params: lightParams, shapeArea: area)!
                 areaEmission = L
-                areaTwoSided = (lightParams["twosided"] as? Bool) ?? false
+                areaTwoSided = ts
             }
             let meshPrim = MeshPrimitive(mesh: mesh,
                                          material: material,
@@ -951,11 +959,10 @@ public class SceneBuilder {
             var areaEmission: Spectrumf? = nil
             var areaTwoSided = false
             if let lightParams = state.graphicsState.currentAreaLight {
-                var L = (lightParams["L"] as? Spectrumf) ?? Spectrumf(constant: 400.0)
-                let scale = (lightParams["scale"] as? Float) ?? 1.0
-                L = L * lightScale(params: lightParams, paramName: "L", scale: scale)
+                let area = (lightParams["power"] != nil) ? meshArea(mesh, transform: currentTransform) : Float(0)
+                let (L, ts) = areaLightEmission(params: lightParams, shapeArea: area)!
                 areaEmission = L
-                areaTwoSided = (lightParams["twosided"] as? Bool) ?? false
+                areaTwoSided = ts
             }
 
             let meshPrim = MeshPrimitive(mesh: mesh,
@@ -985,10 +992,7 @@ public class SceneBuilder {
             
             var areaLight: AreaLight?
             if let lightParams = state.graphicsState.currentAreaLight {
-                var L = (lightParams["L"] as? Spectrumf) ?? Spectrumf(constant: 400.0)
-                let scale = (lightParams["scale"] as? Float) ?? 1.0
-                L = L * lightScale(params: lightParams, paramName: "L", scale: scale)
-                let twoSided = (lightParams["twosided"] as? Bool) ?? false
+                let (L, twoSided) = areaLightEmission(params: lightParams, shapeArea: s.area())!
                 let light = DiffuseAreaLight(Lemit: L, shape: s, twoSided: twoSided)
                 areaLight = light
                 print("DEBUG: Attached AreaLight to shape '\(type)' with normalized L=\(L)")
@@ -1013,15 +1017,48 @@ public class SceneBuilder {
     // with Y_bar is roughly 100× larger than CIE_Y_integral.
     private static let spectrumToPhotometricD65: Float = 10567.084
 
-    private func normalizeLightPower(_ spectrum: Spectrumf, _ originalScale: Float) -> Float {
-        return originalScale / Self.spectrumToPhotometricD65
-    }
-
     /// Normalize light scale by SpectrumToPhotometric(illuminant), matching pbrt-v4.
-    /// GPU reconstructs ALL lights as RGBIlluminantSpectrum(rgb, D65), so the
-    /// photometric normalization is always InnerProduct(CIE_Y, D65) = 10567.
+    /// pbrt-v4's SpectrumToPhotometric STRIPS the RGB component from RGBIlluminantSpectrum
+    /// and uses only the D65 illuminant: InnerProduct(CIE_Y, D65) = 10567.
+    /// Since our GPU reconstructs ALL lights as RGBIlluminantSpectrum(rgb, D65),
+    /// the D65 normalization is always correct — the 2*m*sigmoid factor in the
+    /// RGBIlluminantSpectrum exactly compensates for any difference between the
+    /// original spectrum's photometric integral and D65's.
     private func lightScale(params: [String: Any], paramName: String, scale: Float) -> Float {
         return scale / Self.spectrumToPhotometricD65
+    }
+
+    /// Compute total surface area of a triangle mesh in world space.
+    private func meshArea(_ mesh: TriangleMesh, transform: Transform) -> Float {
+        var totalArea: Float = 0
+        for i in 0..<mesh.nTriangles {
+            let i0 = mesh.vertexIndices[i * 3]
+            let i1 = mesh.vertexIndices[i * 3 + 1]
+            let i2 = mesh.vertexIndices[i * 3 + 2]
+            let p0 = transform.apply(mesh.p[i0])
+            let p1 = transform.apply(mesh.p[i1])
+            let p2 = transform.apply(mesh.p[i2])
+            let e1 = (p1 - p0)
+            let e2 = (p2 - p0)
+            totalArea += 0.5 * e1.cross(e2).length
+        }
+        return totalArea
+    }
+
+    /// Compute area light emission from params, with optional power specification.
+    /// pbrt-v4: L = power / (area * π) for one-sided, L = power / (area * 2π) for two-sided.
+    private func areaLightEmission(params: [String: Any], shapeArea: Float) -> (L: Spectrumf, twoSided: Bool)? {
+        var L = (params["L"] as? Spectrumf) ?? Spectrumf(constant: 400.0)
+        let scale = (params["scale"] as? Float) ?? 1.0
+        let twoSided = (params["twosided"] as? Bool) ?? false
+        if let power = params["power"] as? Float, shapeArea > 0 {
+            let divisor = twoSided ? (shapeArea * 2.0 * .pi) : (shapeArea * .pi)
+            let powerScale = power / max(divisor, 1e-8)
+            L = L * (powerScale / Self.spectrumToPhotometricD65)
+        } else {
+            L = L * lightScale(params: params, paramName: "L", scale: scale)
+        }
+        return (L, twoSided)
     }
 
     public func addLightSource(type: String, params: [String: Any]) {
@@ -1034,7 +1071,13 @@ public class SceneBuilder {
         case "point":
             var I = (params["I"] as? Spectrumf) ?? Spectrumf(constant: 1)
             let scale = (params["scale"] as? Float) ?? 1.0
-            I = I * lightScale(params: params, paramName: "I", scale: scale)
+            if let power = params["power"] as? Float {
+                // pbrt-v4: Phi = 4π * I → I = power / 4π
+                let powerScale = power / (4.0 * .pi)
+                I = I * (powerScale / Self.spectrumToPhotometricD65)
+            } else {
+                I = I * lightScale(params: params, paramName: "I", scale: scale)
+            }
             let from = (params["from"] as? Point3f) ?? Point3f(0, 0, 0)
             let pLight = currentTransform.apply(from)
             print("  [Point] pos=\(pLight), I=\(I.toSIMD3())")
@@ -1042,7 +1085,13 @@ public class SceneBuilder {
         case "distant":
             var L = (params["L"] as? Spectrumf) ?? Spectrumf(constant: 1)
             let scale = (params["scale"] as? Float) ?? 1.0
-            L = L * lightScale(params: params, paramName: "L", scale: scale)
+            if let illuminance = params["illuminance"] as? Float {
+                // pbrt-v4: illuminance (lux) directly sets the scale
+                // E = L * spectrumToPhotometric → L = illuminance / spectrumToPhotometric
+                L = L * (illuminance / Self.spectrumToPhotometricD65)
+            } else {
+                L = L * lightScale(params: params, paramName: "L", scale: scale)
+            }
             let from = (params["from"] as? Point3f) ?? Point3f(0, 0, 0)
             let to = (params["to"] as? Point3f) ?? Point3f(0, 0, 1)
             // Transform directly applying to direction in parser world space
@@ -1078,9 +1127,18 @@ public class SceneBuilder {
         case "spot":
             var I = (params["I"] as? Spectrumf) ?? Spectrumf(constant: 1)
             let scale = (params["scale"] as? Float) ?? 1.0
-            I = I * lightScale(params: params, paramName: "I", scale: scale)
             let coneAngle = (params["coneangle"] as? Float) ?? 30.0
             let coneDelta = (params["conedeltaangle"] as? Float) ?? 5.0
+            if let power = params["power"] as? Float {
+                // pbrt-v4: Phi = I * 2π * (1 - (cosFalloffStart + cosTotalWidth) / 2)
+                let cosTotalWidth = cos((coneAngle * .pi / 180.0))
+                let cosFalloffStart = cos(((coneAngle - coneDelta) * .pi / 180.0))
+                let solidAngle = 2.0 * Float.pi * (1.0 - (cosFalloffStart + cosTotalWidth) / 2.0)
+                let powerScale = power / max(solidAngle, 1e-8)
+                I = I * (powerScale / Self.spectrumToPhotometricD65)
+            } else {
+                I = I * lightScale(params: params, paramName: "I", scale: scale)
+            }
             let from = (params["from"] as? Point3f) ?? Point3f(0, 0, 0)
             let to = (params["to"] as? Point3f) ?? Point3f(0, 0, 1)
             let dir = (to - from).normalized()
@@ -1103,7 +1161,13 @@ public class SceneBuilder {
         case "goniometric":
             var I = (params["I"] as? Spectrumf) ?? Spectrumf(constant: 1)
             let scale = (params["scale"] as? Float) ?? 1.0
-            I = I * lightScale(params: params, paramName: "I", scale: scale)
+            if let power = params["power"] as? Float {
+                // Approximate: treat as isotropic. pbrt-v4 integrates the IES profile.
+                let powerScale = power / (4.0 * .pi)
+                I = I * (powerScale / Self.spectrumToPhotometricD65)
+            } else {
+                I = I * lightScale(params: params, paramName: "I", scale: scale)
+            }
             var filename: String = ""
             if let texName = params["mapname"] as? String {
                 filename = texName
@@ -1116,7 +1180,13 @@ public class SceneBuilder {
         case "projection":
             var I = (params["I"] as? Spectrumf) ?? Spectrumf(constant: 1)
             let scale = (params["scale"] as? Float) ?? 1.0
-            I = I * lightScale(params: params, paramName: "I", scale: scale)
+            if let power = params["power"] as? Float {
+                // Approximate: treat as isotropic. pbrt-v4 integrates the projection image.
+                let powerScale = power / (4.0 * .pi)
+                I = I * (powerScale / Self.spectrumToPhotometricD65)
+            } else {
+                I = I * lightScale(params: params, paramName: "I", scale: scale)
+            }
             let fov = (params["fov"] as? Float) ?? 45.0
             var filename: String = ""
             if let texName = params["mapname"] as? String {

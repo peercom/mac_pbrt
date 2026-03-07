@@ -347,7 +347,6 @@ public class WavefrontIntegrator: Integrator {
         // Setup pipelines
         let genPipeline: MTLComputePipelineState
         let intersectPipeline: MTLComputePipelineState
-        let shadePipeline: MTLComputePipelineState
         let compactPipeline: MTLComputePipelineState
         let escapedPipeline: MTLComputePipelineState
         let emissivePipeline: MTLComputePipelineState
@@ -639,7 +638,7 @@ public class WavefrontIntegrator: Integrator {
             xyzFromSensorRGB = matrix_identity_float3x3
         }
         try? "xyzFromSensorRGB=\(xyzFromSensorRGB)\n".write(toFile: "/tmp/mac_pbrt_xyz_sensor.txt", atomically: true, encoding: .utf8)
-        var outputMatrixRGBFromXYZ = baseRGBFromXYZ * xyzFromSensorRGB
+        let outputMatrixRGBFromXYZ = baseRGBFromXYZ * xyzFromSensorRGB
 
         // simd matrices are column-major; shader expects row-major m00..m22.
         let c0 = outputMatrixRGBFromXYZ.columns.0
@@ -1397,6 +1396,7 @@ public class WavefrontIntegrator: Integrator {
                     texUScale: texUScale, texVScale: texVScale,
                     texScaleR: texScaleRGB.x, texScaleG: texScaleRGB.y, texScaleB: texScaleRGB.z))
             appendedMaterial = true
+            print("  [GPU] CoatedDiffuse mat[\(gpuMaterials.count-1)]: albedo=\(albedoColor), roughness=\(roughness), eta=\(eta), coatAlbedo=\(coatAlb), thickness=\(coatThickness), g=\(coatG), maxDepth=\(coatMaxDepth), nSamples=\(coatSamples), texIdx=\(albedoTexIndex)")
         } else if let cc = mat as? CoatedConductorMaterial {
             type = 8
             albedoColor = evaluateOrDefault(cc.conductorEta, si: dummySI)
@@ -1538,7 +1538,8 @@ public class WavefrontIntegrator: Integrator {
             albedoTexIndex = sssTexInfo.index; texUScale = sssTexInfo.uScale; texVScale = sssTexInfo.vScale; texScaleRGB = sssTexInfo.rgbScale
             let mfpColor = evaluateOrDefault(sss.mfp, si: dummySI) * sss.scale
             let etaVal = evaluateFloatOrDefault(sss.eta, si: dummySI, defaultValue: 1.33)
-            albedoColor = computeTransportAlbedo(reflectance: reflColor, mfp: mfpColor, eta: etaVal)
+            let transportAlbedo = computeTransportAlbedo(reflectance: reflColor, mfp: mfpColor, eta: etaVal)
+            albedoColor = simd_float3(1.0, 1.0, 1.0) // Perfect white diffuse bottom reflector
             var ur = evaluateFloatOrDefault(sss.uRoughness, si: dummySI, defaultValue: 0.1)
             var vr = evaluateFloatOrDefault(sss.vRoughness, si: dummySI, defaultValue: 0.1)
             if sss.remapRoughness {
@@ -1552,7 +1553,7 @@ public class WavefrontIntegrator: Integrator {
                 GPU_Material(
                     albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex,
                     roughness: roughness, eta: eta, k: k, emission: emission,
-                    sigmaA: mfpColor, betaM: 0, betaN: 0,
+                    sigmaA: transportAlbedo, betaM: 1.0, betaN: 0,
                     hairEta: 10, alpha: 1,
                     bumpTexIndex: bumpTexIndex, bumpScale: bumpScale, alphaTexIndex: alphaTexIdx,
                     texUScale: texUScale, texVScale: texVScale,
@@ -1641,7 +1642,7 @@ public class WavefrontIntegrator: Integrator {
         }
 
         // Copy headers into the beginning of the float array (reinterpret)
-        allFloats.withUnsafeMutableBufferPointer { floatPtr in
+        _ = allFloats.withUnsafeMutableBufferPointer { floatPtr in
             headers.withUnsafeBytes { headerBytes in
                 memcpy(floatPtr.baseAddress!, headerBytes.baseAddress!, headers.count * headerSize)
             }
@@ -2728,9 +2729,10 @@ public class WavefrontIntegrator: Integrator {
                 print("[STRUCT DEBUG] envMapSizeIntegral offset=\(MemoryLayout<GPU_Light>.offset(of: \GPU_Light.envMapSizeIntegral)!) twoSided offset=\(MemoryLayout<GPU_Light>.offset(of: \GPU_Light.twoSided)!)")
                 // Also dump raw bytes at phi offset to verify
                 if let phiOffset = MemoryLayout<GPU_Light>.offset(of: \GPU_Light.phi) {
-                    let ptr = UnsafeRawPointer(&gpuLights[0])
-                    let phiFromRaw = ptr.load(fromByteOffset: phiOffset, as: Float.self)
-                    print("[STRUCT DEBUG] phi from raw bytes at offset \(phiOffset): \(phiFromRaw)")
+                    gpuLights.withUnsafeBytes { rawBuf in
+                        let phiFromRaw = rawBuf.load(fromByteOffset: phiOffset, as: Float.self)
+                        print("[STRUCT DEBUG] phi from raw bytes at offset \(phiOffset): \(phiFromRaw)")
+                    }
                 }
                 for (i, l) in gpuLights.enumerated() {
                     print("[LIGHT VERIFY] light[\(i)]: type=\(l.type) phi=\(l.phi) cosTheta_o=\(l.cosTheta_o) cosTheta_e=\(l.cosTheta_e) color=\(l.color) pos=\(l.position) dir=\(l.direction)")
@@ -2765,7 +2767,7 @@ public class WavefrontIntegrator: Integrator {
                         // Actually, the shape area lights encode bounds differently.
                         // Let's use a very small bounding box around the centroid proxy for now.
                         // A more robust implementation would fetch the exact emissiveTriangle bounds.
-                        let r: Float = 0.1 // placeholder, should compute geometric extent
+                        let _: Float = 0.1 // placeholder, should compute geometric extent
                         let radius = max(0.01, sqrt(light.coneAngles.x / .pi))
                         minB = p - simd_float3(radius, radius, radius)
                         maxB = p + simd_float3(radius, radius, radius)
@@ -2862,7 +2864,7 @@ public class WavefrontIntegrator: Integrator {
         if !allMajorantData.isEmpty {
             print("[MajorantGrid] Buffer: \(allMajorantData.count) floats (\(allMajorantData.count * 4) bytes)")
         }
-        let debugMediumTransitions = (ProcessInfo.processInfo.environment["PBRT_DEBUG_MEDIUM"] == "1")
+        let _ = (ProcessInfo.processInfo.environment["PBRT_DEBUG_MEDIUM"] == "1")
 
         // MetalFX denoiser setup
         let useDenoiser = denoiserEnabled

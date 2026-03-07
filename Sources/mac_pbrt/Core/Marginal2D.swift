@@ -34,7 +34,7 @@ public struct MeasuredBRDFBuilder {
 
         // --- VNDF (Dim=2, with CDFs) ---
         let vndfSlices = bsdf.nPhi * bsdf.nTheta
-        let vndfGrid = bsdf.vndfXSize * bsdf.vndfYSize
+        let _ = bsdf.vndfXSize * bsdf.vndfYSize
         let vndfCDF = buildCDFs(data: bsdf.vndf, xSize: bsdf.vndfXSize, ySize: bsdf.vndfYSize, slices: vndfSlices)
         let vndfDataOffset = appendData(vndfCDF.data)
         let vndfCondOffset = appendData(vndfCDF.conditionalCDF)

@@ -255,7 +255,7 @@ enum MainLoader {
                 }
             } else {
                 let cliExposure = Float(ProcessInfo.processInfo.environment["PBRT_EXPOSURE"] ?? "1.0") ?? 1.0
-                if let cgImage = film.makeImage(exposure: cliExposure) {
+                if let cgImage = film.makeImage(exposure: cliExposure, useACES: false) {
                     let bitmapRep = NSBitmapImageRep(cgImage: cgImage)
                     if let pngData = bitmapRep.representation(using: .png, properties: [:]) {
                         try? pngData.write(to: URL(fileURLWithPath: outPath))

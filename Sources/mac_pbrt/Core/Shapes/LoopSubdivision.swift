@@ -195,7 +195,7 @@ func loopSubdivide(nLevels: Int, indices: [Int], points: [Point3f],
 
     var faces = [SDFace]()
     faces.reserveCapacity(nFaces)
-    for i in 0..<nFaces {
+    for _ in 0..<nFaces {
         faces.append(SDFace())
     }
 

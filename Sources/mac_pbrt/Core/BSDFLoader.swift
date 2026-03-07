@@ -233,7 +233,7 @@ public final class BSDFLoader {
         xSize: Int, ySize: Int
     ) -> [Float] {
         let gridSize = xSize * ySize
-        let nSlicesIn = nPhi * nTheta * nWavelengths
+        let _ = nPhi * nTheta * nWavelengths
         let nSlicesOut = nPhi * nTheta * 3
 
         // Precompute CIE XYZ weights for each wavelength
@@ -268,7 +268,7 @@ public final class BSDFLoader {
         // CIE Y integral for normalization (matches pbrt-v4's CIE_Y_integral)
         var cieYIntegral: Float = 0
         for i in 0..<CIE_Y.count {
-            let lambda = 360.0 + Float(i) * 5.0
+            let _ = 360.0 + Float(i) * 5.0
             let dl: Float
             if i == 0 { dl = 2.5 }
             else if i == CIE_Y.count - 1 { dl = 2.5 }

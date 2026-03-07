@@ -210,6 +210,55 @@ public class Film: @unchecked Sendable {
     /// > This method exports raw, normalized linear film values directly in the configured Film layout without subjective tone mapping.
     /// > As the non-reference `outputScale` modifier has been explicitly removed, these linear 32-bit floats
     /// > represent physical light accumulation directly matched to PBRT wavefront output specifications.
+    /// Encodes the film as Radiance HDR (.hdr / RGBE) format data.
+    public func makeRadianceHDR(exposure: Float = 1.0) -> Data? {
+        let width = fullResolution.x
+        let height = fullResolution.y
+        let pixelCount = min(pixels.count, width * height)
+
+        var data = Data()
+        // Header
+        data.append(contentsOf: "#?RADIANCE\n".utf8)
+        data.append(contentsOf: "FORMAT=32-bit_rle_rgbe\n".utf8)
+        data.append(contentsOf: "\n".utf8)
+        data.append(contentsOf: "-Y \(height) +X \(width)\n".utf8)
+
+        // Uncompressed scanlines (simple RGBE encoding)
+        for y in 0..<height {
+            for x in 0..<width {
+                let index = y * width + x
+                let pixel: Spectrumf
+                if index < pixelCount {
+                    let p = pixels[index]
+                    let w = weights[index]
+                    pixel = w > 0 ? (p * (1.0 / w)) : p
+                } else {
+                    pixel = Spectrumf(constant: 0)
+                }
+                let converted = outputColorToLinearSRGB(
+                    simd_float3(pixel.values[0], pixel.values[1], pixel.values[2]),
+                    from: outputColorSpaceName)
+                let r = max(0, (converted.x.isNaN || converted.x.isInfinite) ? 0 : converted.x) * exposure
+                let g = max(0, (converted.y.isNaN || converted.y.isInfinite) ? 0 : converted.y) * exposure
+                let b = max(0, (converted.z.isNaN || converted.z.isInfinite) ? 0 : converted.z) * exposure
+
+                let maxVal = max(r, max(g, b))
+                if maxVal < 1e-32 {
+                    data.append(contentsOf: [0, 0, 0, 0] as [UInt8])
+                } else {
+                    var exp: Int32 = 0
+                    let scale = frexpf(maxVal, &exp)
+                    let mult = scale * 256.0 / maxVal
+                    data.append(UInt8(min(255, max(0, r * mult))))
+                    data.append(UInt8(min(255, max(0, g * mult))))
+                    data.append(UInt8(min(255, max(0, b * mult))))
+                    data.append(UInt8(Int(exp) + 128))
+                }
+            }
+        }
+        return data
+    }
+
     public func makeHDRImage() -> CGImage? {
         let width = fullResolution.x
         let height = fullResolution.y

@@ -313,7 +313,10 @@ struct ContentView: View {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
-        panel.allowedContentTypes = [.data, .plainText]
+        var sceneTypes: [UTType] = []
+        if let pbrt = UTType(filenameExtension: "pbrt") { sceneTypes.append(pbrt) }
+        if let loom = UTType(filenameExtension: "loom") { sceneTypes.append(loom) }
+        panel.allowedContentTypes = sceneTypes.isEmpty ? [.data] : sceneTypes
 
         if panel.runModal() == .OK, let url = panel.url {
             let hasAccess = ensureSceneAssetAccess(for: url)
@@ -584,7 +587,7 @@ struct ContentView: View {
         formatLabel.drawsBackground = false
         formatLabel.frame = NSRect(x: 0, y: 5, width: 60, height: 20)
         let formatPopup = NSPopUpButton(frame: NSRect(x: 65, y: 4, width: 140, height: 24))
-        formatPopup.addItems(withTitles: ["PNG Image", "OpenEXR Image", "TIFF Image"])
+        formatPopup.addItems(withTitles: ["PNG Image", "OpenEXR Image", "Radiance HDR", "TIFF Image"])
         formatView.addSubview(formatLabel)
         formatView.addSubview(formatPopup)
 
@@ -612,6 +615,13 @@ struct ContentView: View {
                     } else {
                         print("Failed to finalize EXR")
                     }
+                } else if ext == "hdr" {
+                    guard let film = currentFilm, let hdrData = film.makeRadianceHDR(exposure: Float(exposure)) else {
+                        print("Failed to generate Radiance HDR image")
+                        return
+                    }
+                    try hdrData.write(to: url)
+                    print("Radiance HDR saved successfully to \(url.path)")
                 } else if ext == "tiff" || ext == "tif" {
                     try tiffData.write(to: url)
                     print("TIFF saved successfully to \(url.path)")
@@ -884,7 +894,7 @@ struct ContentView: View {
     }
 
     private func handleCameraChange() {
-        guard let cached = cachedParse, let state = cameraState else { return }
+        guard let _ = cachedParse, let state = cameraState else { return }
 
         let beforeSnap = state.snapshot()
         editManager.beginContinuousEdit(name: "Camera Edit") { [weak state] in
@@ -906,7 +916,7 @@ struct ContentView: View {
     }
 
     private func handleLightChange() {
-        guard let cached = cachedParse, let states = lightStates else { return }
+        guard let _ = cachedParse, let states = lightStates else { return }
 
         let beforeSnaps = states.map { $0.snapshot() }
         editManager.beginContinuousEdit(name: "Light Edit") {
@@ -1031,7 +1041,7 @@ struct ContentView: View {
         let cached = cachedParse
         let taskEditedCamera = cameraState?.reconstructCamera()
 
-        Task.detached(priority: .userInitiated) {
+        Task.detached(priority: .userInitiated) { @Sendable in
             // Detached task keeps heavy parse/build/render work off the main actor.
             var scene: PBRTScene
             var camera: Camera
@@ -1649,11 +1659,14 @@ class SavePanelDelegateWrapper: NSObject {
     @objc func formatChanged(_ sender: NSPopUpButton) {
         guard let panel = panel else { return }
         let selected = sender.indexOfSelectedItem
-        if selected == 1 {
+        switch selected {
+        case 1:
             panel.allowedContentTypes = [UTType("com.ilm.openexr-image")!]
-        } else if selected == 2 {
+        case 2:
+            panel.allowedContentTypes = [UTType(filenameExtension: "hdr") ?? .data]
+        case 3:
             panel.allowedContentTypes = [.tiff]
-        } else {
+        default:
             panel.allowedContentTypes = [.png]
         }
 
@@ -1662,12 +1675,11 @@ class SavePanelDelegateWrapper: NSObject {
 
         if !base.isEmpty {
             let ext: String
-            if selected == 1 {
-                ext = ".exr"
-            } else if selected == 2 {
-                ext = ".tiff"
-            } else {
-                ext = ".png"
+            switch selected {
+            case 1:  ext = ".exr"
+            case 2:  ext = ".hdr"
+            case 3:  ext = ".tiff"
+            default: ext = ".png"
             }
             panel.nameFieldStringValue = base + ext
         }

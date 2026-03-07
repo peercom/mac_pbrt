@@ -164,7 +164,7 @@ private func scnMaterial(from material: Material?, emission: Spectrumf?) -> SCNM
         let roughColor = extractScalarColor(plastic.roughness, fallback: 0.3)
         mat.roughness.contents = roughColor
 
-    } else if let mirror = material as? MirrorMaterial {
+    } else if material is MirrorMaterial {
         mat.diffuse.contents = NSColor(white: 0.05, alpha: 1.0)
         mat.metalness.contents = NSColor(white: 1.0, alpha: 1.0)
         mat.roughness.contents = NSColor(white: 0.0, alpha: 1.0)
@@ -182,7 +182,7 @@ private func scnMaterial(from material: Material?, emission: Spectrumf?) -> SCNM
         mat.metalness.contents = NSColor(white: 0.0, alpha: 1.0)
         mat.roughness.contents = NSColor(white: 0.0, alpha: 1.0)
 
-    } else if let thin = material as? ThinDielectricMaterial {
+    } else if material is ThinDielectricMaterial {
         mat.diffuse.contents = NSColor(white: 0.95, alpha: 1.0)
         mat.transparency = 0.8
         mat.transparencyMode = .dualLayer

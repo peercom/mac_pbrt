@@ -80,6 +80,25 @@ private func bilinearSampleEquirect(_ pixels: [simd_float4], _ width: Int, _ hei
 }
 
 public class ImageInfiniteLight: EnvironmentLight {
+    /// Convert IEEE 754 half-precision bits to Float (avoids unavailable Float16 on macOS)
+    @inline(__always)
+    private static func float16BitsToFloat(_ bits: UInt16) -> Float {
+        let sign: UInt32 = UInt32(bits >> 15) << 31
+        let exp = Int((bits >> 10) & 0x1F)
+        let frac = UInt32(bits & 0x3FF)
+        if exp == 0 {
+            if frac == 0 { return Float(bitPattern: sign) }  // ±0
+            // Subnormal
+            var f = Float(frac) / Float(1 << 10) * Float(bitPattern: 0x38800000) // 2^-14
+            if sign != 0 { f = -f }
+            return f
+        } else if exp == 31 {
+            // Inf/NaN
+            return Float(bitPattern: sign | 0x7F800000 | (frac << 13))
+        }
+        return Float(bitPattern: sign | UInt32(exp - 15 + 127) << 23 | (frac << 13))
+    }
+
     public let flags: LightFlags = [.infinite, .area]
     public let nSamples: Int = 1
     
@@ -146,14 +165,14 @@ public class ImageInfiniteLight: EnvironmentLight {
                     }
                 }
             } else if cgImage.bitsPerComponent == 16 {
-                let halfPtr = ptr.withMemoryRebound(to: Float16.self, capacity: len / 2) { $0 }
+                let halfPtr = ptr.withMemoryRebound(to: UInt16.self, capacity: len / 2) { $0 }
                 let floatsPerPixel = cgImage.bitsPerPixel / 16
                 for y in 0..<height {
                     for x in 0..<width {
                         let idx = (y * cgImage.bytesPerRow / 2) + (x * floatsPerPixel)
-                        let r = max(0.0, Float(halfPtr[idx]))
-                        let g = floatsPerPixel > 1 ? max(0.0, Float(halfPtr[idx+1])) : r
-                        let b = floatsPerPixel > 2 ? max(0.0, Float(halfPtr[idx+2])) : r
+                        let r = max(0.0, Self.float16BitsToFloat(halfPtr[idx]))
+                        let g = floatsPerPixel > 1 ? max(0.0, Self.float16BitsToFloat(halfPtr[idx+1])) : r
+                        let b = floatsPerPixel > 2 ? max(0.0, Self.float16BitsToFloat(halfPtr[idx+2])) : r
                         let lum = r * 0.2126 + g * 0.7152 + b * 0.0722
                         filter.append(lum)
                         self.imagePixels[y * width + x] = simd_float4(r, g, b, 1.0)
