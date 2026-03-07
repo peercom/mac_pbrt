@@ -8,6 +8,12 @@
 
 /* Begin PBXBuildFile section */
 		01C54AAD0978448307046A9E /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9648FB5A6B31F0A9E3820DBB /* ContentView.swift */; };
+		F6EB6DEA90E5699D5A9D5342 /* DesignSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE37286187BBC2CAF6CB77E9 /* DesignSystem.swift */; };
+		A48D5C7EB825717F1F8A6EF9 /* StatusBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2277B3F01CB199A2E1E43709 /* StatusBar.swift */; };
+		FC78A84CBD9565F22B957086 /* RayLoomToolbar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30EC1E6205D8F0899923B113 /* RayLoomToolbar.swift */; };
+		84367607F7721C368AA71B19 /* LeftSidebar.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1720ED3E1BA5BFD760BBA7A /* LeftSidebar.swift */; };
+		BD1ECC6EB5FDED2A8E0E2F83 /* RenderPreviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D61FAC0E69F95268A949FCE /* RenderPreviewView.swift */; };
+		95EED0842281C2D82721FEB1 /* RightInspector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A6121E04C678C12742DAD30 /* RightInspector.swift */; };
 		05A193B305AAD05E2F8C0CA8 /* Light.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8C2031D1AAB50582070FD4B /* Light.swift */; };
 		05E85B7E5C8A9E3F9C2FC681 /* Sphere.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2DE596004231C723833035F /* Sphere.swift */; };
 		06A1B2C3D4E5F6A7B8C9D0E1 /* LoopSubdivision.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06A1B2C3D4E5F6A7B8C9D0E2 /* LoopSubdivision.swift */; };
@@ -223,6 +229,12 @@
 		D1E2F3A4B5C60728A9B0D1E3 /* MetalFXDenoiser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetalFXDenoiser.swift; sourceTree = "<group>"; };
 		D32E23C7106390AB61A3037C /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		D4B8CAE2F6031495B7C9D1E3 /* EditableCameraState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditableCameraState.swift; sourceTree = "<group>"; };
+		FE37286187BBC2CAF6CB77E9 /* DesignSystem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesignSystem.swift; sourceTree = "<group>"; };
+		2277B3F01CB199A2E1E43709 /* StatusBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatusBar.swift; sourceTree = "<group>"; };
+		30EC1E6205D8F0899923B113 /* RayLoomToolbar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RayLoomToolbar.swift; sourceTree = "<group>"; };
+		D1720ED3E1BA5BFD760BBA7A /* LeftSidebar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LeftSidebar.swift; sourceTree = "<group>"; };
+		1D61FAC0E69F95268A949FCE /* RenderPreviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RenderPreviewView.swift; sourceTree = "<group>"; };
+		2A6121E04C678C12742DAD30 /* RightInspector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RightInspector.swift; sourceTree = "<group>"; };
 		D5961D1D5D7B2325EA936014 /* MathUtil.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MathUtil.swift; sourceTree = "<group>"; };
 		D5D3BD38A2F09679CB8ABAC4 /* GPUTypes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GPUTypes.swift; sourceTree = "<group>"; };
 		D6A952FC7B2BF0312DCAC43C /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -320,6 +332,12 @@
 		71FD509EC66C57BD7C973AF7 /* Views */ = {
 			isa = PBXGroup;
 			children = (
+				FE37286187BBC2CAF6CB77E9 /* DesignSystem.swift */,
+				2277B3F01CB199A2E1E43709 /* StatusBar.swift */,
+				30EC1E6205D8F0899923B113 /* RayLoomToolbar.swift */,
+				D1720ED3E1BA5BFD760BBA7A /* LeftSidebar.swift */,
+				1D61FAC0E69F95268A949FCE /* RenderPreviewView.swift */,
+				2A6121E04C678C12742DAD30 /* RightInspector.swift */,
 				9648FB5A6B31F0A9E3820DBB /* ContentView.swift */,
 				B1C2D3E4F5A60718A9B0C1D3 /* NodeInspectorView.swift */,
 				97BAFDAAFA441419660B3955 /* SceneGraphExplorerView.swift */,
@@ -611,6 +629,12 @@
 				73E05B230CEC3C32E3C4A0C2 /* Camera.swift in Sources */,
 				A0E12106EC9D1A4BBB6A6E30 /* Cone.swift in Sources */,
 				01C54AAD0978448307046A9E /* ContentView.swift in Sources */,
+				F6EB6DEA90E5699D5A9D5342 /* DesignSystem.swift in Sources */,
+				A48D5C7EB825717F1F8A6EF9 /* StatusBar.swift in Sources */,
+				FC78A84CBD9565F22B957086 /* RayLoomToolbar.swift in Sources */,
+				84367607F7721C368AA71B19 /* LeftSidebar.swift in Sources */,
+				BD1ECC6EB5FDED2A8E0E2F83 /* RenderPreviewView.swift in Sources */,
+				95EED0842281C2D82721FEB1 /* RightInspector.swift in Sources */,
 				EEFBC94F8CC3D27C81AD8C79 /* Curve.swift in Sources */,
 				30C0E4965B8C5D87FBB85064 /* Cylinder.swift in Sources */,
 				A3ABB6AEC3D0BFAD41358BC1 /* Disk.swift in Sources */,
