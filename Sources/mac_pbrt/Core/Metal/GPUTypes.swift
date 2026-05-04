@@ -65,12 +65,24 @@ public struct GPU_Medium {
     public var majorantGridBufferOffset: Int32  // Byte offset into majorant grid buffer (-1 if none)
     public var majorantRes: simd_int3           // Coarse majorant grid dimensions (mx, my, mz)
     public var pad2: Int32            // RGB sigma_s texture index for type 2, otherwise unused
+    public var leTexIndex: Int32       // RGB Le texture index for emissive rgbgrid, otherwise -1
+    public var leScale: Float          // RGBGrid Lescale
+    public var pad3: simd_float2
+    public var le: simd_float3         // Constant homogeneous medium Le
+    public var pad4: Float
+    public var temperatureTexIndex: Int32 // Grid/NanoVDB temperature texture, otherwise -1
+    public var temperatureScale: Float
+    public var temperatureOffset: Float
+    public var pad5: Float
 
     public init(sigma_a: simd_float3 = .zero, g: Float = 0, sigma_s: simd_float3 = .zero,
                 maxDensity: Float = 0, worldToMedium: simd_float4x4 = matrix_identity_float4x4,
                 type: Int32 = 0, densityTexIndex: Int32 = -1, scale: Float = 1.0,
                 majorantGridBufferOffset: Int32 = -1, majorantRes: simd_int3 = simd_int3(0, 0, 0),
-                pad2: Int32 = 0) {
+                pad2: Int32 = 0, leTexIndex: Int32 = -1, leScale: Float = 0.0,
+                pad3: simd_float2 = .zero, le: simd_float3 = .zero, pad4: Float = 0.0,
+                temperatureTexIndex: Int32 = -1, temperatureScale: Float = 1.0,
+                temperatureOffset: Float = 0.0, pad5: Float = 0.0) {
         self.sigma_a = sigma_a
         self.g = g
         self.sigma_s = sigma_s
@@ -82,6 +94,15 @@ public struct GPU_Medium {
         self.majorantGridBufferOffset = majorantGridBufferOffset
         self.majorantRes = majorantRes
         self.pad2 = pad2
+        self.leTexIndex = leTexIndex
+        self.leScale = leScale
+        self.pad3 = pad3
+        self.le = le
+        self.pad4 = pad4
+        self.temperatureTexIndex = temperatureTexIndex
+        self.temperatureScale = temperatureScale
+        self.temperatureOffset = temperatureOffset
+        self.pad5 = pad5
     }
 }
 

@@ -24,7 +24,7 @@ The GPU path now has:
 - PBRT v4 `Filter` directives are accepted for all implemented filter kernels, alongside the older `PixelFilter` spelling.
 - PBRT named coordinate-system directives are honored: `CoordinateSystem` snapshots current transforms and `CoordSysTransform` restores named transforms, including `world` and `camera`.
 - PBRT orientation state is propagated through triangle, bilinear, PLY, and loop-subdivision meshes: `ReverseOrientation` flips mesh winding/normals, and loop subdivision now leaves tessellated vertices in object space so CPU/GPU instance transforms are applied exactly once.
-- PBRT `Shape "nurbs"` now has a scene-build tessellation path, including non-rational `P`, `P` + `weights`, and `point3 Pw` fallback control data, so NURBS geometry reaches the same CPU/GPU triangle-mesh pipeline as other tessellated shapes. The PBRT parser path still lacks `point4` parameter parsing, so true homogeneous `Pw` syntax is not fully source-equivalent.
+- PBRT `Shape "nurbs"` now has a scene-build tessellation path, including non-rational `P`, `P` + `weights`, `point3 Pw` fallback data, and PBRT `point4 Pw` homogeneous control points, so NURBS geometry reaches the same CPU/GPU triangle-mesh pipeline as other tessellated shapes.
 - a GPU SPPM implementation used directly for `Integrator "sppm"` scenes and as the best-available fallback for requested `mlt` and `lightpath` scenes.
 - a CPU Ambient Occlusion integrator used directly for requested `Integrator "ambientocclusion"` scenes, preserving `cossample` and `maxdistance`.
 - a CPU SimplePath integrator used directly for requested `Integrator "simplepath"` scenes, preserving `samplelights` and `samplebsdf`.
@@ -35,7 +35,7 @@ However, the renderer is still not PBRT-wavefront-equivalent in several high-imp
 Largest remaining image-impact gaps are now:
 1. Requested `mlt` and `lightpath` integrators are not implemented; they are mapped to GPU SPPM. Requested `bdpt` now runs a dedicated CPU bidirectional integrator, but it is not yet PBRT-exact for camera endpoint PDFs, media vertices, and all PBRT light endpoint PDF APIs.
 2. SPPM is implemented, but its photon launch/default-radius/light handling is not reference-equivalent in all cases.
-3. Media and subsurface transport still diverge from PBRT's dedicated wavefront medium/BSSRDF queues; non-emissive PBRT `rgbgrid` sigma grids now work in the GPU wavefront medium path, while `Le` emission-grid and SPPM RGB-grid parity remain open.
+3. Media and subsurface transport still diverge from PBRT's dedicated wavefront medium/BSSRDF queues; PBRT homogeneous, `uniformgrid`, and `rgbgrid` emission data now work in the GPU wavefront and SPPM medium paths, while exact emission-estimator and photometric-normalization parity remain open.
 4. Some light/area-light cases, contextual light-sampler behavior, and exact mixed-BSDF material semantics still use approximations or host-side simplifications.
 
 ## Detailed Deviations (Ordered by Visual Impact)
@@ -103,8 +103,8 @@ Largest remaining image-impact gaps are now:
   - Homogeneous/grid media have GPU spectral attenuation and delta/null tracking paths, and the medium queue now processes both finite surface-hit segments and escaped-ray segments before environment evaluation.
   - Queued surface direct-light shadow rays now carry the current medium index and apply finite homogeneous Beer transmittance after visibility, so surfaces shaded inside homogeneous media are no longer treated as vacuum for finite queued direct-light shadows.
   - Grid fallback scatter events now spawn phase-scattered continuation rays instead of dropping the path.
-  - `rgbgrid` now parses RGB arrays for `sigma_a`/`sigma_s`, preserves them through `.loom`, uploads them as 3D RGB textures, and samples local spectral sigma values in the GPU wavefront medium queue.
-  - Full phase-function MIS/PDF bookkeeping, heterogeneous shadow transmittance, RGB grid emission (`Le`), SPPM RGB-grid scattering, boundary-aware medium shadow traversal, and all PBRT medium queue contracts are not yet equivalent.
+  - `rgbgrid` now parses RGB arrays for `sigma_a`/`sigma_s` and `Le`, preserves them through `.loom`, uploads them as 3D RGB textures, and samples local spectral sigma/emission values in the GPU wavefront medium queue and GPU SPPM visible-point/photon passes. Homogeneous media parse constant `Le`/`Lescale`; uniform grids parse constant `Le`, scalar/grid `Lescale`, and temperature blackbody grids. GPU medium kernels now bind eight 3D grid textures instead of four, reducing false-black sampling for scenes with multiple grid/rgbgrid media or density plus emission/temperature grids.
+  - Full phase-function MIS/PDF bookkeeping, heterogeneous shadow transmittance, exact PBRT medium emission estimator/photometric-normalization parity, boundary-aware medium shadow traversal, and all PBRT medium queue contracts are not yet equivalent.
   - Evidence: `Sources/mac_pbrt/Shaders/Kernels.metal` (`process_medium_rays_queued`).
 - Impact:
   - Significant mismatch for scenes with participating media.
@@ -116,11 +116,11 @@ Largest remaining image-impact gaps are now:
   - The app maps requested `mlt` and `lightpath` to `sppm` as the best available caustic-capable GPU option.
   - Requested `ambientocclusion` now selects `AmbientOcclusionIntegrator`, preserving `cossample` and `maxdistance` and using PBRT's white-visibility cosine/uniform hemisphere estimator.
   - Requested `simplepath` now selects `SimplePathIntegrator`, preserving `samplelights` and `samplebsdf` and using the simple direct-light/BSDF sampling logic from the reference algorithm family.
-  - Requested `bdpt` now selects `BDPTIntegrator`, which traces camera and light subpaths, samples area/point/distant/infinite emission, samples mesh area lights as triangle lights, connects visible non-delta surface vertices, uses area-measure forward/reverse PDFs plus direct-light power-heuristic MIS, and compensates light spectra that `SceneBuilder` normalized for the GPU spectral pipeline.
+  - Requested `bdpt` now selects `BDPTIntegrator`, which traces camera and light subpaths, samples area/point/distant/infinite emission, samples mesh area lights as triangle lights, connects visible non-delta surface vertices, uses area-measure forward/reverse PDFs plus direct-light power-heuristic MIS, compensates light spectra that `SceneBuilder` normalized for the GPU spectral pipeline, and includes a camera-medium single-scattering/emission/transmittance fallback for pure volumetric camera rays.
   - Evidence: `Sources/mac_pbrt/mac_pbrtApp.swift`, `Sources/mac_pbrt/Views/ContentView.swift`.
 - Impact:
   - `ambientocclusion` and `simplepath` scenes now use CPU estimators matching the requested integrator families, though still on the app's RGB CPU transport rather than PBRT's full sampled-spectrum CPU path.
-  - `bdpt` scenes now use a bidirectional estimator. Remaining differences are concentrated in camera endpoint importance/PDFs, true PBRT `SampleLe`/`PDF_Le` coverage for every light type, and missing medium vertices.
+  - `bdpt` scenes now use a bidirectional estimator and no longer drop camera rays that only traverse participating media. Remaining differences are concentrated in camera endpoint importance/PDFs, true PBRT `SampleLe`/`PDF_Le` coverage for every light type, boundary-aware medium transitions, and reference-equivalent medium vertices.
   - `mlt` and `lightpath` scenes can render, but the estimator is intentionally different from the requested PBRT reference implementation.
 
 ### P1-4c. SPPM Implemented, Not Fully Reference-Equivalent
@@ -277,7 +277,7 @@ Largest remaining image-impact gaps are now:
 - [ ] 14. Implement BSSRDF / Subsurface scattering on the GPU.
 - [ ] 16. Complete PBRT-exact BDPT endpoint/media parity and implement true MLT and LightPath instead of mapping those integrators to SPPM.
 - [ ] 17. Close SPPM parity gaps: scene-radius plumbing, reference light/photon sampling, and PBRT parameter/default matching.
-- [ ] 18. Complete PBRT `rgbgrid` medium support: `Le` emission grid plus SPPM RGB-grid scattering.
+- [ ] 18. Complete PBRT medium emission parity: exact `Le` absorption/null-event weighting, photometric normalization, and validation scenes.
 
 ## Priority #1 Execution Checklist (Film / Output Semantics)
 Goal: eliminate transitional output calibration and match PBRT film/output behavior for both preview and export paths.
@@ -900,11 +900,32 @@ Goal: eliminate transitional output calibration and match PBRT film/output behav
   - `loopsubdiv` tessellation now returns object-space vertices and normals; CPU/GPU mesh instance transforms apply `ObjectToWorld` once instead of double-transforming transformed subdivision meshes.
 - 2026-05-04: Added tessellated PBRT NURBS shape support.
   - `Shape "nurbs"` now evaluates tensor-product B-spline/NURBS surfaces from PBRT `nu`/`nv`, order, knot, trim-domain, and `P`/`Pw` control data.
-  - Source-level caveat: the PBRT parser currently parses `point`/`point3` and raw float arrays, not `point4`, so true PBRT homogeneous `Pw` syntax still needs parser work.
+  - Parser support for PBRT `point4 Pw` declarations now feeds homogeneous control-point data directly into the NURBS tessellator.
   - The generated object-space triangle mesh carries UVs, averaged normals, `ReverseOrientation`, material binding, instancing, and mesh area-light emission through the existing CPU/GPU mesh path.
-- 2026-05-04: Added non-emissive PBRT `rgbgrid` medium support to the GPU wavefront path.
+- 2026-05-04: Added PBRT `rgbgrid` medium support to the GPU wavefront and SPPM paths.
   - Parser `rgb`/`color` array declarations now preserve multiple RGB samples instead of collapsing bracketed arrays to one `Spectrumf`.
-  - `SceneBuilder` constructs `RGBGridMedium` from PBRT `nx`/`ny`/`nz`, `p0`/`p1`, `scale`, `g`, and RGB `sigma_a`/`sigma_s` grids, defaulting a missing sigma grid to PBRT's unit spectrum behavior.
-  - Wavefront upload packs sigma_a and sigma_s as 3D `rgba32Float` textures and provides a local majorant grid for delta tracking.
-  - `process_medium_rays_queued` samples RGB-grid sigma values at event positions, projects them to the active wavelength packet, and uses them for real/null collision decisions, throughput albedo, and medium NEE shadow transmittance.
-  - Remaining parity caveats: PBRT `Le` emission grids are not implemented, and SPPM still does not scatter through `rgbgrid` media.
+  - `SceneBuilder` constructs `RGBGridMedium` from PBRT `nx`/`ny`/`nz`, `p0`/`p1`, `scale`, `g`, RGB `sigma_a`/`sigma_s` grids, and optional `Le`/`Lescale`, defaulting a missing sigma grid to PBRT's unit spectrum behavior.
+  - Wavefront upload packs sigma_a, sigma_s, and optional Le grids as 3D `rgba32Float` textures and provides a local majorant grid for delta tracking.
+  - `process_medium_rays_queued` samples RGB-grid sigma and emission values at event positions, projects them to the active wavelength packet, and uses them for real/null collision decisions, throughput albedo, medium emission, and medium NEE shadow transmittance.
+  - GPU SPPM visible-point and photon passes now share the same RGB-grid event sampler and use local RGB sigma values for event probability and scattering albedo.
+  - Remaining parity caveat: PBRT's exact `Le` emission estimator samples absorption/null/scatter event probabilities differently; current GPU emission is accumulated at sampled real medium events and needs validation scenes.
+- 2026-05-04: Added constant PBRT `Le`/`Lescale` support for homogeneous media on the GPU.
+  - `SceneBuilder` parses homogeneous medium emission and uploads it in `GPU_Medium`.
+  - Wavefront and SPPM camera medium traversal accumulate homogeneous emission at sampled real medium events.
+  - Remaining parity caveat: PBRT applies photometric normalization and absorption/null-event weighting that still need exact matching.
+- 2026-05-04: Added PBRT `uniformgrid` emission support to GPU media.
+  - `SceneBuilder` parses constant grid `Le`, scalar `Lescale`, grid-valued `Lescale`, and `temperature` blackbody grids; `LoomFormat` preserves those values.
+  - `WavefrontIntegrator` uploads grid-valued `Lescale` and `temperature` as 3D scalar textures and `Kernels.metal` samples them for wavefront and SPPM medium emission.
+- 2026-05-04: Expanded GPU medium 3D texture binding.
+  - Wavefront medium processing now binds eight 3D medium textures, with the environment map moved out of the old slot-4 position.
+  - SPPM now reserves slots 119-126 for the same eight medium-grid textures, reducing its material 2D texture array capacity from 123 to 119.
+  - Scenes needing more than eight medium-grid textures now emit an explicit warning instead of failing silently; a full argument-buffer/texture-table path remains the scalable follow-up.
+- 2026-05-04: Versioned `.loom` medium emission payloads.
+  - `.loom` files now write format version 2 for homogeneous/grid/rgbgrid medium emission fields.
+  - The reader still accepts version-1 files and reconstructs the old medium layouts with zero emission defaults, avoiding misaligned reads from pre-emission caches.
+  - Homogeneous medium `Le`/`Lescale` now round-trips through `.loom` instead of being upload-only from parsed PBRT scenes.
+  - Remaining parity caveat: exact emission estimator weighting and PBRT photometric normalization remain open.
+- 2026-05-04: Stabilized CPU BDPT for volumetric scenes.
+  - Empty camera/light subpaths no longer trigger invalid Swift ranges during connection.
+  - CPU BDPT now estimates camera-medium emission, transmittance, and one-sample direct in-scattering before surface hits and escaped environment rays, covering the all-black pure-volume caustic failure mode.
+  - Remaining parity caveat: this is a camera-medium fallback, not a full PBRT BDPT medium-vertex implementation with boundary-aware medium transitions and complete endpoint PDF/MIS bookkeeping.

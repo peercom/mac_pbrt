@@ -9,12 +9,16 @@ public struct HomogeneousMedium: Medium {
     public let sigma_a: Spectrumf
     public let sigma_s: Spectrumf
     public let sigma_t: Spectrumf
+    public let le: Spectrumf
+    public let leScale: Float
     public let g: Float
 
-    public init(sigma_a: Spectrumf, sigma_s: Spectrumf, g: Float) {
+    public init(sigma_a: Spectrumf, sigma_s: Spectrumf, le: Spectrumf = Spectrumf(constant: 0.0), leScale: Float = 1.0, g: Float) {
         self.sigma_a = sigma_a
         self.sigma_s = sigma_s
         self.sigma_t = sigma_a + sigma_s
+        self.le = le
+        self.leScale = leScale
         self.g = g
     }
 }
@@ -22,6 +26,12 @@ public struct HomogeneousMedium: Medium {
 public struct GridMedium: Medium {
     public let sigma_a: Spectrumf
     public let sigma_s: Spectrumf
+    public let le: Spectrumf
+    public let leScale: Float
+    public let leScaleGrid: [Float]
+    public let temperatureGrid: [Float]
+    public let temperatureScale: Float
+    public let temperatureOffset: Float
     public let g: Float
     public let densityGrid: [Float]
     public let nx: Int, ny: Int, nz: Int
@@ -32,11 +42,20 @@ public struct GridMedium: Medium {
     public let majorantGrid: [Float]
     public let majorantRes: (Int, Int, Int)
 
-    public init(sigma_a: Spectrumf, sigma_s: Spectrumf, g: Float,
+    public init(sigma_a: Spectrumf, sigma_s: Spectrumf,
+                le: Spectrumf = Spectrumf(constant: 0.0), leScale: Float = 1.0, leScaleGrid: [Float] = [],
+                temperatureGrid: [Float] = [], temperatureScale: Float = 1.0, temperatureOffset: Float = 0.0,
+                g: Float,
                 densityGrid: [Float], nx: Int, ny: Int, nz: Int,
                 mediumToWorld: simd_float4x4, worldToMedium: simd_float4x4, scale: Float) {
         self.sigma_a = sigma_a
         self.sigma_s = sigma_s
+        self.le = le
+        self.leScale = leScale
+        self.leScaleGrid = leScaleGrid
+        self.temperatureGrid = temperatureGrid
+        self.temperatureScale = temperatureScale
+        self.temperatureOffset = temperatureOffset
         self.g = g
         self.densityGrid = densityGrid
         self.nx = nx; self.ny = ny; self.nz = nz
@@ -84,6 +103,8 @@ public struct GridMedium: Medium {
 public struct RGBGridMedium: Medium {
     public let sigmaAGrid: [Spectrumf]
     public let sigmaSGrid: [Spectrumf]
+    public let leGrid: [Spectrumf]
+    public let leScale: Float
     public let g: Float
     public let nx: Int, ny: Int, nz: Int
     public let maxSigmaT: Float
@@ -93,11 +114,13 @@ public struct RGBGridMedium: Medium {
     public let majorantGrid: [Float]
     public let majorantRes: (Int, Int, Int)
 
-    public init(sigmaAGrid: [Spectrumf], sigmaSGrid: [Spectrumf], g: Float,
+    public init(sigmaAGrid: [Spectrumf], sigmaSGrid: [Spectrumf], leGrid: [Spectrumf] = [], leScale: Float = 1.0, g: Float,
                 nx: Int, ny: Int, nz: Int,
                 mediumToWorld: simd_float4x4, worldToMedium: simd_float4x4, scale: Float) {
         self.sigmaAGrid = sigmaAGrid
         self.sigmaSGrid = sigmaSGrid
+        self.leGrid = leGrid
+        self.leScale = leScale
         self.g = g
         self.nx = nx; self.ny = ny; self.nz = nz
         self.scale = scale

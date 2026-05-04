@@ -2106,6 +2106,8 @@ public class WavefrontIntegrator: Integrator {
                 m.g = hm.g
                 m.type = 0
                 m.densityTexIndex = -1
+                m.le = hm.le.toSIMD3()
+                m.leScale = hm.leScale
                 m.maxDensity = 0
                 m.scale = 1.0
                 m.worldToMedium = matrix_identity_float4x4
@@ -2135,10 +2137,48 @@ public class WavefrontIntegrator: Integrator {
                 let texIndex = Int32(densityTextures.count)
                 densityTextures.append(tex)
                 MemoryTracker.shared.track("MTLTexture.density3D", bytes: gm.nx * gm.ny * gm.nz * MemoryLayout<Float>.stride)
+                var leTexIndex: Int32 = -1
+                func makeGridFloatTexture(_ values: [Float], label: String) -> MTLTexture? {
+                    guard let leTex = context.device.makeTexture(descriptor: texDesc) else {
+                        print("Failed to create 3D \(label) texture for medium '\(name)'")
+                        return nil
+                    }
+                    values.withUnsafeBufferPointer { ptr in
+                        leTex.replace(region: region, mipmapLevel: 0, slice: 0,
+                                      withBytes: ptr.baseAddress!,
+                                      bytesPerRow: gm.nx * MemoryLayout<Float>.stride,
+                                      bytesPerImage: gm.nx * gm.ny * MemoryLayout<Float>.stride)
+                    }
+                    MemoryTracker.shared.track("MTLTexture.grid.\(label)3D", bytes: values.count * MemoryLayout<Float>.stride)
+                    return leTex
+                }
+                if !gm.leScaleGrid.isEmpty {
+                    guard let leTex = makeGridFloatTexture(gm.leScaleGrid, label: "LeScale") else {
+                        gpuMedia.append(GPU_Medium())
+                        continue
+                    }
+                    leTexIndex = Int32(densityTextures.count)
+                    densityTextures.append(leTex)
+                }
+                var temperatureTexIndex: Int32 = -1
+                if !gm.temperatureGrid.isEmpty {
+                    guard let tempTex = makeGridFloatTexture(gm.temperatureGrid, label: "temperature") else {
+                        gpuMedia.append(GPU_Medium())
+                        continue
+                    }
+                    temperatureTexIndex = Int32(densityTextures.count)
+                    densityTextures.append(tempTex)
+                }
 
                 var m = GPU_Medium()
                 m.sigma_a = gm.sigma_a.toSIMD3()
                 m.sigma_s = gm.sigma_s.toSIMD3()
+                m.le = gm.le.toSIMD3()
+                m.leScale = gm.leScale
+                m.leTexIndex = leTexIndex
+                m.temperatureTexIndex = temperatureTexIndex
+                m.temperatureScale = gm.temperatureScale
+                m.temperatureOffset = gm.temperatureOffset
                 m.g = gm.g
                 m.type = 1
                 m.densityTexIndex = texIndex
@@ -2199,6 +2239,11 @@ public class WavefrontIntegrator: Integrator {
                 densityTextures.append(sigmaATex)
                 let sigmaSTexIndex = Int32(densityTextures.count)
                 densityTextures.append(sigmaSTex)
+                var leTexIndex: Int32 = -1
+                if !rgm.leGrid.isEmpty, rgm.leScale > 0, let leTex = makeRGBGridTexture(rgm.leGrid, label: "Le") {
+                    leTexIndex = Int32(densityTextures.count)
+                    densityTextures.append(leTex)
+                }
 
                 var m = GPU_Medium()
                 m.sigma_a = .zero
@@ -2207,6 +2252,8 @@ public class WavefrontIntegrator: Integrator {
                 m.type = 2
                 m.densityTexIndex = sigmaATexIndex
                 m.pad2 = sigmaSTexIndex
+                m.leTexIndex = leTexIndex
+                m.leScale = rgm.leScale
                 m.maxDensity = rgm.maxSigmaT
                 m.scale = rgm.scale
                 m.worldToMedium = rgm.worldToMedium
@@ -2216,7 +2263,7 @@ public class WavefrontIntegrator: Integrator {
                 allMajorantData.append(contentsOf: rgm.majorantGrid)
                 gpuMedia.append(m)
                 print("[RGBGridMedium] '\(name)': \(rgm.nx)x\(rgm.ny)x\(rgm.nz), majorant grid \(rgm.majorantRes.0)x\(rgm.majorantRes.1)x\(rgm.majorantRes.2)")
-                print("  maxSigmaT=\(rgm.maxSigmaT), scale=\(rgm.scale), sigmaAtex=\(sigmaATexIndex), sigmaStex=\(sigmaSTexIndex)")
+                print("  maxSigmaT=\(rgm.maxSigmaT), scale=\(rgm.scale), sigmaAtex=\(sigmaATexIndex), sigmaStex=\(sigmaSTexIndex), LeTex=\(leTexIndex), LeScale=\(rgm.leScale)")
             }
         }
         // Create a dummy 1x1x1 3D texture for unused density texture slots
@@ -2233,6 +2280,9 @@ public class WavefrontIntegrator: Integrator {
                                      bytesPerRow: MemoryLayout<Float>.stride, bytesPerImage: MemoryLayout<Float>.stride)
         self.densityTextures3D = densityTextures
         self.dummyDensityTexture3D = dummyDensityTexture
+        if densityTextures.count > 8 {
+            print("[WARNING] Scene needs \(densityTextures.count) 3D medium textures, but GPU medium kernels currently bind 8 slots. Medium grids at index 8+ will sample as black until the renderer moves them to argument-buffer binding.")
+        }
 
         var mediumSlotCount = UInt32(gpuMedia.count)
         self.initialCameraMediumIndex = -1
@@ -3317,8 +3367,8 @@ public class WavefrontIntegrator: Integrator {
                     processMediumEncoder.setBytes(&rngSeedMedium, length: MemoryLayout<UInt32>.size, index: 20)
                     processMediumEncoder.setBytes(&activeRayQueueCapacity, length: MemoryLayout<UInt32>.size, index: 21) // Active ray capacity
                     processMediumEncoder.setBuffer(activeRayCountBuffer, offset: 0, index: 22) // Output for new active rays
-                    // Bind 3D density textures for grid media (always 4 slots)
-                    for i in 0..<4 {
+                    // Bind 3D medium grids: density, rgbgrid sigma, Lescale, and temperature.
+                    for i in 0..<8 {
                         if i < densityTextures.count {
                             processMediumEncoder.setTexture(densityTextures[i], index: i)
                         } else {
@@ -3326,10 +3376,11 @@ public class WavefrontIntegrator: Integrator {
                         }
                     }
                     // Bind environment map and CDF buffers for medium NEE
-                    processMediumEncoder.setTexture(self.environmentMap, index: 4)
+                    processMediumEncoder.setTexture(self.environmentMap, index: 8)
                     processMediumEncoder.setBuffer((self.envMapCompensatedMarginalCDF ?? self.envMapMarginalCDF) ?? lightBuffer!, offset: 0, index: 24)
                     processMediumEncoder.setBuffer((self.envMapCompensatedConditionalCDF ?? self.envMapConditionalCDF) ?? lightBuffer!, offset: 0, index: 25)
                     processMediumEncoder.setBuffer(majorantGridBuffer, offset: 0, index: 27)
+                    processMediumEncoder.setBuffer(pixelBuffer, offset: 0, index: 28)
 
                     let mediumThreads = MTLSize(width: nPixels, height: 1, depth: 1)
                     let mediumTgWidth = max(1, min(processMediumThreadsPerThreadgroupWidth, nPixels))
@@ -3637,8 +3688,6 @@ public class WavefrontIntegrator: Integrator {
                     accumulateEncoder.endEncoding()
 
                     if shouldCancel?() == true {
-                        commandBuffer.commit()
-                        commandBuffer.waitUntilCompleted()
                         return
                     }
                     commandBuffer.commit()

@@ -859,6 +859,19 @@ public class PBRTParser {
                     let z = parseFloat()
                     params[name] = Vector3f(x, y, z)
                 }
+            case "point4":
+                if isArray {
+                    var vals: [Float] = []
+                    while lexer.peekByte() != PBRTLexer.rbracketByte {
+                        vals.append(parseFloat())
+                        vals.append(parseFloat())
+                        vals.append(parseFloat())
+                        vals.append(parseFloat())
+                    }
+                    params[name] = vals
+                } else {
+                    params[name] = [parseFloat(), parseFloat(), parseFloat(), parseFloat()]
+                }
             case "point2": // UV arrays
                 if isArray {
                     var vals: [(u: Float, v: Float)] = []

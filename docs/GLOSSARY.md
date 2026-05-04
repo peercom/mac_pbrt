@@ -208,10 +208,10 @@ Quick reference for domain-specific abbreviations, variable names, and rendering
 | **screenwindow** | PBRT projective-camera parameter `[xMin xMax yMin yMax]` that maps raster coordinates to screen space before camera projection. Perspective and orthographic cameras parse it; omitted values use PBRT's aspect-ratio default. |
 | **CoordinateSystem / CoordSysTransform** | PBRT directives for saving and restoring named transforms. The parser stores user-defined coordinate systems plus built-in `world` and `camera` transforms. |
 | **ActiveTransform** | PBRT directive selecting whether following transform operations edit the start-time transform, end-time transform, or both. Parser state tracks both; current static render paths use the start-time transform. |
-| **medium queue** | GPU wavefront stage that processes rays traveling through participating media before surface or escaped-ray shading. It samples transmittance/scatter events, updates throughput, emits phase-scattered continuation rays, and now carries finite homogeneous transmittance into queued surface shadow accumulation. |
-| **rgbgrid** | PBRT medium with RGB-valued sigma grids. The wavefront GPU path supports non-emissive `sigma_a`/`sigma_s` grids via 3D RGB textures; `Le` emission-grid and SPPM scattering parity remain open. |
+| **medium queue** | GPU wavefront stage that processes rays traveling through participating media before surface or escaped-ray shading. It samples transmittance/scatter events, updates throughput, emits phase-scattered continuation rays, accumulates sampled `Le`/`Lescale` medium emission for homogeneous, uniform-grid, and RGB-grid media, supports uniform-grid temperature blackbody emission, binds up to eight 3D medium-grid textures, and carries finite homogeneous transmittance into queued surface shadow accumulation. |
+| **rgbgrid** | PBRT medium with RGB-valued sigma grids. GPU wavefront and SPPM paths support `sigma_a`/`sigma_s` grids via 3D RGB textures plus `Le`/`Lescale` emission data. Emission is accumulated at sampled real medium events; exact PBRT absorption/null-event estimator parity remains open. |
 | **displacement** | Actual geometric deformation by a texture. `Material.displacement` — not yet implemented on GPU. |
-| **NURBS** | Non-Uniform Rational B-Splines — tessellated to triangle meshes at scene build time; current parser support is partial for homogeneous `Pw` syntax. |
+| **NURBS** | Non-Uniform Rational B-Splines — tessellated to triangle meshes at scene build time, including PBRT `point4 Pw` homogeneous control points. |
 | **phiMax** | Maximum azimuthal sweep angle for revolution surfaces (sphere, cylinder, disk, cone, etc.). `GPU_AnalyticShape.phiMax`. |
 | **zMin / zMax** | Axial extent clipping for revolution surfaces. `GPU_AnalyticShape.zMin`, `zMax`. |
 | **dpdu / dpdv** | Partial derivatives of surface position with respect to UV parameters. Used for shading frame construction and bump mapping. |
@@ -260,7 +260,7 @@ Quick reference for domain-specific abbreviations, variable names, and rendering
 | **GPU_Ray** | Per-ray state struct: origin, direction, throughput, wavelengths, medium index, MIS weights, flags. `ShaderTypes.h` / `GPUTypes.swift`. |
 | **GPU_Material** | Packed material descriptor: type, albedo, roughness, eta, k, emission, bump/alpha texture indices. |
 | **GPU_Light** | Packed light descriptor: type, position, direction, color, cone angles, flux, emission bounds. |
-| **GPU_Medium** | Packed medium descriptor: type (0=homogeneous, 1=grid), sigma_a, sigma_s, g, maxDensity, density texture index, world-to-medium transform. |
+| **GPU_Medium** | Packed medium descriptor: type (0=homogeneous, 1=grid, 2=rgbgrid), sigma_a, sigma_s, g, maxDensity, density/sigma/emission texture indices, constant emission fields, temperature controls, and world-to-medium transform. |
 | **GPU_Intersection** | Ray hit record: position, normal, UVs, barycentrics, distance, material/primitive index. |
 | **GPU_SampledWavelengths** | Four hero wavelengths (`lambda`) and their PDFs (`pdf`). Carried per ray. |
 | **GPU_SampledSpectrum** | Four spectral values (`values`) aligned to the ray's wavelength packet. |

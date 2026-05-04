@@ -5,7 +5,7 @@ import simd
 // Serializes SceneBuilder state for fast loading.
 
 private let loomMagic: UInt32 = 0x4D4F4F4C // "LOOM" in little-endian
-private let loomVersion: UInt32 = 1
+private let loomVersion: UInt32 = 2
 private let nilSentinel: UInt32 = 0xFFFF_FFFF
 
 // Section IDs
@@ -689,11 +689,19 @@ public class LoomWriter {
                 w.writeUInt32(0)
                 w.writeSpectrumf(h.sigma_a)
                 w.writeSpectrumf(h.sigma_s)
+                w.writeSpectrumf(h.le)
+                w.writeFloat(h.leScale)
                 w.writeFloat(h.g)
             } else if let g = medium as? GridMedium {
                 w.writeUInt32(1)
                 w.writeSpectrumf(g.sigma_a)
                 w.writeSpectrumf(g.sigma_s)
+                w.writeSpectrumf(g.le)
+                w.writeFloat(g.leScale)
+                w.writeFloatArray(g.leScaleGrid)
+                w.writeFloatArray(g.temperatureGrid)
+                w.writeFloat(g.temperatureScale)
+                w.writeFloat(g.temperatureOffset)
                 w.writeFloat(g.g)
                 w.writeFloat(g.scale)
                 w.writeUInt32(UInt32(g.nx))
@@ -706,6 +714,8 @@ public class LoomWriter {
                 w.writeUInt32(2)
                 w.writeSpectrumfArray(g.sigmaAGrid)
                 w.writeSpectrumfArray(g.sigmaSGrid)
+                w.writeSpectrumfArray(g.leGrid)
+                w.writeFloat(g.leScale)
                 w.writeFloat(g.g)
                 w.writeFloat(g.scale)
                 w.writeUInt32(UInt32(g.nx))
@@ -1180,6 +1190,7 @@ public class LoomReader {
     private var floatTextureNames: [String] = []
     private var spectrumTextureNames: [String] = []
     private var materialNames: [String] = []
+    private var fileVersion: UInt32 = loomVersion
 
     // Image blobs
     private var imageBlobs: [(filename: String, data: [Float], width: Int, height: Int, channels: Int)] = []
@@ -1207,9 +1218,10 @@ public class LoomReader {
             throw NSError(domain: "LoomFormat", code: 1, userInfo: [NSLocalizedDescriptionKey: "Not a valid .loom file (bad magic)"])
         }
         let version = r.readUInt32()
-        guard version == loomVersion else {
+        guard version >= 1 && version <= loomVersion else {
             throw NSError(domain: "LoomFormat", code: 2, userInfo: [NSLocalizedDescriptionKey: "Unsupported .loom version \(version)"])
         }
+        fileVersion = version
         let _ = r.readUInt32() // flags
         let sectionCount = Int(r.readUInt32())
 
@@ -1401,11 +1413,42 @@ public class LoomReader {
             if type == 0 {
                 let sigma_a = r.readSpectrumf()
                 let sigma_s = r.readSpectrumf()
+                let le: Spectrumf
+                let leScale: Float
+                if fileVersion >= 2 {
+                    le = r.readSpectrumf()
+                    leScale = r.readFloat()
+                } else {
+                    le = Spectrumf(constant: 0)
+                    leScale = 0
+                }
                 let g = r.readFloat()
-                builder.namedMedia[name] = HomogeneousMedium(sigma_a: sigma_a, sigma_s: sigma_s, g: g)
+                builder.namedMedia[name] = HomogeneousMedium(sigma_a: sigma_a, sigma_s: sigma_s,
+                                                             le: le, leScale: leScale, g: g)
             } else if type == 1 {
                 let sigma_a = r.readSpectrumf()
                 let sigma_s = r.readSpectrumf()
+                let le: Spectrumf
+                let leScale: Float
+                let leScaleGrid: [Float]
+                let temperatureGrid: [Float]
+                let temperatureScale: Float
+                let temperatureOffset: Float
+                if fileVersion >= 2 {
+                    le = r.readSpectrumf()
+                    leScale = r.readFloat()
+                    leScaleGrid = r.readFloatArray()
+                    temperatureGrid = r.readFloatArray()
+                    temperatureScale = r.readFloat()
+                    temperatureOffset = r.readFloat()
+                } else {
+                    le = Spectrumf(constant: 0)
+                    leScale = 0
+                    leScaleGrid = []
+                    temperatureGrid = []
+                    temperatureScale = 1
+                    temperatureOffset = 0
+                }
                 let g = r.readFloat()
                 let scale = r.readFloat()
                 let nx = Int(r.readUInt32())
@@ -1414,12 +1457,24 @@ public class LoomReader {
                 let density = r.readFloatArray()
                 let m2w = r.readSIMD4x4()
                 let w2m = r.readSIMD4x4()
-                builder.namedMedia[name] = GridMedium(sigma_a: sigma_a, sigma_s: sigma_s, g: g,
+                builder.namedMedia[name] = GridMedium(sigma_a: sigma_a, sigma_s: sigma_s,
+                    le: le, leScale: leScale, leScaleGrid: leScaleGrid,
+                    temperatureGrid: temperatureGrid, temperatureScale: temperatureScale, temperatureOffset: temperatureOffset,
+                    g: g,
                     densityGrid: density, nx: nx, ny: ny, nz: nz,
                     mediumToWorld: m2w, worldToMedium: w2m, scale: scale)
             } else if type == 2 {
                 let sigmaA = r.readSpectrumfArray()
                 let sigmaS = r.readSpectrumfArray()
+                let leGrid: [Spectrumf]
+                let leScale: Float
+                if fileVersion >= 2 {
+                    leGrid = r.readSpectrumfArray()
+                    leScale = r.readFloat()
+                } else {
+                    leGrid = []
+                    leScale = 0
+                }
                 let g = r.readFloat()
                 let scale = r.readFloat()
                 let nx = Int(r.readUInt32())
@@ -1427,7 +1482,8 @@ public class LoomReader {
                 let nz = Int(r.readUInt32())
                 let m2w = r.readSIMD4x4()
                 let w2m = r.readSIMD4x4()
-                builder.namedMedia[name] = RGBGridMedium(sigmaAGrid: sigmaA, sigmaSGrid: sigmaS, g: g,
+                builder.namedMedia[name] = RGBGridMedium(sigmaAGrid: sigmaA, sigmaSGrid: sigmaS,
+                    leGrid: leGrid, leScale: leScale, g: g,
                     nx: nx, ny: ny, nz: nz, mediumToWorld: m2w, worldToMedium: w2m, scale: scale)
             }
         }

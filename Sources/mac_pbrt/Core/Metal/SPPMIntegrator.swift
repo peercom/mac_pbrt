@@ -370,8 +370,8 @@ public class SPPMIntegrator: Integrator {
 
         // Build texture argument array (same as wavefront)
         let textureArray = wavefront.textures
-        if textureArray.count > 123 {
-            print("[SPPM] Warning: \(textureArray.count) 2D textures present, but SPPM reserves 4 Metal texture slots for grid media. Textures above index 122 will be unavailable in SPPM.")
+        if textureArray.count > 119 {
+            print("[SPPM] Warning: \(textureArray.count) 2D textures present, but SPPM reserves 8 Metal texture slots for grid media. Textures above index 118 will be unavailable in SPPM.")
         }
 
         print("[SPPM] Starting render loop...")
@@ -458,11 +458,11 @@ public class SPPMIntegrator: Integrator {
                     enc.setBuffer(majorantBuf, offset: 0, index: 29)
 
                     if !textureArray.isEmpty {
-                        enc.setTextures(textureArray, range: 0..<min(textureArray.count, 123))
+                        enc.setTextures(textureArray, range: 0..<min(textureArray.count, 119))
                     }
-                    for i in 0..<4 {
+                    for i in 0..<8 {
                         let tex = i < wavefront.densityTextures3D.count ? wavefront.densityTextures3D[i] : dummyDensityTex
-                        enc.setTexture(tex, index: 123 + i)
+                        enc.setTexture(tex, index: 119 + i)
                     }
                     enc.setTexture(envMap, index: 127)
 
@@ -542,11 +542,11 @@ public class SPPMIntegrator: Integrator {
                     enc.setBuffer(majorantBuf, offset: 0, index: 30)
 
                     if !textureArray.isEmpty {
-                        enc.setTextures(textureArray, range: 0..<min(textureArray.count, 123))
+                        enc.setTextures(textureArray, range: 0..<min(textureArray.count, 119))
                     }
-                    for i in 0..<4 {
+                    for i in 0..<8 {
                         let tex = i < wavefront.densityTextures3D.count ? wavefront.densityTextures3D[i] : dummyDensityTex
-                        enc.setTexture(tex, index: 123 + i)
+                        enc.setTexture(tex, index: 119 + i)
                     }
                     enc.setTexture(envMap, index: 127)
 
@@ -579,8 +579,10 @@ public class SPPMIntegrator: Integrator {
                 }
 
                 // Submit all phases as a single command buffer
+                if shouldCancel?() == true { return }
                 cmdBuf.commit()
                 cmdBuf.waitUntilCompleted()
+                if shouldCancel?() == true { return }
 
                 totalPhotonsEmitted += UInt32(photonsPerIteration)
 

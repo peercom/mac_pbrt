@@ -31,6 +31,8 @@ public struct GeometricPrimitive: Primitive {
         // Compute BSDF if material is present
         material?.computeBSDF(si: &hit.si)
         hit.si.areaLight = areaLight
+        hit.si.insideMedium = insideMedium
+        hit.si.outsideMedium = outsideMedium
         
         return (hit.tHit, hit.si)
     }
@@ -112,6 +114,8 @@ public struct MeshPrimitive: Primitive {
                 if let areaLightEmission, !areaLightEmission.isBlack() {
                     hit.si.areaLight = DiffuseAreaLight(Lemit: areaLightEmission, shape: tri, twoSided: areaLightTwoSided)
                 }
+                hit.si.insideMedium = insideMedium
+                hit.si.outsideMedium = outsideMedium
                 closestHit = hit
                 rayCopy.tMax = hit.tHit
             }

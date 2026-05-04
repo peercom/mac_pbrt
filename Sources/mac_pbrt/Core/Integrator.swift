@@ -1,4 +1,5 @@
 import Foundation
+import simd
 
 public protocol Integrator {
     func render(scene: PBRTScene, progress: ((Double) -> Void)?, shouldCancel: (() -> Bool)?)
@@ -352,16 +353,85 @@ public final class AmbientOcclusionIntegrator: Integrator {
 public final class BDPTIntegrator: Integrator {
     private struct Vertex {
         var si: SurfaceInteraction
+        var interaction: Interaction
         var beta: Spectrumf
         var wo: Vector3f
         var depth: Int
         var pdfFwd: Float
         var pdfRev: Float
         var delta: Bool
+        var mediumName: String
+        var sigmaS: Spectrumf
+        var phaseG: Float
+        var isMedium: Bool
 
         var isConnectible: Bool {
-            !delta && si.bsdf != nil
+            !delta && (isMedium || si.bsdf != nil)
         }
+
+        init(si: SurfaceInteraction,
+             beta: Spectrumf,
+             wo: Vector3f,
+             depth: Int,
+             pdfFwd: Float,
+             pdfRev: Float,
+             delta: Bool,
+             mediumName: String) {
+            self.si = si
+            self.interaction = si.base
+            self.beta = beta
+            self.wo = wo
+            self.depth = depth
+            self.pdfFwd = pdfFwd
+            self.pdfRev = pdfRev
+            self.delta = delta
+            self.mediumName = mediumName
+            self.sigmaS = Spectrumf(constant: 0)
+            self.phaseG = 0
+            self.isMedium = false
+        }
+
+        init(mediumInteraction: Interaction,
+             beta: Spectrumf,
+             wo: Vector3f,
+             depth: Int,
+             pdfFwd: Float,
+             pdfRev: Float,
+             mediumName: String,
+             sigmaS: Spectrumf,
+             phaseG: Float) {
+            self.si = SurfaceInteraction(p: mediumInteraction.p,
+                                         n: Normal3f(0, 0, 0),
+                                         wo: wo,
+                                         uv: (0, 0),
+                                         dpdu: Vector3f(0, 0, 0),
+                                         dpdv: Vector3f(0, 0, 0),
+                                         dndu: Normal3f(0, 0, 0),
+                                         dndv: Normal3f(0, 0, 0),
+                                         time: mediumInteraction.time)
+            self.interaction = mediumInteraction
+            self.beta = beta
+            self.wo = wo
+            self.depth = depth
+            self.pdfFwd = pdfFwd
+            self.pdfRev = pdfRev
+            self.delta = false
+            self.mediumName = mediumName
+            self.sigmaS = sigmaS
+            self.phaseG = phaseG
+            self.isMedium = true
+        }
+    }
+
+    private struct MediumSample {
+        var interaction: Interaction
+        var beta: Spectrumf
+        var sigmaS: Spectrumf
+        var sigmaT: Spectrumf
+        var phaseG: Float
+        var distancePDF: Float
+        var transmittance: Spectrumf
+        var distance: Float
     }
 
     private struct LightEmissionSample {
@@ -370,6 +440,7 @@ public final class BDPTIntegrator: Integrator {
         var pdfPos: Float
         var pdfDir: Float
         var isDelta: Bool
+        var mediumName: String
     }
 
     private let camera: Camera
@@ -448,9 +519,64 @@ public final class BDPTIntegrator: Integrator {
         var radiance = Spectrumf(constant: 0)
         var pdfFwd: Float = 1.0
         var previousInteraction: Interaction?
+        var currentMediumName = camera.mediumName
 
         for depth in 0..<maxDepth {
-            guard let hit = scene.intersect(ray: ray) else {
+            let hit = scene.intersect(ray: ray)
+            let segmentDistance = hit?.tHit ?? finiteEnvironmentDistance(scene: scene, ray: ray)
+            if let mediumSample = sampleMediumEvent(scene: scene,
+                                                    ray: ray,
+                                                    maxDistance: segmentDistance,
+                                                    beta: beta,
+                                                    mediumName: currentMediumName) {
+                radiance = radiance + mediumEmissionContribution(properties: (mediumSample.sigmaS,
+                                                                               mediumSample.sigmaT,
+                                                                               mediumProperties(scene: scene,
+                                                                                                mediumName: currentMediumName,
+                                                                                                point: mediumSample.interaction.p).le,
+                                                                               mediumSample.phaseG),
+                                                                 beta: beta * mediumSample.transmittance,
+                                                                 distance: mediumSample.distance)
+                beta = mediumSample.beta
+                if beta.isBlack() { break }
+
+                let vertexPdfFwd: Float
+                if let prev = previousInteraction {
+                    vertexPdfFwd = convertDensity(pdfFwd, from: prev, to: mediumSample.interaction)
+                } else {
+                    vertexPdfFwd = pdfFwd
+                }
+                vertices.append(Vertex(mediumInteraction: mediumSample.interaction,
+                                       beta: beta,
+                                       wo: -ray.d,
+                                       depth: depth,
+                                       pdfFwd: max(vertexPdfFwd, mediumSample.distancePDF),
+                                       pdfRev: 0,
+                                       mediumName: currentMediumName,
+                                       sigmaS: mediumSample.sigmaS,
+                                       phaseG: mediumSample.phaseG))
+
+                let wi = sampleHenyeyGreenstein(wo: -ray.d, g: mediumSample.phaseG, u: sampler.get2D())
+                if wi.pdf <= 0 { break }
+                beta = beta * (wi.phase / wi.pdf)
+                vertices[vertices.count - 1].pdfRev = mediumSample.distancePDF * wi.pdf
+                pdfFwd = wi.pdf
+                previousInteraction = mediumSample.interaction
+                ray = mediumSample.interaction.spawnRay(d: wi.wi)
+                continue
+            }
+
+            guard let hit else {
+                let distance = finiteEnvironmentDistance(scene: scene, ray: ray)
+                radiance = radiance + sampleMediumSegmentEmission(scene: scene,
+                                                                  ray: ray,
+                                                                  distance: distance,
+                                                                  beta: beta,
+                                                                  mediumName: currentMediumName)
+                beta = beta * mediumTransmittance(scene: scene,
+                                                  mediumName: currentMediumName,
+                                                  ray: ray,
+                                                  distance: distance)
                 for light in scene.lights {
                     if let env = light as? EnvironmentLight {
                         radiance = radiance + beta * compensateCPUEncodedLight(env.le(ray: ray))
@@ -458,6 +584,17 @@ public final class BDPTIntegrator: Integrator {
                 }
                 break
             }
+
+            radiance = radiance + sampleMediumSegmentEmission(scene: scene,
+                                                              ray: ray,
+                                                              distance: hit.tHit,
+                                                              beta: beta,
+                                                              mediumName: currentMediumName)
+            beta = beta * mediumTransmittance(scene: scene,
+                                              mediumName: currentMediumName,
+                                              ray: ray,
+                                              distance: hit.tHit)
+            if beta.isBlack() { break }
 
             guard let bsdf = hit.si.bsdf else { break }
             let wo = -ray.d
@@ -476,7 +613,8 @@ public final class BDPTIntegrator: Integrator {
                                    depth: depth,
                                    pdfFwd: vertexPdfFwd,
                                    pdfRev: 0,
-                                   delta: false))
+                                   delta: false,
+                                   mediumName: currentMediumName))
 
             guard let sample = bsdf.sample_f(woW: wo, u: sampler.get2D()) else { break }
             let cosTerm = abs(hit.si.base.n.toVector().dot(sample.wiW))
@@ -494,6 +632,9 @@ public final class BDPTIntegrator: Integrator {
             }
             pdfFwd = vertices[vertices.count - 1].delta ? 0 : sample.pdf
             previousInteraction = hit.si.base
+            currentMediumName = mediumAfterSurface(si: hit.si,
+                                                   rayDirection: ray.d,
+                                                   currentMediumName: currentMediumName)
 
             if depth >= 3 {
                 let q = max(0.05, 1.0 - betaMax(beta))
@@ -518,12 +659,50 @@ public final class BDPTIntegrator: Integrator {
         var vertices: [Vertex] = []
         var pdfFwd = emission.pdfDir
         var previousInteraction = Interaction(p: emission.ray.o, time: emission.ray.time)
+        var currentMediumName = emission.mediumName
 
         for depth in 0..<maxDepth {
-            guard let hit = scene.intersect(ray: ray),
+            let hit = scene.intersect(ray: ray)
+            let segmentDistance = hit?.tHit ?? finiteEnvironmentDistance(scene: scene, ray: ray)
+            if let mediumSample = sampleMediumEvent(scene: scene,
+                                                    ray: ray,
+                                                    maxDistance: segmentDistance,
+                                                    beta: beta,
+                                                    mediumName: currentMediumName) {
+                beta = mediumSample.beta
+                if beta.isBlack() { break }
+
+                let vertexPdfFwd = convertDensity(pdfFwd, from: previousInteraction, to: mediumSample.interaction)
+                vertices.append(Vertex(mediumInteraction: mediumSample.interaction,
+                                       beta: beta,
+                                       wo: -ray.d,
+                                       depth: depth,
+                                       pdfFwd: max(vertexPdfFwd, mediumSample.distancePDF),
+                                       pdfRev: 0,
+                                       mediumName: currentMediumName,
+                                       sigmaS: mediumSample.sigmaS,
+                                       phaseG: mediumSample.phaseG))
+
+                let wi = sampleHenyeyGreenstein(wo: -ray.d, g: mediumSample.phaseG, u: sampler.get2D())
+                if wi.pdf <= 0 { break }
+                beta = beta * (wi.phase / wi.pdf)
+                vertices[vertices.count - 1].pdfRev = mediumSample.distancePDF * wi.pdf
+                pdfFwd = wi.pdf
+                previousInteraction = mediumSample.interaction
+                ray = mediumSample.interaction.spawnRay(d: wi.wi)
+                continue
+            }
+
+            guard let hit,
                   let bsdf = hit.si.bsdf else {
                 break
             }
+
+            beta = beta * mediumTransmittance(scene: scene,
+                                              mediumName: currentMediumName,
+                                              ray: ray,
+                                              distance: hit.tHit)
+            if beta.isBlack() { break }
 
             let wo = -ray.d
             var vertexPdfFwd = convertDensity(pdfFwd, from: previousInteraction, to: hit.si.base)
@@ -536,7 +715,8 @@ public final class BDPTIntegrator: Integrator {
                                    depth: depth,
                                    pdfFwd: vertexPdfFwd,
                                    pdfRev: 0,
-                                   delta: false))
+                                   delta: false,
+                                   mediumName: currentMediumName))
 
             guard let sample = bsdf.sample_f(woW: wo, u: sampler.get2D()) else { break }
             let cosTerm = abs(hit.si.base.n.toVector().dot(sample.wiW))
@@ -550,6 +730,9 @@ public final class BDPTIntegrator: Integrator {
             vertices[vertices.count - 1].pdfRev = vertices[vertices.count - 1].delta ? 0 : convertDensity(reversePDF, from: hit.si.base, to: previousInteraction)
             pdfFwd = vertices[vertices.count - 1].delta ? 0 : sample.pdf
             previousInteraction = hit.si.base
+            currentMediumName = mediumAfterSurface(si: hit.si,
+                                                   rayDirection: ray.d,
+                                                   currentMediumName: currentMediumName)
 
             if depth >= 3 {
                 let q = max(0.05, 1.0 - betaMax(beta))
@@ -585,7 +768,8 @@ public final class BDPTIntegrator: Integrator {
                                        beta: beta,
                                        pdfPos: pdfPos * lightPickPDF,
                                        pdfDir: pdfDir,
-                                       isDelta: false)
+                                       isDelta: false,
+                                       mediumName: "")
         }
 
         if let point = light as? PointLight {
@@ -596,7 +780,8 @@ public final class BDPTIntegrator: Integrator {
                                        beta: compensateCPUEncodedLight(point.i) / (lightPickPDF * pdfDir),
                                        pdfPos: lightPickPDF,
                                        pdfDir: pdfDir,
-                                       isDelta: true)
+                                       isDelta: true,
+                                       mediumName: "")
         }
 
         if let distant = light as? DistantLight {
@@ -611,7 +796,8 @@ public final class BDPTIntegrator: Integrator {
                                        beta: compensateCPUEncodedLight(distant.l) / (lightPickPDF * pdfPos),
                                        pdfPos: pdfPos * lightPickPDF,
                                        pdfDir: 1.0,
-                                       isDelta: true)
+                                       isDelta: true,
+                                       mediumName: "")
         }
 
         if let env = light as? EnvironmentLight {
@@ -629,7 +815,8 @@ public final class BDPTIntegrator: Integrator {
                                        beta: le / (lightPickPDF * pdfDir * pdfPos),
                                        pdfPos: pdfPos * lightPickPDF,
                                        pdfDir: pdfDir,
-                                       isDelta: false)
+                                       isDelta: false,
+                                       mediumName: camera.mediumName)
         }
 
         return nil
@@ -639,11 +826,14 @@ public final class BDPTIntegrator: Integrator {
                                  cameraPath: [Vertex],
                                  lightPath: [Vertex]) -> Spectrumf {
         var L = Spectrumf(constant: 0)
+        guard !cameraPath.isEmpty, !lightPath.isEmpty else { return L }
 
-        for t in 1...cameraPath.count {
+        for t in 1..<(cameraPath.count + 1) {
             let depthLimit = maxDepth + 2 - t
             if depthLimit < 0 { continue }
-            for s in 0...min(lightPath.count, depthLimit) {
+            let maxLightVertices = min(lightPath.count, depthLimit)
+            if maxLightVertices < 0 { continue }
+            for s in 0..<(maxLightVertices + 1) {
                 if s == 1 && t == 1 { continue }
 
                 if s == 0 {
@@ -672,6 +862,226 @@ public final class BDPTIntegrator: Integrator {
         return L
     }
 
+    private func finiteEnvironmentDistance(scene: PBRTScene, ray: Ray) -> Float {
+        let bounds = scene.worldBound()
+        let diagonal = bounds.pMax - bounds.pMin
+        let fallback = max(1.0, diagonal.length * 2.0)
+        if ray.tMax.isFinite {
+            return max(0.0, min(ray.tMax, fallback))
+        }
+        return fallback
+    }
+
+    private func sampleMediumEvent(scene: PBRTScene,
+                                   ray: Ray,
+                                   maxDistance: Float,
+                                   beta: Spectrumf,
+                                   mediumName: String) -> MediumSample? {
+        guard maxDistance > 1e-4,
+              !mediumName.isEmpty,
+              let medium = scene.namedMedia[mediumName] else {
+            return nil
+        }
+
+        let probe = ray.at(maxDistance * 0.5)
+        let probeProperties = mediumProperties(medium: medium, point: probe)
+        let majorant = max(1e-6, betaMax(probeProperties.sigmaT))
+        if majorant <= 1e-6 || probeProperties.sigmaS.isBlack() { return nil }
+
+        let u = max(1e-6, min(0.999999, sampler.get1D()))
+        let t = -log(1.0 - u) / majorant
+        guard t < maxDistance else { return nil }
+
+        let p = ray.at(t)
+        let properties = mediumProperties(medium: medium, point: p)
+        if properties.sigmaS.isBlack() { return nil }
+
+        let tr = expSpectrum(properties.sigmaT * (-t))
+        let pdfDistance = max(1e-8, majorant * exp(-majorant * t))
+        let interaction = Interaction(p: p,
+                                      n: Normal3f(0, 0, 0),
+                                      wo: -ray.d,
+                                      time: ray.time)
+        return MediumSample(interaction: interaction,
+                            beta: beta * tr * properties.sigmaS / pdfDistance,
+                            sigmaS: properties.sigmaS,
+                            sigmaT: properties.sigmaT,
+                            phaseG: properties.g,
+                            distancePDF: pdfDistance,
+                            transmittance: tr,
+                            distance: t)
+    }
+
+    private func sampleMediumSegmentEmission(scene: PBRTScene,
+                                             ray: Ray,
+                                             distance: Float,
+                                             beta: Spectrumf,
+                                             mediumName: String) -> Spectrumf {
+        guard distance > 1e-4,
+              !mediumName.isEmpty,
+              let medium = scene.namedMedia[mediumName] else {
+            return Spectrumf(constant: 0)
+        }
+
+        let u = max(1e-4, min(0.9999, sampler.get1D()))
+        let t = distance * u
+        let p = ray.at(t)
+        let properties = mediumProperties(medium: medium, point: p)
+        if properties.sigmaT.isBlack() {
+            return mediumEmissionContribution(properties: properties,
+                                              beta: beta,
+                                              distance: distance)
+        }
+
+        let tr = expSpectrum(properties.sigmaT * (-t))
+        return mediumEmissionContribution(properties: properties,
+                                          beta: beta * tr,
+                                          distance: distance)
+    }
+
+    private func mediumProperties(scene: PBRTScene,
+                                  mediumName: String,
+                                  point: Point3f) -> (sigmaS: Spectrumf, sigmaT: Spectrumf, le: Spectrumf, g: Float) {
+        guard !mediumName.isEmpty,
+              let medium = scene.namedMedia[mediumName] else {
+            return (Spectrumf(constant: 0), Spectrumf(constant: 0), Spectrumf(constant: 0), 0)
+        }
+        return mediumProperties(medium: medium, point: point)
+    }
+
+    private func sampleMediumDirectLight(scene: PBRTScene,
+                                         p: Point3f,
+                                         wo: Vector3f,
+                                         g: Float) -> Spectrumf {
+        guard !scene.lights.isEmpty else { return Spectrumf(constant: 0) }
+        let lightCount = scene.lights.count
+        let lightIndex = min(Int(sampler.get1D() * Float(lightCount)), lightCount - 1)
+        let lightPickPDF = 1.0 / Float(lightCount)
+        let light = scene.lights[lightIndex]
+        let interaction = Interaction(p: p, n: Normal3f(0, 0, 0), wo: wo, time: 0)
+        let sample = light.sampleLi(si: interaction, u: sampler.get2D())
+        if sample.pdf <= 0 || sample.lightIntensity.isBlack() { return Spectrumf(constant: 0) }
+        if !sample.visibility.unoccluded(scene: scene) { return Spectrumf(constant: 0) }
+        let phase = henyeyGreenstein(cosTheta: wo.normalized().dot(sample.wi.normalized()), g: g)
+        return compensateCPUEncodedLight(sample.lightIntensity) * (phase / (lightPickPDF * sample.pdf))
+    }
+
+    private func mediumEmissionContribution(properties: (sigmaS: Spectrumf, sigmaT: Spectrumf, le: Spectrumf, g: Float),
+                                            beta: Spectrumf,
+                                            distance: Float) -> Spectrumf {
+        guard !properties.le.isBlack(), distance > 0 else { return Spectrumf(constant: 0) }
+        return beta * properties.le * distance
+    }
+
+    private func mediumTransmittance(scene: PBRTScene,
+                                     mediumName: String,
+                                     ray: Ray,
+                                     distance: Float) -> Spectrumf {
+        guard distance > 0,
+              !mediumName.isEmpty,
+              let medium = scene.namedMedia[mediumName] else {
+            return Spectrumf(constant: 1)
+        }
+        let p = ray.at(distance * 0.5)
+        let sigmaT = mediumProperties(medium: medium, point: p).sigmaT
+        if sigmaT.isBlack() { return Spectrumf(constant: 1) }
+        return expSpectrum(sigmaT * (-distance))
+    }
+
+    private func mediumProperties(medium: Medium,
+                                  point: Point3f) -> (sigmaS: Spectrumf, sigmaT: Spectrumf, le: Spectrumf, g: Float) {
+        if let h = medium as? HomogeneousMedium {
+            return (h.sigma_s, h.sigma_t, h.le * h.leScale, h.g)
+        }
+        if let g = medium as? GridMedium {
+            let density = sampleGridDensity(g, point: point) * g.scale
+            let sigmaS = g.sigma_s * density
+            let sigmaT = (g.sigma_a + g.sigma_s) * density
+            let leScale = sampleGridLeScale(g, point: point)
+            return (sigmaS, sigmaT, g.le * (g.leScale * leScale), g.g)
+        }
+        if let g = medium as? RGBGridMedium {
+            let (sigmaA, sigmaS, le) = sampleRGBGrid(g, point: point)
+            return (sigmaS * g.scale, (sigmaA + sigmaS) * g.scale, le * g.leScale, g.g)
+        }
+        return (Spectrumf(constant: 0), Spectrumf(constant: 0), Spectrumf(constant: 0), 0)
+    }
+
+    private func sampleGridDensity(_ medium: GridMedium, point: Point3f) -> Float {
+        let uvw = mediumUVW(medium.worldToMedium, point)
+        guard insideUnitCube(uvw), !medium.densityGrid.isEmpty else { return 0 }
+        let ix = min(max(Int(uvw.x * Float(medium.nx)), 0), medium.nx - 1)
+        let iy = min(max(Int(uvw.y * Float(medium.ny)), 0), medium.ny - 1)
+        let iz = min(max(Int(uvw.z * Float(medium.nz)), 0), medium.nz - 1)
+        return max(0, medium.densityGrid[ix + medium.nx * (iy + medium.ny * iz)])
+    }
+
+    private func sampleGridLeScale(_ medium: GridMedium, point: Point3f) -> Float {
+        guard !medium.leScaleGrid.isEmpty else { return 1 }
+        let uvw = mediumUVW(medium.worldToMedium, point)
+        guard insideUnitCube(uvw) else { return 0 }
+        let ix = min(max(Int(uvw.x * Float(medium.nx)), 0), medium.nx - 1)
+        let iy = min(max(Int(uvw.y * Float(medium.ny)), 0), medium.ny - 1)
+        let iz = min(max(Int(uvw.z * Float(medium.nz)), 0), medium.nz - 1)
+        return max(0, medium.leScaleGrid[ix + medium.nx * (iy + medium.ny * iz)])
+    }
+
+    private func sampleRGBGrid(_ medium: RGBGridMedium,
+                               point: Point3f) -> (sigmaA: Spectrumf, sigmaS: Spectrumf, le: Spectrumf) {
+        let uvw = mediumUVW(medium.worldToMedium, point)
+        guard insideUnitCube(uvw),
+              !medium.sigmaAGrid.isEmpty,
+              !medium.sigmaSGrid.isEmpty else {
+            return (Spectrumf(constant: 0), Spectrumf(constant: 0), Spectrumf(constant: 0))
+        }
+        let ix = min(max(Int(uvw.x * Float(medium.nx)), 0), medium.nx - 1)
+        let iy = min(max(Int(uvw.y * Float(medium.ny)), 0), medium.ny - 1)
+        let iz = min(max(Int(uvw.z * Float(medium.nz)), 0), medium.nz - 1)
+        let i = ix + medium.nx * (iy + medium.ny * iz)
+        let le = i < medium.leGrid.count ? medium.leGrid[i] : Spectrumf(constant: 0)
+        return (medium.sigmaAGrid[i], medium.sigmaSGrid[i], le)
+    }
+
+    private func mediumUVW(_ worldToMedium: simd_float4x4, _ point: Point3f) -> simd_float3 {
+        let p = worldToMedium * simd_float4(point.x, point.y, point.z, 1)
+        return simd_float3(p.x, p.y, p.z)
+    }
+
+    private func insideUnitCube(_ p: simd_float3) -> Bool {
+        p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1 && p.z >= 0 && p.z <= 1
+    }
+
+    private func expSpectrum(_ s: Spectrumf) -> Spectrumf {
+        Spectrumf(values: [exp(s.values[0]), exp(s.values[1]), exp(s.values[2]), exp(s.values[3])])
+    }
+
+    private func henyeyGreenstein(cosTheta: Float, g: Float) -> Float {
+        let gg = max(-0.99, min(0.99, g))
+        let denom = max(1e-6, 1 + gg * gg + 2 * gg * cosTheta)
+        return (1 - gg * gg) / (4 * Float.pi * denom * sqrt(denom))
+    }
+
+    private func sampleHenyeyGreenstein(wo: Vector3f,
+                                        g: Float,
+                                        u: (x: Float, y: Float)) -> (wi: Vector3f, phase: Float, pdf: Float) {
+        let gg = max(-0.99, min(0.99, g))
+        let cosTheta: Float
+        if abs(gg) < 1e-3 {
+            cosTheta = 1.0 - 2.0 * u.x
+        } else {
+            let sqrTerm = (1.0 - gg * gg) / max(1e-6, 1.0 + gg - 2.0 * gg * u.x)
+            cosTheta = -(1.0 + gg * gg - sqrTerm * sqrTerm) / (2.0 * gg)
+        }
+        let sinTheta = sqrt(max(0, 1 - cosTheta * cosTheta))
+        let phi = 2.0 * Float.pi * u.y
+        let local = Vector3f(sinTheta * cos(phi), sinTheta * sin(phi), cosTheta)
+        let w = wo.normalized()
+        let (vx, vy) = coordinateSystem(w)
+        let wi = (vx * local.x + vy * local.y + w * local.z).normalized()
+        let phase = henyeyGreenstein(cosTheta: wo.normalized().dot(wi), g: gg)
+        return (wi, phase, phase)
+    }
+
     private func connectDirectLightStrategies(scene: PBRTScene,
                                               cameraPath: [Vertex]) -> Spectrumf {
         var L = Spectrumf(constant: 0)
@@ -694,8 +1104,7 @@ public final class BDPTIntegrator: Integrator {
             return Spectrumf(constant: 0)
         }
         let vertex = cameraPath[t - 1]
-        guard vertex.isConnectible,
-              let bsdf = vertex.si.bsdf else {
+        guard vertex.isConnectible else {
             return Spectrumf(constant: 0)
         }
 
@@ -707,49 +1116,119 @@ public final class BDPTIntegrator: Integrator {
         if sample.pdf <= 0 || sample.lightIntensity.isBlack() { return Spectrumf(constant: 0) }
         if !sample.visibility.unoccluded(scene: scene) { return Spectrumf(constant: 0) }
 
-        let f = bsdf.f(woW: vertex.wo, wiW: sample.wi)
-        if f.isBlack() { return Spectrumf(constant: 0) }
-        let cosTerm = abs(vertex.si.base.n.toVector().dot(sample.wi))
-        if cosTerm <= 0 { return Spectrumf(constant: 0) }
+        let f: Spectrumf
+        let geometryFactor: Float
+        let scatteringPdf: Float
+        if vertex.isMedium {
+            let phase = henyeyGreenstein(cosTheta: vertex.wo.normalized().dot(sample.wi.normalized()),
+                                         g: vertex.phaseG)
+            f = Spectrumf(constant: phase)
+            geometryFactor = 1.0
+            scatteringPdf = phase
+        } else {
+            guard let bsdf = vertex.si.bsdf else { return Spectrumf(constant: 0) }
+            f = bsdf.f(woW: vertex.wo, wiW: sample.wi)
+            if f.isBlack() { return Spectrumf(constant: 0) }
+            let cosTerm = abs(vertex.si.base.n.toVector().dot(sample.wi))
+            if cosTerm <= 0 { return Spectrumf(constant: 0) }
+            geometryFactor = cosTerm
+            scatteringPdf = bsdf.pdf(woW: vertex.wo, wiW: sample.wi)
+        }
 
         let lightPdf = sample.pdf * lightPickPDF
         var weight: Float = 1.0
         if !light.flags.contains(.deltaPosition) && !light.flags.contains(.deltaDirection) {
-            let scatteringPdf = bsdf.pdf(woW: vertex.wo, wiW: sample.wi)
             weight = powerHeuristic(1, lightPdf, 1, scatteringPdf)
         }
 
-        return vertex.beta * f * compensateCPUEncodedLight(sample.lightIntensity) * (cosTerm * weight / lightPdf)
+        return vertex.beta * f * compensateCPUEncodedLight(sample.lightIntensity) * (geometryFactor * weight / lightPdf)
     }
 
     private func connectVertices(scene: PBRTScene,
                                  lightVertex: Vertex,
                                  cameraVertex: Vertex) -> Spectrumf {
         guard lightVertex.isConnectible,
-              cameraVertex.isConnectible,
-              let lightBSDF = lightVertex.si.bsdf,
-              let cameraBSDF = cameraVertex.si.bsdf else {
+              cameraVertex.isConnectible else {
             return Spectrumf(constant: 0)
         }
 
-        let d = lightVertex.si.base.p - cameraVertex.si.base.p
+        let d = lightVertex.interaction.p - cameraVertex.interaction.p
         let dist2 = d.lengthSquared
         if dist2 <= 1e-8 { return Spectrumf(constant: 0) }
         let wiCamera = d / sqrt(dist2)
         let wiLight = -wiCamera
-        let cosCamera = abs(cameraVertex.si.base.n.toVector().dot(wiCamera))
-        let cosLight = abs(lightVertex.si.base.n.toVector().dot(wiLight))
-        if cosCamera <= 0 || cosLight <= 0 { return Spectrumf(constant: 0) }
 
-        let cameraF = cameraBSDF.f(woW: cameraVertex.wo, wiW: wiCamera)
-        let lightF = lightBSDF.f(woW: lightVertex.wo, wiW: wiLight)
+        let cameraEval = scatteringEval(vertex: cameraVertex, wi: wiCamera)
+        let lightEval = scatteringEval(vertex: lightVertex, wi: wiLight)
+        if cameraEval.geometry <= 0 || lightEval.geometry <= 0 { return Spectrumf(constant: 0) }
+        let cameraF = cameraEval.f
+        let lightF = lightEval.f
         if cameraF.isBlack() || lightF.isBlack() { return Spectrumf(constant: 0) }
 
-        let vis = VisibilityTester(p0: cameraVertex.si.base, p1: lightVertex.si.base)
+        let vis = VisibilityTester(p0: cameraVertex.interaction, p1: lightVertex.interaction)
         if !vis.unoccluded(scene: scene) { return Spectrumf(constant: 0) }
 
-        let g = cosCamera * cosLight / dist2
-        return cameraVertex.beta * cameraF * lightVertex.beta * lightF * g
+        let tr = connectionTransmittance(scene: scene,
+                                         from: cameraVertex,
+                                         to: lightVertex,
+                                         direction: wiCamera,
+                                         distance: sqrt(dist2))
+        let g = cameraEval.geometry * lightEval.geometry / dist2
+        return cameraVertex.beta * cameraF * lightVertex.beta * lightF * tr * g
+    }
+
+    private func scatteringEval(vertex: Vertex,
+                                wi: Vector3f) -> (f: Spectrumf, geometry: Float, pdf: Float) {
+        if vertex.isMedium {
+            let phase = henyeyGreenstein(cosTheta: vertex.wo.normalized().dot(wi.normalized()),
+                                         g: vertex.phaseG)
+            return (Spectrumf(constant: phase), 1.0, phase)
+        }
+
+        guard let bsdf = vertex.si.bsdf else {
+            return (Spectrumf(constant: 0), 0, 0)
+        }
+        let cosTerm = abs(vertex.si.base.n.toVector().dot(wi))
+        if cosTerm <= 0 { return (Spectrumf(constant: 0), 0, 0) }
+        return (bsdf.f(woW: vertex.wo, wiW: wi),
+                cosTerm,
+                bsdf.pdf(woW: vertex.wo, wiW: wi))
+    }
+
+    private func connectionTransmittance(scene: PBRTScene,
+                                         from: Vertex,
+                                         to: Vertex,
+                                         direction: Vector3f,
+                                         distance: Float) -> Spectrumf {
+        let mediumName: String
+        if from.isMedium {
+            mediumName = from.mediumName
+        } else if to.isMedium {
+            mediumName = to.mediumName
+        } else {
+            mediumName = mediumForSurfaceSegment(vertex: from, direction: direction)
+        }
+        let ray = Ray(o: from.interaction.p, d: direction, tMax: distance)
+        return mediumTransmittance(scene: scene,
+                                   mediumName: mediumName,
+                                   ray: ray,
+                                   distance: distance)
+    }
+
+    private func mediumForSurfaceSegment(vertex: Vertex, direction: Vector3f) -> String {
+        guard !vertex.isMedium else { return vertex.mediumName }
+        let n = vertex.si.base.n.toVector()
+        let entering = direction.dot(n) < 0
+        let candidate = entering ? vertex.si.insideMedium : vertex.si.outsideMedium
+        return candidate.isEmpty ? vertex.mediumName : candidate
+    }
+
+    private func mediumAfterSurface(si: SurfaceInteraction,
+                                    rayDirection: Vector3f,
+                                    currentMediumName: String) -> String {
+        let entering = rayDirection.dot(si.base.n.toVector()) < 0
+        let next = entering ? si.insideMedium : si.outsideMedium
+        return next.isEmpty ? "" : next
     }
 
     private func misWeight(lightPath: [Vertex],

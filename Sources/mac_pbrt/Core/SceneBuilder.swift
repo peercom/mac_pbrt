@@ -141,9 +141,11 @@ public class SceneBuilder {
         if type == "homogeneous" {
             let sigma_a = (params["sigma_a"] as? Spectrumf) ?? Spectrumf(constant: 0.0011)
             let sigma_s = (params["sigma_s"] as? Spectrumf) ?? Spectrumf(constant: 0.255)
+            let le = (params["Le"] as? Spectrumf) ?? (params["le"] as? Spectrumf) ?? Spectrumf(constant: 0.0)
+            let leScale = (params["Lescale"] as? Float) ?? (params["lescale"] as? Float) ?? 1.0
             let g = (params["g"] as? Float) ?? 0.0
             
-            let medium = HomogeneousMedium(sigma_a: sigma_a, sigma_s: sigma_s, g: g)
+            let medium = HomogeneousMedium(sigma_a: sigma_a, sigma_s: sigma_s, le: le, leScale: leScale, g: g)
             namedMedia[name] = medium
             print("Registered Medium: '\(name)' of type '\(type)'")
         } else if type == "uniformgrid" {
@@ -151,6 +153,14 @@ public class SceneBuilder {
             let sigma_s = (params["sigma_s"] as? Spectrumf) ?? Spectrumf(constant: 0.255)
             let g = (params["g"] as? Float) ?? 0.0
             let scale = (params["scale"] as? Float) ?? 1.0
+            let le = (params["Le"] as? Spectrumf) ?? (params["le"] as? Spectrumf) ?? Spectrumf(constant: 0.0)
+            let leScale = (params["Lescale"] as? Float) ?? (params["lescale"] as? Float) ?? 1.0
+            let leScaleGrid = (params["Lescale"] as? [Float]) ?? (params["lescale"] as? [Float]) ?? []
+            let temperatureGrid = (params["temperature"] as? [Float]) ?? []
+            let temperatureScale = (params["temperaturescale"] as? Float) ?? 1.0
+            let temperatureOffset = (params["temperatureoffset"] as? Float)
+                ?? (params["temperaturecutoff"] as? Float)
+                ?? 0.0
 
             guard let density = params["density"] as? [Float], !density.isEmpty else {
                 warnUnimplemented("uniformgrid medium '\(name)' missing density array")
@@ -175,6 +185,18 @@ public class SceneBuilder {
                 print("Warning: uniformgrid '\(name)' density count \(density.count) != nx*ny*nz (\(nx)*\(ny)*\(nz)=\(nx*ny*nz))")
                 return
             }
+            if !leScaleGrid.isEmpty, leScaleGrid.count != density.count {
+                print("Warning: uniformgrid '\(name)' Lescale count \(leScaleGrid.count) != density count \(density.count)")
+                return
+            }
+            if !temperatureGrid.isEmpty, temperatureGrid.count != density.count {
+                print("Warning: uniformgrid '\(name)' temperature count \(temperatureGrid.count) != density count \(density.count)")
+                return
+            }
+            if !temperatureGrid.isEmpty, params["Le"] != nil || params["le"] != nil {
+                print("Warning: uniformgrid '\(name)' cannot specify both Le and temperature")
+                return
+            }
 
             // p0/p1 define the grid bounding box in local space (default [0,0,0]-[1,1,1])
             let p0: Point3f = (params["p0"] as? Point3f) ?? Point3f(0, 0, 0)
@@ -191,7 +213,10 @@ public class SceneBuilder {
             let mediumToWorld = localToWorld.m.toSIMD4x4()
             let worldToMedium = localToWorld.inverse().m.toSIMD4x4()
 
-            let medium = GridMedium(sigma_a: sigma_a, sigma_s: sigma_s, g: g,
+            let medium = GridMedium(sigma_a: sigma_a, sigma_s: sigma_s,
+                                    le: le, leScale: leScale, leScaleGrid: leScaleGrid,
+                                    temperatureGrid: temperatureGrid, temperatureScale: temperatureScale, temperatureOffset: temperatureOffset,
+                                    g: g,
                                     densityGrid: density, nx: nx, ny: ny, nz: nz,
                                     mediumToWorld: mediumToWorld, worldToMedium: worldToMedium, scale: scale)
             namedMedia[name] = medium
@@ -199,6 +224,7 @@ public class SceneBuilder {
         } else if type == "rgbgrid" {
             let sigmaAParam = params["sigma_a"] as? [Spectrumf]
             let sigmaSParam = params["sigma_s"] as? [Spectrumf]
+            let leParam = params["Le"] as? [Spectrumf]
             guard sigmaAParam != nil || sigmaSParam != nil else {
                 warnUnimplemented("rgbgrid medium '\(name)' missing sigma_a and sigma_s arrays")
                 return
@@ -229,6 +255,16 @@ public class SceneBuilder {
                 print("Warning: rgbgrid '\(name)' sigma_s count mismatch")
                 return
             }
+            if let leParam {
+                guard sigmaAParam != nil else {
+                    print("Warning: rgbgrid '\(name)' requires sigma_a when Le is provided")
+                    return
+                }
+                guard leParam.count == sampleCount else {
+                    print("Warning: rgbgrid '\(name)' Le count mismatch")
+                    return
+                }
+            }
 
             let p0: Point3f = (params["p0"] as? Point3f) ?? Point3f(0, 0, 0)
             let p1: Point3f = (params["p1"] as? Point3f) ?? Point3f(1, 1, 1)
@@ -238,6 +274,8 @@ public class SceneBuilder {
             let defaultGrid = [Spectrumf](repeating: Spectrumf(constant: 1.0), count: sampleCount)
             let medium = RGBGridMedium(sigmaAGrid: sigmaAParam ?? defaultGrid,
                                        sigmaSGrid: sigmaSParam ?? defaultGrid,
+                                       leGrid: leParam ?? [],
+                                       leScale: (params["Lescale"] as? Float) ?? (params["lescale"] as? Float) ?? 1.0,
                                        g: (params["g"] as? Float) ?? 0.0,
                                        nx: nx, ny: ny, nz: nz,
                                        mediumToWorld: localToWorld.m.toSIMD4x4(),

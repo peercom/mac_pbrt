@@ -21,10 +21,10 @@ inline float mix_material_amount(GPU_Material mat, float2 uv,
 }
 
 inline float mix_material_amount_sppm(GPU_Material mat, float2 uv,
-                                      array<texture2d<float>, 123> textures) {
+                                      array<texture2d<float>, 119> textures) {
     float amount = mat.roughness.x;
     int amountTexIndex = as_type<int>(mat.sigmaA.x);
-    if (amountTexIndex >= 0 && amountTexIndex < 123) {
+    if (amountTexIndex >= 0 && amountTexIndex < 119) {
         constexpr sampler amountSampler(coord::normalized, filter::linear, address::repeat);
         float2 scaledUV = float2(uv.x * mat.texUScale, uv.y * mat.texVScale);
         amount = textures[amountTexIndex].sample(amountSampler, scaledUV).r * mat.texScaleR;
@@ -57,7 +57,7 @@ inline int resolve_mix_material(int startMatIdx, uint pixelIndex, uint sampleIdx
 
 inline int resolve_mix_material_sppm(int startMatIdx, uint pixelIndex, uint sampleIdx,
                                      float2 uv, device GPU_Material *materials,
-                                     array<texture2d<float>, 123> textures,
+                                     array<texture2d<float>, 119> textures,
                                      thread GPU_Material &outMat) {
     int resolvedMatIdx = startMatIdx;
     GPU_Material mat = materials[resolvedMatIdx];
@@ -1567,33 +1567,24 @@ inline float light_context_pmf_at(device const float *lightPMF,
     return max(0.0f, pBucket * (w / bucketSum));
 }
 
-inline float4 sample_medium_texture4(int texIndex,
-                                     float3 uvw,
-                                     texture3d<float, access::sample> densityTex0,
-                                     texture3d<float, access::sample> densityTex1,
-                                     texture3d<float, access::sample> densityTex2,
-                                     texture3d<float, access::sample> densityTex3) {
+inline float4 sample_medium_texture(int texIndex,
+                                    float3 uvw,
+                                    array<texture3d<float>, 8> mediumTextures) {
     constexpr sampler linearSampler(coord::normalized, filter::linear, address::clamp_to_zero);
-    if (texIndex == 0) return densityTex0.sample(linearSampler, uvw);
-    if (texIndex == 1) return densityTex1.sample(linearSampler, uvw);
-    if (texIndex == 2) return densityTex2.sample(linearSampler, uvw);
-    if (texIndex == 3) return densityTex3.sample(linearSampler, uvw);
-    return float4(0.0f);
+    if (texIndex < 0 || texIndex >= 8) return float4(0.0f);
+    return mediumTextures[texIndex].sample(linearSampler, uvw);
 }
 
 inline float4 sample_medium_sigma_a_spectral(GPU_Medium medium,
                                              float3 uvw,
                                              float4 lambda,
                                              device const float *rgb2specData,
-                                             texture3d<float, access::sample> densityTex0,
-                                             texture3d<float, access::sample> densityTex1,
-                                             texture3d<float, access::sample> densityTex2,
-                                             texture3d<float, access::sample> densityTex3) {
+                                             array<texture3d<float>, 8> mediumTextures) {
     if (medium.type == 2) {
-        float3 sigmaA = max(sample_medium_texture4(medium.densityTexIndex, uvw, densityTex0, densityTex1, densityTex2, densityTex3).rgb, float3(0.0f)) * medium.scale;
+        float3 sigmaA = max(sample_medium_texture(medium.densityTexIndex, uvw, mediumTextures).rgb, float3(0.0f)) * medium.scale;
         return sample_rgb_unbounded_spectrum_runtime(sigmaA, lambda, rgb2specData);
     }
-    float density = sample_medium_texture4(medium.densityTexIndex, uvw, densityTex0, densityTex1, densityTex2, densityTex3).r * medium.scale;
+    float density = sample_medium_texture(medium.densityTexIndex, uvw, mediumTextures).r * medium.scale;
     return sample_rgb_unbounded_spectrum_runtime(max(medium.sigma_a, float3(0.0f)), lambda, rgb2specData) * density;
 }
 
@@ -1601,16 +1592,64 @@ inline float4 sample_medium_sigma_s_spectral(GPU_Medium medium,
                                              float3 uvw,
                                              float4 lambda,
                                              device const float *rgb2specData,
-                                             texture3d<float, access::sample> densityTex0,
-                                             texture3d<float, access::sample> densityTex1,
-                                             texture3d<float, access::sample> densityTex2,
-                                             texture3d<float, access::sample> densityTex3) {
+                                             array<texture3d<float>, 8> mediumTextures) {
     if (medium.type == 2) {
-        float3 sigmaS = max(sample_medium_texture4(medium.pad2, uvw, densityTex0, densityTex1, densityTex2, densityTex3).rgb, float3(0.0f)) * medium.scale;
+        float3 sigmaS = max(sample_medium_texture(medium.pad2, uvw, mediumTextures).rgb, float3(0.0f)) * medium.scale;
         return sample_rgb_unbounded_spectrum_runtime(sigmaS, lambda, rgb2specData);
     }
-    float density = sample_medium_texture4(medium.densityTexIndex, uvw, densityTex0, densityTex1, densityTex2, densityTex3).r * medium.scale;
+    float density = sample_medium_texture(medium.densityTexIndex, uvw, mediumTextures).r * medium.scale;
     return sample_rgb_unbounded_spectrum_runtime(max(medium.sigma_s, float3(0.0f)), lambda, rgb2specData) * density;
+}
+
+inline float blackbody_radiance_nm(float lambdaNm, float temperature) {
+    if (temperature <= 0.0f) return 0.0f;
+    const float c = 299792458.0f;
+    const float h = 6.62606957e-34f;
+    const float kb = 1.3806488e-23f;
+    float l = max(lambdaNm, 1e-3f) * 1e-9f;
+    float exponent = clamp((h * c) / (l * kb * temperature), 0.0f, 80.0f);
+    float denom = pow(l, 5.0f) * max(1e-20f, exp(exponent) - 1.0f);
+    return (2.0f * h * c * c) / denom;
+}
+
+inline float4 sample_blackbody_spectrum_runtime(float temperature, float4 lambda) {
+    if (temperature <= 100.0f) return float4(0.0f);
+    float lambdaMaxNm = (2.8977721e-3f / temperature) * 1e9f;
+    float norm = 1.0f / max(1e-20f, blackbody_radiance_nm(lambdaMaxNm, temperature));
+    return float4(blackbody_radiance_nm(lambda.x, temperature),
+                  blackbody_radiance_nm(lambda.y, temperature),
+                  blackbody_radiance_nm(lambda.z, temperature),
+                  blackbody_radiance_nm(lambda.w, temperature)) * norm;
+}
+
+inline float4 sample_medium_Le_spectral(GPU_Medium medium,
+                                        float3 uvw,
+                                        float4 lambda,
+                                        device const float *rgb2specData,
+                                        array<texture3d<float>, 8> mediumTextures) {
+    if (medium.type == 0 && medium.leScale > 0.0f && any(medium.le > float3(0.0f))) {
+        return sample_rgb_illuminant_spectrum_runtime(max(medium.le, float3(0.0f)) * medium.leScale, lambda, rgb2specData);
+    }
+    if (medium.type == 1) {
+        float leScale = medium.leScale;
+        if (medium.leTexIndex >= 0) {
+            leScale *= max(0.0f, sample_medium_texture(medium.leTexIndex, uvw, mediumTextures).r);
+        }
+        if (medium.temperatureTexIndex >= 0) {
+            float temp = sample_medium_texture(medium.temperatureTexIndex, uvw, mediumTextures).r;
+            temp = (temp - medium.temperatureOffset) * medium.temperatureScale;
+            return sample_blackbody_spectrum_runtime(temp, lambda) * max(0.0f, leScale);
+        }
+        if (leScale > 0.0f && any(medium.le > float3(0.0f))) {
+            return sample_rgb_illuminant_spectrum_runtime(max(medium.le, float3(0.0f)) * leScale, lambda, rgb2specData);
+        }
+        return float4(0.0f);
+    }
+    if (medium.type != 2 || medium.leTexIndex < 0 || medium.leScale <= 0.0f) {
+        return float4(0.0f);
+    }
+    float3 Le = max(sample_medium_texture(medium.leTexIndex, uvw, mediumTextures).rgb, float3(0.0f)) * medium.leScale;
+    return sample_rgb_illuminant_spectrum_runtime(Le, lambda, rgb2specData);
 }
 
 inline float sample_hg_cosine(float g, float u) {
@@ -2543,7 +2582,7 @@ inline bool sppm_shadow_unoccluded_alpha_glass(
     device float2 *uvs,
     device GPU_AnalyticShape *analyticShapes,
     uint numAnalyticShapes,
-    array<texture2d<float>, 123> textures
+    array<texture2d<float>, 119> textures
 ) {
     constexpr sampler alphaSampler(coord::normalized, filter::linear, address::repeat);
     float3 shadowOrig = initialShadowRay.origin;
@@ -3108,14 +3147,12 @@ kernel void process_medium_rays_queued(
     constant uint &rngSeedBase [[buffer(20)]],
     constant uint &activeRayQueueCapacity [[buffer(21)]],
     device atomic_uint *activeRayCount [[buffer(22)]],
-    texture3d<float, access::sample> densityTex0 [[texture(0)]],
-    texture3d<float, access::sample> densityTex1 [[texture(1)]],
-    texture3d<float, access::sample> densityTex2 [[texture(2)]],
-    texture3d<float, access::sample> densityTex3 [[texture(3)]],
-    texture2d<float> envMap [[texture(4)]],
+    array<texture3d<float>, 8> mediumTextures [[texture(0)]],
+    texture2d<float> envMap [[texture(8)]],
     device float *envMapMarginalCDF [[buffer(24)]],
     device float *envMapConditionalCDF [[buffer(25)]],
     device const float *majorantGridData [[buffer(27)]],
+    device GPU_FilmPixel *pixels [[buffer(28)]],
     uint tid [[thread_position_in_grid]]
 ) {
     uint count = atomic_load_explicit(&mediumRayCount[0], memory_order_relaxed);
@@ -3175,8 +3212,6 @@ kernel void process_medium_rays_queued(
             rays[index] = ray;
             return;
         }
-
-        constexpr sampler linearSampler(coord::normalized, filter::linear, address::clamp_to_zero);
 
         // Transform ray to medium space [0,1]³
         float3 oMed = (medium.worldToMedium * float4(ray.origin, 1.0f)).xyz;
@@ -3282,9 +3317,9 @@ kernel void process_medium_rays_queued(
                     float3 uvw = (medium.worldToMedium * float4(pWorld, 1.0f)).xyz;
 
                     float4 sigma_a_local_spectral = sample_medium_sigma_a_spectral(medium, uvw, ray.lambda.lambda, rgb2specData,
-                                                                                   densityTex0, densityTex1, densityTex2, densityTex3);
+                                                                                   mediumTextures);
                     float4 sigma_s_local_spectral = sample_medium_sigma_s_spectral(medium, uvw, ray.lambda.lambda, rgb2specData,
-                                                                                   densityTex0, densityTex1, densityTex2, densityTex3);
+                                                                                   mediumTextures);
                     float4 sigma_t_local_spectral = sigma_a_local_spectral + sigma_s_local_spectral;
                     float sigma_t_local_max = spectrum_max_component(sigma_t_local_spectral);
                     float p_real = sigma_t_local_max / localMajorant;
@@ -3295,6 +3330,19 @@ kernel void process_medium_rays_queued(
 
                         float3 p = pWorld;
                         float3 wo = -ray.direction;
+
+                        float4 mediumLe = sample_medium_Le_spectral(medium, uvw, ray.lambda.lambda, rgb2specData,
+                                                                     mediumTextures);
+                        if (any(mediumLe > float4(0.0f))) {
+                            float4 absorbWeight = select(float4(0.0f), sigma_a_local_spectral / sigma_t_loc_spectral,
+                                                         sigma_t_loc_spectral > float4(1e-10f));
+                            float4 emissionSpectral = ray.throughput.values * Tr_ratio_spectral * absorbWeight * mediumLe;
+                            float3 emissionRGB = clamp_max_component(spectral_packet_to_rgb(emissionSpectral, ray.lambda.lambda, ray.lambda.pdf, rgb2specData), rgb2specData);
+                            if (!isnan(emissionRGB.x) && !isnan(emissionRGB.y) && !isnan(emissionRGB.z) &&
+                                !isinf(emissionRGB.x) && !isinf(emissionRGB.y) && !isinf(emissionRGB.z)) {
+                                pixels[index].color += float4(emissionRGB, 0.0f);
+                            }
+                        }
 
                         float4 albedo_local_spectral = select(float4(0.0f), sigma_s_local_spectral / sigma_t_loc_spectral,
                                                               sigma_t_loc_spectral > float4(1e-10f));
@@ -3426,9 +3474,9 @@ kernel void process_medium_rays_queued(
                                                     float3 pShad = p + L_dir * ts;
                                                     float3 sUvw = (medium.worldToMedium * float4(pShad, 1.0f)).xyz;
                                                     float4 sSigA_spectral = sample_medium_sigma_a_spectral(medium, sUvw, ray.lambda.lambda, rgb2specData,
-                                                                                                            densityTex0, densityTex1, densityTex2, densityTex3);
+                                                                                                            mediumTextures);
                                                     float4 sSigS_spectral = sample_medium_sigma_s_spectral(medium, sUvw, ray.lambda.lambda, rgb2specData,
-                                                                                                            densityTex0, densityTex1, densityTex2, densityTex3);
+                                                                                                            mediumTextures);
                                                     float4 sSigT_spectral = sSigA_spectral + sSigS_spectral;
                                                     shadowTr_spectral *= max(float4(0.0f), 1.0f - sSigT_spectral / sLocMaj);
                                                 }
@@ -3511,15 +3559,28 @@ kernel void process_medium_rays_queued(
                 float3 uvw = (medium.worldToMedium * float4(pWorld, 1.0f)).xyz;
 
                 float4 sigma_a_local_spectral = sample_medium_sigma_a_spectral(medium, uvw, ray.lambda.lambda, rgb2specData,
-                                                                               densityTex0, densityTex1, densityTex2, densityTex3);
+                                                                               mediumTextures);
                 float4 sigma_s_local_spectral = sample_medium_sigma_s_spectral(medium, uvw, ray.lambda.lambda, rgb2specData,
-                                                                               densityTex0, densityTex1, densityTex2, densityTex3);
+                                                                               mediumTextures);
                 float4 sigma_t_local_spectral = sigma_a_local_spectral + sigma_s_local_spectral;
                 float sigma_t_local_max = spectrum_max_component(sigma_t_local_spectral);
                 float p_real = sigma_t_local_max / majorant;
 
                 if (rand_float(&rng_local) < p_real) {
                     float4 sigma_t_loc_spectral = sigma_a_local_spectral + sigma_s_local_spectral;
+                    float4 mediumLe = sample_medium_Le_spectral(medium, uvw, ray.lambda.lambda, rgb2specData,
+                                                                 mediumTextures);
+                    if (any(mediumLe > float4(0.0f))) {
+                        float4 absorbWeight = select(float4(0.0f),
+                                                     sigma_a_local_spectral / sigma_t_loc_spectral,
+                                                     sigma_t_loc_spectral > float4(1e-10f));
+                        float4 emissionSpectral = ray.throughput.values * Tr_ratio_spectral * absorbWeight * mediumLe;
+                        float3 emissionRGB = clamp_max_component(spectral_packet_to_rgb(emissionSpectral, ray.lambda.lambda, ray.lambda.pdf, rgb2specData), rgb2specData);
+                        if (!isnan(emissionRGB.x) && !isnan(emissionRGB.y) && !isnan(emissionRGB.z) &&
+                            !isinf(emissionRGB.x) && !isinf(emissionRGB.y) && !isinf(emissionRGB.z)) {
+                            pixels[index].color += float4(emissionRGB, 0.0f);
+                        }
+                    }
                     float4 albedo_local_spectral = select(float4(0.0f),
                                                           sigma_s_local_spectral / sigma_t_loc_spectral,
                                                           sigma_t_loc_spectral > float4(1e-10f));
@@ -3577,6 +3638,17 @@ kernel void process_medium_rays_queued(
         float4 Tr_spectral = exp(-sigma_t_spectral * t);
         float4 pdf_spectral = (sigma_t_spectral * Tr_spectral + Tr_spectral) * 0.25f;
         float pdf_avg = max(1e-8f, spectrum_average(pdf_spectral));
+
+        float4 mediumLe = sample_medium_Le_spectral(medium, float3(0.0f), ray.lambda.lambda, rgb2specData,
+                                                     mediumTextures);
+        if (any(mediumLe > float4(0.0f))) {
+            float4 emissionSpectral = ray.throughput.values * Tr_spectral * sigma_a_spectral * mediumLe / pdf_avg;
+            float3 emissionRGB = clamp_max_component(spectral_packet_to_rgb(emissionSpectral, ray.lambda.lambda, ray.lambda.pdf, rgb2specData), rgb2specData);
+            if (!isnan(emissionRGB.x) && !isnan(emissionRGB.y) && !isnan(emissionRGB.z) &&
+                !isinf(emissionRGB.x) && !isinf(emissionRGB.y) && !isinf(emissionRGB.z)) {
+                pixels[index].color += float4(emissionRGB, 0.0f);
+            }
+        }
 
         ray.throughput.values *= Tr_spectral * (sigma_s_spectral / pdf_avg);
 
@@ -3935,7 +4007,7 @@ inline float3 bump_normal_sppm(int bumpTexIndex, float bumpScale,
                                float3 p0, float3 p1, float3 p2,
                                float2 uv0, float2 uv1, float2 uv2,
                                float3 n,
-                               array<texture2d<float>, 123> textures) {
+                               array<texture2d<float>, 119> textures) {
     constexpr sampler bumpSampler(mag_filter::linear, min_filter::linear, mip_filter::linear, address::repeat);
     float du = 0.0005f;
     float dv = 0.0005f;
@@ -3982,7 +4054,7 @@ inline float3 normal_map_normal_sppm(int normalTexIndex,
                                      float2 uv0, float2 uv1, float2 uv2,
                                      float3 n,
                                      float3 geom_n,
-                                     array<texture2d<float>, 123> textures) {
+                                     array<texture2d<float>, 119> textures) {
     constexpr sampler normalSampler(mag_filter::linear, min_filter::linear, mip_filter::linear, address::repeat);
     float3 encoded = textures[normalTexIndex].sample(normalSampler, hit_uv).rgb;
     float3 local = encoded * 2.0f - 1.0f;
@@ -4003,7 +4075,7 @@ inline float3 material_shading_normal_sppm(GPU_Material mat,
                                            float2 uv0, float2 uv1, float2 uv2,
                                            float3 n,
                                            float3 geom_n,
-                                           array<texture2d<float>, 123> textures) {
+                                           array<texture2d<float>, 119> textures) {
     if (mat.normalTexIndex >= 0) {
         n = normal_map_normal_sppm(mat.normalTexIndex, hit_uv, p0, p1, p2, uv0, uv1, uv2, n, geom_n, textures);
     }
@@ -8735,7 +8807,7 @@ inline int3 sppm_to_grid(float3 pos, float3 gridMin, float invCellSize) {
 }
 
 inline float3 sppm_material_albedo_rgb(GPU_Material mat, float2 uv,
-                                       array<texture2d<float>, 123> textures) {
+                                       array<texture2d<float>, 119> textures) {
     constexpr sampler textureSampler(coord::normalized, filter::linear, address::repeat);
     float3 albedo = mat.albedo;
     if (mat.albedoTexIndex >= 0) {
@@ -8747,7 +8819,7 @@ inline float3 sppm_material_albedo_rgb(GPU_Material mat, float2 uv,
 }
 
 inline float3 sppm_material_transmission_rgb(GPU_Material mat, float2 uv,
-                                             array<texture2d<float>, 123> textures) {
+                                             array<texture2d<float>, 119> textures) {
     float3 transmission = clamp(mat.k, float3(0.0f), float3(1.0f));
     if (mat.type == 11) {
         int transTexIdx = as_type<int>(mat.roughness.x);
@@ -8763,7 +8835,7 @@ inline float3 sppm_material_transmission_rgb(GPU_Material mat, float2 uv,
 
 inline float4 sppm_material_albedo_spectral(GPU_Material mat, float2 uv, float4 lambda,
                                             device const float *rgb2specData,
-                                            array<texture2d<float>, 123> textures) {
+                                            array<texture2d<float>, 119> textures) {
     return sample_rgb_spectrum_runtime(sppm_material_albedo_rgb(mat, uv, textures), lambda, rgb2specData);
 }
 
@@ -8775,7 +8847,7 @@ inline float4 evaluate_bsdf_for_sppm(GPU_Material mat, float3 wo, float3 wi, flo
                                       float4 lambda, device const float *rgb2specData,
                                       device const float *measuredBRDFData,
                                       thread RNG *rng,
-                                      array<texture2d<float>, 123> textures) {
+                                      array<texture2d<float>, 119> textures) {
     float4 albedo = sppm_material_albedo_spectral(mat, uv, lambda, rgb2specData, textures);
     // Pure BSDF f(wo, wi) WITHOUT cosine factor.
     if (abs(wi.z) < 1e-7f) return float4(0.0f);
@@ -8933,7 +9005,7 @@ inline float3 sample_bsdf_for_photon(GPU_Material mat, float3 wo, float2 uv,
                                       thread float4 &f_over_pdf, thread float &pdf,
                                       thread bool &isSpecular,
                                       thread RNG *rng,
-                                      array<texture2d<float>, 123> textures) {
+                                      array<texture2d<float>, 119> textures) {
     float3 albedoRGB = sppm_material_albedo_rgb(mat, uv, textures);
     float4 albedo = sample_rgb_spectrum_runtime(albedoRGB, lambda, rgb2specData);
 
@@ -9384,23 +9456,9 @@ inline float3 sample_bsdf_for_photon(GPU_Material mat, float3 wo, float2 uv,
 inline float sample_grid_medium_density(
     GPU_Medium medium,
     float3 uvw,
-    texture3d<float, access::sample> densityTex0,
-    texture3d<float, access::sample> densityTex1,
-    texture3d<float, access::sample> densityTex2,
-    texture3d<float, access::sample> densityTex3
+    array<texture3d<float>, 8> mediumTextures
 ) {
-    constexpr sampler linearSampler(coord::normalized, filter::linear, address::clamp_to_zero);
-    float density = 0.0f;
-    if (medium.densityTexIndex == 0) {
-        density = densityTex0.sample(linearSampler, uvw).r;
-    } else if (medium.densityTexIndex == 1) {
-        density = densityTex1.sample(linearSampler, uvw).r;
-    } else if (medium.densityTexIndex == 2) {
-        density = densityTex2.sample(linearSampler, uvw).r;
-    } else if (medium.densityTexIndex == 3) {
-        density = densityTex3.sample(linearSampler, uvw).r;
-    }
-    return density * medium.scale;
+    return sample_medium_texture(medium.densityTexIndex, uvw, mediumTextures).r * medium.scale;
 }
 
 inline bool sppm_sample_grid_medium_event(
@@ -9409,27 +9467,39 @@ inline bool sppm_sample_grid_medium_event(
     float tMax,
     GPU_Medium medium,
     float4 sigma_t_spectral,
+    float4 lambda,
+    device const float *rgb2specData,
     thread RNG *rng,
     thread float &scatterT,
     thread float4 &Tr_ratio_spectral,
+    thread float4 &scatterSigmaS,
+    thread float4 &scatterSigmaT,
     device const float *majorantGridData,
-    texture3d<float, access::sample> densityTex0,
-    texture3d<float, access::sample> densityTex1,
-    texture3d<float, access::sample> densityTex2,
-    texture3d<float, access::sample> densityTex3
+    array<texture3d<float>, 8> mediumTextures
 ) {
     Tr_ratio_spectral = float4(1.0f);
     scatterT = tMax;
+    scatterSigmaS = float4(0.0f);
+    scatterSigmaT = float4(0.0f);
 
     float3 sigma_t_base = max(medium.sigma_a + medium.sigma_s, float3(0.0f));
     float sigma_t_rgb_max = max(sigma_t_base.x, max(sigma_t_base.y, sigma_t_base.z));
     float sigma_t_packet_max = spectrum_max_component(sigma_t_spectral);
+    float majorantSpectralScale = 0.0f;
+    float globalMajorant = 0.0f;
+    if (medium.type == 2) {
+        sigma_t_rgb_max = max(medium.maxDensity, 1e-8f);
+        sigma_t_packet_max = sigma_t_rgb_max;
+        majorantSpectralScale = 1.0f;
+        globalMajorant = medium.maxDensity;
+    } else {
+        majorantSpectralScale = (sigma_t_rgb_max > 1e-8f) ? (sigma_t_packet_max / sigma_t_rgb_max) : 0.0f;
+        globalMajorant = medium.maxDensity * sigma_t_packet_max;
+    }
     if (sigma_t_packet_max <= 1e-8f || sigma_t_rgb_max <= 1e-8f) {
         return false;
     }
 
-    float majorantSpectralScale = sigma_t_packet_max / sigma_t_rgb_max;
-    float globalMajorant = medium.maxDensity * sigma_t_packet_max;
     if (globalMajorant <= 1e-8f) {
         return false;
     }
@@ -9507,13 +9577,26 @@ inline bool sppm_sample_grid_medium_event(
 
                     float3 pWorld = origin + direction * t;
                     float3 uvw = (medium.worldToMedium * float4(pWorld, 1.0f)).xyz;
-                    float density = sample_grid_medium_density(medium, uvw, densityTex0, densityTex1, densityTex2, densityTex3);
-                    float4 sigma_t_local_spectral = sigma_t_spectral * density;
+                    float4 sigma_s_local_spectral;
+                    float4 sigma_t_local_spectral;
+                    if (medium.type == 2) {
+                        float4 sigma_a_local_spectral = sample_medium_sigma_a_spectral(medium, uvw, lambda, rgb2specData,
+                                                                                       mediumTextures);
+                        sigma_s_local_spectral = sample_medium_sigma_s_spectral(medium, uvw, lambda, rgb2specData,
+                                                                                mediumTextures);
+                        sigma_t_local_spectral = sigma_a_local_spectral + sigma_s_local_spectral;
+                    } else {
+                        float density = sample_grid_medium_density(medium, uvw, mediumTextures);
+                        sigma_t_local_spectral = sigma_t_spectral * density;
+                        sigma_s_local_spectral = sample_rgb_unbounded_spectrum_runtime(max(medium.sigma_s, float3(0.0f)), lambda, rgb2specData) * density;
+                    }
                     float sigma_t_local_max = spectrum_max_component(sigma_t_local_spectral);
                     float p_real = sigma_t_local_max / localMajorant;
 
                     if (rand_float(rng) < p_real) {
                         scatterT = t;
+                        scatterSigmaS = sigma_s_local_spectral;
+                        scatterSigmaT = sigma_t_local_spectral;
                         return true;
                     }
                     Tr_ratio_spectral *= max(float4(0.0f), 1.0f - sigma_t_local_spectral / localMajorant);
@@ -9538,12 +9621,25 @@ inline bool sppm_sample_grid_medium_event(
         if (t >= tMax) break;
         float3 pWorld = origin + direction * t;
         float3 uvw = (medium.worldToMedium * float4(pWorld, 1.0f)).xyz;
-        float density = sample_grid_medium_density(medium, uvw, densityTex0, densityTex1, densityTex2, densityTex3);
-        float4 sigma_t_local_spectral = sigma_t_spectral * density;
+        float4 sigma_s_local_spectral;
+        float4 sigma_t_local_spectral;
+        if (medium.type == 2) {
+            float4 sigma_a_local_spectral = sample_medium_sigma_a_spectral(medium, uvw, lambda, rgb2specData,
+                                                                           mediumTextures);
+            sigma_s_local_spectral = sample_medium_sigma_s_spectral(medium, uvw, lambda, rgb2specData,
+                                                                    mediumTextures);
+            sigma_t_local_spectral = sigma_a_local_spectral + sigma_s_local_spectral;
+        } else {
+            float density = sample_grid_medium_density(medium, uvw, mediumTextures);
+            sigma_t_local_spectral = sigma_t_spectral * density;
+            sigma_s_local_spectral = sample_rgb_unbounded_spectrum_runtime(max(medium.sigma_s, float3(0.0f)), lambda, rgb2specData) * density;
+        }
         float sigma_t_local_max = spectrum_max_component(sigma_t_local_spectral);
         float p_real = sigma_t_local_max / globalMajorant;
         if (rand_float(rng) < p_real) {
             scatterT = t;
+            scatterSigmaS = sigma_s_local_spectral;
+            scatterSigmaT = sigma_t_local_spectral;
             return true;
         }
         Tr_ratio_spectral *= max(float4(0.0f), 1.0f - sigma_t_local_spectral / globalMajorant);
@@ -9584,11 +9680,8 @@ kernel void sppm_generate_visible_points(
     constant uint &mediumSlotCount              [[buffer(27)]],
     device const float *measuredBRDFData        [[buffer(28)]],
     device const float *majorantGridData        [[buffer(29)]],
-    array<texture2d<float>, 123> textures       [[texture(0)]],
-    texture3d<float, access::sample> densityTex0 [[texture(123)]],
-    texture3d<float, access::sample> densityTex1 [[texture(124)]],
-    texture3d<float, access::sample> densityTex2 [[texture(125)]],
-    texture3d<float, access::sample> densityTex3 [[texture(126)]],
+    array<texture2d<float>, 119> textures       [[texture(0)]],
+    array<texture3d<float>, 8> mediumTextures   [[texture(119)]],
     texture2d<float> envMap                     [[texture(127)]],
     uint2 id [[thread_position_in_grid]]
 ) {
@@ -9727,17 +9820,35 @@ kernel void sppm_generate_visible_points(
             float3 sigma_a = max(medium.sigma_a, float3(0.0f));
             float3 sigma_s = max(medium.sigma_s, float3(0.0f));
             float3 sigma_t = sigma_a + sigma_s;
+            float4 sigma_a_spectral = sample_rgb_unbounded_spectrum_runtime(sigma_a, wav.lambda, rgb2specData);
             float4 sigma_s_spectral = sample_rgb_unbounded_spectrum_runtime(sigma_s, wav.lambda, rgb2specData);
             float4 sigma_t_spectral = sample_rgb_unbounded_spectrum_runtime(sigma_t, wav.lambda, rgb2specData);
-            if (medium.type == 1) {
+            if (medium.type == 1 || medium.type == 2) {
                 float tMedium = surfaceDist;
                 float4 Tr_ratio_spectral;
+                float4 scatterSigmaS;
+                float4 scatterSigmaT;
                 if (sppm_sample_grid_medium_event(
-                        origin, direction, surfaceDist, medium, sigma_t_spectral, &rng,
-                        tMedium, Tr_ratio_spectral, majorantGridData,
-                        densityTex0, densityTex1, densityTex2, densityTex3)) {
+                        origin, direction, surfaceDist, medium, sigma_t_spectral, wav.lambda, rgb2specData, &rng,
+                        tMedium, Tr_ratio_spectral, scatterSigmaS, scatterSigmaT, majorantGridData,
+                        mediumTextures)) {
                     float3 scatterP = origin + direction * tMedium;
-                    throughput *= Tr_ratio_spectral * (sigma_s_spectral / max(sigma_t_spectral, float4(1e-8f)));
+                    float4 scatterSigmaA = max(scatterSigmaT - scatterSigmaS, float4(0.0f));
+                    float3 uvw = (medium.worldToMedium * float4(scatterP, 1.0f)).xyz;
+                    float4 mediumLe = sample_medium_Le_spectral(medium, uvw, wav.lambda, rgb2specData,
+                                                                 mediumTextures);
+                    if (any(mediumLe > float4(0.0f))) {
+                        float4 absorbWeight = select(float4(0.0f), scatterSigmaA / scatterSigmaT,
+                                                     scatterSigmaT > float4(1e-10f));
+                        float4 emitted = throughput * Tr_ratio_spectral * absorbWeight * mediumLe;
+                        float3 sensorRGB = spectral_packet_to_sensor_rgb(emitted, wav.lambda, wav.pdf, rgb2specData);
+                        float3 outputRGB = clamp_max_component(sensor_rgb_to_output_rgb(sensorRGB, rgb2specData), rgb2specData);
+                        if (!isnan(outputRGB.x) && !isnan(outputRGB.y) && !isnan(outputRGB.z) &&
+                            !isinf(outputRGB.x) && !isinf(outputRGB.y) && !isinf(outputRGB.z)) {
+                            pixels[pixelIndex].color += float4(outputRGB, 0.0f);
+                        }
+                    }
+                    throughput *= Tr_ratio_spectral * (scatterSigmaS / max(scatterSigmaT, float4(1e-8f)));
 
                     visiblePoints[pixelIndex].position = scatterP;
                     visiblePoints[pixelIndex].normal = -direction;
@@ -9759,6 +9870,19 @@ kernel void sppm_generate_visible_points(
 
                     if (tMedium < surfaceDist) {
                         float3 scatterP = origin + direction * tMedium;
+                        float4 mediumLe = sample_medium_Le_spectral(medium, float3(0.0f), wav.lambda, rgb2specData,
+                                                                     mediumTextures);
+                        if (any(mediumLe > float4(0.0f))) {
+                            float4 absorbWeight = select(float4(0.0f), sigma_a_spectral / sigma_t_spectral,
+                                                         sigma_t_spectral > float4(1e-10f));
+                            float4 emitted = throughput * absorbWeight * mediumLe;
+                            float3 sensorRGB = spectral_packet_to_sensor_rgb(emitted, wav.lambda, wav.pdf, rgb2specData);
+                            float3 outputRGB = clamp_max_component(sensor_rgb_to_output_rgb(sensorRGB, rgb2specData), rgb2specData);
+                            if (!isnan(outputRGB.x) && !isnan(outputRGB.y) && !isnan(outputRGB.z) &&
+                                !isinf(outputRGB.x) && !isinf(outputRGB.y) && !isinf(outputRGB.z)) {
+                                pixels[pixelIndex].color += float4(outputRGB, 0.0f);
+                            }
+                        }
                         throughput *= sigma_s_spectral / max(sigma_t_spectral, float4(1e-8f));
 
                         visiblePoints[pixelIndex].position = scatterP;
@@ -10131,11 +10255,8 @@ kernel void sppm_trace_photons(
     constant uint &mediumSlotCount               [[buffer(28)]],
     device const float *measuredBRDFData         [[buffer(29)]],
     device const float *majorantGridData         [[buffer(30)]],
-    array<texture2d<float>, 123> textures        [[texture(0)]],
-    texture3d<float, access::sample> densityTex0 [[texture(123)]],
-    texture3d<float, access::sample> densityTex1 [[texture(124)]],
-    texture3d<float, access::sample> densityTex2 [[texture(125)]],
-    texture3d<float, access::sample> densityTex3 [[texture(126)]],
+    array<texture2d<float>, 119> textures        [[texture(0)]],
+    array<texture3d<float>, 8> mediumTextures    [[texture(119)]],
     texture2d<float> envMap                      [[texture(127)]],
     uint tid [[thread_position_in_grid]]
 ) {
@@ -10365,15 +10486,17 @@ kernel void sppm_trace_photons(
             float3 sigma_t = sigma_a + sigma_s;
             float4 sigma_s_spectral = sample_rgb_unbounded_spectrum_runtime(sigma_s, pLambda, rgb2specData);
             float4 sigma_t_spectral = sample_rgb_unbounded_spectrum_runtime(sigma_t, pLambda, rgb2specData);
-            if (medium.type == 1) {
+            if (medium.type == 1 || medium.type == 2) {
                 float tMedium = photonSurfaceDist;
                 float4 Tr_ratio_spectral;
+                float4 scatterSigmaS;
+                float4 scatterSigmaT;
                 if (sppm_sample_grid_medium_event(
-                        origin, dir, photonSurfaceDist, medium, sigma_t_spectral, &rng,
-                        tMedium, Tr_ratio_spectral, majorantGridData,
-                        densityTex0, densityTex1, densityTex2, densityTex3)) {
+                        origin, dir, photonSurfaceDist, medium, sigma_t_spectral, pLambda, rgb2specData, &rng,
+                        tMedium, Tr_ratio_spectral, scatterSigmaS, scatterSigmaT, majorantGridData,
+                        mediumTextures)) {
                     float3 scatterP = origin + dir * tMedium;
-                    float4 albedoSpectral = sigma_s_spectral / max(sigma_t_spectral, float4(1e-8f));
+                    float4 albedoSpectral = scatterSigmaS / max(scatterSigmaT, float4(1e-8f));
                     beta *= Tr_ratio_spectral * albedoSpectral;
 
                     int3 gridPos = sppm_to_grid(scatterP, gridMin, invCellSize);

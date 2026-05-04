@@ -159,6 +159,15 @@ typedef struct {
   int majorantGridBufferOffset; // Byte offset into majorant grid buffer (-1 if none)
   simd_int3 majorantRes;        // Coarse majorant grid dimensions (mx, my, mz)
   int pad2; // RGB sigma_s texture index for type 2, otherwise unused
+  int leTexIndex; // RGB Le texture index for emissive rgbgrid, otherwise -1
+  float leScale;  // RGBGrid Lescale
+  simd_float2 pad3;
+  simd_float3 le; // Constant homogeneous medium Le
+  float pad4;
+  int temperatureTexIndex; // Grid/NanoVDB temperature texture, otherwise -1
+  float temperatureScale;
+  float temperatureOffset;
+  float pad5;
 } GPU_Medium;
 
 typedef struct {
