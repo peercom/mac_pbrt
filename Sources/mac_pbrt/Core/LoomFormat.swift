@@ -579,6 +579,10 @@ public class LoomWriter {
         w.writeString(fs.sensorName)
         w.writeString(fs.outputColorSpaceName)
         w.writeFloat(fs.maxComponentValue)
+        w.writeBool(builder.simplePathSettings.sampleLights)
+        w.writeBool(builder.simplePathSettings.sampleBSDF)
+        w.writeBool(builder.aoSettings.cosSample)
+        w.writeFloat(builder.aoSettings.maxDistance)
         return w.data
     }
 
@@ -592,11 +596,11 @@ public class LoomWriter {
         w.writeFloat(state.lensRadius)
         w.writeFloat(state.focalDistance)
         w.writeString(state.cameraMediumName)
-        w.writeString(state.sphericalMapping)
         // LookAt
         w.writePoint3f(state.lookAt.eye)
         w.writePoint3f(state.lookAt.look)
         w.writeVector3f(state.lookAt.up)
+        w.writeString(state.sphericalMapping)
         return w.data
     }
 
@@ -1290,6 +1294,14 @@ public class LoomReader {
         fs.outputColorSpaceName = r.readString()
         fs.maxComponentValue = r.readFloat()
         state.filmSensorSettings = fs
+        if r.remaining >= 2 {
+            builder.simplePathSettings.sampleLights = r.readBool()
+            builder.simplePathSettings.sampleBSDF = r.readBool()
+        }
+        if r.remaining >= 5 {
+            builder.aoSettings.cosSample = r.readBool()
+            builder.aoSettings.maxDistance = r.readFloat()
+        }
     }
 
     private func readCamera(_ r: LoomBinaryReader, state: ParserState) {
@@ -1301,11 +1313,13 @@ public class LoomReader {
         state.lensRadius = r.readFloat()
         state.focalDistance = r.readFloat()
         state.cameraMediumName = r.readString()
-        state.sphericalMapping = r.readString()
         let eye = r.readPoint3f()
         let look = r.readPoint3f()
         let up = r.readVector3f()
         state.lookAt = (eye, look, up)
+        if r.remaining >= 4 {
+            state.sphericalMapping = r.readString()
+        }
     }
 
     private func readSampler(_ r: LoomBinaryReader, builder: SceneBuilder) {

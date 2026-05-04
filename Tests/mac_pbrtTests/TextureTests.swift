@@ -443,4 +443,42 @@ final class TextureTests: XCTestCase {
         let topRay = camera.generateRay(sample: CameraSample(pFilm: Point3f(0, 0, 0))).ray
         XCTAssertEqual(topRay.d.y, 1, accuracy: 1e-5)
     }
+
+    func testSimplePathIntegratorSettingsAreParsed() {
+        let scene = """
+        Integrator "simplepath"
+            "integer maxdepth" [7]
+            "bool samplelights" [false]
+            "bool samplebsdf" [false]
+        WorldBegin
+        """
+        let parser = PBRTParser(lexer: PBRTLexer(string: scene))
+        guard let parsed = parser.parse() else {
+            XCTFail("Expected scene to parse")
+            return
+        }
+
+        XCTAssertEqual(parsed.scene.integratorName, "simplepath")
+        XCTAssertEqual(parsed.scene.maxDepth, 7)
+        XCTAssertFalse(parsed.scene.simplePathSettings.sampleLights)
+        XCTAssertFalse(parsed.scene.simplePathSettings.sampleBSDF)
+    }
+
+    func testAmbientOcclusionIntegratorSettingsAreParsed() {
+        let scene = """
+        Integrator "ambientocclusion"
+            "bool cossample" [false]
+            "float maxdistance" [3.5]
+        WorldBegin
+        """
+        let parser = PBRTParser(lexer: PBRTLexer(string: scene))
+        guard let parsed = parser.parse() else {
+            XCTFail("Expected scene to parse")
+            return
+        }
+
+        XCTAssertEqual(parsed.scene.integratorName, "ambientocclusion")
+        XCTAssertFalse(parsed.scene.aoSettings.cosSample)
+        XCTAssertEqual(parsed.scene.aoSettings.maxDistance, 3.5, accuracy: 1e-5)
+    }
 }

@@ -46,6 +46,8 @@ struct RenderingSettingsView: View {
             Picker("Integrator:", selection: $integratorOverride) {
                 Text("Use Scene Default").tag("scene")
                 Text("Path Tracer (GPU)").tag("path")
+                Text("SimplePath (CPU)").tag("simplepath")
+                Text("Ambient Occlusion (CPU)").tag("ambientocclusion")
                 Text("SPPM (GPU)").tag("sppm")
             }
             .pickerStyle(.menu)

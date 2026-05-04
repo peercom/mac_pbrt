@@ -23,6 +23,8 @@ public class SceneBuilder {
     public var integratorName: String = "path"
     public var maxDepth: Int = 5
     public var sppmSettings: SPPMSettings = SPPMSettings()
+    public var simplePathSettings: SimplePathSettings = SimplePathSettings()
+    public var aoSettings: AOSettings = AOSettings()
     
     public init(state: ParserState) {
         self.state = state
@@ -1503,6 +1505,22 @@ public class SceneBuilder {
             }
             // SPPM uses its own depth default (typically 5), don't override
             print("Configured SPPM Integrator: photonsPerIteration=\(sppmSettings.photonsPerIteration), radius=\(sppmSettings.initialRadius), alpha=\(sppmSettings.alpha), maxDepth=\(self.maxDepth)")
+        } else if name.lowercased() == "simplepath" {
+            if let sampleLights = params["samplelights"] as? Bool {
+                simplePathSettings.sampleLights = sampleLights
+            }
+            if let sampleBSDF = params["samplebsdf"] as? Bool {
+                simplePathSettings.sampleBSDF = sampleBSDF
+            }
+            print("Configured SimplePath Integrator: sampleLights=\(simplePathSettings.sampleLights), sampleBSDF=\(simplePathSettings.sampleBSDF), maxDepth=\(self.maxDepth)")
+        } else if name.lowercased() == "ambientocclusion" || name.lowercased() == "ao" {
+            if let cosSample = params["cossample"] as? Bool {
+                aoSettings.cosSample = cosSample
+            }
+            if let maxDistance = params["maxdistance"] as? Float {
+                aoSettings.maxDistance = maxDistance
+            }
+            print("Configured Ambient Occlusion Integrator: cosSample=\(aoSettings.cosSample), maxDistance=\(aoSettings.maxDistance)")
         } else {
             // Non-path-tracing integrators (bdpt, mlt) specify lower maxDepth
             // values suited to their algorithms. Our GPU path tracer needs more bounces,
@@ -1538,6 +1556,8 @@ public class SceneBuilder {
                          integratorName: integratorName,
                          maxDepth: maxDepth,
                          filmSensorSettings: state.filmSensorSettings,
-                         sppmSettings: sppmSettings)
+                         sppmSettings: sppmSettings,
+                         simplePathSettings: simplePathSettings,
+                         aoSettings: aoSettings)
     }
 }

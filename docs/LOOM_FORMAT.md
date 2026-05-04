@@ -94,6 +94,10 @@ The value `0xFFFFFFFF` is reserved as the nil sentinel for optional UInt32 field
 | sensorName            | String | Sensor model name                  |
 | outputColorSpaceName  | String | e.g. `"srgb"`, `"dci-p3"`         |
 | maxComponentValue     | Float  | Maximum component value for film   |
+| simplePathSampleLights | Bool  | SimplePath direct-light sampling toggle |
+| simplePathSampleBSDF   | Bool  | SimplePath BSDF-sampling toggle         |
+| aoCosSample            | Bool  | Ambient Occlusion cosine-hemisphere sampling toggle |
+| aoMaxDistance          | Float | Ambient Occlusion occlusion ray distance limit |
 
 ### Section 1: Camera
 
@@ -105,10 +109,10 @@ The value `0xFFFFFFFF` is reserved as the nil sentinel for optional UInt32 field
 | shutterOpen      | Float     | Shutter open time                      |
 | shutterClose     | Float     | Shutter close time                     |
 | cameraMediumName | String    | Name of participating medium (or `""`) |
-| sphericalMapping | String    | `"equalarea"` or `"equirectangular"` for spherical cameras |
 | eye              | Point3f   | LookAt eye position                    |
 | look             | Point3f   | LookAt target position                 |
 | up               | Vector3f  | LookAt up vector                       |
+| sphericalMapping | String    | `"equalarea"` or `"equirectangular"` for spherical cameras |
 
 ### Section 2: Sampler
 

@@ -1172,6 +1172,41 @@ enum HelpContent {
                 """
             ),
             HelpTopic(
+                title: "SimplePath (CPU)",
+                body: """
+                Pedagogical CPU path tracer matching PBRT v4's simplepath integrator \
+                family. Useful for reference/debug comparisons with basic sampling.
+
+                ```
+                Integrator "simplepath"
+                    "integer maxdepth" [5]
+                    "bool samplelights" [true]
+                    "bool samplebsdf" [true]
+                ```
+
+                Parameters:
+                - `samplelights` (bool) — Sample lights directly at each surface
+                - `samplebsdf` (bool) — Use BSDF sampling for path continuation; false uses uniform direction sampling
+                """
+            ),
+            HelpTopic(
+                title: "Ambient Occlusion (CPU)",
+                body: """
+                CPU visibility integrator matching PBRT v4's ambientocclusion estimator. \
+                Useful for fast geometric contact-shadow checks without material or light evaluation.
+
+                ```
+                Integrator "ambientocclusion"
+                    "bool cossample" [true]
+                    "float maxdistance" [inf]
+                ```
+
+                Parameters:
+                - `cossample` (bool) — Use cosine-weighted hemisphere sampling; false uses uniform hemisphere sampling
+                - `maxdistance` (float) — Maximum distance for occlusion rays
+                """
+            ),
+            HelpTopic(
                 title: "SPPM (Stochastic Progressive Photon Mapping)",
                 body: """
                 Photon-based integrator, effective for caustics and difficult light transport.
@@ -1190,7 +1225,7 @@ enum HelpContent {
                 - `alpha` (float) — Radius reduction factor per iteration
 
                 SPPM runs on the GPU using a 5-phase kernel loop. It is automatically \
-                selected when scenes request `bdpt`, `mlt`, or `lightpath` integrators, \
+                selected when scenes request `mlt` or `lightpath` integrators, \
                 which are not otherwise supported.
                 """
             ),
@@ -1201,10 +1236,13 @@ enum HelpContent {
 
                 - **Use Scene Default** — Respect the scene file
                 - **Path Tracer (GPU)** — Force wavefront path tracing
+                - **SimplePath (CPU)** — Force PBRT simplepath-style CPU tracing
+                - **Ambient Occlusion (CPU)** — Force PBRT ambient-occlusion-style CPU visibility
                 - **SPPM (GPU)** — Force stochastic progressive photon mapping
 
-                Bidirectional integrators (bdpt, mlt, lightpath) are automatically \
-                mapped to SPPM as the closest available alternative.
+                `bdpt` uses the CPU bidirectional integrator. `ambientocclusion` uses \
+                the CPU visibility integrator. `mlt` and `lightpath` are mapped to SPPM \
+                as the closest available alternative.
                 """
             ),
         ]

@@ -100,6 +100,7 @@ The left sidebar contains the render settings below the scene graph:
 - **Resolution** -- Choose a preset (720p, 1080p, 2K, 4K) or enter a custom width and height
 - **Samples Per Pixel** -- Higher values produce cleaner images but take longer. Adjustable via text field or stepper (step size: 16)
 - **Engine** -- Choose between **GPU** (Metal compute, recommended) or **CPU**
+- **Integrator Override** -- Use the scene default, or force Path, SimplePath, Ambient Occlusion, or SPPM where available
 - **Max Bounce Depth** -- Maximum number of light bounces per path (default: 5)
 
 ### Starting a Render
@@ -242,7 +243,7 @@ Open **Settings** (Cmd+,) to configure defaults across five tabs:
 
 ### Integrator
 
-- **Integrator Type** -- Path (supported), VolPath, BDPT, MLT
+- **Integrator Type** -- Path, SimplePath, SPPM, BDPT; MLT/LightPath map to SPPM
 - **Max Bounce Depth** -- Default maximum bounces (1 to 100)
 
 Settings marked as "not supported" are parsed but fall back to supported alternatives.

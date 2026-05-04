@@ -227,6 +227,21 @@ enum MainLoader {
                                                 film: film,
                                                 maxDepth: effectiveMaxDepth)
                     print("Using BDPT Integrator")
+                } else if effectiveIntegratorName == "simplepath" {
+                    integrator = SimplePathIntegrator(camera: camera,
+                                                      sampler: sampler,
+                                                      film: film,
+                                                      maxDepth: effectiveMaxDepth,
+                                                      sampleLights: scene.simplePathSettings.sampleLights,
+                                                      sampleBSDF: scene.simplePathSettings.sampleBSDF)
+                    print("Using SimplePath Integrator")
+                } else if effectiveIntegratorName == "ambientocclusion" || effectiveIntegratorName == "ao" {
+                    integrator = AmbientOcclusionIntegrator(camera: camera,
+                                                            sampler: sampler,
+                                                            film: film,
+                                                            cosSample: scene.aoSettings.cosSample,
+                                                            maxDistance: scene.aoSettings.maxDistance)
+                    print("Using Ambient Occlusion Integrator")
                 } else if effectiveIntegratorName == "sppm" {
                     integrator = try SPPMIntegrator(camera: camera,
                                                      sampler: sampler,

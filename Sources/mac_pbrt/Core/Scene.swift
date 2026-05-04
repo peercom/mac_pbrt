@@ -32,6 +32,26 @@ public struct SPPMSettings {
     }
 }
 
+public struct SimplePathSettings {
+    public var sampleLights: Bool
+    public var sampleBSDF: Bool
+
+    public init(sampleLights: Bool = true, sampleBSDF: Bool = true) {
+        self.sampleLights = sampleLights
+        self.sampleBSDF = sampleBSDF
+    }
+}
+
+public struct AOSettings {
+    public var cosSample: Bool
+    public var maxDistance: Float
+
+    public init(cosSample: Bool = true, maxDistance: Float = .infinity) {
+        self.cosSample = cosSample
+        self.maxDistance = maxDistance
+    }
+}
+
 public class PBRTScene {
     public let aggregate: Primitive
     public var lights: [Light]
@@ -45,6 +65,8 @@ public class PBRTScene {
     public let maxDepth: Int
     public let filmSensorSettings: FilmSensorSettings
     public let sppmSettings: SPPMSettings
+    public let simplePathSettings: SimplePathSettings
+    public let aoSettings: AOSettings
 
     public init(aggregate: Primitive,
                 lights: [Light] = [],
@@ -55,7 +77,9 @@ public class PBRTScene {
                 integratorName: String = "path",
                 maxDepth: Int = 5,
                 filmSensorSettings: FilmSensorSettings = FilmSensorSettings(),
-                sppmSettings: SPPMSettings = SPPMSettings()) {
+                sppmSettings: SPPMSettings = SPPMSettings(),
+                simplePathSettings: SimplePathSettings = SimplePathSettings(),
+                aoSettings: AOSettings = AOSettings()) {
         self.aggregate = aggregate
         self.lights = lights
         self.namedMedia = namedMedia
@@ -66,6 +90,8 @@ public class PBRTScene {
         self.maxDepth = maxDepth
         self.filmSensorSettings = filmSensorSettings
         self.sppmSettings = sppmSettings
+        self.simplePathSettings = simplePathSettings
+        self.aoSettings = aoSettings
 
         var infLights: [EnvironmentLight] = []
         for light in lights {

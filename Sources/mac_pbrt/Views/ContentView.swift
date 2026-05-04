@@ -967,6 +967,19 @@ struct ContentView: View {
                 if effectiveIntegratorName == "bdpt" {
                     integrator = BDPTIntegrator(camera: camera, sampler: sampler, film: film,
                                                 maxDepth: effectiveMaxDepth)
+                } else if effectiveIntegratorName == "simplepath" {
+                    integrator = SimplePathIntegrator(camera: camera,
+                                                      sampler: sampler,
+                                                      film: film,
+                                                      maxDepth: effectiveMaxDepth,
+                                                      sampleLights: scene.simplePathSettings.sampleLights,
+                                                      sampleBSDF: scene.simplePathSettings.sampleBSDF)
+                } else if effectiveIntegratorName == "ambientocclusion" || effectiveIntegratorName == "ao" {
+                    integrator = AmbientOcclusionIntegrator(camera: camera,
+                                                            sampler: sampler,
+                                                            film: film,
+                                                            cosSample: scene.aoSettings.cosSample,
+                                                            maxDistance: scene.aoSettings.maxDistance)
                 } else if effectiveIntegratorName == "sppm" {
                     integrator = try SPPMIntegrator(camera: camera, sampler: sampler, film: film,
                                                      maxDepth: effectiveMaxDepth,

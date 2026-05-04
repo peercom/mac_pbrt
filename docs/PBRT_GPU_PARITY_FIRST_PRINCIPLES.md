@@ -16,6 +16,8 @@ The GPU path now has:
 - spectral measured-BSDF evaluation for `_spec.bsdf` data: the loader preserves measured spectra and the Metal path evaluates the tabulated BRDF at the active wavelength packet instead of baking to RGB first.
 - per-hit GPU mix-material amount texture sampling; spatially varying `mix` amounts are no longer frozen at material-build time.
 - a GPU SPPM implementation used directly for `Integrator "sppm"` scenes and as the best-available fallback for requested `mlt` and `lightpath` scenes.
+- a CPU Ambient Occlusion integrator used directly for requested `Integrator "ambientocclusion"` scenes, preserving `cossample` and `maxdistance`.
+- a CPU SimplePath integrator used directly for requested `Integrator "simplepath"` scenes, preserving `samplelights` and `samplebsdf`.
 - a CPU BDPT integrator used directly for requested `Integrator "bdpt"` scenes, including camera/light subpaths, surface-vertex connections, direct-light MIS, area-measure forward/reverse PDFs, CPU compensation for GPU-normalized light spectra, hit-surface area-light emission, and mesh area lights in the CPU light sampler.
 
 However, the renderer is still not PBRT-wavefront-equivalent in several high-impact architecture points.
@@ -92,14 +94,17 @@ Largest remaining image-impact gaps are now:
 - Impact:
   - Significant mismatch for scenes with participating media.
 
-### P1-4b. Requested MLT/LightPath Are Mapped to SPPM; BDPT Is CPU-Only
+### P1-4b. Requested MLT/LightPath Are Mapped to SPPM; AO/BDPT/SimplePath Are CPU-Only
 - PBRT behavior:
-  - `bdpt`, `mlt`, and `lightpath` are distinct integrators with different estimators and convergence behavior.
+  - `ambientocclusion`, `simplepath`, `bdpt`, `mlt`, and `lightpath` are distinct integrators with different estimators and convergence behavior.
 - Current Swift/Metal behavior:
   - The app maps requested `mlt` and `lightpath` to `sppm` as the best available caustic-capable GPU option.
+  - Requested `ambientocclusion` now selects `AmbientOcclusionIntegrator`, preserving `cossample` and `maxdistance` and using PBRT's white-visibility cosine/uniform hemisphere estimator.
+  - Requested `simplepath` now selects `SimplePathIntegrator`, preserving `samplelights` and `samplebsdf` and using the simple direct-light/BSDF sampling logic from the reference algorithm family.
   - Requested `bdpt` now selects `BDPTIntegrator`, which traces camera and light subpaths, samples area/point/distant/infinite emission, samples mesh area lights as triangle lights, connects visible non-delta surface vertices, uses area-measure forward/reverse PDFs plus direct-light power-heuristic MIS, and compensates light spectra that `SceneBuilder` normalized for the GPU spectral pipeline.
   - Evidence: `Sources/mac_pbrt/mac_pbrtApp.swift`, `Sources/mac_pbrt/Views/ContentView.swift`.
 - Impact:
+  - `ambientocclusion` and `simplepath` scenes now use CPU estimators matching the requested integrator families, though still on the app's RGB CPU transport rather than PBRT's full sampled-spectrum CPU path.
   - `bdpt` scenes now use a bidirectional estimator. Remaining differences are concentrated in camera endpoint importance/PDFs, true PBRT `SampleLe`/`PDF_Le` coverage for every light type, and missing medium vertices.
   - `mlt` and `lightpath` scenes can render, but the estimator is intentionally different from the requested PBRT reference implementation.
 
@@ -210,6 +215,7 @@ Largest remaining image-impact gaps are now:
 - GPU `MixMaterial` now samples its amount texture at the hit UV for wavefront and SPPM paths; the previous build-time-frozen amount shortcut is removed.
 - SPPM exists on GPU and is wired to scene/app integrator selection, including fallback mapping for unsupported `mlt` and `lightpath` integrators.
 - BDPT exists as a dedicated CPU integrator and is selected for requested `bdpt` scenes; the most obvious dark-output issues were fixed by removing a duplicate SPP division before Film accumulation, propagating hit area-light emission through `SurfaceInteraction`, and undoing the GPU-normalized light encoding for CPU RGB transport.
+- SimplePath exists as a dedicated CPU integrator and is selected for requested `simplepath` scenes, including PBRT-style `samplelights` / `samplebsdf` toggles.
 - CPU `StratifiedSampler` is now implemented for `Sampler "stratified"` scenes with `xsamples`, `ysamples`, and `jitter`; the CPU render loop now advances samplers per pixel sample, which also lets CPU Halton move between samples.
 - CPU `SobolSampler` is now implemented for `Sampler "sobol"` scenes instead of aliasing Sobol to Halton.
 - CPU `PaddedSobolSampler` and `ZSobolSampler` are now implemented for `paddedsobol` and `zsobol` scene declarations instead of falling back to independent random samples.
@@ -238,6 +244,8 @@ Largest remaining image-impact gaps are now:
 - [x] 24. Support PBRT `directionmix` textures for float and spectrum texture declarations. *(COMPLETED)*
 - [x] 25. Support PBRT `dots` textures for float and spectrum texture declarations. *(COMPLETED)*
 - [x] 26. Support PBRT `windy` float and `marble` spectrum procedural textures. *(COMPLETED)*
+- [x] 27. Add dedicated CPU `simplepath` integrator selection and settings. *(COMPLETED)*
+- [x] 28. Add dedicated CPU `ambientocclusion` integrator selection and settings. *(COMPLETED)*
 
 **Remaining Unfinished Parity Tasks:**
 - [ ] 8. Close remaining medium transport parity gaps (phase functions, queue contracts, and fallback delta/null tracking paths).
@@ -820,3 +828,10 @@ Goal: eliminate transitional output calibration and match PBRT film/output behav
   - `Camera "spherical"` now defaults to PBRT's `equalarea` mapping and preserves explicit `mapping "equirectangular"`.
   - CPU, GPU wavefront, and GPU SPPM camera ray generation all select the matching mapping.
   - Build: Debug and Release `xcodebuild` succeed; focused tests remain blocked locally by the macOS 26.2 vs 26.4 test-target mismatch.
+- 2026-05-04: Added CPU `simplepath` integrator support.
+  - `Integrator "simplepath"` now selects `SimplePathIntegrator` instead of using the generic GPU path renderer.
+  - The integrator preserves PBRT's `samplelights` and `samplebsdf` toggles and implements direct-light sampling, emissive/infinite-light hit handling, BSDF continuation, and uniform fallback continuation.
+  - Build: Debug `xcodebuild` succeeds.
+- 2026-05-04: Added CPU `ambientocclusion` integrator support.
+  - `Integrator "ambientocclusion"` now selects `AmbientOcclusionIntegrator`, preserving PBRT-style `cossample` and `maxdistance`.
+  - Settings can force Ambient Occlusion, Loom persists AO settings, parser coverage was added, and parity/user docs now list the new CPU integrator.

@@ -121,13 +121,14 @@
 |---|---|---|
 | `volpath` (GPU wavefront) | Implemented | Full 15-kernel wavefront path tracer with volumetric support |
 | `path` / `volpath` (CPU) | **Minimal** | `SamplerIntegrator` does direct lighting + specular bounces only; no full path tracing |
-| `simplepath` | **Missing** | |
+| `ambientocclusion` | **CPU implementation** | Dedicated CPU AO integrator with PBRT-style `cossample` and `maxdistance`; returns white visibility weighted by cosine or uniform hemisphere sampling |
+| `simplepath` | **CPU implementation** | Dedicated CPU SimplePath integrator with PBRT-style `samplelights` and `samplebsdf` toggles, direct light sampling without MIS, emissive/infinite-light handling for specular or no-light-sampling paths, and uniform fallback direction sampling when BSDF sampling is disabled |
 | `bdpt` | **CPU implementation** | Dedicated CPU BDPT integrator is wired for requested `bdpt`; it traces camera and light subpaths, connects visible non-delta surface vertices, samples area/mesh-area/point/distant/infinite light emission, uses area-measure path PDFs, applies direct-light MIS, handles surface-hit area-light emission, and compensates GPU-normalized light spectra for CPU RGB transport. Remaining non-parity is camera endpoint PDFs/importance splats, full PBRT light endpoint APIs, and media vertices |
 | `mlt` | **Mapped to SPPM** | Metropolis light transport is not implemented; app maps requested `mlt` to GPU SPPM |
 | `lightpath` | **Mapped to SPPM** | Light tracing integrator is not implemented; app maps requested `lightpath` to GPU SPPM |
 | `sppm` | Implemented with caveat | GPU stochastic progressive photon mapping exists, but defaults/light sampling/photon launch are not fully PBRT-reference-equivalent |
 
-**Summary:** GPU wavefront path and GPU SPPM are the primary renderers. Requested `bdpt` now runs through a dedicated CPU bidirectional integrator instead of the SPPM fallback. True PBRT-equivalent MLT/LightPath are still absent.
+**Summary:** GPU wavefront path and GPU SPPM are the primary renderers. Requested `ambientocclusion`, `bdpt`, and `simplepath` now run through dedicated CPU integrators instead of generic GPU fallback behavior. True PBRT-equivalent MLT/LightPath are still absent.
 
 ---
 
@@ -273,9 +274,9 @@ Academic interest or specialized use cases. Not needed for scene compatibility.
 | Materials | 12 | 2 partial | 0 | ~90% |
 | Lights | 8 | 1 partial | 0 | ~92% |
 | Shapes | 11 | — | 1 | ~92% |
-| Cameras | 3 + DoF | — | 2 | ~75% |
+| Cameras | 3 + DoF | — | 1 | ~80% |
 | Samplers | 7 | — | 0 | 100%* |
-| Integrators | 2 GPU + 1 minimal CPU | 3 mapped | 1 | ~50% |
+| Integrators | 2 GPU + 3 CPU | 2 mapped | 0 | ~62% |
 | Textures | 12 | — | 1 | ~92% |
 | Media | 2 | 1 partial | 1 | ~60% |
 | Filters | 5 | — | 0 | 100% |
@@ -283,4 +284,4 @@ Academic interest or specialized use cases. Not needed for scene compatibility.
 
 **Overall estimated feature parity: ~80%** of PBRT v4 features that matter for rendering standard scenes.
 `*` Sampler names are covered, but exact PBRT Owen scrambling and PMJ02BN precomputed-table parity remain caveats.
-The remaining largest gaps are PBRT-exact BDPT endpoint/media parity, true MLT/LightPath, PBRT-equivalent SPPM validation, true BSSRDF subsurface, full medium queue parity, and missing camera/texture/film variants.
+The remaining largest gaps are PBRT-exact BDPT endpoint/media parity, true MLT/LightPath, PBRT-equivalent SPPM validation, true BSSRDF subsurface, full medium queue parity, and missing realistic camera/texture/film variants.
