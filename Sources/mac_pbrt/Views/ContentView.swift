@@ -921,6 +921,8 @@ struct ContentView: View {
             if samplerOverride == "halton" {
                 sampler = HaltonSampler(samplesPerPixel: samplesPerPixel,
                                         fullResolution: simd_int2(Int32(res.x), Int32(res.y)))
+            } else if samplerOverride == "sobol" {
+                sampler = SobolSampler(samplesPerPixel: samplesPerPixel, fullResolution: (res.x, res.y))
             } else if samplerOverride == "stratified" {
                 let side = max(1, Int((Float(samplesPerPixel).squareRoot()).rounded(.down)))
                 sampler = StratifiedSampler(xSamples: side, ySamples: max(1, samplesPerPixel / side))
@@ -930,6 +932,8 @@ struct ContentView: View {
                 if sceneSampler is HaltonSampler {
                     sampler = HaltonSampler(samplesPerPixel: samplesPerPixel,
                                             fullResolution: simd_int2(Int32(res.x), Int32(res.y)))
+                } else if sceneSampler is SobolSampler {
+                    sampler = SobolSampler(samplesPerPixel: samplesPerPixel, fullResolution: (res.x, res.y))
                 } else if sceneSampler is StratifiedSampler {
                     sampler = sceneSampler
                 } else {

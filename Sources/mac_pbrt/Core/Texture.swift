@@ -82,6 +82,27 @@ public class MixTexture<T>: Texture<T> {
     }
 }
 
+public class DirectionMixTexture<T>: Texture<T> {
+    public let tex1: Texture<T>
+    public let tex2: Texture<T>
+    public let dir: Vector3f
+    private let lerp: (T, T, Float) -> T
+
+    public init(tex1: Texture<T>, tex2: Texture<T>, dir: Vector3f, lerp: @escaping (T, T, Float) -> T) {
+        self.tex1 = tex1
+        self.tex2 = tex2
+        self.dir = dir.lengthSquared > 0 ? dir.normalized() : Vector3f(0, 1, 0)
+        self.lerp = lerp
+        super.init()
+    }
+
+    public override func evaluate(si: SurfaceInteraction) -> T {
+        let n = si.base.n
+        let amount = abs(n.x * dir.x + n.y * dir.y + n.z * dir.z)
+        return lerp(tex1.evaluate(si: si), tex2.evaluate(si: si), min(max(amount, 0.0), 1.0))
+    }
+}
+
 // MARK: - Perlin Noise
 
 private let noisePermSize = 256
@@ -147,6 +168,23 @@ public func perlinNoise(_ p: Point3f) -> Float {
     return perlinNoise(p.x, p.y, p.z)
 }
 
+private func insidePolkaDot(s: Float, t: Float) -> Bool {
+    let sCell = floor(s + 0.5)
+    let tCell = floor(t + 0.5)
+
+    if perlinNoise(sCell + 0.5, tCell + 0.5, 0) > 0 {
+        let radius: Float = 0.35
+        let maxShift = 0.5 - radius
+        let sCenter = sCell + maxShift * perlinNoise(sCell + 1.5, tCell + 2.8, 0)
+        let tCenter = tCell + maxShift * perlinNoise(sCell + 4.5, tCell + 9.8, 0)
+        let ds = s - sCenter
+        let dt = t - tCenter
+        return ds * ds + dt * dt < radius * radius
+    }
+
+    return false
+}
+
 public func fbm(_ p: Point3f, omega: Float, octaves: Int) -> Float {
     var sum: Float = 0, lambda: Float = 1, o: Float = 1
     for _ in 0..<octaves {
@@ -207,6 +245,71 @@ public class FBmTexture: Texture<Float> {
     }
 }
 
+public class WindyTexture: Texture<Float> {
+    public let textureToWorld: Transform
+
+    public init(textureToWorld: Transform) {
+        self.textureToWorld = textureToWorld
+        super.init()
+    }
+
+    public override func evaluate(si: SurfaceInteraction) -> Float {
+        let p = textureToWorld.inverse().apply(si.base.p)
+        let windStrength = fbm(Point3f(0.1 * p.x, 0.1 * p.y, 0.1 * p.z), omega: 0.5, octaves: 3)
+        let waveHeight = fbm(p, omega: 0.5, octaves: 6)
+        return abs(windStrength) * waveHeight
+    }
+}
+
+private func evaluateCubicBezier(_ c0: Spectrumf, _ c1: Spectrumf, _ c2: Spectrumf, _ c3: Spectrumf, _ t: Float) -> Spectrumf {
+    let u = 1.0 - t
+    let b0 = u * u * u
+    let b1 = 3.0 * u * u * t
+    let b2 = 3.0 * u * t * t
+    let b3 = t * t * t
+    return c0 * b0 + c1 * b1 + c2 * b2 + c3 * b3
+}
+
+public class MarbleTexture: Texture<Spectrumf> {
+    public let textureToWorld: Transform
+    public let octaves: Int
+    public let omega: Float
+    public let scale: Float
+    public let variation: Float
+
+    private let colors: [Spectrumf] = [
+        Spectrumf(values: [0.58, 0.58, 0.60, 1.0]),
+        Spectrumf(values: [0.58, 0.58, 0.60, 1.0]),
+        Spectrumf(values: [0.58, 0.58, 0.60, 1.0]),
+        Spectrumf(values: [0.50, 0.50, 0.50, 1.0]),
+        Spectrumf(values: [0.60, 0.59, 0.58, 1.0]),
+        Spectrumf(values: [0.58, 0.58, 0.60, 1.0]),
+        Spectrumf(values: [0.58, 0.58, 0.60, 1.0]),
+        Spectrumf(values: [0.20, 0.20, 0.33, 1.0]),
+        Spectrumf(values: [0.58, 0.58, 0.60, 1.0])
+    ]
+
+    public init(textureToWorld: Transform, octaves: Int = 8, omega: Float = 0.5, scale: Float = 1.0, variation: Float = 0.2) {
+        self.textureToWorld = textureToWorld
+        self.octaves = octaves
+        self.omega = omega
+        self.scale = scale
+        self.variation = variation
+        super.init()
+    }
+
+    public override func evaluate(si: SurfaceInteraction) -> Spectrumf {
+        var p = textureToWorld.inverse().apply(si.base.p)
+        p = Point3f(scale * p.x, scale * p.y, scale * p.z)
+        let marble = p.y + variation * fbm(p, omega: omega, octaves: octaves)
+        var t = 0.5 + 0.5 * sin(marble)
+        let segmentCount = colors.count - 3
+        let first = min(Int(floor(t * Float(segmentCount))), segmentCount - 1)
+        t = t * Float(segmentCount) - Float(first)
+        return evaluateCubicBezier(colors[first], colors[first + 1], colors[first + 2], colors[first + 3], t) * 1.5
+    }
+}
+
 public class CheckerboardTexture<T>: Texture<T> {
     public let mapping: TextureMapping2D
     public let tex1: Texture<T>
@@ -226,6 +329,43 @@ public class CheckerboardTexture<T>: Texture<T> {
         } else {
             return tex2.evaluate(si: si)
         }
+    }
+}
+
+public class Checkerboard3DTexture<T>: Texture<T> {
+    public let textureToWorld: Transform
+    public let tex1: Texture<T>
+    public let tex2: Texture<T>
+    
+    public init(textureToWorld: Transform, tex1: Texture<T>, tex2: Texture<T>) {
+        self.textureToWorld = textureToWorld
+        self.tex1 = tex1
+        self.tex2 = tex2
+        super.init()
+    }
+    
+    public override func evaluate(si: SurfaceInteraction) -> T {
+        let p = textureToWorld.inverse().apply(si.base.p)
+        let sum = Int(floor(p.x)) + Int(floor(p.y)) + Int(floor(p.z))
+        return sum % 2 == 0 ? tex1.evaluate(si: si) : tex2.evaluate(si: si)
+    }
+}
+
+public class DotsTexture<T>: Texture<T> {
+    public let mapping: TextureMapping2D
+    public let inside: Texture<T>
+    public let outside: Texture<T>
+
+    public init(mapping: TextureMapping2D, inside: Texture<T>, outside: Texture<T>) {
+        self.mapping = mapping
+        self.inside = inside
+        self.outside = outside
+        super.init()
+    }
+
+    public override func evaluate(si: SurfaceInteraction) -> T {
+        let st = mapping.map(si: si)
+        return insidePolkaDot(s: st.s, t: st.t) ? inside.evaluate(si: si) : outside.evaluate(si: si)
     }
 }
 

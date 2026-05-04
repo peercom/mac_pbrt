@@ -194,6 +194,8 @@ enum MainLoader {
             } else if samplerOverrideSetting == "halton" {
                 sampler = HaltonSampler(samplesPerPixel: samplesPerPixel,
                                         fullResolution: simd_int2(Int32(res.x), Int32(res.y)))
+            } else if samplerOverrideSetting == "sobol" {
+                sampler = SobolSampler(samplesPerPixel: samplesPerPixel, fullResolution: (res.x, res.y))
             } else if samplerOverrideSetting == "stratified" {
                 let side = max(1, Int((Float(samplesPerPixel).squareRoot()).rounded(.down)))
                 sampler = StratifiedSampler(xSamples: side, ySamples: max(1, samplesPerPixel / side))

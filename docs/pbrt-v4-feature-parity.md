@@ -106,13 +106,13 @@
 |---|---|---|
 | `independent` | Implemented | Uniform random |
 | `halton` | Implemented | Low-discrepancy Halton sequence |
-| `sobol` | **Aliased** | Parsed but silently replaced with `HaltonSampler` (with warning) |
+| `sobol` | Implemented with caveat | CPU Sobol digital-net sampler with per-pixel scrambling; not PBRT's full padded/Owen-scrambled Sobol family |
 | `stratified` | Implemented | CPU jittered-grid sampler with `xsamples`, `ysamples`, and `jitter`; GPU wavefront still uses its native sampling path |
 | `pmj02bn` | **Missing** | Falls back to `IndependentSampler` |
 | `paddedsobol` | **Missing** | Falls back to `IndependentSampler` |
 | `zsobol` | **Missing** | Falls back to `IndependentSampler` |
 
-**Summary:** 3 samplers implemented, 1 aliased, 3 missing (all fall back gracefully).
+**Summary:** 4 samplers implemented, 0 aliased, 3 missing (all fall back gracefully).
 
 ---
 
@@ -139,18 +139,18 @@
 | `imagemap` | Implemented | Implemented | MIPMap filtering, GPU texture cache (768 MB) |
 | `constant` | Implemented | Implemented | |
 | `scale` | Implemented | Implemented | |
-| `checkerboard` | Implemented | Implemented | 2D only; 3D variant not implemented |
+| `directionmix` | Implemented | Implemented | Interpolates between two textures by `abs(dot(n, dir))` |
+| `checkerboard` | Implemented | Implemented | 2D UV and 3D world-space variants supported |
 | `mix` | Implemented | Implemented | Lerp between two textures |
 | `fbm` | — | Implemented | Float only (no spectrum variant) |
 | `wrinkled` | — | Implemented | Float only (no spectrum variant) |
 | `bilerp` | Implemented | Implemented | CPU-evaluated bilerp texture support; GPU path consumes it via existing texture baking/upload flow |
-| `marble` | **Missing** | **Missing** | |
-| `windy` | **Missing** | **Missing** | |
-| `dots` | **Missing** | **Missing** | |
-| `uv` | **Missing** | **Missing** | |
+| `dots` | Implemented | Implemented | 2D polka-dot texture; GPU path consumes it via existing procedural baking/upload flow |
+| `marble` | Implemented | — | Spectrum-only PBRT texture; 3D noise/sine spline evaluated on CPU and consumed by GPU baking/upload |
+| `windy` | — | Implemented | Float-only PBRT texture; 3D FBm wind/wave product evaluated on CPU and consumed by GPU baking/upload |
 | `ptex` | **Missing** | **Missing** | Per-face texture (Ptex library) |
 
-**Summary:** 8 texture types implemented (6 full, 2 float-only). 5 missing.
+**Summary:** 12 PBRT v4 texture types implemented (8 full, 3 float-only, 1 spectrum-only). 1 missing.
 
 ---
 
@@ -224,7 +224,7 @@ These fixes unlock many existing PBRT v4 scenes with minimal code changes.
 | ~~Fix DoF parsing~~ | ~~High~~ | ~~Very Low~~ | **Done.** Parser now reads `lensradius`/`focaldistance` from camera params. Also wired through Loom format. |
 | ~~Wire up plastic material~~ | ~~High~~ | ~~Very Low~~ | **Done.** Added `"plastic"` case to `SceneBuilder.makeMaterial()` with `Kd`/`reflectance` fallback, `Ks`, `roughness`. |
 | ~~Spatially varying mix material on GPU~~ | ~~High~~ | ~~Medium~~ | **Done.** GPU mix-material selection now samples the amount texture at the hit UV in wavefront and SPPM paths. Exact PBRT combined-BSDF evaluation remains a smaller material-model caveat. |
-| **Sobol sampler** | Medium | Medium | Replace Halton alias with a proper Sobol sequence. Requires Sobol direction vectors and scrambling. Benefits convergence for many-sample renders. |
+| ~~Sobol sampler~~ | ~~Medium~~ | ~~Medium~~ | **Done.** `Sampler "sobol"` now instantiates a Sobol digital-net sampler instead of the Halton alias. Remaining sampler gaps are PBRT's PMJ/padded/z-Sobol variants and exact Owen-scrambling parity. |
 | **True PBRT BSSRDF subsurface** | Medium | High | Replace the current spectral layered approximation with PBRT-style BSSRDF/probe-ray subsurface scattering. |
 
 ### Tier 2 — Medium Impact, Medium Effort
@@ -234,7 +234,7 @@ Common in complex scenes; improves compatibility with the broader PBRT v4 scene 
 | Feature | Impact | Effort | Details |
 |---|---|---|---|
 | ~~Stratified sampler~~ | ~~Medium~~ | ~~Low~~ | **Done.** CPU sampler supports jittered `xsamples`/`ysamples`; GPU wavefront retains its existing native sampler path. |
-| Missing procedural textures | Low | Low-Med | `marble`, `dots`, `windy`, `uv` — mostly noise-based; can be evaluated on CPU and baked to image textures for GPU. |
+| Ptex texture support | Low | High | `ptex` remains absent; requires per-face texture storage/lookup and likely a Ptex dependency or compatible loader. |
 | Portal light parity pass | Medium | High | Portal sampling exists; remaining work is PBRT-equivalent estimator/MIS validation in all environment-light contexts. |
 | Animated transforms / motion blur | Medium | High | Requires `AnimatedTransform` with time interpolation, per-ray time sampling, and rebuilding acceleration structures or using motion keys. |
 
@@ -275,9 +275,9 @@ Academic interest or specialized use cases. Not needed for scene compatibility.
 | Lights | 8 | 1 partial | 0 | ~92% |
 | Shapes | 11 | — | 1 | ~92% |
 | Cameras | 3 + DoF | — | 2 | ~75% |
-| Samplers | 3 | 1 | 3 | ~43% |
+| Samplers | 4 | — | 3 | ~57% |
 | Integrators | 2 GPU + 1 minimal CPU | 3 mapped | 1 | ~50% |
-| Textures | 8 | — | 5 | ~62% |
+| Textures | 12 | — | 1 | ~92% |
 | Media | 2 | 1 partial | 1 | ~60% |
 | Filters | 5 | — | 0 | 100% |
 | Film | Core done | — | 3 | ~60% |

@@ -637,7 +637,14 @@ public class SceneBuilder {
         } else if texClass == "checkerboard" {
             let tex1 = getSpectrumTexture(name: "tex1", params: params, defaultVal: Spectrumf(constant: 1.0))
             let tex2 = getSpectrumTexture(name: "tex2", params: params, defaultVal: Spectrumf(constant: 0.0))
+            if (params["dimension"] as? Int) == 3 {
+                return Checkerboard3DTexture<Spectrumf>(textureToWorld: state.graphicsState.currentTransform, tex1: tex1, tex2: tex2)
+            }
             return CheckerboardTexture<Spectrumf>(mapping: mapping, tex1: tex1, tex2: tex2)
+        } else if texClass == "dots" {
+            let inside = getSpectrumTexture(name: "inside", params: params, defaultVal: Spectrumf(constant: 1.0))
+            let outside = getSpectrumTexture(name: "outside", params: params, defaultVal: Spectrumf(constant: 0.0))
+            return DotsTexture<Spectrumf>(mapping: mapping, inside: inside, outside: outside)
         } else if texClass == "bilerp" {
             let v00 = (params["v00"] as? Spectrumf) ?? Spectrumf(constant: 0.0)
             let v01 = (params["v01"] as? Spectrumf) ?? Spectrumf(constant: 1.0)
@@ -658,6 +665,19 @@ public class SceneBuilder {
             return MixTexture<Spectrumf>(tex1: tex1, tex2: tex2, amount: amount, lerp: { t1, t2, a in
                 t1 * (1.0 - a) + t2 * a
             })
+        } else if texClass == "directionmix" {
+            let tex1 = getSpectrumTexture(name: "tex1", params: params, defaultVal: Spectrumf(constant: 0.0))
+            let tex2 = getSpectrumTexture(name: "tex2", params: params, defaultVal: Spectrumf(constant: 1.0))
+            let dir = (params["dir"] as? Vector3f) ?? Vector3f(0, 1, 0)
+            return DirectionMixTexture<Spectrumf>(tex1: tex1, tex2: tex2, dir: dir, lerp: { t1, t2, a in
+                t1 * (1.0 - a) + t2 * a
+            })
+        } else if texClass == "marble" {
+            let octaves = (params["octaves"] as? Int) ?? 8
+            let roughness = (params["roughness"] as? Float) ?? 0.5
+            let scale = (params["scale"] as? Float) ?? 1.0
+            let variation = (params["variation"] as? Float) ?? 0.2
+            return MarbleTexture(textureToWorld: state.graphicsState.currentTransform, octaves: octaves, omega: roughness, scale: scale, variation: variation)
         }
         warnUnimplemented("Spectrum Texture '\(texClass)'")
         return ConstantTexture(value: Spectrumf(constant: 0.5))
@@ -694,7 +714,14 @@ public class SceneBuilder {
         } else if texClass == "checkerboard" {
             let tex1 = getFloatTexture(name: "tex1", params: params, defaultVal: 1.0)
             let tex2 = getFloatTexture(name: "tex2", params: params, defaultVal: 0.0)
+            if (params["dimension"] as? Int) == 3 {
+                return Checkerboard3DTexture<Float>(textureToWorld: state.graphicsState.currentTransform, tex1: tex1, tex2: tex2)
+            }
             return CheckerboardTexture<Float>(mapping: mapping, tex1: tex1, tex2: tex2)
+        } else if texClass == "dots" {
+            let inside = getFloatTexture(name: "inside", params: params, defaultVal: 1.0)
+            let outside = getFloatTexture(name: "outside", params: params, defaultVal: 0.0)
+            return DotsTexture<Float>(mapping: mapping, inside: inside, outside: outside)
         } else if texClass == "bilerp" {
             let v00 = (params["v00"] as? Float) ?? 0.0
             let v01 = (params["v01"] as? Float) ?? 1.0
@@ -715,6 +742,13 @@ public class SceneBuilder {
             return MixTexture<Float>(tex1: tex1, tex2: tex2, amount: amount, lerp: { t1, t2, a in
                 t1 * (1.0 - a) + t2 * a
             })
+        } else if texClass == "directionmix" {
+            let tex1 = getFloatTexture(name: "tex1", params: params, defaultVal: 0.0)
+            let tex2 = getFloatTexture(name: "tex2", params: params, defaultVal: 1.0)
+            let dir = (params["dir"] as? Vector3f) ?? Vector3f(0, 1, 0)
+            return DirectionMixTexture<Float>(tex1: tex1, tex2: tex2, dir: dir, lerp: { t1, t2, a in
+                t1 * (1.0 - a) + t2 * a
+            })
         } else if texClass == "wrinkled" {
             let octaves = (params["octaves"] as? Int) ?? 8
             let roughness = (params["roughness"] as? Float) ?? 0.5
@@ -723,6 +757,8 @@ public class SceneBuilder {
             let octaves = (params["octaves"] as? Int) ?? 8
             let roughness = (params["roughness"] as? Float) ?? 0.5
             return FBmTexture(textureToWorld: state.graphicsState.currentTransform, octaves: octaves, omega: roughness)
+        } else if texClass == "windy" {
+            return WindyTexture(textureToWorld: state.graphicsState.currentTransform)
         }
         warnUnimplemented("Float Texture '\(texClass)'")
         return ConstantTexture(value: 1.0)
@@ -1376,12 +1412,15 @@ public class SceneBuilder {
     
     public func makeSampler(name: String, params: [String: Any]) {
         let pixelsamples = (params["pixelsamples"] as? Int) ?? 16
-        if name == "halton" || name == "sobol" {
+        if name == "halton" {
             // Usually pbrt has full resolution, we can fall back to 1920x1080 if not known yet.
             // The Integrator or SceneBuilder might want to update this later if Film is parsed after Sampler.
             let fullRes = simd_int2(1920, 1080)
             self.sampler = HaltonSampler(samplesPerPixel: pixelsamples, fullResolution: fullRes)
-            print("Configured \(name == "sobol" ? "HaltonSampler (aliased from Sobol)" : "HaltonSampler") with \(pixelsamples) samples per pixel.")
+            print("Configured HaltonSampler with \(pixelsamples) samples per pixel.")
+        } else if name == "sobol" {
+            self.sampler = SobolSampler(samplesPerPixel: pixelsamples, fullResolution: (1920, 1080))
+            print("Configured SobolSampler with \(pixelsamples) samples per pixel.")
         } else if name == "stratified" {
             let defaultSide = max(1, Int((Float(pixelsamples).squareRoot()).rounded(.down)))
             let xSamples = (params["xsamples"] as? Int) ?? defaultSide

@@ -208,6 +208,11 @@ Largest remaining image-impact gaps are now:
 - SPPM exists on GPU and is wired to scene/app integrator selection, including fallback mapping for unsupported `mlt` and `lightpath` integrators.
 - BDPT exists as a dedicated CPU integrator and is selected for requested `bdpt` scenes; the most obvious dark-output issues were fixed by removing a duplicate SPP division before Film accumulation, propagating hit area-light emission through `SurfaceInteraction`, and undoing the GPU-normalized light encoding for CPU RGB transport.
 - CPU `StratifiedSampler` is now implemented for `Sampler "stratified"` scenes with `xsamples`, `ysamples`, and `jitter`; the CPU render loop now advances samplers per pixel sample, which also lets CPU Halton move between samples.
+- CPU `SobolSampler` is now implemented for `Sampler "sobol"` scenes instead of aliasing Sobol to Halton.
+- 3D checkerboard textures are now parsed and evaluated for both float and spectrum texture declarations using `integer dimension [3]`.
+- `directionmix` textures are now parsed and evaluated for both float and spectrum texture declarations.
+- `dots` textures are now parsed and evaluated for both float and spectrum texture declarations using PBRT-style cell noise, dot presence, and dot-center offsets.
+- `windy` float textures and `marble` spectrum textures are now parsed and evaluated with PBRT-style 3D noise formulas.
 
 ## Updated Priority List
 - [x] 1. Finalize and verify PBRT-equivalent film/export semantics after transitional scale removal. *(COMPLETED)*
@@ -221,6 +226,11 @@ Largest remaining image-impact gaps are now:
 - [x] 15. Preserve and evaluate measured-BSDF spectral tensors at render wavelengths. *(COMPLETED)*
 - [x] 18. Evaluate spatially varying GPU mix-material amount textures per hit. *(COMPLETED)*
 - [x] 19. Implement CPU stratified sampler parsing and per-sample sampler advancement. *(COMPLETED)*
+- [x] 20. Replace the `sobol` sampler alias with a real CPU Sobol sampler. *(COMPLETED)*
+- [x] 21. Support PBRT 3D checkerboard textures for float and spectrum texture declarations. *(COMPLETED)*
+- [x] 22. Support PBRT `directionmix` textures for float and spectrum texture declarations. *(COMPLETED)*
+- [x] 23. Support PBRT `dots` textures for float and spectrum texture declarations. *(COMPLETED)*
+- [x] 24. Support PBRT `windy` float and `marble` spectrum procedural textures. *(COMPLETED)*
 
 **Remaining Unfinished Parity Tasks:**
 - [ ] 8. Close remaining medium transport parity gaps (phase functions, queue contracts, and fallback delta/null tracking paths).
@@ -771,3 +781,23 @@ Goal: eliminate transitional output calibration and match PBRT film/output behav
   - BDPT follow-up: fixed duplicate SPP averaging, included light-position density in first light-subpath PDF accounting, added direct-light BSDF/light power-heuristic MIS, kept delta-light first surface vertices connectible, propagated area-light emission on surface hits, compensated CPU BDPT for GPU-normalized light spectra, disabled the provisional non-reference camera-endpoint splat, and exposed mesh area lights to the CPU light sampler.
   - Marked GPU SPPM as implemented with remaining parity gaps around scene-radius plumbing, defaults, photon/light sampling, and regression validation.
   - Refreshed media/subsurface wording to reflect current spectral delta/null tracking and layered subsurface approximation while keeping true PBRT medium/BSSRDF queue parity open.
+- 2026-05-04: Added 3D checkerboard texture support.
+  - `Texture "..." "checkerboard"` now honors `integer dimension [3]` for float and spectrum textures.
+  - The new CPU texture evaluates parity from integer cells in texture/world space instead of reusing the 2D UV checkerboard path.
+  - Build: Debug `xcodebuild` succeeds; focused `TextureTests` execution is blocked locally because the test target deployment target is macOS 26.4 while this machine reports macOS 26.2.
+- 2026-05-04: Added `directionmix` texture support.
+  - `Texture "..." "directionmix"` now honors `tex1`, `tex2`, and `vector dir` for float and spectrum textures.
+  - The parity table now includes `directionmix`, which is present in PBRT-v4's file-format texture implementation list, and no longer counts `uv` as a PBRT-v4 texture gap.
+  - Build: Debug `xcodebuild` succeeds.
+- 2026-05-04: Added `dots` texture support.
+  - `Texture "..." "dots"` now honors `inside` and `outside` for float and spectrum textures.
+  - The dot placement follows PBRT-v4's `InsidePolkaDot` structure: integer UV cells, procedural noise-gated dot presence, radius `0.35`, and noise-offset dot centers.
+  - Build: Debug `xcodebuild` succeeds.
+- 2026-05-04: Added `windy` and `marble` texture support.
+  - `Texture "..." "windy"` now evaluates PBRT's float-only 3D FBm wind-strength and wave-height product.
+  - `Texture "..." "marble"` now evaluates PBRT's spectrum-only 3D scaled FBm/sine marble spline with `octaves`, `roughness`, `scale`, and `variation`.
+  - Build: Debug and Release `xcodebuild` succeed.
+- 2026-05-04: Added CPU Sobol sampler support.
+  - `Sampler "sobol"` now creates `SobolSampler` instead of aliasing to `HaltonSampler`.
+  - The sampler uses Sobol direction numbers for the renderer's early sample dimensions plus deterministic per-pixel scrambling, and is preserved by app sampler overrides and Loom serialization.
+  - Remaining sampler parity gaps are PBRT's `pmj02bn`, `paddedsobol`, and `zsobol` variants plus exact Owen-scrambling parity.

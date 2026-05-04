@@ -302,7 +302,7 @@ Perspective (with depth of field and motion blur), orthographic, spherical.
 
 ### Samplers
 
-Independent, Halton. Sobol and Stratified are parsed but fall back to Halton and Independent respectively.
+Independent, Halton, Sobol, and Stratified are parsed. Sobol and Stratified are CPU samplers; GPU rendering keeps its native sampler path.
 
 ### Media
 

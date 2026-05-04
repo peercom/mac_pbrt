@@ -101,6 +101,8 @@ struct SamplerSettingsView: View {
                 Text("Use Scene Default").tag("scene")
                 Text("Independent").tag("independent")
                 Text("Halton").tag("halton")
+                Text("Sobol").tag("sobol")
+                Text("Stratified").tag("stratified")
             }
             .pickerStyle(.menu)
 

@@ -1111,7 +1111,11 @@ enum HelpContent {
                 ```
                 Uniform random samples. Simple but slower to converge.
 
-                **Sobol**: Parsed but aliased to Halton internally.
+                **Sobol**:
+                ```
+                Sampler "sobol" "integer pixelsamples" [64]
+                ```
+                Low-discrepancy Sobol samples with deterministic per-pixel scrambling.
 
                 The sampler can be overridden in Settings > Sampler without editing the \
                 scene file.
@@ -1525,8 +1529,7 @@ enum HelpContent {
                 - **Realistic camera** and **fisheye camera** models
                 - **Bidirectional path tracing / MLT / VCM** (mapped to SPPM)
                 - **NURBS** surfaces
-                - **Sobol sampler** (aliased to Halton)
-                - **Stratified sampler** (falls back to Independent)
+                - **PMJ / padded Sobol / z-Sobol sampler variants**
                 - **NanoVDB** volumes (uniformgrid is supported)
 
                 The app logs warnings for unrecognized or unsupported directives during \

@@ -134,8 +134,8 @@ Quick reference for domain-specific abbreviations, variable names, and rendering
 | Term | Definition |
 |------|-----------|
 | **Halton** | Low-discrepancy quasi-random sequence using radical-inverse functions in prime bases. `HaltonSampler.swift`. Primary sampler for both CPU and GPU paths. |
-| **Sobol** | Sobol' quasi-random sequence — parsed from scene files but aliased to Halton in `SceneBuilder`. |
-| **stratified** | Stratified (jittered grid) sampler — falls back to `IndependentSampler` in this codebase. |
+| **Sobol** | Sobol' quasi-random digital-net sequence. `SobolSampler` handles CPU `Sampler "sobol"` declarations with per-pixel scrambling. |
+| **stratified** | Stratified (jittered grid) sampler. `StratifiedSampler` supports CPU `xsamples`, `ysamples`, and optional jitter. |
 | **low-discrepancy** | Sequences that fill the sample space more uniformly than pure random. Halton and Sobol are examples. |
 | **radical inverse** | Core operation for Halton sequences: reverses the digits of an integer in a given base to produce a [0,1) value. `RadicalInverse(baseIndex:a:)` in `HaltonSampler.swift`. |
 | **PCG32** | Permuted Congruential Generator — fast 32-bit RNG used on GPU. `struct RNG { state, inc }`, `pcg32_random_r()`, `init_rng()` in `Kernels.metal`. |
@@ -182,6 +182,11 @@ Quick reference for domain-specific abbreviations, variable names, and rendering
 | **ImageTexture** | File-backed texture using a MIPMap. `Texture.swift`. GPU textures are uploaded to a Metal texture array (768 MB cache). |
 | **wrap mode** | Texture edge behavior: `.repeatMode`, `.black`, `.clamp`. `ImageWrapMode` in `MIPMap.swift`. |
 | **su / sv / du / dv** | UV texture mapping parameters: scale (su, sv) and offset (du, dv). `UVMapping2D` in `Texture.swift`. |
+| **checkerboard** | Procedural alternating-cell texture. `CheckerboardTexture` handles 2D UV mapping; `Checkerboard3DTexture` handles PBRT `integer dimension [3]` declarations. |
+| **directionmix** | Procedural texture that interpolates between two child textures using `abs(dot(surfaceNormal, dir))`. `DirectionMixTexture` in `Texture.swift`. |
+| **dots** | 2D procedural polka-dot texture with noise-gated dot cells and jittered dot centers. `DotsTexture` in `Texture.swift`. |
+| **windy** | Float-only 3D procedural texture using PBRT's FBm wind-strength and wave-height product. `WindyTexture` in `Texture.swift`. |
+| **marble** | Spectrum-only 3D procedural texture using PBRT's scaled FBm/sine marble spline. `MarbleTexture` in `Texture.swift`. |
 | **bilinear** | 2×2 weighted average interpolation between texels. |
 | **trilinear** | Bilinear interpolation on two adjacent MIP levels, then linearly blended by level. |
 | **anisotropic** | Texture filtering that accounts for elongated pixel footprints (non-square projected texels). |

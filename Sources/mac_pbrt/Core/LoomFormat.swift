@@ -605,6 +605,9 @@ public class LoomWriter {
             if sampler is HaltonSampler {
                 w.writeUInt32(1) // halton
                 w.writeUInt32(UInt32(sampler.samplesPerPixel))
+            } else if sampler is SobolSampler {
+                w.writeUInt32(2) // sobol
+                w.writeUInt32(UInt32(sampler.samplesPerPixel))
             } else {
                 w.writeUInt32(0) // independent
                 w.writeUInt32(UInt32(sampler.samplesPerPixel))
@@ -1299,6 +1302,7 @@ public class LoomReader {
         let spp = Int(r.readUInt32())
         switch type {
         case 1: builder.sampler = HaltonSampler(samplesPerPixel: spp, fullResolution: simd_int2(1, 1))
+        case 2: builder.sampler = SobolSampler(samplesPerPixel: spp, fullResolution: (1, 1))
         default: builder.sampler = IndependentSampler(samplesPerPixel: spp)
         }
     }
