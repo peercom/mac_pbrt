@@ -325,7 +325,14 @@ public class PBRTParser {
         let transform = state.cameraTransform.inverse()
         
         let aspectRatio = Float(state.filmResolution.x) / Float(state.filmResolution.y)
-        let screenWindow = Bounds3f(Point3f(-aspectRatio, -1, 0), Point3f(aspectRatio, 1, 0))
+        let defaultScreenWindow: Bounds3f
+        if aspectRatio > 1.0 {
+            defaultScreenWindow = Bounds3f(Point3f(-aspectRatio, -1, 0), Point3f(aspectRatio, 1, 0))
+        } else {
+            let invAspect = 1.0 / max(1e-6, aspectRatio)
+            defaultScreenWindow = Bounds3f(Point3f(-1, -invAspect, 0), Point3f(1, invAspect, 0))
+        }
+        let screenWindow = state.screenWindow ?? defaultScreenWindow
         let camera: Camera
         
         print("[Parser] cameraType is: '\(state.cameraType)'")
@@ -378,6 +385,7 @@ public class PBRTParser {
             let cameraParams = parseParamList()
             state.cameraType = type
             state.cameraTransform = state.graphicsState.currentTransform
+            state.namedCoordinateSystems["camera"] = state.cameraTransform
             if let fov = cameraParams["fov"] as? Float {
                 state.fov = fov
             }
@@ -399,10 +407,17 @@ public class PBRTParser {
             if let fd = cameraParams["focaldistance"] as? Float {
                 state.focalDistance = fd
             }
+            if let screen = cameraParams["screenwindow"] as? [Float], screen.count >= 4 {
+                state.screenWindow = Bounds3f(Point3f(screen[0], screen[2], 0),
+                                              Point3f(screen[1], screen[3], 0))
+            }
             
         case "Film":
-            let _ = parseString() // e.g., "image"
+            let filmType = parseString()
             let params = parseParamList()
+            if !filmType.isEmpty {
+                state.filmSettings.typeName = filmType.lowercased()
+            }
             
             if let override = overrideResolution {
                 state.filmResolution = override
@@ -413,6 +428,12 @@ public class PBRTParser {
                 if let y = params["yresolution"] as? Int {
                     state.filmResolution.y = y
                 }
+            }
+            if let filename = params["filename"] as? String, !filename.isEmpty {
+                state.filmSettings.filename = filename
+            }
+            if let diagonal = params["diagonal"] as? Float, diagonal > 0 {
+                state.filmSettings.diagonal = diagonal
             }
             if let iso = params["iso"] as? Float, iso > 0 {
                 state.filmSensorSettings.iso = iso
@@ -429,6 +450,10 @@ public class PBRTParser {
             if let maxComponent = params["maxcomponentvalue"] as? Float, maxComponent > 0 {
                 state.filmSensorSettings.maxComponentValue = maxComponent
             }
+            if let crop = params["cropwindow"] as? [Float], crop.count >= 4 {
+                state.filmCropWindow = FilmCropWindow(xMin: crop[0], xMax: crop[1],
+                                                      yMin: crop[2], yMax: crop[3])
+            }
             
         case "LookAt":
             let ex = parseFloat(), ey = parseFloat(), ez = parseFloat()
@@ -441,6 +466,7 @@ public class PBRTParser {
         case "WorldBegin":
             inWorldBlock = true
             state.graphicsState.currentTransform = Transform()
+            state.namedCoordinateSystems["world"] = Transform()
             
         // World Block
         case "AttributeBegin":
@@ -593,7 +619,7 @@ public class PBRTParser {
             let params = parseParamList()
             builder.makeSampler(name: name, params: params)
             
-        case "PixelFilter":
+        case "Filter", "PixelFilter":
             var name = ""
             if let next = lexer.peekToken(), case .string = next {
                 name = parseString()
@@ -640,13 +666,26 @@ public class PBRTParser {
             }
             builder.warnUnimplemented("\(directive) '\(name)'")
             
+        case "CoordinateSystem":
+            var name = ""
+            if let next = lexer.peekToken(), case .string = next {
+                name = parseString()
+            }
+            if !name.isEmpty {
+                state.namedCoordinateSystems[name] = state.graphicsState.currentTransform
+            }
+
         case "CoordSysTransform":
             var name = ""
             if let next = lexer.peekToken(), case .string = next {
                 name = parseString()
             }
-            if name == "camera" {
+            if name == "world" {
+                state.graphicsState.currentTransform = Transform()
+            } else if name == "camera" {
                 state.graphicsState.currentTransform = state.cameraTransform
+            } else if let transform = state.namedCoordinateSystems[name] {
+                state.graphicsState.currentTransform = transform
             } else {
                 builder.warnUnimplemented("\(directive) '\(name)'")
             }

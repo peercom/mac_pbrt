@@ -38,13 +38,17 @@ public class ParserState {
     public var cameraTransform: Transform = Transform()
     public var cameraMediumName: String = ""
     public var sphericalMapping: String = "equalarea"
+    public var namedCoordinateSystems: [String: Transform] = ["world": Transform()]
     public var shutterOpen: Float = 0.0
     public var shutterClose: Float = 1.0
     public var fov: Float = 90.0
     public var lensRadius: Float = 0.0
     public var focalDistance: Float = 1e6  // essentially infinity = pinhole default
+    public var screenWindow: Bounds3f?
     public var filmResolution: (x: Int, y: Int) = (400, 300)
+    public var filmSettings: FilmSettings = FilmSettings()
     public var filmSensorSettings: FilmSensorSettings = FilmSensorSettings()
+    public var filmCropWindow: FilmCropWindow = .full
     public var lookAt: (eye: Point3f, look: Point3f, up: Vector3f) = (Point3f(0, 0, 0), Point3f(0, 0, 1), Vector3f(0, 1, 0))
     
     public init() {

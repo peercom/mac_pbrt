@@ -42,7 +42,7 @@
 | `diffusetransmission` | Implemented | 11 | Lambertian reflection/transmission branch |
 | `measured` | Implemented | 12 | Loads RGL `.bsdf`; spectral `_spec.bsdf` tensors are evaluated at active render wavelengths on GPU |
 
-**Summary:** Core PBRT v4 materials are GPU-supported. Remaining material parity caveats are true BSSRDF subsurface and exact non-stochastic `mix` BSDF evaluation.
+**Summary:** Core PBRT v4 materials are GPU-supported, including GPU tangent-space `normalmap` perturbation. Remaining material parity caveats are true BSSRDF subsurface and exact non-stochastic `mix` BSDF evaluation.
 
 ---
 
@@ -89,8 +89,8 @@
 
 | PBRT v4 Camera | Status | Notes |
 |---|---|---|
-| `perspective` | Implemented | GPU + CPU paths |
-| `orthographic` | Implemented | GPU + CPU paths |
+| `perspective` | Implemented | GPU + CPU paths; supports PBRT `screenwindow` and PBRT landscape/portrait default screen-window mapping |
+| `orthographic` | Implemented | GPU + CPU paths; supports PBRT `screenwindow` and PBRT landscape/portrait default screen-window mapping |
 | `spherical` | Implemented | PBRT v4 default equal-area mapping plus explicit `mapping "equirectangular"` |
 | Depth of Field | Implemented | `lensradius`/`focaldistance` parsed from camera params and passed through to GPU thin-lens DoF |
 | `realistic` | **Missing** | Lens-element simulation not implemented |
@@ -158,12 +158,12 @@
 
 | PBRT v4 Medium | Status | Notes |
 |---|---|---|
-| `homogeneous` | Implemented | Delta tracking on GPU, absorption + scattering |
-| `uniformgrid` | Implemented | `GridMedium` → 3D texture + null-collision delta tracking |
+| `homogeneous` | Implemented | Delta tracking on GPU, absorption + scattering; queued medium pass now handles both surface-hit and escaped-ray segments; queued surface shadow rays carry finite homogeneous Beer transmittance |
+| `uniformgrid` | Implemented | `GridMedium` → 3D texture + null-collision delta tracking; fallback grid scatter events now spawn phase-scattered continuation rays instead of dropping paths |
 | `nanovdb` | Partial | Parser/loader path exists for NanoVDB-style grids, but PBRT-equivalent sparse NanoVDB feature coverage remains incomplete |
 | `cloud` | **Missing** | Cloud medium (PBRT v4 extension) |
 
-**Summary:** Homogeneous and grid media work on GPU, but full PBRT wavefront medium scatter queue parity is still incomplete.
+**Summary:** Homogeneous and grid media work on GPU with a dedicated medium queue for active rays, including escaped-ray medium segments. Finite queued surface direct-light shadows now attenuate through the current homogeneous medium. Full PBRT `MediumScatterWorkItem` parity is still incomplete for exact MIS/PDF bookkeeping and boundary-aware medium shadow traversal across every volumetric path.
 
 ---
 
@@ -179,7 +179,7 @@
 | `mitchell` | Implemented |
 | `sinc` (Lanczos) | Implemented |
 
-All five PBRT v4 filters are implemented.
+All five PBRT v4 filters are implemented. PBRT `Filter` directives and legacy `PixelFilter` directives are both accepted.
 
 ### Film
 
@@ -189,8 +189,9 @@ All five PBRT v4 filters are implemented.
 | Color spaces | Implemented | sRGB, DCI-P3, Rec2020, ACES |
 | Tone mapping | Implemented | |
 | Spectral rendering | Implemented | D65 illuminant, 4-wavelength packets, CIE XYZ sensor |
+| Film filename / diagonal | Implemented | PBRT `Film` `filename` and physical `diagonal` are parsed, stored on `PBRTScene`, preserved in `.loom`, and used when constructing runtime film output |
 | EXR multi-channel | **Missing** | No arbitrary AOV / multi-layer EXR output |
-| Crop window | **Missing** | No pixel sub-region rendering |
+| Crop window | Implemented | PBRT `cropwindow` parses to normalized film bounds; CPU, wavefront GPU, and SPPM render cropped output while sampling full-raster camera coordinates |
 | `GBufferFilm` | **Missing** | No G-buffer output film |
 
 ---
@@ -202,14 +203,15 @@ All five PBRT v4 filters are implemented.
 | BVH (geometry) | Implemented | SAH BVH + Metal acceleration structures |
 | Light BVH | Implemented | Flux + cone clustering for importance sampling |
 | Bump mapping | Implemented | Height-map finite-difference normals in all 6 shade kernels |
-| Alpha cutout | Implemented | GPU intersection kernels discard hits below alpha threshold |
+| Alpha cutout | Implemented | GPU intersection and queued shadow-visibility kernels discard hits below alpha threshold |
 | Instancing | Implemented | Metal instance acceleration structures |
 | Spectral rendering | Implemented | RGB2Spec, full spectral pipeline |
 | MetalFX denoiser | Implemented | Temporal denoiser for GPU wavefront path |
+| Coordinate systems | Implemented | PBRT `CoordinateSystem` snapshots and `CoordSysTransform` restores named transforms, plus built-in `world` and `camera` transforms |
 | True displacement | **Missing** | No mesh tessellation from displacement maps |
 | Animated transforms | **Missing** | `ActiveTransform` parsed but ignored; no per-ray time sampling; shutter open/close used for exposure only |
 | True SSS | Approximate | Spectral layered random-walk approximation exists, but no PBRT BSSRDF/probe-ray workflow |
-| Normal mapping | **Missing** | Only bump (height) maps; no tangent-space normal maps |
+| Normal mapping | Implemented | PBRT `normalmap` material parameter is parsed, uploaded as a GPU texture, and applied in wavefront shade queues plus SPPM visible-point/photon passes before height-map bump perturbation |
 
 ---
 
@@ -224,6 +226,7 @@ These fixes unlock many existing PBRT v4 scenes with minimal code changes.
 | ~~Fix DoF parsing~~ | ~~High~~ | ~~Very Low~~ | **Done.** Parser now reads `lensradius`/`focaldistance` from camera params. Also wired through Loom format. |
 | ~~Wire up plastic material~~ | ~~High~~ | ~~Very Low~~ | **Done.** Added `"plastic"` case to `SceneBuilder.makeMaterial()` with `Kd`/`reflectance` fallback, `Ks`, `roughness`. |
 | ~~Spatially varying mix material on GPU~~ | ~~High~~ | ~~Medium~~ | **Done.** GPU mix-material selection now samples the amount texture at the hit UV in wavefront and SPPM paths. Exact PBRT combined-BSDF evaluation remains a smaller material-model caveat. |
+| ~~GPU normal mapping~~ | ~~High~~ | ~~Medium~~ | **Done.** PBRT `normalmap` parameters now feed a tangent-space normal-map texture slot in `GPU_Material`; wavefront shade queues and SPPM visible-point/photon passes apply it before bump mapping. |
 | ~~Sobol sampler~~ | ~~Medium~~ | ~~Medium~~ | **Done.** `Sampler "sobol"` now instantiates a Sobol digital-net sampler instead of the Halton alias. Remaining sampler gaps are PBRT's PMJ/padded/z-Sobol variants and exact Owen-scrambling parity. |
 | **True PBRT BSSRDF subsurface** | Medium | High | Replace the current spectral layered approximation with PBRT-style BSSRDF/probe-ray subsurface scattering. |
 
@@ -263,7 +266,8 @@ Academic interest or specialized use cases. Not needed for scene compatibility.
 | ~~`paddedsobol` sampler~~ | ~~Low~~ | ~~Medium~~ | **Done with caveat.** Scene declarations now use Sobol-backed samplers instead of independent fallback; exact PBRT Owen scrambling remains a caveat. |
 | ~~`zsobol` sampler~~ | ~~Low~~ | ~~Medium~~ | **Done with caveat.** Scene declarations now use Sobol-backed Morton/Z-order samplers instead of independent fallback; exact PBRT digit permutation remains a caveat. |
 | `GBufferFilm` | Low | Medium | G-buffer output (normals, albedo, depth) for external denoisers. |
-| Crop window | Very Low | Low | Restrict rendering to a pixel sub-region. Trivial but rarely needed. |
+| ~~Crop window~~ | ~~Very Low~~ | ~~Low~~ | **Done.** `Film "rgb" "float cropwindow"` now restricts output resolution and offsets CPU/GPU camera samples into the full camera raster. |
+| ~~Film filename / diagonal~~ | ~~Very Low~~ | ~~Very Low~~ | **Done.** `Film` `filename` and `diagonal` now survive PBRT parsing, scene building, `.loom` caching, and runtime `Film` creation. |
 
 ---
 
@@ -280,8 +284,8 @@ Academic interest or specialized use cases. Not needed for scene compatibility.
 | Textures | 12 | — | 1 | ~92% |
 | Media | 2 | 1 partial | 1 | ~60% |
 | Filters | 5 | — | 0 | 100% |
-| Film | Core done | — | 3 | ~60% |
+| Film | Core + crop window + metadata | — | 2 | ~75% |
 
-**Overall estimated feature parity: ~80%** of PBRT v4 features that matter for rendering standard scenes.
+**Overall estimated feature parity: ~81%** of PBRT v4 features that matter for rendering standard scenes.
 `*` Sampler names are covered, but exact PBRT Owen scrambling and PMJ02BN precomputed-table parity remain caveats.
-The remaining largest gaps are PBRT-exact BDPT endpoint/media parity, true MLT/LightPath, PBRT-equivalent SPPM validation, true BSSRDF subsurface, full medium queue parity, and missing realistic camera/texture/film variants.
+The remaining largest gaps are PBRT-exact BDPT endpoint/media parity, true MLT/LightPath, PBRT-equivalent SPPM validation, true BSSRDF subsurface, full boundary-aware medium queue parity, and missing realistic camera/texture/film variants.

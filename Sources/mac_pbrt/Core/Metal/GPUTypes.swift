@@ -102,14 +102,24 @@ public struct GPU_Camera {
     public var focalDistance: Float
     public var type: Int32
     public var pad0: Int32
+    public var fullResolution: simd_uint2
+    public var rasterOffset: simd_uint2
     
-    public init(cameraToWorld: simd_float4x4, rasterToCamera: simd_float4x4, lensRadius: Float, focalDistance: Float, type: Int32) {
+    public init(cameraToWorld: simd_float4x4,
+                rasterToCamera: simd_float4x4,
+                lensRadius: Float,
+                focalDistance: Float,
+                type: Int32,
+                fullResolution: simd_uint2 = simd_uint2(1, 1),
+                rasterOffset: simd_uint2 = simd_uint2(0, 0)) {
         self.cameraToWorld = cameraToWorld
         self.rasterToCamera = rasterToCamera
         self.lensRadius = lensRadius
         self.focalDistance = focalDistance
         self.type = type
         self.pad0 = 0
+        self.fullResolution = fullResolution
+        self.rasterOffset = rasterOffset
     }
 }
 
@@ -295,13 +305,14 @@ public struct GPU_Material {
     public var bumpTexIndex: Int32
     public var bumpScale: Float
     public var alphaTexIndex: Int32 = -1
+    public var normalTexIndex: Int32 = -1
     public var texUScale: Float = 1.0
     public var texVScale: Float = 1.0
     public var texScaleR: Float = 1.0
     public var texScaleG: Float = 1.0
     public var texScaleB: Float = 1.0
 
-    public init(albedo: simd_float3, type: Int32, albedoTexIndex: Int32 = -1, roughness: simd_float2 = .zero, eta: simd_float3 = .zero, k: simd_float3 = .zero, emission: simd_float3 = .zero, sigmaA: simd_float3 = .zero, betaM: Float = 0.0, betaN: Float = 0.0, hairEta: Float = 0.0, alpha: Float = 0.0, bumpTexIndex: Int32 = -1, bumpScale: Float = 1.0, alphaTexIndex: Int32 = -1, texUScale: Float = 1.0, texVScale: Float = 1.0, texScaleR: Float = 1.0, texScaleG: Float = 1.0, texScaleB: Float = 1.0) {
+    public init(albedo: simd_float3, type: Int32, albedoTexIndex: Int32 = -1, roughness: simd_float2 = .zero, eta: simd_float3 = .zero, k: simd_float3 = .zero, emission: simd_float3 = .zero, sigmaA: simd_float3 = .zero, betaM: Float = 0.0, betaN: Float = 0.0, hairEta: Float = 0.0, alpha: Float = 0.0, bumpTexIndex: Int32 = -1, bumpScale: Float = 1.0, alphaTexIndex: Int32 = -1, normalTexIndex: Int32 = -1, texUScale: Float = 1.0, texVScale: Float = 1.0, texScaleR: Float = 1.0, texScaleG: Float = 1.0, texScaleB: Float = 1.0) {
         self.albedo = albedo
         self.type = type
         self.albedoTexIndex = albedoTexIndex
@@ -317,6 +328,7 @@ public struct GPU_Material {
         self.bumpTexIndex = bumpTexIndex
         self.bumpScale = bumpScale
         self.alphaTexIndex = alphaTexIndex
+        self.normalTexIndex = normalTexIndex
         self.texUScale = texUScale
         self.texVScale = texVScale
         self.texScaleR = texScaleR
@@ -341,7 +353,7 @@ public struct GPU_ShadowRay {
     public var maxDistance: Float
     public var pixelIndex: UInt32
     public var contribution: simd_float3
-    public var pad0: Float
+    public var mediumIndex: Int32
     public var r_u: simd_float4
     public var r_l: simd_float4
     public var lambda: GPU_SampledWavelengths
@@ -351,7 +363,7 @@ public struct GPU_ShadowRay {
                 maxDistance: Float = 0,
                 pixelIndex: UInt32 = 0,
                 contribution: simd_float3 = .zero,
-                pad0: Float = 0,
+                mediumIndex: Int32 = -1,
                 r_u: simd_float4 = simd_float4(1, 1, 1, 1),
                 r_l: simd_float4 = simd_float4(0, 0, 0, 0),
                 lambda: GPU_SampledWavelengths = GPU_SampledWavelengths()) {
@@ -360,7 +372,7 @@ public struct GPU_ShadowRay {
         self.maxDistance = maxDistance
         self.pixelIndex = pixelIndex
         self.contribution = contribution
-        self.pad0 = pad0
+        self.mediumIndex = mediumIndex
         self.r_u = r_u
         self.r_l = r_l
         self.lambda = lambda

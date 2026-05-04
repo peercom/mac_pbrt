@@ -22,7 +22,8 @@ func materialFingerprint(_ mat: Material) -> String {
     let base = { (m: Material) -> String in
         let d = textureFingerprint(m.displacement)
         let a = textureFingerprint(m.alphaTexture)
-        return "d=\(d),a=\(a)"
+        let n = textureFingerprint(MaterialNormalMapStore.texture(for: m))
+        return "d=\(d),a=\(a),n=\(n)"
     }
 
     if let m = mat as? MatteMaterial {

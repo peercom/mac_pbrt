@@ -1366,6 +1366,7 @@ public class WavefrontIntegrator: Integrator {
 
         var albedoTexIndex: Int32 = -1
         var bumpTexIndex: Int32 = -1
+        var normalTexIndex: Int32 = -1
         var alphaTexIdx: Int32 = -1
         var albedoColor = simd_float3(0.5, 0.5, 0.5)
         var type: Int32 = 0
@@ -1391,6 +1392,10 @@ public class WavefrontIntegrator: Integrator {
         if let alphaTex = mat.alphaTexture {
             alphaTexIdx = loadGPUFloatTexture(tex: alphaTex, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
         }
+        if let normalTex = MaterialNormalMapStore.texture(for: mat) {
+            normalTexIndex = loadGPUTexture(tex: normalTex, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
+            print("  [GPU] Normal map texture index: \(normalTexIndex)")
+        }
 
         if let mix = mat as? MixMaterial {
             // Reserve slot at matIdx with placeholder, then encode sub-materials
@@ -1408,6 +1413,7 @@ public class WavefrontIntegrator: Integrator {
                 sigmaA: simd_float3(encodedAmountTexIndex, 0, 0),
                 bumpTexIndex: subIdx2,
                 alphaTexIndex: alphaTexIdx,
+                normalTexIndex: normalTexIndex,
                 texUScale: amountTexInfo.uScale,
                 texVScale: amountTexInfo.vScale,
                 texScaleR: amountTexInfo.rgbScale.x)
@@ -1455,7 +1461,7 @@ public class WavefrontIntegrator: Integrator {
                     roughness: roughness, eta: eta, k: k, emission: emission,
                     sigmaA: coatAlb, betaM: coatThickness, betaN: coatG,
                     hairEta: coatMaxDepth, alpha: coatSamples,
-                    bumpTexIndex: bumpTexIndex, bumpScale: bumpScale, alphaTexIndex: alphaTexIdx,
+                    bumpTexIndex: bumpTexIndex, bumpScale: bumpScale, alphaTexIndex: alphaTexIdx, normalTexIndex: normalTexIndex,
                     texUScale: texUScale, texVScale: texVScale,
                     texScaleR: texScaleRGB.x, texScaleG: texScaleRGB.y, texScaleB: texScaleRGB.z))
             appendedMaterial = true
@@ -1492,7 +1498,7 @@ public class WavefrontIntegrator: Integrator {
                     emission: simd_float3(cur, cvr, 0.0),
                     sigmaA: ccAlb, betaM: ccThick, betaN: ccG,
                     hairEta: ccMD, alpha: ccNS,
-                    bumpTexIndex: bumpTexIndex, bumpScale: bumpScale, alphaTexIndex: alphaTexIdx,
+                    bumpTexIndex: bumpTexIndex, bumpScale: bumpScale, alphaTexIndex: alphaTexIdx, normalTexIndex: normalTexIndex,
                     texUScale: texUScale, texVScale: texVScale,
                     texScaleR: texScaleRGB.x, texScaleG: texScaleRGB.y, texScaleB: texScaleRGB.z))
             appendedMaterial = true
@@ -1592,7 +1598,7 @@ public class WavefrontIntegrator: Integrator {
             let bn = max(Float(0.01), min(Float(1.0), evaluateFloatOrDefault(hair.betaN, si: dummySI, defaultValue: 0.3)))
             let a = evaluateFloatOrDefault(hair.alpha, si: dummySI, defaultValue: 2.0)
             let e = evaluateFloatOrDefault(hair.eta, si: dummySI, defaultValue: 1.55)
-            gpuMaterials.append(GPU_Material(albedo: simd_float3(0,0,0), type: type, albedoTexIndex: -1, roughness: .zero, eta: .zero, k: .zero, emission: emission, sigmaA: sigA, betaM: bm, betaN: bn, hairEta: e, alpha: a, bumpTexIndex: bumpTexIndex, bumpScale: bumpScale, alphaTexIndex: alphaTexIdx))
+            gpuMaterials.append(GPU_Material(albedo: simd_float3(0,0,0), type: type, albedoTexIndex: -1, roughness: .zero, eta: .zero, k: .zero, emission: emission, sigmaA: sigA, betaM: bm, betaN: bn, hairEta: e, alpha: a, bumpTexIndex: bumpTexIndex, bumpScale: bumpScale, alphaTexIndex: alphaTexIdx, normalTexIndex: normalTexIndex))
             appendedMaterial = true
         } else if let sss = mat as? SubsurfaceMaterial {
             type = 10
@@ -1622,7 +1628,7 @@ public class WavefrontIntegrator: Integrator {
                     roughness: roughness, eta: eta, k: k, emission: emission,
                     sigmaA: transportAlbedo, betaM: meanMfp, betaN: 0,
                     hairEta: Float(scatteringDepth), alpha: Float(scatteringSamples),
-                    bumpTexIndex: bumpTexIndex, bumpScale: bumpScale, alphaTexIndex: alphaTexIdx,
+                    bumpTexIndex: bumpTexIndex, bumpScale: bumpScale, alphaTexIndex: alphaTexIdx, normalTexIndex: normalTexIndex,
                     texUScale: texUScale, texVScale: texVScale,
                     texScaleR: texScaleRGB.x, texScaleG: texScaleRGB.y, texScaleB: texScaleRGB.z))
             appendedMaterial = true
@@ -1642,12 +1648,12 @@ public class WavefrontIntegrator: Integrator {
             albedoTexIndex = Int32(brdfIdx)
             albedoColor = simd_float3(0.5, 0.5, 0.5) // placeholder
         } else {
-            gpuMaterials.append(GPU_Material(albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex, roughness: roughness, eta: eta, k: k, emission: emission, sigmaA: sigmaA, bumpTexIndex: bumpTexIndex, bumpScale: bumpScale, alphaTexIndex: alphaTexIdx, texUScale: texUScale, texVScale: texVScale, texScaleR: texScaleRGB.x, texScaleG: texScaleRGB.y, texScaleB: texScaleRGB.z))
+            gpuMaterials.append(GPU_Material(albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex, roughness: roughness, eta: eta, k: k, emission: emission, sigmaA: sigmaA, bumpTexIndex: bumpTexIndex, bumpScale: bumpScale, alphaTexIndex: alphaTexIdx, normalTexIndex: normalTexIndex, texUScale: texUScale, texVScale: texVScale, texScaleR: texScaleRGB.x, texScaleG: texScaleRGB.y, texScaleB: texScaleRGB.z))
             appendedMaterial = true
         }
 
         if !appendedMaterial {
-            gpuMaterials.append(GPU_Material(albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex, roughness: roughness, eta: eta, k: k, emission: emission, sigmaA: sigmaA, bumpTexIndex: bumpTexIndex, bumpScale: bumpScale, alphaTexIndex: alphaTexIdx, texUScale: texUScale, texVScale: texVScale, texScaleR: texScaleRGB.x, texScaleG: texScaleRGB.y, texScaleB: texScaleRGB.z))
+            gpuMaterials.append(GPU_Material(albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex, roughness: roughness, eta: eta, k: k, emission: emission, sigmaA: sigmaA, bumpTexIndex: bumpTexIndex, bumpScale: bumpScale, alphaTexIndex: alphaTexIdx, normalTexIndex: normalTexIndex, texUScale: texUScale, texVScale: texVScale, texScaleR: texScaleRGB.x, texScaleG: texScaleRGB.y, texScaleB: texScaleRGB.z))
         }
         // Debug: log non-default material texture params
         if bumpScale != 1.0 || texUScale != 1.0 || texVScale != 1.0 || texScaleRGB != simd_float3(1, 1, 1) {
@@ -3068,6 +3074,8 @@ public class WavefrontIntegrator: Integrator {
                     genEncoder.setBuffer(rayBuffer, offset: 0, index: 0)
                     genEncoder.setBytes(&resValue, length: MemoryLayout<simd_uint2>.size, index: 1)
                     genEncoder.setBytes(&sampleIdx, length: MemoryLayout<UInt32>.size, index: 2)
+                    let rasterOffset = simd_uint2(UInt32(max(0, film.sampleBoundsMin.x)),
+                                                  UInt32(max(0, film.sampleBoundsMin.y)))
 
                     var gpuCamera: GPU_Camera
                     if let pc = camera as? PerspectiveCamera {
@@ -3076,7 +3084,10 @@ public class WavefrontIntegrator: Integrator {
                             rasterToCamera: pc.rasterToCamera.m.toSIMD4x4(),
                             lensRadius: pc.lensRadius,
                             focalDistance: pc.focalDistance,
-                            type: 0
+                            type: 0,
+                            fullResolution: simd_uint2(UInt32(max(1, pc.fullResolution.x)),
+                                                       UInt32(max(1, pc.fullResolution.y))),
+                            rasterOffset: rasterOffset
                         )
                     } else if let oc = camera as? OrthographicCamera {
                         gpuCamera = GPU_Camera(
@@ -3084,7 +3095,10 @@ public class WavefrontIntegrator: Integrator {
                             rasterToCamera: oc.rasterToCamera.m.toSIMD4x4(),
                             lensRadius: oc.lensRadius,
                             focalDistance: oc.focalDistance,
-                            type: 1
+                            type: 1,
+                            fullResolution: simd_uint2(UInt32(max(1, oc.fullResolution.x)),
+                                                       UInt32(max(1, oc.fullResolution.y))),
+                            rasterOffset: rasterOffset
                         )
                     } else if let sc = camera as? SphericalCamera {
                         gpuCamera = GPU_Camera(
@@ -3092,7 +3106,10 @@ public class WavefrontIntegrator: Integrator {
                             rasterToCamera: matrix_identity_float4x4,
                             lensRadius: 0,
                             focalDistance: 1,
-                            type: sc.mapping == .equalarea ? 3 : 2
+                            type: sc.mapping == .equalarea ? 3 : 2,
+                            fullResolution: simd_uint2(UInt32(max(1, sc.fullResolution.x)),
+                                                       UInt32(max(1, sc.fullResolution.y))),
+                            rasterOffset: rasterOffset
                         )
                     } else {
                         gpuCamera = GPU_Camera(
@@ -3100,7 +3117,9 @@ public class WavefrontIntegrator: Integrator {
                             rasterToCamera: matrix_identity_float4x4,
                             lensRadius: 0,
                             focalDistance: 1,
-                            type: 3
+                            type: 3,
+                            fullResolution: simd_uint2(UInt32(max(1, res.x)), UInt32(max(1, res.y))),
+                            rasterOffset: rasterOffset
                         )
                     }
                     
@@ -3533,6 +3552,12 @@ public class WavefrontIntegrator: Integrator {
                         traceEncoder.setBytes(&count, length: MemoryLayout<UInt32>.size, index: 6)
                     }
                     traceEncoder.setBuffer(instBuf, offset: 0, index: 7)
+                    traceEncoder.setBuffer(matBuf, offset: 0, index: 8)
+                    traceEncoder.setBuffer(iBuf, offset: 0, index: 9)
+                    traceEncoder.setBuffer(uvBuf, offset: 0, index: 10)
+                    if !self.textures.isEmpty {
+                        traceEncoder.setTextures(self.textures, range: 0..<min(self.textures.count, 127))
+                    }
                     let shadowThreads = MTLSize(width: shadowQueueCapacity, height: 1, depth: 1)
                     let shadowTgWidth = max(1, min(traceShadowThreadsPerThreadgroupWidth, shadowQueueCapacity))
                     let shadowThreadgroup = MTLSize(width: shadowTgWidth, height: 1, depth: 1)
@@ -3547,6 +3572,8 @@ public class WavefrontIntegrator: Integrator {
                     accumulateEncoder.setBytes(&shadowCapacityValue, length: MemoryLayout<UInt32>.size, index: 3)
                     accumulateEncoder.setBuffer(pixelBuffer, offset: 0, index: 4)
                     accumulateEncoder.setBuffer(self.rgb2specDataBuffer, offset: 0, index: 5)
+                    accumulateEncoder.setBuffer(mediumBuffer, offset: 0, index: 6)
+                    accumulateEncoder.setBytes(&mediumSlotCount, length: MemoryLayout<UInt32>.size, index: 7)
                     let accumulateTgWidth = max(1, min(accumulateShadowThreadsPerThreadgroupWidth, shadowQueueCapacity))
                     let accumulateThreadgroup = MTLSize(width: accumulateTgWidth, height: 1, depth: 1)
                     accumulateEncoder.dispatchThreads(shadowThreads, threadsPerThreadgroup: accumulateThreadgroup)

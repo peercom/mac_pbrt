@@ -21,6 +21,56 @@ public struct FilmSensorSettings {
     }
 }
 
+public struct FilmSettings {
+    public var typeName: String
+    public var filename: String
+    public var diagonal: Float
+
+    public init(typeName: String = "rgb",
+                filename: String = "output.png",
+                diagonal: Float = 35.0) {
+        self.typeName = typeName.lowercased()
+        self.filename = filename
+        self.diagonal = diagonal
+    }
+}
+
+public struct FilmCropWindow: Equatable {
+    public var xMin: Float
+    public var xMax: Float
+    public var yMin: Float
+    public var yMax: Float
+
+    public init(xMin: Float = 0.0, xMax: Float = 1.0, yMin: Float = 0.0, yMax: Float = 1.0) {
+        self.xMin = max(0.0, min(1.0, min(xMin, xMax)))
+        self.xMax = max(0.0, min(1.0, max(xMin, xMax)))
+        self.yMin = max(0.0, min(1.0, min(yMin, yMax)))
+        self.yMax = max(0.0, min(1.0, max(yMin, yMax)))
+    }
+
+    public static let full = FilmCropWindow()
+
+    public func pixelBounds(fullResolution: (x: Int, y: Int)) -> (minX: Int, minY: Int, maxX: Int, maxY: Int) {
+        let width = max(1, fullResolution.x)
+        let height = max(1, fullResolution.y)
+        let minX = max(0, min(width - 1, Int(floor(xMin * Float(width)))))
+        let minY = max(0, min(height - 1, Int(floor(yMin * Float(height)))))
+        let maxX = max(minX + 1, min(width, Int(ceil(xMax * Float(width)))))
+        let maxY = max(minY + 1, min(height, Int(ceil(yMax * Float(height)))))
+        return (minX, minY, maxX, maxY)
+    }
+
+    public func croppedResolution(fullResolution: (x: Int, y: Int)) -> (x: Int, y: Int) {
+        let b = pixelBounds(fullResolution: fullResolution)
+        return (max(1, b.maxX - b.minX), max(1, b.maxY - b.minY))
+    }
+
+    public func sampleBoundsMin(fullResolution: (x: Int, y: Int)) -> (x: Int, y: Int) {
+        let b = pixelBounds(fullResolution: fullResolution)
+        return (b.minX, b.minY)
+    }
+}
+
 public struct SPPMSettings {
     public var photonsPerIteration: Int = -1     // -1 = auto (nPixels)
     public var initialRadius: Float = -1.0       // -1 = auto (diagonal/1000)
@@ -63,7 +113,9 @@ public class PBRTScene {
     public let pixelFilter: Filter?
     public let integratorName: String
     public let maxDepth: Int
+    public let filmSettings: FilmSettings
     public let filmSensorSettings: FilmSensorSettings
+    public let filmCropWindow: FilmCropWindow
     public let sppmSettings: SPPMSettings
     public let simplePathSettings: SimplePathSettings
     public let aoSettings: AOSettings
@@ -76,7 +128,9 @@ public class PBRTScene {
                 pixelFilter: Filter? = nil,
                 integratorName: String = "path",
                 maxDepth: Int = 5,
+                filmSettings: FilmSettings = FilmSettings(),
                 filmSensorSettings: FilmSensorSettings = FilmSensorSettings(),
+                filmCropWindow: FilmCropWindow = .full,
                 sppmSettings: SPPMSettings = SPPMSettings(),
                 simplePathSettings: SimplePathSettings = SimplePathSettings(),
                 aoSettings: AOSettings = AOSettings()) {
@@ -88,7 +142,9 @@ public class PBRTScene {
         self.pixelFilter = pixelFilter
         self.integratorName = integratorName
         self.maxDepth = maxDepth
+        self.filmSettings = filmSettings
         self.filmSensorSettings = filmSensorSettings
+        self.filmCropWindow = filmCropWindow
         self.sppmSettings = sppmSettings
         self.simplePathSettings = simplePathSettings
         self.aoSettings = aoSettings

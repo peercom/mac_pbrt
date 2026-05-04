@@ -583,6 +583,9 @@ public class LoomWriter {
         w.writeBool(builder.simplePathSettings.sampleBSDF)
         w.writeBool(builder.aoSettings.cosSample)
         w.writeFloat(builder.aoSettings.maxDistance)
+        w.writeString(state.filmSettings.typeName)
+        w.writeString(state.filmSettings.filename)
+        w.writeFloat(state.filmSettings.diagonal)
         return w.data
     }
 
@@ -1301,6 +1304,11 @@ public class LoomReader {
         if r.remaining >= 5 {
             builder.aoSettings.cosSample = r.readBool()
             builder.aoSettings.maxDistance = r.readFloat()
+        }
+        if r.remaining >= 12 {
+            state.filmSettings.typeName = r.readString()
+            state.filmSettings.filename = r.readString()
+            state.filmSettings.diagonal = r.readFloat()
         }
     }
 

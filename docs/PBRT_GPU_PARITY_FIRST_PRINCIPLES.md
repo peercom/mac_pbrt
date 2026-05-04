@@ -15,6 +15,13 @@ The GPU path now has:
 - PBRT-based sensor curve/runtime plumbing (including named sensor curves loaded from PBRT tables).
 - spectral measured-BSDF evaluation for `_spec.bsdf` data: the loader preserves measured spectra and the Metal path evaluates the tabulated BRDF at the active wavelength packet instead of baking to RGB first.
 - per-hit GPU mix-material amount texture sampling; spatially varying `mix` amounts are no longer frozen at material-build time.
+- GPU tangent-space normal-map support for PBRT material `normalmap` parameters, applied in Metal material shade queues and GPU SPPM visible-point/photon passes before existing height-map bump perturbation.
+- GPU queued shadow visibility honors PBRT alpha-cutout textures, so masked triangles no longer cast fully opaque direct-light shadows.
+- PBRT film `cropwindow` support across CPU integrators, GPU wavefront, and GPU SPPM: output buffers are cropped while camera rays still use full-raster coordinates.
+- PBRT film `filename` and physical `diagonal` metadata is parsed, stored on scenes, preserved in `.loom`, and used by runtime `Film` construction.
+- PBRT projective camera `screenwindow` parsing plus PBRT default screen-window behavior for both landscape and portrait film aspect ratios.
+- PBRT v4 `Filter` directives are accepted for all implemented filter kernels, alongside the older `PixelFilter` spelling.
+- PBRT named coordinate-system directives are honored: `CoordinateSystem` snapshots current transforms and `CoordSysTransform` restores named transforms, including `world` and `camera`.
 - a GPU SPPM implementation used directly for `Integrator "sppm"` scenes and as the best-available fallback for requested `mlt` and `lightpath` scenes.
 - a CPU Ambient Occlusion integrator used directly for requested `Integrator "ambientocclusion"` scenes, preserving `cossample` and `maxdistance`.
 - a CPU SimplePath integrator used directly for requested `Integrator "simplepath"` scenes, preserving `samplelights` and `samplebsdf`.
@@ -88,8 +95,10 @@ Largest remaining image-impact gaps are now:
   - Wavefront media path tracks majorant/sigma terms and updates `r_u/r_l` with volumetric scattering logic.
   - Evidence: `pbrt-v4/src/pbrt/wavefront/intersect.h`.
 - Current Swift/Metal behavior:
-  - Homogeneous/grid media have GPU spectral attenuation and delta/null tracking paths, but fallback scatter paths can still terminate rather than enqueue PBRT-equivalent medium scatter work.
-  - Full phase-function scattering and all PBRT medium queue contracts are not equivalent.
+  - Homogeneous/grid media have GPU spectral attenuation and delta/null tracking paths, and the medium queue now processes both finite surface-hit segments and escaped-ray segments before environment evaluation.
+  - Queued surface direct-light shadow rays now carry the current medium index and apply finite homogeneous Beer transmittance after visibility, so surfaces shaded inside homogeneous media are no longer treated as vacuum for finite direct-light shadows.
+  - Grid fallback scatter events now spawn phase-scattered continuation rays instead of dropping the path.
+  - Full phase-function MIS/PDF bookkeeping, heterogeneous shadow transmittance, boundary-aware medium shadow traversal, and all PBRT medium queue contracts are not yet equivalent.
   - Evidence: `Sources/mac_pbrt/Shaders/Kernels.metal` (`process_medium_rays_queued`).
 - Impact:
   - Significant mismatch for scenes with participating media.
@@ -182,7 +191,7 @@ Largest remaining image-impact gaps are now:
 - PBRT behavior:
   - Executes Phase Functions, delta tracking, and full volumetric in-scattering via `MediumSampleWorkItem` and `MediumScatterWorkItem`.
 - Current Swift/Metal behavior:
-  - `process_medium_rays_queued` has spectral transmittance and delta/null tracking support, but does not fully reproduce PBRT's `MediumScatterWorkItem` queue and phase-function sampling/MIS contracts across all paths.
+  - `process_medium_rays_queued` has spectral transmittance, delta/null tracking support, escaped-ray segment handling, and phase-scattered continuation for grid fallback events, but does not fully reproduce PBRT's `MediumScatterWorkItem` queue and phase-function sampling/MIS contracts across all paths.
 - Impact:
   - Volumes remain a high-risk parity area, especially for in-scattering, volumetric shadows, and grid fallback paths.
 
@@ -205,6 +214,8 @@ Largest remaining image-impact gaps are now:
   - Swift/Metal: `SphericalCamera.swift`, `Parser.swift`, `Kernels.metal`, `WavefrontIntegrator.swift`, `SPPMIntegrator.swift`.
 - Film sensor params (`iso`, `whitebalance`, `sensor`, `maxcomponentvalue`) are parsed and consumed by GPU sensor setup; CIE1931 white-balance adaptation and sensor max-component clamp are now runtime-configurable.
   - Swift/Metal: `Parser.swift`, `ParserState.swift`, `Scene.swift`, `WavefrontIntegrator.swift`, `Kernels.metal`.
+- PBRT material `normalmap` is now a GPU texture input, with tangent-space normal reconstruction in Metal wavefront and SPPM paths before bump mapping.
+  - Swift/Metal: `SceneBuilder.swift`, `Material.swift`, `GPUTypes.swift`, `WavefrontIntegrator.swift`, `ShaderTypes.h`, `Kernels.metal`.
 - CoatedDiffuse stability and branch-PMF parity improved:
   - Shading frame bug fixed and non-reference `0.25..0.75` branch clamp removed.
 - Escaped/emissive depth-condition parity for MIS weighting now matches PBRT logic (`depth==0 || specular`).
@@ -246,6 +257,10 @@ Largest remaining image-impact gaps are now:
 - [x] 26. Support PBRT `windy` float and `marble` spectrum procedural textures. *(COMPLETED)*
 - [x] 27. Add dedicated CPU `simplepath` integrator selection and settings. *(COMPLETED)*
 - [x] 28. Add dedicated CPU `ambientocclusion` integrator selection and settings. *(COMPLETED)*
+- [x] 29. Add GPU tangent-space normal-map support for PBRT material `normalmap`. *(COMPLETED)*
+- [x] 30. Add PBRT film `cropwindow` support for CPU and GPU render paths. *(COMPLETED)*
+- [x] 31. Parse PBRT projective-camera `screenwindow` and fix portrait default screen-window mapping. *(COMPLETED)*
+- [x] 32. Accept PBRT v4 `Filter` directives instead of requiring `PixelFilter`. *(COMPLETED)*
 
 **Remaining Unfinished Parity Tasks:**
 - [ ] 8. Close remaining medium transport parity gaps (phase functions, queue contracts, and fallback delta/null tracking paths).
@@ -835,3 +850,30 @@ Goal: eliminate transitional output calibration and match PBRT film/output behav
 - 2026-05-04: Added CPU `ambientocclusion` integrator support.
   - `Integrator "ambientocclusion"` now selects `AmbientOcclusionIntegrator`, preserving PBRT-style `cossample` and `maxdistance`.
   - Settings can force Ambient Occlusion, Loom persists AO settings, parser coverage was added, and parity/user docs now list the new CPU integrator.
+- 2026-05-04: Added GPU tangent-space normal-map support.
+  - PBRT material `normalmap` parameters are parsed, associated with materials, uploaded as GPU textures, and encoded via `GPU_Material.normalTexIndex`.
+  - All Metal material shade queues and GPU SPPM visible-point/photon passes now reconstruct a UV-derived tangent frame and apply the normal map before the existing bump-map perturbation.
+- 2026-05-04: Added PBRT film crop-window support.
+  - `Film "rgb" "float cropwindow"` is parsed into normalized film bounds and stored on `PBRTScene`.
+  - `Film` stores cropped output with a full-raster sample offset; CPU integrators, GPU wavefront ray generation, and GPU SPPM visible-point generation now offset camera samples into the full camera raster.
+- 2026-05-04: Added projective-camera screen-window parity.
+  - `Camera "perspective"` and `Camera "orthographic"` now parse PBRT `screenwindow [x0 x1 y0 y1]`.
+  - The default screen window now follows PBRT's aspect-ratio rule for both landscape and portrait film resolutions.
+- 2026-05-04: Added PBRT v4 `Filter` directive parsing.
+  - `Filter "gaussian"`, `Filter "triangle"`, `Filter "box"`, `Filter "mitchell"`, and `Filter "sinc"` now configure the same pixel-filter path as legacy `PixelFilter` declarations.
+- 2026-05-04: Preserved PBRT film metadata.
+  - `Film` `filename` and `diagonal` parameters are now parsed into `PBRTScene.filmSettings`, carried through `.loom`, and used when constructing CPU/GPU runtime film output.
+- 2026-05-04: Added PBRT named coordinate-system transform support.
+  - `CoordinateSystem "name"` now stores the current transform and `CoordSysTransform "name"` restores it for subsequent scene directives.
+  - Built-in `world` and `camera` coordinate systems are handled directly, reducing import divergence for scenes that position lights or geometry via named transform snapshots.
+- 2026-05-04: Tightened GPU medium queue behavior.
+  - `process_medium_rays_queued` now processes escaped medium rays using the ray segment up to `ray.tMax`, instead of only handling rays that hit surfaces.
+  - Escaped rays that scatter in media now mark their hit as handled so environment emission is evaluated on the next queued continuation ray, not in the same bounce.
+  - Grid-medium global-majorant fallback scatter events now create phase-sampled continuation rays rather than terminating/dropping the path.
+- 2026-05-04: Added finite homogeneous transmittance to queued surface shadow rays.
+  - `GPU_ShadowRay` now carries `mediumIndex` in place of its unused padding slot, with Swift/Metal ABI kept in lockstep.
+  - Surface direct-light queues write the current ray medium; medium-scatter NEE shadow rays opt out because their volumetric transmittance is already folded into the queued contribution.
+  - `accumulate_shadow_contributions_queued` now applies Beer-Lambert attenuation for finite homogeneous-medium shadow rays after geometry visibility. Infinite/distant shadow segments and heterogeneous/boundary-aware traversal remain follow-up parity work.
+- 2026-05-04: Added alpha-cutout parity to queued GPU shadow visibility.
+  - `trace_shadow_rays_queued` now receives material, index, UV, and texture bindings and samples `GPU_Material.alphaTexIndex` at candidate triangle UVs.
+  - Shadow rays continue through alpha pixels below the cutout threshold instead of treating the whole triangle as opaque.

@@ -548,6 +548,23 @@ public class SceneBuilder {
             material.displacement = bumpTex
         }
 
+        if let normalTexName = paramValue("normalmap", params: params) as? String {
+            if let normalTex = namedSpectrumTextures[normalTexName] {
+                MaterialNormalMapStore.set(normalTex, for: material)
+            } else {
+                let url: URL
+                if normalTexName.hasPrefix("/") || normalTexName.hasPrefix("http") {
+                    url = URL(string: normalTexName) ?? URL(fileURLWithPath: normalTexName)
+                } else if let b = baseURL {
+                    url = b.deletingLastPathComponent().appendingPathComponent(normalTexName)
+                } else {
+                    url = URL(fileURLWithPath: normalTexName)
+                }
+                let normalTex = ImageTexture<Spectrumf>(mapping: UVMapping2D(), filename: url.path) { spec in spec }
+                MaterialNormalMapStore.set(normalTex, for: material)
+            }
+        }
+
         return material
     }
     
@@ -1555,7 +1572,9 @@ public class SceneBuilder {
                          pixelFilter: pixelFilter,
                          integratorName: integratorName,
                          maxDepth: maxDepth,
+                         filmSettings: state.filmSettings,
                          filmSensorSettings: state.filmSensorSettings,
+                         filmCropWindow: state.filmCropWindow,
                          sppmSettings: sppmSettings,
                          simplePathSettings: simplePathSettings,
                          aoSettings: aoSettings)

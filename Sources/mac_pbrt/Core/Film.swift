@@ -65,6 +65,7 @@ private func outputColorToLinearSRGB(_ rgb: simd_float3, from colorSpace: String
 
 public class Film: @unchecked Sendable {
     public let fullResolution: (x: Int, y: Int)
+    public let sampleBoundsMin: (x: Int, y: Int)
     public let diagonal: Float
     public let filename: String
     public let filter: Filter?
@@ -76,8 +77,10 @@ public class Film: @unchecked Sendable {
                 diagonal: Float,
                 filename: String,
                 filter: Filter? = nil,
-                outputColorSpaceName: String = "srgb") {
+                outputColorSpaceName: String = "srgb",
+                sampleBoundsMin: (x: Int, y: Int) = (0, 0)) {
         self.fullResolution = resolution
+        self.sampleBoundsMin = sampleBoundsMin
         self.diagonal = diagonal
         self.filename = filename
         self.filter = filter
@@ -89,22 +92,25 @@ public class Film: @unchecked Sendable {
     }
 
     public func addSample(pFilm: Point3f, L: Spectrumf, weight: Float = 1.0) {
+        let localFilm = Point3f(pFilm.x - Float(sampleBoundsMin.x),
+                                pFilm.y - Float(sampleBoundsMin.y),
+                                pFilm.z)
         if let filter = filter {
             // Distribute sample across pixel bounds
             let rx = filter.radius.x
             let ry = filter.radius.y
             
-            let x0 = max(0, Int(ceil(pFilm.x - rx - 0.5)))
-            let x1 = min(fullResolution.x - 1, Int(floor(pFilm.x + rx - 0.5)))
-            let y0 = max(0, Int(ceil(pFilm.y - ry - 0.5)))
-            let y1 = min(fullResolution.y - 1, Int(floor(pFilm.y + ry - 0.5)))
+            let x0 = max(0, Int(ceil(localFilm.x - rx - 0.5)))
+            let x1 = min(fullResolution.x - 1, Int(floor(localFilm.x + rx - 0.5)))
+            let y0 = max(0, Int(ceil(localFilm.y - ry - 0.5)))
+            let y1 = min(fullResolution.y - 1, Int(floor(localFilm.y + ry - 0.5)))
             
             if x1 < x0 || y1 < y0 { return }
             
             for y in y0...y1 {
                 for x in x0...x1 {
                     let pf = simd_float2(Float(x) + 0.5, Float(y) + 0.5)
-                    let d = simd_float2(abs(pf.x - pFilm.x), abs(pf.y - pFilm.y))
+                    let d = simd_float2(abs(pf.x - localFilm.x), abs(pf.y - localFilm.y))
                     let filterWeight = filter.evaluate(p: d)
                     
                     if filterWeight > 0 {
@@ -117,8 +123,8 @@ public class Film: @unchecked Sendable {
             }
         } else {
             // Box filter fallback
-            let ix = Int(pFilm.x)
-            let iy = Int(pFilm.y)
+            let ix = Int(localFilm.x)
+            let iy = Int(localFilm.y)
             if ix >= 0 && ix < fullResolution.x && iy >= 0 && iy < fullResolution.y {
                 let index = iy * fullResolution.x + ix
                 pixels[index] = pixels[index] + (L * weight)

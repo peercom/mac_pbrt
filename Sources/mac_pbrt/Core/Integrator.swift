@@ -58,6 +58,7 @@ public final class SimplePathIntegrator: Integrator {
                        shouldCancel: (() -> Bool)? = nil) {
         let width = film.fullResolution.x
         let height = film.fullResolution.y
+        let rasterOffset = film.sampleBoundsMin
         let totalPixels = max(1, width * height)
         let spp = max(1, sampler.samplesPerPixel)
 
@@ -68,12 +69,14 @@ public final class SimplePathIntegrator: Integrator {
                     return
                 }
 
-                sampler.startPixel(p: (x, y))
+                sampler.startPixel(p: (x + rasterOffset.x, y + rasterOffset.y))
                 for sampleIndex in 0..<spp {
                     sampler.startNextSample(sampleIndex: sampleIndex)
                     let raster = sampler.get2D()
                     let cameraSample = CameraSample(
-                        pFilm: Point3f(Float(x) + raster.x, Float(y) + raster.y, 0),
+                        pFilm: Point3f(Float(x + rasterOffset.x) + raster.x,
+                                       Float(y + rasterOffset.y) + raster.y,
+                                       0),
                         pLens: Point3f(sampler.get1D(), sampler.get1D(), 0),
                         time: sampler.get1D()
                     )
@@ -254,6 +257,7 @@ public final class AmbientOcclusionIntegrator: Integrator {
                        shouldCancel: (() -> Bool)? = nil) {
         let width = film.fullResolution.x
         let height = film.fullResolution.y
+        let rasterOffset = film.sampleBoundsMin
         let totalPixels = max(1, width * height)
         let spp = max(1, sampler.samplesPerPixel)
 
@@ -264,12 +268,14 @@ public final class AmbientOcclusionIntegrator: Integrator {
                     return
                 }
 
-                sampler.startPixel(p: (x, y))
+                sampler.startPixel(p: (x + rasterOffset.x, y + rasterOffset.y))
                 for sampleIndex in 0..<spp {
                     sampler.startNextSample(sampleIndex: sampleIndex)
                     let raster = sampler.get2D()
                     let cameraSample = CameraSample(
-                        pFilm: Point3f(Float(x) + raster.x, Float(y) + raster.y, 0),
+                        pFilm: Point3f(Float(x + rasterOffset.x) + raster.x,
+                                       Float(y + rasterOffset.y) + raster.y,
+                                       0),
                         pLens: Point3f(sampler.get1D(), sampler.get1D(), 0),
                         time: sampler.get1D()
                     )
@@ -384,6 +390,7 @@ public final class BDPTIntegrator: Integrator {
                        shouldCancel: (() -> Bool)? = nil) {
         let width = film.fullResolution.x
         let height = film.fullResolution.y
+        let rasterOffset = film.sampleBoundsMin
         let totalPixels = max(1, width * height)
         let spp = max(1, sampler.samplesPerPixel)
 
@@ -394,12 +401,14 @@ public final class BDPTIntegrator: Integrator {
                     return
                 }
 
-                sampler.startPixel(p: (x, y))
+                sampler.startPixel(p: (x + rasterOffset.x, y + rasterOffset.y))
                 for sampleIndex in 0..<spp {
                     sampler.startNextSample(sampleIndex: sampleIndex)
                     let raster = sampler.get2D()
                     let cameraSample = CameraSample(
-                        pFilm: Point3f(Float(x) + raster.x, Float(y) + raster.y, 0),
+                        pFilm: Point3f(Float(x + rasterOffset.x) + raster.x,
+                                       Float(y + rasterOffset.y) + raster.y,
+                                       0),
                         pLens: Point3f(sampler.get1D(), sampler.get1D(), 0),
                         time: sampler.get1D()
                     )

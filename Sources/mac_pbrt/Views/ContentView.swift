@@ -912,17 +912,19 @@ struct ContentView: View {
             }
 
             let film = Film(resolution: resolvedRes,
-                            diagonal: 1.0,
-                            filename: "output.png",
+                            diagonal: scene.filmSettings.diagonal,
+                            filename: scene.filmSettings.filename,
                             filter: scene.pixelFilter,
-                            outputColorSpaceName: scene.filmSensorSettings.outputColorSpaceName)
+                            outputColorSpaceName: scene.filmSensorSettings.outputColorSpaceName,
+                            sampleBoundsMin: scene.filmCropWindow.sampleBoundsMin(fullResolution: cameraFullResolution(camera)))
             let samplerOverride = UserDefaults.standard.string(forKey: "samplerOverride") ?? "scene"
+            let fullCameraRes = cameraFullResolution(camera)
             let sampler: Sampler
             if samplerOverride == "halton" {
                 sampler = HaltonSampler(samplesPerPixel: samplesPerPixel,
-                                        fullResolution: simd_int2(Int32(res.x), Int32(res.y)))
+                                        fullResolution: simd_int2(Int32(fullCameraRes.x), Int32(fullCameraRes.y)))
             } else if samplerOverride == "sobol" {
-                sampler = SobolSampler(samplesPerPixel: samplesPerPixel, fullResolution: (res.x, res.y))
+                sampler = SobolSampler(samplesPerPixel: samplesPerPixel, fullResolution: fullCameraRes)
             } else if samplerOverride == "stratified" {
                 let side = max(1, Int((Float(samplesPerPixel).squareRoot()).rounded(.down)))
                 sampler = StratifiedSampler(xSamples: side, ySamples: max(1, samplesPerPixel / side))
@@ -931,13 +933,13 @@ struct ContentView: View {
             } else if let sceneSampler = scene.sampler {
                 if sceneSampler is HaltonSampler {
                     sampler = HaltonSampler(samplesPerPixel: samplesPerPixel,
-                                            fullResolution: simd_int2(Int32(res.x), Int32(res.y)))
+                                            fullResolution: simd_int2(Int32(fullCameraRes.x), Int32(fullCameraRes.y)))
                 } else if sceneSampler is SobolSampler {
-                    sampler = SobolSampler(samplesPerPixel: samplesPerPixel, fullResolution: (res.x, res.y))
+                    sampler = SobolSampler(samplesPerPixel: samplesPerPixel, fullResolution: fullCameraRes)
                 } else if sceneSampler is PaddedSobolSampler {
                     sampler = PaddedSobolSampler(samplesPerPixel: samplesPerPixel)
                 } else if sceneSampler is ZSobolSampler {
-                    sampler = ZSobolSampler(samplesPerPixel: samplesPerPixel, fullResolution: (res.x, res.y))
+                    sampler = ZSobolSampler(samplesPerPixel: samplesPerPixel, fullResolution: fullCameraRes)
                 } else if sceneSampler is PMJ02BNSampler {
                     sampler = PMJ02BNSampler(samplesPerPixel: samplesPerPixel)
                 } else if sceneSampler is StratifiedSampler {
@@ -1203,6 +1205,13 @@ private final class SecurityScopedAccessController: ObservableObject {
 
 // MARK: - Free Functions (Scene Parsing, Stats, etc.)
 
+private func cameraFullResolution(_ camera: Camera) -> (x: Int, y: Int) {
+    if let perspective = camera as? PerspectiveCamera { return perspective.fullResolution }
+    if let orthographic = camera as? OrthographicCamera { return orthographic.fullResolution }
+    if let spherical = camera as? SphericalCamera { return spherical.fullResolution }
+    return (x: 1280, y: 720)
+}
+
 private func parseScene(url: URL, resolution: (x: Int, y: Int)?) throws -> (scene: PBRTScene, camera: Camera, resolution: (x: Int, y: Int), sceneSamples: Int?, importReport: ImportReport?, importSummary: GltfImportSummary?) {
     let ext = url.pathExtension.lowercased()
 
@@ -1236,6 +1245,7 @@ private func parseScene(url: URL, resolution: (x: Int, y: Int)?) throws -> (scen
 
     var effectiveResolution = resolution ?? (x: 1280, y: 720)
     if let perspective = parsed.camera as? PerspectiveCamera { effectiveResolution = perspective.fullResolution }
+    effectiveResolution = parsed.scene.filmCropWindow.croppedResolution(fullResolution: cameraFullResolution(parsed.camera))
     let sceneSamples = parsed.scene.sampler?.samplesPerPixel
     return (parsed.scene, parsed.camera, effectiveResolution, sceneSamples, nil, nil)
 }

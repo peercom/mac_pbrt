@@ -167,24 +167,26 @@ enum MainLoader {
             let scene = parsedScene
             let camera = parsedCamera
             
-            var res = (x: 400, y: 300)
+            var fullCameraRes = (x: 400, y: 300)
             if let perspCamera = camera as? PerspectiveCamera {
-                res = perspCamera.fullResolution
+                fullCameraRes = perspCamera.fullResolution
             } else if let orthoCamera = camera as? OrthographicCamera {
-                res = orthoCamera.fullResolution
+                fullCameraRes = orthoCamera.fullResolution
             } else if let sphCamera = camera as? SphericalCamera {
-                res = sphCamera.fullResolution
+                fullCameraRes = sphCamera.fullResolution
             }
+            let res = scene.filmCropWindow.croppedResolution(fullResolution: fullCameraRes)
             
             // Hardcoding 16 samples for UI test CLI default match
             let fallbackSamples = UserDefaults.standard.integer(forKey: "pixelSamples") > 0 ? UserDefaults.standard.integer(forKey: "pixelSamples") : 16
             let samplesPerPixel = samplesOverride ?? fallbackSamples
             
             let film = Film(resolution: res,
-                            diagonal: 1.0,
-                            filename: "output.png",
+                            diagonal: scene.filmSettings.diagonal,
+                            filename: scene.filmSettings.filename,
                             filter: scene.pixelFilter,
-                            outputColorSpaceName: scene.filmSensorSettings.outputColorSpaceName)
+                            outputColorSpaceName: scene.filmSensorSettings.outputColorSpaceName,
+                            sampleBoundsMin: scene.filmCropWindow.sampleBoundsMin(fullResolution: fullCameraRes))
 
             // Sampler override from settings
             let samplerOverrideSetting = UserDefaults.standard.string(forKey: "samplerOverride") ?? "scene"
@@ -193,9 +195,9 @@ enum MainLoader {
                 sampler = IndependentSampler(samplesPerPixel: samplesOverride!)
             } else if samplerOverrideSetting == "halton" {
                 sampler = HaltonSampler(samplesPerPixel: samplesPerPixel,
-                                        fullResolution: simd_int2(Int32(res.x), Int32(res.y)))
+                                        fullResolution: simd_int2(Int32(fullCameraRes.x), Int32(fullCameraRes.y)))
             } else if samplerOverrideSetting == "sobol" {
-                sampler = SobolSampler(samplesPerPixel: samplesPerPixel, fullResolution: (res.x, res.y))
+                sampler = SobolSampler(samplesPerPixel: samplesPerPixel, fullResolution: fullCameraRes)
             } else if samplerOverrideSetting == "pmj02bn" {
                 sampler = PMJ02BNSampler(samplesPerPixel: samplesPerPixel)
             } else if samplerOverrideSetting == "stratified" {

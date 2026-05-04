@@ -410,6 +410,27 @@ final class TextureTests: XCTestCase {
         XCTAssertNotEqual(lensFirst, lensSecond)
     }
 
+    func testPBRTFilterDirectiveParsesPixelFilter() {
+        let scene = """
+        Filter "mitchell" "float xradius" [3] "float yradius" [2] "float B" [0.4] "float C" [0.2]
+        WorldBegin
+        """
+        let parser = PBRTParser(lexer: PBRTLexer(string: scene))
+        guard let parsed = parser.parse() else {
+            XCTFail("Expected scene to parse")
+            return
+        }
+
+        guard let filter = parsed.scene.pixelFilter as? MitchellFilter else {
+            XCTFail("Expected MitchellFilter")
+            return
+        }
+        XCTAssertEqual(filter.radius.x, 3, accuracy: 1e-5)
+        XCTAssertEqual(filter.radius.y, 2, accuracy: 1e-5)
+        XCTAssertEqual(filter.B, 0.4, accuracy: 1e-5)
+        XCTAssertEqual(filter.C, 0.2, accuracy: 1e-5)
+    }
+
     func testSphericalCameraDefaultsToEqualAreaMapping() {
         let scene = """
         Camera "spherical"
@@ -442,6 +463,109 @@ final class TextureTests: XCTestCase {
         XCTAssertEqual(camera.mapping, .equirectangular)
         let topRay = camera.generateRay(sample: CameraSample(pFilm: Point3f(0, 0, 0))).ray
         XCTAssertEqual(topRay.d.y, 1, accuracy: 1e-5)
+    }
+
+    func testProjectiveCameraParsesScreenWindow() {
+        let scene = """
+        Camera "perspective" "float screenwindow" [-2 2 -1 1]
+        Film "rgb" "integer xresolution" [100] "integer yresolution" [100]
+        WorldBegin
+        """
+        let parser = PBRTParser(lexer: PBRTLexer(string: scene))
+        guard let parsed = parser.parse(), let camera = parsed.camera as? PerspectiveCamera else {
+            XCTFail("Expected perspective camera")
+            return
+        }
+
+        let left = camera.rasterToScreen.apply(Point3f(0, 50, 0))
+        let right = camera.rasterToScreen.apply(Point3f(100, 50, 0))
+        XCTAssertEqual(left.x, -2, accuracy: 1e-4)
+        XCTAssertEqual(right.x, 2, accuracy: 1e-4)
+    }
+
+    func testProjectiveCameraPortraitDefaultScreenWindowMatchesPBRT() {
+        let scene = """
+        Camera "orthographic"
+        Film "rgb" "integer xresolution" [50] "integer yresolution" [100]
+        WorldBegin
+        """
+        let parser = PBRTParser(lexer: PBRTLexer(string: scene))
+        guard let parsed = parser.parse(), let camera = parsed.camera as? OrthographicCamera else {
+            XCTFail("Expected orthographic camera")
+            return
+        }
+
+        let top = camera.rasterToScreen.apply(Point3f(25, 0, 0))
+        let bottom = camera.rasterToScreen.apply(Point3f(25, 100, 0))
+        XCTAssertEqual(top.y, 2, accuracy: 1e-4)
+        XCTAssertEqual(bottom.y, -2, accuracy: 1e-4)
+    }
+
+    func testFilmCropWindowIsParsedAndMapsSamplesToCroppedStorage() {
+        let scene = """
+        Film "rgb" "integer xresolution" [100] "integer yresolution" [80]
+            "float cropwindow" [0.25 0.75 0.5 1.0]
+        WorldBegin
+        """
+        let parser = PBRTParser(lexer: PBRTLexer(string: scene))
+        guard let parsed = parser.parse() else {
+            XCTFail("Expected parsed scene")
+            return
+        }
+
+        let crop = parsed.scene.filmCropWindow
+        XCTAssertEqual(crop.sampleBoundsMin(fullResolution: (100, 80)).x, 25)
+        XCTAssertEqual(crop.sampleBoundsMin(fullResolution: (100, 80)).y, 40)
+        XCTAssertEqual(crop.croppedResolution(fullResolution: (100, 80)).x, 50)
+        XCTAssertEqual(crop.croppedResolution(fullResolution: (100, 80)).y, 40)
+
+        let film = Film(resolution: crop.croppedResolution(fullResolution: (100, 80)),
+                        diagonal: 1,
+                        filename: "crop-test.exr",
+                        sampleBoundsMin: crop.sampleBoundsMin(fullResolution: (100, 80)))
+        film.addSample(pFilm: Point3f(25.2, 40.4, 0), L: Spectrumf(values: [1, 0, 0, 1]))
+        XCTAssertEqual(film.getPixel(x: 0, y: 0).values[0], 1, accuracy: 1e-5)
+    }
+
+    func testFilmFilenameAndDiagonalAreParsed() {
+        let scene = """
+        Film "rgb" "string filename" ["beauty.exr"] "float diagonal" [70]
+        WorldBegin
+        """
+        let parser = PBRTParser(lexer: PBRTLexer(string: scene))
+        guard let parsed = parser.parse() else {
+            XCTFail("Expected parsed scene")
+            return
+        }
+
+        XCTAssertEqual(parsed.scene.filmSettings.typeName, "rgb")
+        XCTAssertEqual(parsed.scene.filmSettings.filename, "beauty.exr")
+        XCTAssertEqual(parsed.scene.filmSettings.diagonal, 70, accuracy: 1e-5)
+    }
+
+    func testNamedCoordinateSystemRestoresTransformForShapes() {
+        let scene = """
+        WorldBegin
+        Translate 3 4 5
+        CoordinateSystem "moved"
+        Identity
+        CoordSysTransform "moved"
+        Shape "sphere" "float radius" [1]
+        WorldEnd
+        """
+        let parser = PBRTParser(lexer: PBRTLexer(string: scene))
+        guard let parsed = parser.parse() else {
+            XCTFail("Expected scene to parse")
+            return
+        }
+
+        let bounds = parsed.scene.worldBound()
+        XCTAssertEqual(bounds.pMin.x, 2, accuracy: 1e-5)
+        XCTAssertEqual(bounds.pMin.y, 3, accuracy: 1e-5)
+        XCTAssertEqual(bounds.pMin.z, 4, accuracy: 1e-5)
+        XCTAssertEqual(bounds.pMax.x, 4, accuracy: 1e-5)
+        XCTAssertEqual(bounds.pMax.y, 5, accuracy: 1e-5)
+        XCTAssertEqual(bounds.pMax.z, 6, accuracy: 1e-5)
     }
 
     func testSimplePathIntegratorSettingsAreParsed() {
@@ -480,5 +604,28 @@ final class TextureTests: XCTestCase {
         XCTAssertEqual(parsed.scene.integratorName, "ambientocclusion")
         XCTAssertFalse(parsed.scene.aoSettings.cosSample)
         XCTAssertEqual(parsed.scene.aoSettings.maxDistance, 3.5, accuracy: 1e-5)
+    }
+
+    func testMaterialNormalMapIsParsedForGPUUse() {
+        let scene = """
+        Texture "nmap" "spectrum" "imagemap" "string filename" ["normal.png"]
+        MakeNamedMaterial "mat"
+            "string type" ["matte"]
+            "texture normalmap" ["nmap"]
+        NamedMaterial "mat"
+        WorldBegin
+        Shape "trianglemesh"
+            "point3 P" [0 0 0 1 0 0 0 1 0]
+            "integer indices" [0 1 2]
+        WorldEnd
+        """
+        let parser = PBRTParser(lexer: PBRTLexer(string: scene))
+        guard let parsed = parser.parse(),
+              let material = parsed.scene.namedMaterials["mat"] else {
+            XCTFail("Expected named material to parse")
+            return
+        }
+
+        XCTAssertNotNil(MaterialNormalMapStore.texture(for: material))
     }
 }

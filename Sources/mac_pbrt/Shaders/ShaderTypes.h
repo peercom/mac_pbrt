@@ -47,6 +47,8 @@ typedef struct {
   float focalDistance;
   int type; // 0 = Perspective, 1 = Orthographic, 2 = Spherical, 3 = Realistic
   int pad0;
+  simd_uint2 fullResolution;
+  simd_uint2 rasterOffset;
 } GPU_Camera;
 
 typedef struct {
@@ -111,6 +113,7 @@ typedef struct {
   int bumpTexIndex;
   float bumpScale;
   int alphaTexIndex; // -1 if unused, index into texture cache for alpha cutout
+  int normalTexIndex; // -1 if unused, tangent-space normal map texture
   float texUScale;   // UV scale for albedo texture (default 1.0)
   float texVScale;   // UV scale for albedo texture (default 1.0)
   float texScaleR;   // RGB multiplier from ScaleTexture wrapper (default 1.0)
@@ -171,7 +174,7 @@ typedef struct {
   float maxDistance;
   unsigned int pixelIndex;
   simd_float3 contribution;
-  float pad0;
+  int mediumIndex;
   simd_float4 r_u;
   simd_float4 r_l;
   GPU_SampledWavelengths lambda;

@@ -296,31 +296,44 @@ public class SPPMIntegrator: Integrator {
         var nPixelsVal = UInt32(nPixels)
 
         // Camera setup
+        let rasterOffset = simd_uint2(UInt32(max(0, film.sampleBoundsMin.x)),
+                                      UInt32(max(0, film.sampleBoundsMin.y)))
         var gpuCamera: GPU_Camera
         if let pc = camera as? PerspectiveCamera {
             gpuCamera = GPU_Camera(cameraToWorld: pc.cameraToWorld.m.toSIMD4x4(),
                                     rasterToCamera: pc.rasterToCamera.m.toSIMD4x4(),
                                     lensRadius: pc.lensRadius,
                                     focalDistance: pc.focalDistance,
-                                    type: 0)
+                                    type: 0,
+                                    fullResolution: simd_uint2(UInt32(max(1, pc.fullResolution.x)),
+                                                               UInt32(max(1, pc.fullResolution.y))),
+                                    rasterOffset: rasterOffset)
         } else if let oc = camera as? OrthographicCamera {
             gpuCamera = GPU_Camera(cameraToWorld: oc.cameraToWorld.m.toSIMD4x4(),
                                     rasterToCamera: oc.rasterToCamera.m.toSIMD4x4(),
                                     lensRadius: 0.0,
                                     focalDistance: 0.0,
-                                    type: 1)
+                                    type: 1,
+                                    fullResolution: simd_uint2(UInt32(max(1, oc.fullResolution.x)),
+                                                               UInt32(max(1, oc.fullResolution.y))),
+                                    rasterOffset: rasterOffset)
         } else if let sc = camera as? SphericalCamera {
             gpuCamera = GPU_Camera(cameraToWorld: sc.cameraToWorld.m.toSIMD4x4(),
                                     rasterToCamera: matrix_identity_float4x4,
                                     lensRadius: 0.0,
                                     focalDistance: 0.0,
-                                    type: sc.mapping == .equalarea ? 3 : 2)
+                                    type: sc.mapping == .equalarea ? 3 : 2,
+                                    fullResolution: simd_uint2(UInt32(max(1, sc.fullResolution.x)),
+                                                               UInt32(max(1, sc.fullResolution.y))),
+                                    rasterOffset: rasterOffset)
         } else {
             gpuCamera = GPU_Camera(cameraToWorld: matrix_identity_float4x4,
                                     rasterToCamera: matrix_identity_float4x4,
                                     lensRadius: 0.0,
                                     focalDistance: 0.0,
-                                    type: 0)
+                                    type: 0,
+                                    fullResolution: simd_uint2(UInt32(max(1, res.x)), UInt32(max(1, res.y))),
+                                    rasterOffset: rasterOffset)
         }
 
         var initialRadiusVal = initialRadius

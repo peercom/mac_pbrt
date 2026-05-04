@@ -6,6 +6,28 @@ public protocol Material: AnyObject {
     func computeBSDF(si: inout SurfaceInteraction)
 }
 
+public enum MaterialNormalMapStore {
+    private static let lock = NSLock()
+    private static var textures: [ObjectIdentifier: Texture<Spectrumf>] = [:]
+
+    public static func set(_ texture: Texture<Spectrumf>?, for material: Material) {
+        lock.lock()
+        defer { lock.unlock() }
+        let id = ObjectIdentifier(material)
+        if let texture {
+            textures[id] = texture
+        } else {
+            textures.removeValue(forKey: id)
+        }
+    }
+
+    public static func texture(for material: Material) -> Texture<Spectrumf>? {
+        lock.lock()
+        defer { lock.unlock() }
+        return textures[ObjectIdentifier(material)]
+    }
+}
+
 public class MatteMaterial: Material {
     public var displacement: Texture<Float>?
     public var alphaTexture: Texture<Float>?
