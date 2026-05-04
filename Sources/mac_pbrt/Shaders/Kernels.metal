@@ -1143,6 +1143,37 @@ inline Sample2DResult samplePiecewiseConstant2D(
     return res;
 }
 
+inline float3 camera_equal_area_square_to_sphere(float2 p) {
+    if (p.x < 0.0f) {
+        p.x = -p.x;
+        p.y = 1.0f - p.y;
+    } else if (p.x > 1.0f) {
+        p.x = 2.0f - p.x;
+        p.y = 1.0f - p.y;
+    }
+    if (p.y < 0.0f) {
+        p.x = 1.0f - p.x;
+        p.y = -p.y;
+    } else if (p.y > 1.0f) {
+        p.x = 1.0f - p.x;
+        p.y = 2.0f - p.y;
+    }
+
+    float u = 2.0f * p.x - 1.0f;
+    float v = 2.0f * p.y - 1.0f;
+    float up = abs(u);
+    float vp = abs(v);
+    float signedDistance = 1.0f - (up + vp);
+    float d = abs(signedDistance);
+    float r = 1.0f - d;
+    float phi = (r == 0.0f ? 1.0f : (vp - up) / r + 1.0f) * M_PI_F / 4.0f;
+    float z = copysign(1.0f - r * r, signedDistance);
+    float radial = r * sqrt(max(0.0f, 2.0f - r * r));
+    float cosPhi = copysign(cos(phi), u);
+    float sinPhi = copysign(sin(phi), v);
+    return float3(cosPhi * radial, sinPhi * radial, z);
+}
+
 kernel void generate_rays(
     device GPU_Ray *rays                    [[buffer(0)]],
     constant uint2 &resolution              [[buffer(1)]],
@@ -1207,6 +1238,10 @@ kernel void generate_rays(
         float sinTheta = sincos(theta, cosTheta);
         float sinPhi = sincos(phi, cosPhi);
         dirCamera = float3(sinTheta * cosPhi, cosTheta, sinTheta * sinPhi);
+    } else if (camera.type == 3) {
+        float3 d = camera_equal_area_square_to_sphere(float2(pRaster.x / float(resolution.x),
+                                                             pRaster.y / float(resolution.y)));
+        dirCamera = float3(d.x, d.z, d.y);
     } else {
         // Realistic / Fallback
         dirCamera = float3(0.0f, 0.0f, 1.0f);
@@ -1573,6 +1608,21 @@ inline float coated_layered_uniform_mix(float thickness,
 }
 
 inline float3 equal_area_square_to_sphere(float2 p) {
+    if (p.x < 0.0f) {
+        p.x = -p.x;
+        p.y = 1.0f - p.y;
+    } else if (p.x > 1.0f) {
+        p.x = 2.0f - p.x;
+        p.y = 1.0f - p.y;
+    }
+    if (p.y < 0.0f) {
+        p.x = 1.0f - p.x;
+        p.y = -p.y;
+    } else if (p.y > 1.0f) {
+        p.x = 1.0f - p.x;
+        p.y = 2.0f - p.y;
+    }
+
     float u = 2.0f * p.x - 1.0f;
     float v = 2.0f * p.y - 1.0f;
     float up = abs(u), vp = abs(v);
@@ -9319,6 +9369,10 @@ kernel void sppm_generate_visible_points(
         float sinTheta = sincos(theta, cosTheta);
         float sinPhi = sincos(phi, cosPhi);
         dirCamera = float3(sinTheta * cosPhi, cosTheta, sinTheta * sinPhi);
+    } else if (camera.type == 3) {
+        float3 d = camera_equal_area_square_to_sphere(float2(pRaster.x / float(resolution.x),
+                                                             pRaster.y / float(resolution.y)));
+        dirCamera = float3(d.x, d.z, d.y);
     } else {
         dirCamera = float3(0.0f, 0.0f, 1.0f);
     }

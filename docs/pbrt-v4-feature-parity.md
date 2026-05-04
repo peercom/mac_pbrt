@@ -91,12 +91,11 @@
 |---|---|---|
 | `perspective` | Implemented | GPU + CPU paths |
 | `orthographic` | Implemented | GPU + CPU paths |
-| `spherical` | Implemented | Equirectangular + equal-area |
+| `spherical` | Implemented | PBRT v4 default equal-area mapping plus explicit `mapping "equirectangular"` |
 | Depth of Field | Implemented | `lensradius`/`focaldistance` parsed from camera params and passed through to GPU thin-lens DoF |
 | `realistic` | **Missing** | Lens-element simulation not implemented |
-| `fisheye` | **Missing** | No fisheye projection |
 
-**Summary:** 3 camera types working with full DoF support. Realistic and fisheye cameras missing.
+**Summary:** 3 PBRT v4 camera types working with full DoF support for the projective cameras. Realistic camera lens simulation is missing.
 
 ---
 
@@ -108,11 +107,11 @@
 | `halton` | Implemented | Low-discrepancy Halton sequence |
 | `sobol` | Implemented with caveat | CPU Sobol digital-net sampler with per-pixel scrambling; not PBRT's full padded/Owen-scrambled Sobol family |
 | `stratified` | Implemented | CPU jittered-grid sampler with `xsamples`, `ysamples`, and `jitter`; GPU wavefront still uses its native sampling path |
-| `pmj02bn` | **Missing** | Falls back to `IndependentSampler` |
-| `paddedsobol` | **Missing** | Falls back to `IndependentSampler` |
-| `zsobol` | **Missing** | Falls back to `IndependentSampler` |
+| `paddedsobol` | Implemented with caveat | CPU Sobol-backed padded sampler preserving `pixelsamples`, `seed`, and `randomization`; simplified scrambling/indexing versus PBRT |
+| `zsobol` | Implemented with caveat | CPU Sobol-backed Morton/Z-order sampler preserving `pixelsamples`, `seed`, and `randomization`; simplified scrambling/indexing versus PBRT |
+| `pmj02bn` | Implemented with caveat | CPU progressive multi-jittered style sampler preserving `pixelsamples` and `seed`; table-free approximation of PBRT's PMJ02BN blue-noise tables |
 
-**Summary:** 4 samplers implemented, 0 aliased, 3 missing (all fall back gracefully).
+**Summary:** 7 samplers implemented, 0 aliased, 0 missing.
 
 ---
 
@@ -259,9 +258,9 @@ Academic interest or specialized use cases. Not needed for scene compatibility.
 | PBRT-exact BDPT endpoint/media parity | Low | High | CPU BDPT is wired and functional with area-measure PDFs, direct-light MIS, CPU light-scale compensation, and hit-emission support, but still needs reference-equivalent camera endpoint importance/PDFs/splats, full `SampleLe`/`PDF_Le` coverage, and medium vertices before it can be called PBRT-identical. |
 | MLT integrator | Low | Very High | Metropolis light transport — inherently sequential. |
 | SPPM parity pass | Low | High | GPU SPPM exists; remaining work is PBRT-equivalent defaults, scene-radius plumbing, light/photon sampling, and regression validation. |
-| `pmj02bn` sampler | Low | Medium | Progressive multi-jittered sequences. |
-| `paddedsobol` sampler | Low | Medium | Padded Sobol sequences with Owen scrambling. |
-| `zsobol` sampler | Low | Medium | Ziggurat-stratified Sobol. |
+| ~~`pmj02bn` sampler~~ | ~~Low~~ | ~~Medium~~ | **Done with caveat.** Scene declarations now use a deterministic PMJ-style sampler instead of independent fallback; exact PBRT precomputed PMJ02BN table parity remains a caveat. |
+| ~~`paddedsobol` sampler~~ | ~~Low~~ | ~~Medium~~ | **Done with caveat.** Scene declarations now use Sobol-backed samplers instead of independent fallback; exact PBRT Owen scrambling remains a caveat. |
+| ~~`zsobol` sampler~~ | ~~Low~~ | ~~Medium~~ | **Done with caveat.** Scene declarations now use Sobol-backed Morton/Z-order samplers instead of independent fallback; exact PBRT digit permutation remains a caveat. |
 | `GBufferFilm` | Low | Medium | G-buffer output (normals, albedo, depth) for external denoisers. |
 | Crop window | Very Low | Low | Restrict rendering to a pixel sub-region. Trivial but rarely needed. |
 
@@ -275,7 +274,7 @@ Academic interest or specialized use cases. Not needed for scene compatibility.
 | Lights | 8 | 1 partial | 0 | ~92% |
 | Shapes | 11 | — | 1 | ~92% |
 | Cameras | 3 + DoF | — | 2 | ~75% |
-| Samplers | 4 | — | 3 | ~57% |
+| Samplers | 7 | — | 0 | 100%* |
 | Integrators | 2 GPU + 1 minimal CPU | 3 mapped | 1 | ~50% |
 | Textures | 12 | — | 1 | ~92% |
 | Media | 2 | 1 partial | 1 | ~60% |
@@ -283,4 +282,5 @@ Academic interest or specialized use cases. Not needed for scene compatibility.
 | Film | Core done | — | 3 | ~60% |
 
 **Overall estimated feature parity: ~80%** of PBRT v4 features that matter for rendering standard scenes.
-The remaining largest gaps are PBRT-exact BDPT endpoint/media parity, true MLT/LightPath, PBRT-equivalent SPPM validation, true BSSRDF subsurface, full medium queue parity, advanced samplers, and missing camera/texture/film variants.
+`*` Sampler names are covered, but exact PBRT Owen scrambling and PMJ02BN precomputed-table parity remain caveats.
+The remaining largest gaps are PBRT-exact BDPT endpoint/media parity, true MLT/LightPath, PBRT-equivalent SPPM validation, true BSSRDF subsurface, full medium queue parity, and missing camera/texture/film variants.

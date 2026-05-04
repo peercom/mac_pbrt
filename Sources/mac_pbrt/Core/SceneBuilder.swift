@@ -1421,6 +1421,20 @@ public class SceneBuilder {
         } else if name == "sobol" {
             self.sampler = SobolSampler(samplesPerPixel: pixelsamples, fullResolution: (1920, 1080))
             print("Configured SobolSampler with \(pixelsamples) samples per pixel.")
+        } else if name == "paddedsobol" {
+            let randomization = SobolRandomization(sceneValue: params["randomization"] as? String)
+            let seed = (params["seed"] as? Int) ?? 0
+            self.sampler = PaddedSobolSampler(samplesPerPixel: pixelsamples, randomization: randomization, seed: seed)
+            print("Configured PaddedSobolSampler with \(pixelsamples) samples per pixel.")
+        } else if name == "zsobol" {
+            let randomization = SobolRandomization(sceneValue: params["randomization"] as? String)
+            let seed = (params["seed"] as? Int) ?? 0
+            self.sampler = ZSobolSampler(samplesPerPixel: pixelsamples, fullResolution: (1920, 1080), randomization: randomization, seed: seed)
+            print("Configured ZSobolSampler with \(pixelsamples) samples per pixel.")
+        } else if name == "pmj02bn" {
+            let seed = (params["seed"] as? Int) ?? 0
+            self.sampler = PMJ02BNSampler(samplesPerPixel: pixelsamples, seed: seed)
+            print("Configured PMJ02BNSampler with \(pixelsamples) samples per pixel.")
         } else if name == "stratified" {
             let defaultSide = max(1, Int((Float(pixelsamples).squareRoot()).rounded(.down)))
             let xSamples = (params["xsamples"] as? Int) ?? defaultSide

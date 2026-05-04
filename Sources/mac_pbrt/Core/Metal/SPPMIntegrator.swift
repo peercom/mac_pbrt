@@ -314,7 +314,7 @@ public class SPPMIntegrator: Integrator {
                                     rasterToCamera: matrix_identity_float4x4,
                                     lensRadius: 0.0,
                                     focalDistance: 0.0,
-                                    type: 2)
+                                    type: sc.mapping == .equalarea ? 3 : 2)
         } else {
             gpuCamera = GPU_Camera(cameraToWorld: matrix_identity_float4x4,
                                     rasterToCamera: matrix_identity_float4x4,

@@ -3092,7 +3092,7 @@ public class WavefrontIntegrator: Integrator {
                             rasterToCamera: matrix_identity_float4x4,
                             lensRadius: 0,
                             focalDistance: 1,
-                            type: 2
+                            type: sc.mapping == .equalarea ? 3 : 2
                         )
                     } else {
                         gpuCamera = GPU_Camera(

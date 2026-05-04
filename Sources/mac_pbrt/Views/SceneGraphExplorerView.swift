@@ -338,9 +338,10 @@ private func buildCameraNode(camera: Camera, path: String) -> SceneGraphNode {
             SceneGraphProperty(key: "Focal Distance", value: format(ortho.focalDistance))
         ])
     } else if let spherical = camera as? SphericalCamera {
-        properties.append(
-            SceneGraphProperty(key: "Resolution", value: "\(spherical.fullResolution.x) x \(spherical.fullResolution.y)")
-        )
+        properties.append(contentsOf: [
+            SceneGraphProperty(key: "Resolution", value: "\(spherical.fullResolution.x) x \(spherical.fullResolution.y)"),
+            SceneGraphProperty(key: "Mapping", value: spherical.mapping.rawValue)
+        ])
     }
 
     properties.append(SceneGraphProperty(key: "CameraToWorld", value: matrixString(camera.cameraToWorld.m)))

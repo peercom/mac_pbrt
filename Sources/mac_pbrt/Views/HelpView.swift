@@ -1059,10 +1059,12 @@ enum HelpContent {
             HelpTopic(
                 title: "Spherical Camera",
                 body: """
-                360-degree equirectangular projection for environment maps.
+                360-degree camera for environment maps. PBRT v4's default mapping is \
+                equal-area; equirectangular can be requested explicitly.
 
                 ```
                 Camera "spherical"
+                Camera "spherical" "string mapping" ["equirectangular"]
                 ```
 
                 Captures the full sphere of directions. Useful for generating environment \
@@ -1526,10 +1528,10 @@ enum HelpContent {
 
                 - **Procedural textures**: fbm, wrinkled, marble, windy, dots, uv, ptex
                 - **Displacement mapping** (bump mapping via height maps is supported)
-                - **Realistic camera** and **fisheye camera** models
+                - **Realistic camera** lens simulation
                 - **Bidirectional path tracing / MLT / VCM** (mapped to SPPM)
                 - **NURBS** surfaces
-                - **PMJ / padded Sobol / z-Sobol sampler variants**
+                - **Exact PBRT PMJ02BN precomputed sampler table parity**
                 - **NanoVDB** volumes (uniformgrid is supported)
 
                 The app logs warnings for unrecognized or unsupported directives during \

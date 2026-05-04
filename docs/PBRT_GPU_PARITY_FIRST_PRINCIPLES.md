@@ -139,7 +139,8 @@ Largest remaining image-impact gaps are now:
   - Evidence: `pbrt-v4/src/pbrt/cameras.h` and `cameras.cpp`.
 - Current Swift/Metal behavior:
   - `PerspectiveCamera` implements PBRT-accurate physically-based Depth of Field mapping (concentric disk). Ray Differentials evaluating texture mip-mapping rates are missing.
-  - Evidence: `Sources/mac_pbrt/Core/PerspectiveCamera.swift`.
+  - `SphericalCamera` now matches PBRT v4's camera mapping contract: default `equalarea` plus explicit `equirectangular`, with CPU, wavefront, and SPPM ray generation using the same mapping choice.
+  - Evidence: `Sources/mac_pbrt/Core/PerspectiveCamera.swift`, `Sources/mac_pbrt/Core/SphericalCamera.swift`, `Sources/mac_pbrt/Shaders/Kernels.metal`.
 - Impact:
   - No Ray Differentials means that UV/mip-level selection during texturing cannot rely on differential footprints, risking aliasing artifacts on high-frequency textures viewed obliquely.
 
@@ -195,6 +196,8 @@ Largest remaining image-impact gaps are now:
   - Swift/Metal: `CIETables.metalh` + `Kernels.metal`.
 - Camera shutter parameters are now parsed and used for camera exposure-time plumbing into sensor imaging-ratio setup.
   - Swift/Metal: `Parser.swift`, `ParserState.swift`, `PerspectiveCamera.swift`, `WavefrontIntegrator.swift`.
+- Spherical camera mapping now follows PBRT v4's default equal-area square-to-sphere projection and still supports explicit `mapping "equirectangular"`.
+  - Swift/Metal: `SphericalCamera.swift`, `Parser.swift`, `Kernels.metal`, `WavefrontIntegrator.swift`, `SPPMIntegrator.swift`.
 - Film sensor params (`iso`, `whitebalance`, `sensor`, `maxcomponentvalue`) are parsed and consumed by GPU sensor setup; CIE1931 white-balance adaptation and sensor max-component clamp are now runtime-configurable.
   - Swift/Metal: `Parser.swift`, `ParserState.swift`, `Scene.swift`, `WavefrontIntegrator.swift`, `Kernels.metal`.
 - CoatedDiffuse stability and branch-PMF parity improved:
@@ -209,6 +212,8 @@ Largest remaining image-impact gaps are now:
 - BDPT exists as a dedicated CPU integrator and is selected for requested `bdpt` scenes; the most obvious dark-output issues were fixed by removing a duplicate SPP division before Film accumulation, propagating hit area-light emission through `SurfaceInteraction`, and undoing the GPU-normalized light encoding for CPU RGB transport.
 - CPU `StratifiedSampler` is now implemented for `Sampler "stratified"` scenes with `xsamples`, `ysamples`, and `jitter`; the CPU render loop now advances samplers per pixel sample, which also lets CPU Halton move between samples.
 - CPU `SobolSampler` is now implemented for `Sampler "sobol"` scenes instead of aliasing Sobol to Halton.
+- CPU `PaddedSobolSampler` and `ZSobolSampler` are now implemented for `paddedsobol` and `zsobol` scene declarations instead of falling back to independent random samples.
+- CPU `PMJ02BNSampler` is now implemented for `pmj02bn` scene declarations instead of falling back to independent random samples.
 - 3D checkerboard textures are now parsed and evaluated for both float and spectrum texture declarations using `integer dimension [3]`.
 - `directionmix` textures are now parsed and evaluated for both float and spectrum texture declarations.
 - `dots` textures are now parsed and evaluated for both float and spectrum texture declarations using PBRT-style cell noise, dot presence, and dot-center offsets.
@@ -227,16 +232,18 @@ Largest remaining image-impact gaps are now:
 - [x] 18. Evaluate spatially varying GPU mix-material amount textures per hit. *(COMPLETED)*
 - [x] 19. Implement CPU stratified sampler parsing and per-sample sampler advancement. *(COMPLETED)*
 - [x] 20. Replace the `sobol` sampler alias with a real CPU Sobol sampler. *(COMPLETED)*
-- [x] 21. Support PBRT 3D checkerboard textures for float and spectrum texture declarations. *(COMPLETED)*
-- [x] 22. Support PBRT `directionmix` textures for float and spectrum texture declarations. *(COMPLETED)*
-- [x] 23. Support PBRT `dots` textures for float and spectrum texture declarations. *(COMPLETED)*
-- [x] 24. Support PBRT `windy` float and `marble` spectrum procedural textures. *(COMPLETED)*
+- [x] 21. Replace `paddedsobol` and `zsobol` independent fallbacks with Sobol-backed CPU samplers. *(COMPLETED)*
+- [x] 22. Replace `pmj02bn` independent fallback with a PMJ-style CPU sampler. *(COMPLETED)*
+- [x] 23. Support PBRT 3D checkerboard textures for float and spectrum texture declarations. *(COMPLETED)*
+- [x] 24. Support PBRT `directionmix` textures for float and spectrum texture declarations. *(COMPLETED)*
+- [x] 25. Support PBRT `dots` textures for float and spectrum texture declarations. *(COMPLETED)*
+- [x] 26. Support PBRT `windy` float and `marble` spectrum procedural textures. *(COMPLETED)*
 
 **Remaining Unfinished Parity Tasks:**
 - [ ] 8. Close remaining medium transport parity gaps (phase functions, queue contracts, and fallback delta/null tracking paths).
 - [ ] 9. Complete remaining `SpawnRayTo` edge-case parity across all light/geometry contexts.
 - [ ] 10. Implement intrinsic ray intersection for `Curve` and `BilinearPatch` instead of tessellation.
-- [ ] 11. Add fully featured Camera models (Ray Differentials) replacing proxy lookups.
+- [ ] 11. Add fully featured camera support for RealisticCamera and ray differentials.
 - [ ] 13. Implement full Volumetric Scattering (majorant/null-collision tracing) on the GPU.
 - [ ] 14. Implement BSSRDF / Subsurface scattering on the GPU.
 - [ ] 16. Complete PBRT-exact BDPT endpoint/media parity and implement true MLT and LightPath instead of mapping those integrators to SPPM.
@@ -800,4 +807,16 @@ Goal: eliminate transitional output calibration and match PBRT film/output behav
 - 2026-05-04: Added CPU Sobol sampler support.
   - `Sampler "sobol"` now creates `SobolSampler` instead of aliasing to `HaltonSampler`.
   - The sampler uses Sobol direction numbers for the renderer's early sample dimensions plus deterministic per-pixel scrambling, and is preserved by app sampler overrides and Loom serialization.
-  - Remaining sampler parity gaps are PBRT's `pmj02bn`, `paddedsobol`, and `zsobol` variants plus exact Owen-scrambling parity.
+  - Remaining sampler parity gaps are PBRT's `pmj02bn` variant plus exact Owen-scrambling parity.
+- 2026-05-04: Added `paddedsobol` and `zsobol` sampler support.
+  - `Sampler "paddedsobol"` now creates `PaddedSobolSampler`, preserving `pixelsamples`, `seed`, and `randomization`.
+  - `Sampler "zsobol"` now creates `ZSobolSampler`, using Morton/Z-order pixel indexing instead of the previous independent fallback.
+  - Remaining caveat: the Swift samplers use simplified scrambling/index permutation compared with PBRT's exact Owen and base-4 digit permutation implementations.
+- 2026-05-04: Added `pmj02bn` sampler support.
+  - `Sampler "pmj02bn"` now creates `PMJ02BNSampler`, preserving `pixelsamples` and `seed`.
+  - The sampler uses deterministic progressive multi-jittered style 2D strata, blue-noise-like hash jitter, and Cranley-Patterson rotation instead of the previous independent fallback.
+  - Remaining caveat: PBRT's exact implementation uses large precomputed PMJ02BN blue-noise tables that are not yet ported.
+- 2026-05-04: Added PBRT v4 spherical-camera mapping parity.
+  - `Camera "spherical"` now defaults to PBRT's `equalarea` mapping and preserves explicit `mapping "equirectangular"`.
+  - CPU, GPU wavefront, and GPU SPPM camera ray generation all select the matching mapping.
+  - Build: Debug and Release `xcodebuild` succeed; focused tests remain blocked locally by the macOS 26.2 vs 26.4 test-target mismatch.

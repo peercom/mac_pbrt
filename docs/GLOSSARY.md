@@ -112,7 +112,7 @@ Quick reference for domain-specific abbreviations, variable names, and rendering
 |------|-----------|
 | **perspective** | Perspective projection camera (`GPU_Camera.type = 0`). Defined in `PerspectiveCamera.swift`. |
 | **orthographic** | Parallel projection camera (`GPU_Camera.type = 1`). |
-| **spherical** | Equirectangular spherical camera (`GPU_Camera.type = 2`). |
+| **spherical** | PBRT v4 spherical camera. `mapping "equalarea"` uses `GPU_Camera.type = 3`; `mapping "equirectangular"` uses `GPU_Camera.type = 2`. |
 | **DoF** | Depth of Field — defocus blur from finite aperture. Controlled by `lensRadius` and `focalDistance`. |
 | **lensRadius** | Aperture radius; 0 = pinhole (no DoF). `GPU_Camera.lensRadius`. |
 | **focalDistance** | Distance to the focal plane (sharp focus). `GPU_Camera.focalDistance`. |
@@ -135,6 +135,9 @@ Quick reference for domain-specific abbreviations, variable names, and rendering
 |------|-----------|
 | **Halton** | Low-discrepancy quasi-random sequence using radical-inverse functions in prime bases. `HaltonSampler.swift`. Primary sampler for both CPU and GPU paths. |
 | **Sobol** | Sobol' quasi-random digital-net sequence. `SobolSampler` handles CPU `Sampler "sobol"` declarations with per-pixel scrambling. |
+| **paddedsobol** | PBRT Sobol-family sampler. `PaddedSobolSampler` preserves scene `paddedsobol` declarations with Sobol-backed sample generation. |
+| **zsobol** | PBRT Sobol-family sampler using Morton/Z-order pixel indexing. `ZSobolSampler` handles CPU `Sampler "zsobol"` declarations. |
+| **pmj02bn** | Progressive multi-jittered blue-noise sampler. `PMJ02BNSampler` handles CPU `Sampler "pmj02bn"` declarations with deterministic PMJ-style strata. |
 | **stratified** | Stratified (jittered grid) sampler. `StratifiedSampler` supports CPU `xsamples`, `ysamples`, and optional jitter. |
 | **low-discrepancy** | Sequences that fill the sample space more uniformly than pure random. Halton and Sobol are examples. |
 | **radical inverse** | Core operation for Halton sequences: reverses the digits of an integer in a given base to produce a [0,1) value. `RadicalInverse(baseIndex:a:)` in `HaltonSampler.swift`. |

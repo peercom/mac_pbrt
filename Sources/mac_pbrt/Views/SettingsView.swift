@@ -102,6 +102,7 @@ struct SamplerSettingsView: View {
                 Text("Independent").tag("independent")
                 Text("Halton").tag("halton")
                 Text("Sobol").tag("sobol")
+                Text("PMJ02BN").tag("pmj02bn")
                 Text("Stratified").tag("stratified")
             }
             .pickerStyle(.menu)

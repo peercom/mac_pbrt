@@ -298,11 +298,11 @@ Constant, image map (with MIP mapping), scale, checkerboard, bilerp. GPU texture
 
 ### Cameras
 
-Perspective (with depth of field and motion blur), orthographic, spherical.
+Perspective (with depth of field and motion blur), orthographic, spherical equal-area/equirectangular.
 
 ### Samplers
 
-Independent, Halton, Sobol, and Stratified are parsed. Sobol and Stratified are CPU samplers; GPU rendering keeps its native sampler path.
+Independent, Halton, Sobol, padded Sobol, z-Sobol, PMJ02BN, and Stratified are parsed. Advanced sampler variants are CPU samplers; GPU rendering keeps its native sampler path.
 
 ### Media
 
@@ -314,7 +314,7 @@ Homogeneous participating media with delta tracking. Uniform grid (heterogeneous
 - Diffuse transmission material
 - Displacement mapping
 - Procedural textures (fbm, wrinkled, marble, windy, dots, uv, ptex)
-- Realistic / fisheye cameras
+- Realistic camera
 - Portal lights
 - Bidirectional path tracing / MLT / VCM
 - Denoiser integration

@@ -934,6 +934,12 @@ struct ContentView: View {
                                             fullResolution: simd_int2(Int32(res.x), Int32(res.y)))
                 } else if sceneSampler is SobolSampler {
                     sampler = SobolSampler(samplesPerPixel: samplesPerPixel, fullResolution: (res.x, res.y))
+                } else if sceneSampler is PaddedSobolSampler {
+                    sampler = PaddedSobolSampler(samplesPerPixel: samplesPerPixel)
+                } else if sceneSampler is ZSobolSampler {
+                    sampler = ZSobolSampler(samplesPerPixel: samplesPerPixel, fullResolution: (res.x, res.y))
+                } else if sceneSampler is PMJ02BNSampler {
+                    sampler = PMJ02BNSampler(samplesPerPixel: samplesPerPixel)
                 } else if sceneSampler is StratifiedSampler {
                     sampler = sceneSampler
                 } else {

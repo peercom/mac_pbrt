@@ -37,6 +37,7 @@ public class ParserState {
     public var cameraType: String = "perspective"
     public var cameraTransform: Transform = Transform()
     public var cameraMediumName: String = ""
+    public var sphericalMapping: String = "equalarea"
     public var shutterOpen: Float = 0.0
     public var shutterClose: Float = 1.0
     public var fov: Float = 90.0

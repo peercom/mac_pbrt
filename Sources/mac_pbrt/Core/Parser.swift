@@ -348,6 +348,7 @@ public class PBRTParser {
                 shutterOpen: state.shutterOpen,
                 shutterClose: state.shutterClose,
                 fullResolution: state.filmResolution,
+                mapping: SphericalCamera.Mapping(rawValue: state.sphericalMapping) ?? .equalarea,
                 mediumName: state.cameraMediumName
             )
         default:
@@ -379,6 +380,9 @@ public class PBRTParser {
             state.cameraTransform = state.graphicsState.currentTransform
             if let fov = cameraParams["fov"] as? Float {
                 state.fov = fov
+            }
+            if type == "spherical", let mapping = cameraParams["mapping"] as? String {
+                state.sphericalMapping = mapping
             }
             if let medium = cameraParams["medium"] as? String {
                 state.cameraMediumName = medium

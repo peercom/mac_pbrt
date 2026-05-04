@@ -161,6 +161,7 @@ final class EditableCameraState: @unchecked Sendable {
                 shutterOpen: shutterOpen,
                 shutterClose: shutterClose,
                 fullResolution: fullResolution,
+                mapping: .equalarea,
                 mediumName: mediumName
             )
         }

@@ -592,6 +592,7 @@ public class LoomWriter {
         w.writeFloat(state.lensRadius)
         w.writeFloat(state.focalDistance)
         w.writeString(state.cameraMediumName)
+        w.writeString(state.sphericalMapping)
         // LookAt
         w.writePoint3f(state.lookAt.eye)
         w.writePoint3f(state.lookAt.look)
@@ -607,6 +608,15 @@ public class LoomWriter {
                 w.writeUInt32(UInt32(sampler.samplesPerPixel))
             } else if sampler is SobolSampler {
                 w.writeUInt32(2) // sobol
+                w.writeUInt32(UInt32(sampler.samplesPerPixel))
+            } else if sampler is PaddedSobolSampler {
+                w.writeUInt32(3) // paddedsobol
+                w.writeUInt32(UInt32(sampler.samplesPerPixel))
+            } else if sampler is ZSobolSampler {
+                w.writeUInt32(4) // zsobol
+                w.writeUInt32(UInt32(sampler.samplesPerPixel))
+            } else if sampler is PMJ02BNSampler {
+                w.writeUInt32(5) // pmj02bn
                 w.writeUInt32(UInt32(sampler.samplesPerPixel))
             } else {
                 w.writeUInt32(0) // independent
@@ -1291,6 +1301,7 @@ public class LoomReader {
         state.lensRadius = r.readFloat()
         state.focalDistance = r.readFloat()
         state.cameraMediumName = r.readString()
+        state.sphericalMapping = r.readString()
         let eye = r.readPoint3f()
         let look = r.readPoint3f()
         let up = r.readVector3f()
@@ -1303,6 +1314,9 @@ public class LoomReader {
         switch type {
         case 1: builder.sampler = HaltonSampler(samplesPerPixel: spp, fullResolution: simd_int2(1, 1))
         case 2: builder.sampler = SobolSampler(samplesPerPixel: spp, fullResolution: (1, 1))
+        case 3: builder.sampler = PaddedSobolSampler(samplesPerPixel: spp)
+        case 4: builder.sampler = ZSobolSampler(samplesPerPixel: spp, fullResolution: (1, 1))
+        case 5: builder.sampler = PMJ02BNSampler(samplesPerPixel: spp)
         default: builder.sampler = IndependentSampler(samplesPerPixel: spp)
         }
     }
@@ -1855,6 +1869,7 @@ public class LoomReader {
                 shutterOpen: state.shutterOpen,
                 shutterClose: state.shutterClose,
                 fullResolution: resolution,
+                mapping: SphericalCamera.Mapping(rawValue: state.sphericalMapping) ?? .equalarea,
                 mediumName: state.cameraMediumName
             )
         default: // perspective

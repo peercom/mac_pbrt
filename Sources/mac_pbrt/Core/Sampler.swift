@@ -121,6 +121,154 @@ public class SobolSampler: Sampler {
     }
 }
 
+public class PaddedSobolSampler: Sampler {
+    public let samplesPerPixel: Int
+    private let seed: UInt32
+    private let randomization: SobolRandomization
+    private var pixel: (x: Int, y: Int) = (0, 0)
+    private var currentSample = 0
+    private var dimension = 0
+
+    public init(samplesPerPixel: Int, randomization: SobolRandomization = .fastOwen, seed: Int = 0) {
+        self.samplesPerPixel = max(1, samplesPerPixel)
+        self.randomization = randomization
+        self.seed = UInt32(truncatingIfNeeded: seed)
+    }
+
+    public func startPixel(p: (x: Int, y: Int)) {
+        pixel = p
+        currentSample = 0
+        dimension = 0
+    }
+
+    public func startNextSample(sampleIndex: Int) {
+        currentSample = sampleIndex % samplesPerPixel
+        dimension = 0
+    }
+
+    public func get1D() -> Float {
+        let hash = samplerHash(pixel: pixel, dimension: dimension, seed: seed)
+        let index = permuteSampleIndex(currentSample, count: samplesPerPixel, hash: hash)
+        let value = sobolSample(index: UInt64(index), dimension: dimension % sobolDirectionCache.count, scramble: scramble(hash: UInt32(truncatingIfNeeded: hash), randomization: randomization))
+        dimension += 1
+        return value
+    }
+
+    public func get2D() -> (x: Float, y: Float) {
+        let hash = samplerHash(pixel: pixel, dimension: dimension, seed: seed)
+        let index = permuteSampleIndex(currentSample, count: samplesPerPixel, hash: hash)
+        let x = sobolSample(index: UInt64(index), dimension: 0, scramble: scramble(hash: UInt32(truncatingIfNeeded: hash), randomization: randomization))
+        let y = sobolSample(index: UInt64(index), dimension: 1, scramble: scramble(hash: UInt32(truncatingIfNeeded: hash >> 32), randomization: randomization))
+        dimension += 2
+        return (x, y)
+    }
+}
+
+public class ZSobolSampler: Sampler {
+    public let samplesPerPixel: Int
+    private let seed: UInt32
+    private let randomization: SobolRandomization
+    private var mortonIndex: UInt64 = 0
+    private var dimension = 0
+
+    public init(samplesPerPixel: Int, fullResolution: (x: Int, y: Int), randomization: SobolRandomization = .fastOwen, seed: Int = 0) {
+        self.samplesPerPixel = max(1, samplesPerPixel)
+        self.randomization = randomization
+        self.seed = UInt32(truncatingIfNeeded: seed)
+        _ = fullResolution
+    }
+
+    public func startPixel(p: (x: Int, y: Int)) {
+        mortonIndex = encodeMorton2(x: max(0, p.x), y: max(0, p.y)) * UInt64(samplesPerPixel)
+        dimension = 0
+    }
+
+    public func startNextSample(sampleIndex: Int) {
+        mortonIndex = (mortonIndex / UInt64(samplesPerPixel)) * UInt64(samplesPerPixel) + UInt64(sampleIndex % samplesPerPixel)
+        dimension = 0
+    }
+
+    public func get1D() -> Float {
+        let index = zSobolSampleIndex(mortonIndex: mortonIndex, dimension: dimension)
+        let hash = mixBits(UInt64(dimension) ^ UInt64(seed))
+        let value = sobolSample(index: index, dimension: 0, scramble: scramble(hash: UInt32(truncatingIfNeeded: hash), randomization: randomization))
+        dimension += 1
+        return value
+    }
+
+    public func get2D() -> (x: Float, y: Float) {
+        let index = zSobolSampleIndex(mortonIndex: mortonIndex, dimension: dimension)
+        let hash = mixBits(UInt64(dimension) ^ (UInt64(seed) << 32))
+        let x = sobolSample(index: index, dimension: 0, scramble: scramble(hash: UInt32(truncatingIfNeeded: hash), randomization: randomization))
+        let y = sobolSample(index: index, dimension: 1, scramble: scramble(hash: UInt32(truncatingIfNeeded: hash >> 32), randomization: randomization))
+        dimension += 2
+        return (x, y)
+    }
+}
+
+public class PMJ02BNSampler: Sampler {
+    public let samplesPerPixel: Int
+    private let seed: UInt32
+    private var pixel: (x: Int, y: Int) = (0, 0)
+    private var currentSample = 0
+    private var dimension = 2
+
+    public init(samplesPerPixel: Int, seed: Int = 0) {
+        self.samplesPerPixel = max(1, samplesPerPixel)
+        self.seed = UInt32(truncatingIfNeeded: seed)
+    }
+
+    public func startPixel(p: (x: Int, y: Int)) {
+        pixel = p
+        currentSample = 0
+        dimension = 2
+    }
+
+    public func startNextSample(sampleIndex: Int) {
+        currentSample = sampleIndex % samplesPerPixel
+        dimension = 2
+    }
+
+    public func get1D() -> Float {
+        let hash = samplerHash(pixel: pixel, dimension: dimension, seed: seed)
+        let index = permuteSampleIndex(currentSample, count: samplesPerPixel, hash: hash)
+        let delta = blueNoise(pixel: pixel, dimension: dimension, seed: seed)
+        dimension += 1
+        return min((Float(index) + delta) / Float(samplesPerPixel), 0.99999994)
+    }
+
+    public func get2D() -> (x: Float, y: Float) {
+        let instance = dimension / 2
+        let hash = samplerHash(pixel: pixel, dimension: dimension, seed: seed)
+        let index = instance < 5 ? currentSample : permuteSampleIndex(currentSample, count: samplesPerPixel, hash: hash)
+        var sample = pmj02Sample(index: index, count: samplesPerPixel, instance: instance)
+        sample.x = fract(sample.x + blueNoise(pixel: pixel, dimension: dimension, seed: seed))
+        sample.y = fract(sample.y + blueNoise(pixel: pixel, dimension: dimension + 1, seed: seed))
+        dimension += 2
+        return (min(sample.x, 0.99999994), min(sample.y, 0.99999994))
+    }
+}
+
+public enum SobolRandomization: String {
+    case none
+    case permuteDigits = "permutedigits"
+    case fastOwen = "fastowen"
+    case owen
+
+    public init(sceneValue: String?) {
+        switch sceneValue?.lowercased() {
+        case "none":
+            self = .none
+        case "permutedigits":
+            self = .permuteDigits
+        case "owen":
+            self = .owen
+        default:
+            self = .fastOwen
+        }
+    }
+}
+
 private struct SobolDirectionSeed {
     let degree: Int
     let a: UInt32
@@ -199,4 +347,81 @@ private func sobolScramble(pixelIndex: UInt64, dimension: Int) -> UInt32 {
     x &*= 0x94D049BB133111EB
     x ^= x >> 31
     return UInt32(truncatingIfNeeded: x)
+}
+
+private func scramble(hash: UInt32, randomization: SobolRandomization) -> UInt32 {
+    randomization == .none ? 0 : hash
+}
+
+private func samplerHash(pixel: (x: Int, y: Int), dimension: Int, seed: UInt32) -> UInt64 {
+    var x = UInt64(UInt32(truncatingIfNeeded: pixel.x))
+    x ^= UInt64(UInt32(truncatingIfNeeded: pixel.y)) << 32
+    x ^= UInt64(UInt32(truncatingIfNeeded: dimension)) &* 0x9E3779B97F4A7C15
+    x ^= UInt64(seed) &* 0xBF58476D1CE4E5B9
+    return mixBits(x)
+}
+
+private func permuteSampleIndex(_ index: Int, count: Int, hash: UInt64) -> Int {
+    guard count > 1 else { return 0 }
+    let offset = Int(hash % UInt64(count))
+    let stride = Int((hash >> 32) % UInt64(count)) | 1
+    return (index &* stride + offset) % count
+}
+
+private func encodeMorton2(x: Int, y: Int) -> UInt64 {
+    var xx = UInt64(UInt32(truncatingIfNeeded: x))
+    var yy = UInt64(UInt32(truncatingIfNeeded: y))
+    xx = (xx | (xx << 16)) & 0x0000FFFF0000FFFF
+    xx = (xx | (xx << 8)) & 0x00FF00FF00FF00FF
+    xx = (xx | (xx << 4)) & 0x0F0F0F0F0F0F0F0F
+    xx = (xx | (xx << 2)) & 0x3333333333333333
+    xx = (xx | (xx << 1)) & 0x5555555555555555
+    yy = (yy | (yy << 16)) & 0x0000FFFF0000FFFF
+    yy = (yy | (yy << 8)) & 0x00FF00FF00FF00FF
+    yy = (yy | (yy << 4)) & 0x0F0F0F0F0F0F0F0F
+    yy = (yy | (yy << 2)) & 0x3333333333333333
+    yy = (yy | (yy << 1)) & 0x5555555555555555
+    return xx | (yy << 1)
+}
+
+private func zSobolSampleIndex(mortonIndex: UInt64, dimension: Int) -> UInt64 {
+    mortonIndex ^ (mixBits((mortonIndex >> 2) ^ (UInt64(dimension) &* 0x55555555)) & 0xFFFF)
+}
+
+private func pmj02Sample(index: Int, count: Int, instance: Int) -> (x: Float, y: Float) {
+    let side = max(1, Int(ceil(sqrt(Double(count)))))
+    let permuted = permuteSampleIndex(index, count: max(1, count), hash: mixBits(UInt64(instance + 1) &* 0xD1B54A32D192ED03))
+    let sx = permuted % side
+    let sy = (permuted / side) % side
+    let jx = radicalInverseBase2(UInt32(truncatingIfNeeded: permuted ^ (instance &* 0x45d9f3b)))
+    let jy = radicalInverseBase2(UInt32(truncatingIfNeeded: permuted &* 0x27d4eb2d ^ instance))
+    return ((Float(sx) + jx) / Float(side), (Float(sy) + jy) / Float(side))
+}
+
+private func radicalInverseBase2(_ value: UInt32) -> Float {
+    var x = value
+    x = (x << 16) | (x >> 16)
+    x = ((x & 0x00ff00ff) << 8) | ((x & 0xff00ff00) >> 8)
+    x = ((x & 0x0f0f0f0f) << 4) | ((x & 0xf0f0f0f0) >> 4)
+    x = ((x & 0x33333333) << 2) | ((x & 0xcccccccc) >> 2)
+    x = ((x & 0x55555555) << 1) | ((x & 0xaaaaaaaa) >> 1)
+    return Float(x) * (1.0 / 4294967296.0)
+}
+
+private func blueNoise(pixel: (x: Int, y: Int), dimension: Int, seed: UInt32) -> Float {
+    Float(UInt32(truncatingIfNeeded: samplerHash(pixel: pixel, dimension: dimension, seed: seed))) * (1.0 / 4294967296.0)
+}
+
+private func fract(_ value: Float) -> Float {
+    value - floor(value)
+}
+
+private func mixBits(_ value: UInt64) -> UInt64 {
+    var x = value
+    x ^= x >> 30
+    x &*= 0xBF58476D1CE4E5B9
+    x ^= x >> 27
+    x &*= 0x94D049BB133111EB
+    x ^= x >> 31
+    return x
 }

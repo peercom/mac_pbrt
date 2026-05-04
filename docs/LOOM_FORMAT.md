@@ -105,6 +105,7 @@ The value `0xFFFFFFFF` is reserved as the nil sentinel for optional UInt32 field
 | shutterOpen      | Float     | Shutter open time                      |
 | shutterClose     | Float     | Shutter close time                     |
 | cameraMediumName | String    | Name of participating medium (or `""`) |
+| sphericalMapping | String    | `"equalarea"` or `"equirectangular"` for spherical cameras |
 | eye              | Point3f   | LookAt eye position                    |
 | look             | Point3f   | LookAt target position                 |
 | up               | Vector3f  | LookAt up vector                       |

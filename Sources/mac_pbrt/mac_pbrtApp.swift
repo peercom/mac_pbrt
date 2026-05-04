@@ -196,6 +196,8 @@ enum MainLoader {
                                         fullResolution: simd_int2(Int32(res.x), Int32(res.y)))
             } else if samplerOverrideSetting == "sobol" {
                 sampler = SobolSampler(samplesPerPixel: samplesPerPixel, fullResolution: (res.x, res.y))
+            } else if samplerOverrideSetting == "pmj02bn" {
+                sampler = PMJ02BNSampler(samplesPerPixel: samplesPerPixel)
             } else if samplerOverrideSetting == "stratified" {
                 let side = max(1, Int((Float(samplesPerPixel).squareRoot()).rounded(.down)))
                 sampler = StratifiedSampler(xSamples: side, ySamples: max(1, samplesPerPixel / side))

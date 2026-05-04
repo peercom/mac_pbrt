@@ -324,4 +324,123 @@ final class TextureTests: XCTestCase {
         XCTAssertNotEqual(first.y, second.y)
         XCTAssertNotEqual(lensFirst, lensSecond)
     }
+
+    func testSceneBuilderRegistersPaddedSobolSampler() {
+        let builder = SceneBuilder(state: ParserState())
+        builder.makeSampler(
+            name: "paddedsobol",
+            params: [
+                "pixelsamples": 8,
+                "randomization": "permutedigits",
+                "seed": 17
+            ]
+        )
+
+        XCTAssertTrue(builder.sampler is PaddedSobolSampler)
+        XCTAssertEqual(builder.sampler?.samplesPerPixel, 8)
+    }
+
+    func testSceneBuilderRegistersZSobolSampler() {
+        let builder = SceneBuilder(state: ParserState())
+        builder.makeSampler(
+            name: "zsobol",
+            params: [
+                "pixelsamples": 8,
+                "randomization": "fastowen",
+                "seed": 23
+            ]
+        )
+
+        XCTAssertTrue(builder.sampler is ZSobolSampler)
+        XCTAssertEqual(builder.sampler?.samplesPerPixel, 8)
+    }
+
+    func testSceneBuilderRegistersPMJ02BNSampler() {
+        let builder = SceneBuilder(state: ParserState())
+        builder.makeSampler(
+            name: "pmj02bn",
+            params: [
+                "pixelsamples": 16,
+                "seed": 42
+            ]
+        )
+
+        XCTAssertTrue(builder.sampler is PMJ02BNSampler)
+        XCTAssertEqual(builder.sampler?.samplesPerPixel, 16)
+    }
+
+    func testSobolFamilySamplersAdvanceAcrossSamples() {
+        let samplers: [Sampler] = [
+            PaddedSobolSampler(samplesPerPixel: 4, randomization: .fastOwen, seed: 1),
+            ZSobolSampler(samplesPerPixel: 4, fullResolution: (16, 16), randomization: .fastOwen, seed: 1)
+        ]
+
+        for sampler in samplers {
+            sampler.startPixel(p: (2, 3))
+            sampler.startNextSample(sampleIndex: 0)
+            let first = sampler.get2D()
+            sampler.startNextSample(sampleIndex: 1)
+            let second = sampler.get2D()
+            XCTAssertGreaterThanOrEqual(first.x, 0)
+            XCTAssertLessThan(first.x, 1)
+            XCTAssertGreaterThanOrEqual(first.y, 0)
+            XCTAssertLessThan(first.y, 1)
+            XCTAssertNotEqual(first.x, second.x)
+            XCTAssertNotEqual(first.y, second.y)
+        }
+    }
+
+    func testPMJ02BNSamplerAdvancesAcrossSamples() {
+        let sampler = PMJ02BNSampler(samplesPerPixel: 4, seed: 7)
+        sampler.startPixel(p: (2, 3))
+        sampler.startNextSample(sampleIndex: 0)
+        let first = sampler.get2D()
+        let lensFirst = sampler.get1D()
+
+        sampler.startNextSample(sampleIndex: 1)
+        let second = sampler.get2D()
+        let lensSecond = sampler.get1D()
+
+        XCTAssertGreaterThanOrEqual(first.x, 0)
+        XCTAssertLessThan(first.x, 1)
+        XCTAssertGreaterThanOrEqual(first.y, 0)
+        XCTAssertLessThan(first.y, 1)
+        XCTAssertNotEqual(first.x, second.x)
+        XCTAssertNotEqual(first.y, second.y)
+        XCTAssertNotEqual(lensFirst, lensSecond)
+    }
+
+    func testSphericalCameraDefaultsToEqualAreaMapping() {
+        let scene = """
+        Camera "spherical"
+        Film "rgb" "integer xresolution" [64] "integer yresolution" [32]
+        WorldBegin
+        """
+        let parser = PBRTParser(lexer: PBRTLexer(string: scene))
+        guard let parsed = parser.parse(), let camera = parsed.camera as? SphericalCamera else {
+            XCTFail("Expected spherical camera")
+            return
+        }
+
+        XCTAssertEqual(camera.mapping, .equalarea)
+        let centerRay = camera.generateRay(sample: CameraSample(pFilm: Point3f(32, 16, 0))).ray
+        XCTAssertEqual(centerRay.d.y, 1, accuracy: 1e-5)
+    }
+
+    func testSphericalCameraParsesEquirectangularMapping() {
+        let scene = """
+        Camera "spherical" "string mapping" ["equirectangular"]
+        Film "rgb" "integer xresolution" [64] "integer yresolution" [32]
+        WorldBegin
+        """
+        let parser = PBRTParser(lexer: PBRTLexer(string: scene))
+        guard let parsed = parser.parse(), let camera = parsed.camera as? SphericalCamera else {
+            XCTFail("Expected spherical camera")
+            return
+        }
+
+        XCTAssertEqual(camera.mapping, .equirectangular)
+        let topRay = camera.generateRay(sample: CameraSample(pFilm: Point3f(0, 0, 0))).ray
+        XCTAssertEqual(topRay.d.y, 1, accuracy: 1e-5)
+    }
 }
