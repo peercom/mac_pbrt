@@ -1,0 +1,11 @@
+Film "rgb" "integer xresolution" [16] "integer yresolution" [16] "string filename" "realistic_camera_fallback_test.exr"
+Sampler "independent" "integer pixelsamples" [1]
+Integrator "path" "integer maxdepth" [1]
+LookAt 0 0 5  0 0 0  0 1 0
+Camera "realistic" "string lensfile" "dgauss.50mm.dat" "float aperturediameter" [8] "float focusdistance" [5]
+
+WorldBegin
+LightSource "point" "point3 from" [0 3 3] "rgb I" [10 10 10]
+Material "matte" "rgb reflectance" [0.6 0.6 0.6]
+Shape "sphere" "float radius" [1]
+WorldEnd

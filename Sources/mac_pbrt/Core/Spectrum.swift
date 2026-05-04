@@ -1,4 +1,67 @@
 import Foundation
+import simd
+
+public enum RGBColorSpaceConversion {
+    private static func xyzFromxyY(_ xy: simd_float2, _ Y: Float = 1.0) -> simd_float3 {
+        let y = max(Float(1e-6), xy.y)
+        return simd_float3((xy.x * Y) / y, Y, ((1.0 - xy.x - xy.y) * Y) / y)
+    }
+
+    private static func rgbFromXYZMatrix(r: simd_float2,
+                                         g: simd_float2,
+                                         b: simd_float2,
+                                         w: simd_float2) -> simd_float3x3 {
+        let R = xyzFromxyY(r)
+        let G = xyzFromxyY(g)
+        let B = xyzFromxyY(b)
+        let whiteXYZ = xyzFromxyY(w)
+        let rgb = simd_float3x3(columns: (R, G, B))
+        let c = rgb.inverse * whiteXYZ
+        let xyzFromRGB = simd_float3x3(columns: (R * c.x, G * c.y, B * c.z))
+        return xyzFromRGB.inverse
+    }
+
+    private static func primaries(named nameIn: String) -> (r: simd_float2, g: simd_float2, b: simd_float2, w: simd_float2, canonicalName: String) {
+        switch nameIn.lowercased() {
+        case "dci-p3":
+            return (simd_float2(0.68, 0.32),
+                    simd_float2(0.265, 0.690),
+                    simd_float2(0.15, 0.06),
+                    simd_float2(0.3127, 0.3290),
+                    "dci-p3")
+        case "rec2020":
+            return (simd_float2(0.708, 0.292),
+                    simd_float2(0.170, 0.797),
+                    simd_float2(0.131, 0.046),
+                    simd_float2(0.3127, 0.3290),
+                    "rec2020")
+        case "aces2065-1":
+            return (simd_float2(0.7347, 0.2653),
+                    simd_float2(0.0, 1.0),
+                    simd_float2(0.0001, -0.077),
+                    simd_float2(0.32168, 0.33767),
+                    "aces2065-1")
+        default:
+            return (simd_float2(0.64, 0.33),
+                    simd_float2(0.30, 0.60),
+                    simd_float2(0.15, 0.06),
+                    simd_float2(0.3127, 0.3290),
+                    "srgb")
+        }
+    }
+
+    public static func rgbFromXYZMatrix(named name: String) -> (matrix: simd_float3x3, white: simd_float2, canonicalName: String) {
+        let p = primaries(named: name)
+        return (rgbFromXYZMatrix(r: p.r, g: p.g, b: p.b, w: p.w), p.w, p.canonicalName)
+    }
+
+    public static func convertRGB(_ rgb: simd_float3, from sourceName: String, to targetName: String = "srgb") -> simd_float3 {
+        let source = rgbFromXYZMatrix(named: sourceName).matrix
+        let target = rgbFromXYZMatrix(named: targetName).matrix
+        let xyzFromSourceRGB = source.inverse
+        return target * (xyzFromSourceRGB * rgb)
+    }
+}
 
 public struct SampledValues<T: PBRTFloat>: MutableCollection, RandomAccessCollection {
     public typealias Index = Int

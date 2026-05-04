@@ -1,0 +1,8 @@
+Film "rgb" "integer xresolution" [16] "integer yresolution" [16]
+Sampler "independent" "integer pixelsamples" [1]
+Integrator "path" "integer maxdepth" [1]
+Camera "perspective" "float fov" [40]
+WorldBegin
+LightSource "point" "point3 from" [0 2 3] "rgb I" [20 20 20]
+Import "import_fragment.pbrt"
+WorldEnd

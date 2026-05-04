@@ -82,7 +82,7 @@ private func bilinearSampleEquirect(_ pixels: [simd_float4], _ width: Int, _ hei
 public class ImageInfiniteLight: EnvironmentLight {
     /// Convert IEEE 754 half-precision bits to Float (avoids unavailable Float16 on macOS)
     @inline(__always)
-    private static func float16BitsToFloat(_ bits: UInt16) -> Float {
+    static func float16BitsToFloat(_ bits: UInt16) -> Float {
         let sign: UInt32 = UInt32(bits >> 15) << 31
         let exp = Int((bits >> 10) & 0x1F)
         let frac = UInt32(bits & 0x3FF)
@@ -102,7 +102,7 @@ public class ImageInfiniteLight: EnvironmentLight {
     public let flags: LightFlags = [.infinite, .area]
     public let nSamples: Int = 1
     
-    public let L: Spectrumf
+    public private(set) var L: Spectrumf
     public let filename: String
 
     public var worldCenter: Point3f = Point3f(0, 0, 0)
@@ -121,7 +121,7 @@ public class ImageInfiniteLight: EnvironmentLight {
     public let resolution: simd_int2
     public var imagePixels: [simd_float4] = []
     
-    public init(lightToWorld: Transform, L: Spectrumf, filename: String) {
+    public init(lightToWorld: Transform, L: Spectrumf, filename: String, illuminance: Float? = nil) {
         self.lightToWorld = lightToWorld
         self.worldToLight = lightToWorld.inverse()
         self.L = L
@@ -237,6 +237,29 @@ public class ImageInfiniteLight: EnvironmentLight {
         if compensated.allSatisfy({ $0 == 0.0 }) {
             for i in compensated.indices {
                 compensated[i] = 1.0
+            }
+        }
+
+        if let illuminance, illuminance > 0 {
+            var measuredIlluminance: Float = 0
+            let width = max(Int(res.x), 1)
+            let height = max(Int(res.y), 1)
+            for y in 0..<height {
+                let v = (Float(y) + 0.5) / Float(height)
+                for x in 0..<width {
+                    let u = (Float(x) + 0.5) / Float(width)
+                    let w = equalAreaSquareToSphere(simd_float2(u, v))
+                    if w.z <= 0 { continue }
+                    let pixel = self.imagePixels[y * width + x]
+                    let luminance = pixel.x * 0.2126 + pixel.y * 0.7152 + pixel.z * 0.0722
+                    measuredIlluminance += luminance * w.z
+                }
+            }
+            measuredIlluminance *= (2.0 * Float.pi) / Float(width * height)
+            if measuredIlluminance > 0 {
+                self.L = self.L * (illuminance / measuredIlluminance)
+            } else {
+                print("ImageInfiniteLight: WARNING: illuminance ignored because map has zero upper-hemisphere luminance.")
             }
         }
 

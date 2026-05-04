@@ -11,7 +11,7 @@ public class ProjectionLight: Light {
     private let wLight: Vector3f
     public let fov: Float
     private let pObjToWorld: Transform
-    private let pWorldToObj: Transform
+    public let pWorldToObj: Transform
     
     public init(pObjToWorld: Transform, I: Spectrumf, texMapName: String, fov: Float) {
         self.pObjToWorld = pObjToWorld

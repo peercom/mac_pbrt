@@ -21,7 +21,8 @@ public final class GPUBDPTIntegrator: Integrator {
             : max(1, film.fullResolution.x * film.fullResolution.y * 4)
         let bdptSettings = SPPMSettings(photonsPerIteration: photonsPerIteration,
                                         initialRadius: sceneSPPMSettings.initialRadius,
-                                        alpha: 1.0)
+                                        alpha: 1.0,
+                                        seed: sceneSPPMSettings.seed)
         self.gpuIntegrator = try SPPMIntegrator(camera: camera,
                                                 sampler: sampler,
                                                 film: film,

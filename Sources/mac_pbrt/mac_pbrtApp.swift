@@ -63,30 +63,82 @@ struct mac_pbrtApp: App {
 enum MainLoader {
     static func main() async {
         setbuf(stdout, nil)
-        MemoryTracker.shared.start(interval: 10.0)
-        
+
         let args = CommandLine.arguments
+        if args.contains("--help") || args.contains("-h") {
+            print("""
+            Usage:
+              mac_pbrt --file <scene.pbrt|scene.gltf|scene.glb|scene.loom> --out <output.png|output.exr> [--samples <N>]
+              mac_pbrt <scene.pbrt|scene.gltf|scene.glb|scene.loom> --out <output.png|output.exr> [--samples <N>]
+
+            Options:
+              --file <path>       Scene file to load
+              --import <path>     Alias for --file
+              --out <path>        Output image path (default: /tmp/output.png)
+              --samples <N>       Override samples per pixel
+              --import-only       Parse and validate the scene without rendering
+              --import-debug      Enable verbose glTF import diagnostics
+              --help, -h          Show this help and exit
+            """)
+            exit(0)
+        }
+
         var filePath: String? = nil
+
+        func value(after option: String) -> String? {
+            guard let idx = args.firstIndex(of: option), idx + 1 < args.count else {
+                return nil
+            }
+            let value = args[idx + 1]
+            return value.hasPrefix("--") ? nil : value
+        }
         
-        if let fileIdx = args.firstIndex(of: "--file"), fileIdx + 1 < args.count {
-            filePath = args[fileIdx + 1]
-        } else if let importIdx = args.firstIndex(of: "--import"), importIdx + 1 < args.count {
-            filePath = args[importIdx + 1]
+        if let value = value(after: "--file") {
+            filePath = value
+        } else if let value = value(after: "--import") {
+            filePath = value
         } else if let sceneArg = args.first(where: {
             let ext = URL(fileURLWithPath: $0).pathExtension.lowercased()
             return ext == "pbrt" || ext == "gltf" || ext == "glb" || ext == "loom"
         }) {
             filePath = sceneArg
         }
+
+        if args.contains("--file") && value(after: "--file") == nil {
+            print("Missing value after --file")
+            exit(1)
+        }
+        if args.contains("--import") && value(after: "--import") == nil {
+            print("Missing value after --import")
+            exit(1)
+        }
+        if args.contains("--out") && value(after: "--out") == nil {
+            print("Missing value after --out")
+            exit(1)
+        }
+        if args.contains("--samples") && value(after: "--samples") == nil {
+            print("Missing integer value after --samples")
+            exit(1)
+        }
+        let samplesOpt: Int?
+        if let samplesValue = value(after: "--samples") {
+            guard let parsedSamples = Int(samplesValue), parsedSamples > 0 else {
+                print("Invalid --samples value: \(samplesValue)")
+                exit(1)
+            }
+            samplesOpt = parsedSamples
+        } else {
+            samplesOpt = nil
+        }
+
+        MemoryTracker.shared.start(interval: 10.0)
         
         if let rawPath = filePath, let fileURL = resolveSceneURL(rawPath) {
             let importOnly = args.contains("--import-only")
             let importDebug = args.contains("--import-debug")
-            let outPath = args.firstIndex(of: "--out").map { args[$0 + 1] } ?? "/tmp/output.png"
-            
-            let samplesOpt = args.firstIndex(of: "--samples").flatMap { Int(args[$0 + 1]) }
-            
-            print("Starting Headless CLI Render for: \(fileURL.path)")
+            let outPath = value(after: "--out") ?? "/tmp/output.png"
+
+            print("Starting Headless CLI \(importOnly ? "Import" : "Render") for: \(fileURL.path)")
             print("Output Path: \(outPath)")
             print("Import Debug: \(importDebug)")
             if importOnly {
@@ -166,6 +218,11 @@ enum MainLoader {
             
             let scene = parsedScene
             let camera = parsedCamera
+
+            if importOnly {
+                print("Import-only complete.")
+                return
+            }
             
             var fullCameraRes = (x: 400, y: 300)
             if let perspCamera = camera as? PerspectiveCamera {

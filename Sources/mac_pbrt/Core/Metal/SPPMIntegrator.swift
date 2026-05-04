@@ -3,6 +3,14 @@ import MetalKit
 import Foundation
 import simd
 
+private struct SPPMSceneLaunch {
+    var bounds: simd_float4
+    var rngSeed: UInt32
+    var renderOptions: UInt32 = 0
+    var pad1: UInt32 = 0
+    var pad2: UInt32 = 0
+}
+
 /// GPU SPPM (Stochastic Progressive Photon Mapping) integrator.
 ///
 /// Reuses WavefrontIntegrator for geometry/AS building, then runs 5-phase
@@ -222,21 +230,26 @@ public class SPPMIntegrator: Integrator {
         let worldBounds = scene.worldBound()
         let worldDiag = worldBounds.pMax - worldBounds.pMin
         let diagonal = simd_length(worldDiag.toSIMD3())
+        let sceneCenter = simd_float3((worldBounds.pMin.x + worldBounds.pMax.x) * 0.5,
+                                      (worldBounds.pMin.y + worldBounds.pMax.y) * 0.5,
+                                      (worldBounds.pMin.z + worldBounds.pMax.z) * 0.5)
+        let sceneRadius = max(diagonal * 0.5, 1.0)
+        var rngSeed = UInt32(truncatingIfNeeded: Int64(sppmSettings.seed))
+        let renderOptionBits: UInt32 = (scene.renderOptions.disablePixelJitter ? 1 : 0)
+            | (scene.renderOptions.disableWavelengthJitter ? 2 : 0)
+        var sceneLaunch = SPPMSceneLaunch(bounds: simd_float4(sceneCenter.x, sceneCenter.y, sceneCenter.z, sceneRadius),
+                                          rngSeed: rngSeed,
+                                          renderOptions: renderOptionBits)
 
         // SPPM parameters
-        let initialRadius: Float
-        // Always use a generous radius for good photon-VP matching.
-        // Scene-specified radius is often too small for GPU SPPM.
-        // Progressive shrinkage will reduce bias over time.
-        initialRadius = max(sppmSettings.initialRadius, diagonal / 200.0)
+        let initialRadius = sppmSettings.initialRadius > 0 ? sppmSettings.initialRadius : 1.0
         let alpha = sppmSettings.alpha
-        // Default to 4× nPixels for denser photon coverage per iteration.
-        // More photons per iteration reduces noise faster than more iterations with fewer photons.
-        let photonsPerIteration = sppmSettings.photonsPerIteration > 0 ? sppmSettings.photonsPerIteration : nPixels * 4
+        let photonsPerIteration = sppmSettings.photonsPerIteration > 0 ? sppmSettings.photonsPerIteration : nPixels
         let totalIterations = max(1, sppmSampler.samplesPerPixel)
 
         print("[SPPM] Initial radius: \(initialRadius)")
         print("[SPPM] Alpha: \(alpha)")
+        print("[SPPM] Seed: \(sppmSettings.seed)")
         print("[SPPM] Photons/iteration: \(photonsPerIteration)")
         print("[SPPM] Iterations: \(totalIterations)")
         print("[SPPM] Resolution: \(res.x)x\(res.y) (\(nPixels) pixels)")
@@ -312,7 +325,9 @@ public class SPPMIntegrator: Integrator {
                                     type: 0,
                                     fullResolution: simd_uint2(UInt32(max(1, pc.fullResolution.x)),
                                                                UInt32(max(1, pc.fullResolution.y))),
-                                    rasterOffset: rasterOffset)
+                                    rasterOffset: rasterOffset,
+                                    rngSeed: rngSeed,
+                                    renderOptions: renderOptionBits)
         } else if let oc = camera as? OrthographicCamera {
             gpuCamera = GPU_Camera(cameraToWorld: oc.cameraToWorld.m.toSIMD4x4(),
                                     rasterToCamera: oc.rasterToCamera.m.toSIMD4x4(),
@@ -321,7 +336,9 @@ public class SPPMIntegrator: Integrator {
                                     type: 1,
                                     fullResolution: simd_uint2(UInt32(max(1, oc.fullResolution.x)),
                                                                UInt32(max(1, oc.fullResolution.y))),
-                                    rasterOffset: rasterOffset)
+                                    rasterOffset: rasterOffset,
+                                    rngSeed: rngSeed,
+                                    renderOptions: renderOptionBits)
         } else if let sc = camera as? SphericalCamera {
             gpuCamera = GPU_Camera(cameraToWorld: sc.cameraToWorld.m.toSIMD4x4(),
                                     rasterToCamera: matrix_identity_float4x4,
@@ -330,7 +347,9 @@ public class SPPMIntegrator: Integrator {
                                     type: sc.mapping == .equalarea ? 3 : 2,
                                     fullResolution: simd_uint2(UInt32(max(1, sc.fullResolution.x)),
                                                                UInt32(max(1, sc.fullResolution.y))),
-                                    rasterOffset: rasterOffset)
+                                    rasterOffset: rasterOffset,
+                                    rngSeed: rngSeed,
+                                    renderOptions: renderOptionBits)
         } else {
             gpuCamera = GPU_Camera(cameraToWorld: matrix_identity_float4x4,
                                     rasterToCamera: matrix_identity_float4x4,
@@ -338,7 +357,9 @@ public class SPPMIntegrator: Integrator {
                                     focalDistance: 0.0,
                                     type: 0,
                                     fullResolution: simd_uint2(UInt32(max(1, res.x)), UInt32(max(1, res.y))),
-                                    rasterOffset: rasterOffset)
+                                    rasterOffset: rasterOffset,
+                                    rngSeed: rngSeed,
+                                    renderOptions: renderOptionBits)
         }
 
         var initialRadiusVal = initialRadius
@@ -461,6 +482,7 @@ public class SPPMIntegrator: Integrator {
                     enc.setBytes(&medSlotCount, length: MemoryLayout<UInt32>.stride, index: 27)
                     enc.setBuffer(measuredBRDFBuf, offset: 0, index: 28)
                     enc.setBuffer(majorantBuf, offset: 0, index: 29)
+                    enc.setBytes(&rngSeed, length: MemoryLayout<UInt32>.stride, index: 30)
 
                     if !textureArray.isEmpty {
                         enc.setTextures(textureArray, range: 0..<min(textureArray.count, 119))
@@ -515,6 +537,7 @@ public class SPPMIntegrator: Integrator {
                     var bdptMedSlotCount = wavefront.mediumSlotCount
                     enc.setBytes(&bdptMedSlotCount, length: MemoryLayout<UInt32>.stride, index: 23)
                     enc.setBuffer(majorantBuf, offset: 0, index: 24)
+                    enc.setBytes(&sceneLaunch, length: MemoryLayout<SPPMSceneLaunch>.stride, index: 25)
 
                     if !textureArray.isEmpty {
                         enc.setTextures(textureArray, range: 0..<min(textureArray.count, 119))
@@ -585,8 +608,7 @@ public class SPPMIntegrator: Integrator {
                     enc.setBytes(&maxDepthVal, length: MemoryLayout<UInt32>.stride, index: 22)
                     enc.setBuffer(analyticBuf, offset: 0, index: 23)
                     enc.setBytes(&analyticShapeCount, length: MemoryLayout<UInt32>.stride, index: 24)
-                    var nPhotonsVal = UInt32(photonsPerIteration)
-                    enc.setBytes(&nPhotonsVal, length: MemoryLayout<UInt32>.stride, index: 25)
+                    enc.setBytes(&sceneLaunch, length: MemoryLayout<SPPMSceneLaunch>.stride, index: 25)
                     enc.setBuffer(rgb2specBuf, offset: 0, index: 26)
 
                     // Medium data for volumetric scattering

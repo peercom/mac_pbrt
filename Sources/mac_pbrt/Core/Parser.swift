@@ -324,7 +324,8 @@ public class PBRTParser {
         // The CTM specifies WorldToCamera, but PerspectiveCamera expects CameraToWorld!
         let transform = state.cameraTransform.inverse()
         
-        let aspectRatio = Float(state.filmResolution.x) / Float(state.filmResolution.y)
+        let filmAspectRatio = Float(state.filmResolution.x) / Float(state.filmResolution.y)
+        let aspectRatio = state.frameAspectRatio ?? filmAspectRatio
         let defaultScreenWindow: Bounds3f
         if aspectRatio > 1.0 {
             defaultScreenWindow = Bounds3f(Point3f(-aspectRatio, -1, 0), Point3f(aspectRatio, 1, 0))
@@ -384,6 +385,9 @@ public class PBRTParser {
             let type = parseString()
             let cameraParams = parseParamList()
             state.cameraType = type
+            if type == "realistic" {
+                print("Warning: Camera 'realistic' requested; using perspective fallback with parsed aperture/focus settings.")
+            }
             state.cameraTransform = state.graphicsState.currentTransform
             state.namedCoordinateSystems["camera"] = state.cameraTransform
             if let fov = cameraParams["fov"] as? Float {
@@ -401,11 +405,21 @@ public class PBRTParser {
             if let close = cameraParams["shutterclose"] as? Float {
                 state.shutterClose = close
             }
+            normalizeShutterRange()
             if let lr = cameraParams["lensradius"] as? Float {
                 state.lensRadius = lr
             }
+            if type == "realistic", let apertureDiameter = cameraParams["aperturediameter"] as? Float {
+                state.lensRadius = max(0.0, apertureDiameter * 0.5)
+            }
             if let fd = cameraParams["focaldistance"] as? Float {
                 state.focalDistance = fd
+            }
+            if type == "realistic", let focusDistance = cameraParams["focusdistance"] as? Float {
+                state.focalDistance = focusDistance
+            }
+            if let frameAspectRatio = cameraParams["frameaspectratio"] as? Float, frameAspectRatio > 0 {
+                state.frameAspectRatio = frameAspectRatio
             }
             if let screen = cameraParams["screenwindow"] as? [Float], screen.count >= 4 {
                 state.screenWindow = Bounds3f(Point3f(screen[0], screen[2], 0),
@@ -454,6 +468,11 @@ public class PBRTParser {
                 state.filmCropWindow = FilmCropWindow(xMin: crop[0], xMax: crop[1],
                                                       yMin: crop[2], yMax: crop[3])
             }
+
+        case "Option":
+            let name = parseString()
+            let value = parseOptionValue()
+            builder.applyOption(name: name, value: value)
             
         case "LookAt":
             let ex = parseFloat(), ey = parseFloat(), ez = parseFloat()
@@ -542,8 +561,9 @@ public class PBRTParser {
             for r in 0..<4 { for c in 0..<4 { mt[r][c] = m[c][r] } }
             state.setTransform(Transform(Matrix4x4(mt)))
 
-        // File Include
-        case "Include":
+        // File Include / Import
+        case "Include", "Import":
+            let isImport = directive == "Import"
             let includePath = parseString()
             let url: URL
             if includePath.hasPrefix("/") {
@@ -561,7 +581,7 @@ public class PBRTParser {
                 // belong to the last directive in the included file. Handle the common
                 // case where MakeNamedMedium in the included file gets extra params
                 // (e.g. sigma_a, sigma_s) specified after the Include line.
-                if builder.namedMedia.count > mediumCountBefore {
+                if !isImport, builder.namedMedia.count > mediumCountBefore {
                     if let peek = lexer.peekToken(), case .string(let s) = peek,
                        s.contains(" ") {
                         let trailingParams = parseParamList()
@@ -592,7 +612,7 @@ public class PBRTParser {
                     }
                 }
             } else {
-                print("Warning: Could not open include file: \(includePath)")
+                print("Warning: Could not open \(isImport ? "import" : "include") file: \(includePath)")
             }
             
         // Object Instancing
@@ -643,14 +663,13 @@ public class PBRTParser {
             if let next = lexer.peekToken(), case .string = next { outside = parseString() }
             builder.makeMediumInterface(inside: inside, outside: outside)
             
-        // Gracefully skipped directives with warnings
-        case "Option", "Accelerator":
+        case "Accelerator":
             var name = ""
             if let next = lexer.peekToken(), case .string = next {
                 name = parseString()
             }
-            _ = parseParamList()
-            builder.warnUnimplemented("\(directive) '\(name)'")
+            let params = parseParamList()
+            builder.makeAccelerator(name: name, params: params)
             
         case "Integrator":
             var name = ""
@@ -665,7 +684,7 @@ public class PBRTParser {
             if let next = lexer.peekToken(), case .string = next {
                 name = parseString()
             }
-            builder.warnUnimplemented("\(directive) '\(name)'")
+            builder.setColorSpace(name)
 
         case "ActiveTransform":
             var name = ""
@@ -679,6 +698,7 @@ public class PBRTParser {
             let end = parseFloat()
             state.shutterOpen = start
             state.shutterClose = end
+            normalizeShutterRange()
             
         case "CoordinateSystem":
             var name = ""
@@ -711,7 +731,7 @@ public class PBRTParser {
             state.graphicsState.reverseOrientation.toggle()
             
         case "WorldEnd":
-            builder.warnUnimplemented(directive)
+            break
 
         default:
             if let next = lexer.peekToken(), case .string = next {
@@ -723,12 +743,39 @@ public class PBRTParser {
     }
     
     // MARK: - Parsers
+
+    private func normalizeShutterRange() {
+        if state.shutterClose < state.shutterOpen {
+            print("Warning: shutterclose \(state.shutterClose) < shutteropen \(state.shutterOpen); swapping to match PBRT.")
+            swap(&state.shutterOpen, &state.shutterClose)
+        }
+    }
     
     private func parseString() -> String {
         guard let token = lexer.nextToken(), case let .string(str) = token else {
             return ""
         }
         return str
+    }
+
+    private func parseOptionValue() -> String {
+        guard let token = lexer.nextToken() else { return "" }
+        switch token {
+        case .string(let str), .unquotedString(let str):
+            return str
+        case .number(let num):
+            return num.rounded() == num ? String(Int(num)) : String(num)
+        default:
+            return ""
+        }
+    }
+
+    private func makeRGBSpectrum(_ r: Float, _ g: Float, _ b: Float) -> Spectrumf {
+        let colorSpace = state.graphicsState.colorSpaceName
+        let rgb = colorSpace == "srgb"
+            ? simd_float3(r, g, b)
+            : RGBColorSpaceConversion.convertRGB(simd_float3(r, g, b), from: colorSpace, to: "srgb")
+        return Spectrumf(values: [rgb.x, rgb.y, rgb.z, 1.0])
     }
     
     private func parseFloat() -> Float {
@@ -801,14 +848,14 @@ public class PBRTParser {
                         let r = parseFloat()
                         let g = parseFloat()
                         let b = parseFloat()
-                        vals.append(Spectrumf(values: [r, g, b, 1.0]))
+                        vals.append(makeRGBSpectrum(r, g, b))
                     }
                     params[name] = vals.count == 1 ? vals[0] : vals
                 } else {
                     let r = parseFloat()
                     let g = parseFloat()
                     let b = parseFloat()
-                    params[name] = Spectrumf(values: [r, g, b, 1.0])
+                    params[name] = makeRGBSpectrum(r, g, b)
                 }
             case "point", "point3": // Point3
                 if isArray {

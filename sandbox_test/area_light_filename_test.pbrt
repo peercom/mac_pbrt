@@ -1,0 +1,22 @@
+Film "rgb" "integer xresolution" [64] "integer yresolution" [64] "string filename" ["area_light_filename_test.png"]
+Sampler "zsobol" "integer pixelsamples" [1]
+Integrator "path" "integer maxdepth" [1]
+Camera "perspective" "float fov" [45]
+LookAt 0 1.5 5  0 0 0  0 1 0
+
+WorldBegin
+  AttributeBegin
+    Translate 0 2 0
+    AreaLightSource "diffuse"
+      "string filename" ["Render_area_light.png"]
+      "float scale" [2]
+      "float power" [10]
+    Shape "disk" "float radius" [0.75]
+  AttributeEnd
+
+  AttributeBegin
+    Translate 0 -0.5 0
+    Material "matte" "rgb Kd" [0.55 0.55 0.55]
+    Shape "disk" "float radius" [2.5]
+  AttributeEnd
+WorldEnd

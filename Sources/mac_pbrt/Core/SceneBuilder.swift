@@ -1,4 +1,6 @@
 import Foundation
+import CoreGraphics
+import ImageIO
 import simd
 
 public class SceneBuilder {
@@ -26,6 +28,15 @@ public class SceneBuilder {
     public var sppmSettings: SPPMSettings = SPPMSettings()
     public var simplePathSettings: SimplePathSettings = SimplePathSettings()
     public var aoSettings: AOSettings = AOSettings()
+    public var acceleratorName: String = "bvh"
+    public var globalSeed: Int = 0
+    public var disablePixelJitter: Bool = false
+    public var disableTextureFiltering: Bool = false
+    public var disableImageTextures: Bool = false
+    public var disableWavelengthJitter: Bool = false
+    public var forceDiffuse: Bool = false
+    public var renderCoordinateSystem: String = "camera"
+    private var sppmSeedExplicit: Bool = false
     
     public init(state: ParserState) {
         self.state = state
@@ -33,6 +44,93 @@ public class SceneBuilder {
     
     public func warnUnimplemented(_ message: String) {
         print("Warning: Unimplemented pbrt-v4 feature: \(message)")
+    }
+
+    public func makeAccelerator(name: String, params: [String: Any]) {
+        let lower = name.isEmpty ? "bvh" : name.lowercased()
+        switch lower {
+        case "bvh":
+            acceleratorName = lower
+        case "kdtree":
+            acceleratorName = lower
+            print("Info: Accelerator 'kdtree' requested; Metal rendering uses its hardware acceleration structure path.")
+        default:
+            acceleratorName = lower
+            warnUnimplemented("Accelerator '\(name)'")
+        }
+    }
+
+    public func setColorSpace(_ name: String) {
+        let normalized = name.lowercased()
+        switch normalized {
+        case "srgb", "dci-p3", "rec2020", "aces2065-1":
+            state.graphicsState.colorSpaceName = normalized
+        default:
+            print("Warning: Unknown ColorSpace '\(name)'")
+        }
+    }
+
+    public func applyOption(name: String, value: String) {
+        let normalized = name.lowercased()
+            .replacingOccurrences(of: "_", with: "")
+            .replacingOccurrences(of: "-", with: "")
+        switch normalized {
+        case "seed":
+            if let seed = Int(value) {
+                globalSeed = seed
+                if !sppmSeedExplicit {
+                    sppmSettings.seed = seed
+                }
+            } else {
+                print("Warning: Invalid Option seed '\(value)'")
+            }
+        case "disablepixeljitter":
+            disablePixelJitter = optionBool(value)
+        case "disabletexturefiltering":
+            disableTextureFiltering = optionBool(value)
+        case "disableimagetextures":
+            disableImageTextures = optionBool(value)
+        case "disablewavelengthjitter":
+            disableWavelengthJitter = optionBool(value)
+        case "forcediffuse":
+            forceDiffuse = optionBool(value)
+        case "rendercoordsys":
+            let lower = value.lowercased()
+            if lower == "camera" || lower == "cameraworld" || lower == "world" {
+                renderCoordinateSystem = lower
+            } else {
+                print("Warning: Unknown Option rendercoordsys '\(value)'")
+            }
+        case "displacementedgescale", "msereferenceimage", "msereferenceout", "pixelstats", "wavefront":
+            break
+        default:
+            warnUnimplemented("Option '\(name)'")
+        }
+    }
+
+    private func optionBool(_ value: String) -> Bool {
+        let lower = value.lowercased()
+        if lower == "true" || lower == "1" { return true }
+        if lower == "false" || lower == "0" { return false }
+        print("Warning: Invalid boolean Option value '\(value)'; using false")
+        return false
+    }
+
+    private func imageWrapMode(from params: [String: Any]) -> ImageWrapMode {
+        guard let wrap = params["wrap"] as? String else {
+            return .repeatMode
+        }
+        switch wrap.lowercased() {
+        case "repeat":
+            return .repeatMode
+        case "black":
+            return .black
+        case "clamp":
+            return .clamp
+        default:
+            print("Warning: Unknown imagemap wrap mode '\(wrap)'; using repeat")
+            return .repeatMode
+        }
     }
 
     private func inferredAlphaTexture(from tex: Texture<Spectrumf>) -> Texture<Float>? {
@@ -45,7 +143,9 @@ public class SceneBuilder {
                 filename: imageTex.filename,
                 wrapMode: imageTex.mipmap.wrapMode,
                 scale: 1.0,
-                channelHint: .alpha
+                channelHint: .alpha,
+                disableFiltering: imageTex.mipmap.disableFiltering,
+                disableImageTextures: imageTex.mipmap.disableImageTextures
             ) { spec in
                 spec.values[3]
             }
@@ -342,7 +442,7 @@ public class SceneBuilder {
     
     public func makeMaterial(type: String, params: [String: Any]) -> Material {
         print("makeMaterial called for type: '\(type)'")
-        let material: Material
+        var material: Material
         if type == "mirror" {
             let kr = getSpectrumTexture(name: "Kr", params: params, defaultVal: Spectrumf(constant: 1))
             material = MirrorMaterial(kr: kr)
@@ -621,6 +721,10 @@ public class SceneBuilder {
             }
         }
 
+        if forceDiffuse && type != "interface" && type != "none" {
+            material = forceDiffuseMaterial(from: material)
+        }
+
         if type != "hair", paramValue("alpha", params: params) != nil {
             material.alphaTexture = getFloatTexture(name: "alpha", params: params, defaultVal: 1.0)
         } else if material.alphaTexture == nil {
@@ -648,12 +752,41 @@ public class SceneBuilder {
                 } else {
                     url = URL(fileURLWithPath: normalTexName)
                 }
-                let normalTex = ImageTexture<Spectrumf>(mapping: UVMapping2D(), filename: url.path) { spec in spec }
+                let normalTex = ImageTexture<Spectrumf>(mapping: UVMapping2D(), filename: url.path, disableFiltering: disableTextureFiltering, disableImageTextures: disableImageTextures) { spec in spec }
                 MaterialNormalMapStore.set(normalTex, for: material)
             }
         }
 
         return material
+    }
+
+    private func forceDiffuseMaterial(from material: Material) -> Material {
+        let kd: Texture<Spectrumf>
+        if let matte = material as? MatteMaterial {
+            kd = matte.kd
+        } else if let plastic = material as? PlasticMaterial {
+            kd = plastic.kd
+        } else if let subsurface = material as? SubsurfaceMaterial {
+            kd = subsurface.reflectance
+        } else if let diffuseTransmission = material as? DiffuseTransmissionMaterial {
+            kd = diffuseTransmission.reflectance
+        } else if let coatedDiffuse = material as? CoatedDiffuseMaterial {
+            kd = coatedDiffuse.reflectance
+        } else if let mirror = material as? MirrorMaterial {
+            kd = mirror.kr
+        } else if let glass = material as? GlassMaterial {
+            kd = glass.kr
+        } else if let hair = material as? HairMaterial, let color = hair.color {
+            kd = color
+        } else if let mix = material as? MixMaterial {
+            return MixMaterial(
+                m1: forceDiffuseMaterial(from: mix.m1),
+                m2: forceDiffuseMaterial(from: mix.m2),
+                amount: mix.amount)
+        } else {
+            kd = ConstantTexture(value: Spectrumf(constant: 0.5))
+        }
+        return MatteMaterial(kd: kd, sigma: ConstantTexture(value: 0.0))
     }
     
     private func getFloatTexture(name: String, params: [String: Any], defaultVal: Float) -> Texture<Float> {
@@ -715,6 +848,7 @@ public class SceneBuilder {
         let uscale = (params["uscale"] as? Float) ?? 1.0
         let vscale = (params["vscale"] as? Float) ?? 1.0
         let mapping = UVMapping2D(su: uscale, sv: vscale)
+        let wrapMode = imageWrapMode(from: params)
         if texClass == "imagemap" {
             if let filename = params["filename"] as? String {
                 let url: URL
@@ -725,7 +859,7 @@ public class SceneBuilder {
                 } else {
                     url = URL(fileURLWithPath: filename)
                 }
-                let imgTex = ImageTexture<Spectrumf>(mapping: mapping, filename: url.path) { spec in spec }
+                let imgTex = ImageTexture<Spectrumf>(mapping: mapping, filename: url.path, wrapMode: wrapMode, disableFiltering: disableTextureFiltering, disableImageTextures: disableImageTextures) { spec in spec }
                 if let scale = params["scale"] as? Float, scale != 1.0 {
                     return ScaleTexture<Spectrumf>(tex: imgTex, scale: ConstantTexture(value: Spectrumf(constant: scale)), multiply: { a, b in a * b })
                 } else if let scaleSpec = params["scale"] as? Spectrumf {
@@ -794,6 +928,7 @@ public class SceneBuilder {
         let uscale = (params["uscale"] as? Float) ?? 1.0
         let vscale = (params["vscale"] as? Float) ?? 1.0
         let mapping = UVMapping2D(su: uscale, sv: vscale)
+        let wrapMode = imageWrapMode(from: params)
         if texClass == "imagemap" {
             if let filename = params["filename"] as? String {
                 let url: URL
@@ -804,7 +939,7 @@ public class SceneBuilder {
                 } else {
                     url = URL(fileURLWithPath: filename)
                 }
-                let imgTex = ImageTexture<Float>(mapping: mapping, filename: url.path) { spec in spec.values[0] }
+                let imgTex = ImageTexture<Float>(mapping: mapping, filename: url.path, wrapMode: wrapMode, disableFiltering: disableTextureFiltering, disableImageTextures: disableImageTextures) { spec in spec.values[0] }
                 if let scale = params["scale"] as? Float, scale != 1.0 {
                     return ScaleTexture<Float>(tex: imgTex, scale: ConstantTexture(value: scale), multiply: { a, b in a * b })
                 }
@@ -1586,18 +1721,144 @@ public class SceneBuilder {
 
     /// Compute area light emission from params, with optional power specification.
     /// pbrt-v4: L = power / (area * π) for one-sided, L = power / (area * 2π) for two-sided.
+    /// If PBRT's image emission form is used, this stores its average RGB emission;
+    /// per-UV area light texture lookup is not yet represented in the compact light payloads.
     private func areaLightEmission(params: [String: Any], shapeArea: Float) -> (L: Spectrumf, twoSided: Bool)? {
-        var L = (params["L"] as? Spectrumf) ?? Spectrumf(constant: 400.0)
         let scale = (params["scale"] as? Float) ?? 1.0
         let twoSided = (params["twosided"] as? Bool) ?? false
+        let imageAverage = averageAreaLightImageRGB(params: params)
+        var L: Spectrumf
+        var imageAverageY: Float? = nil
+        if let imageAverage {
+            L = Spectrumf(values: [imageAverage.x, imageAverage.y, imageAverage.z, 1.0])
+            imageAverageY = imageAverage.x * 0.2126 + imageAverage.y * 0.7152 + imageAverage.z * 0.0722
+        } else {
+            L = (params["L"] as? Spectrumf) ?? Spectrumf(constant: 400.0)
+        }
         if let power = params["power"] as? Float, shapeArea > 0 {
-            let divisor = twoSided ? (shapeArea * 2.0 * .pi) : (shapeArea * .pi)
-            let powerScale = power / max(divisor, 1e-8)
+            let baseDivisor = twoSided ? (shapeArea * 2.0 * .pi) : (shapeArea * .pi)
+            let divisor = baseDivisor * max(imageAverageY ?? 1.0, 1e-8)
+            let powerScale = scale * power / max(divisor, 1e-8)
             L = L * (powerScale / Self.spectrumToPhotometricD65)
         } else {
             L = L * lightScale(params: params, paramName: "L", scale: scale)
         }
         return (L, twoSided)
+    }
+
+    private func averageAreaLightImageRGB(params: [String: Any]) -> simd_float3? {
+        let filename = resolveLightTextureFilename(params: params)
+        guard let image = loadLightImageRGB(filename: filename), !image.pixels.isEmpty else {
+            return nil
+        }
+        let sum = image.pixels.reduce(simd_float3.zero, +)
+        return sum / Float(image.pixels.count)
+    }
+
+    private func resolveLightTextureFilename(params: [String: Any]) -> String {
+        guard let texName = (params["filename"] as? String) ?? (params["mapname"] as? String) else {
+            return ""
+        }
+        if texName.hasPrefix("/") || texName.hasPrefix("http") {
+            return texName
+        }
+        if let base = self.baseURL {
+            return base.deletingLastPathComponent().appendingPathComponent(texName).path
+        }
+        return texName
+    }
+
+    private func loadLightImageRGB(filename: String) -> (width: Int, height: Int, pixels: [simd_float3])? {
+        guard !filename.isEmpty else { return nil }
+        let url = filename.hasPrefix("file://") || filename.hasPrefix("http")
+            ? (URL(string: filename) ?? URL(fileURLWithPath: filename))
+            : URL(fileURLWithPath: filename)
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let cgImage = CGImageSourceCreateImageAtIndex(src, 0, nil),
+              let data = cgImage.dataProvider?.data,
+              let ptr = CFDataGetBytePtr(data) else {
+            return nil
+        }
+
+        let width = cgImage.width
+        let height = cgImage.height
+        let len = CFDataGetLength(data)
+        var pixels = [simd_float3](repeating: .zero, count: width * height)
+        if cgImage.bitsPerComponent == 32 {
+            let floatPtr = ptr.withMemoryRebound(to: Float.self, capacity: len / 4) { $0 }
+            let comps = max(1, cgImage.bitsPerPixel / 32)
+            let rowStride = max(1, cgImage.bytesPerRow / 4)
+            for y in 0..<height {
+                for x in 0..<width {
+                    let idx = y * rowStride + x * comps
+                    let r = max(0.0, floatPtr[idx])
+                    let g = comps > 1 ? max(0.0, floatPtr[idx + 1]) : r
+                    let b = comps > 2 ? max(0.0, floatPtr[idx + 2]) : r
+                    pixels[y * width + x] = simd_float3(r, g, b)
+                }
+            }
+        } else if cgImage.bitsPerComponent == 16 {
+            let halfPtr = ptr.withMemoryRebound(to: UInt16.self, capacity: len / 2) { $0 }
+            let comps = max(1, cgImage.bitsPerPixel / 16)
+            let rowStride = max(1, cgImage.bytesPerRow / 2)
+            for y in 0..<height {
+                for x in 0..<width {
+                    let idx = y * rowStride + x * comps
+                    let r = max(0.0, ImageInfiniteLight.float16BitsToFloat(halfPtr[idx]))
+                    let g = comps > 1 ? max(0.0, ImageInfiniteLight.float16BitsToFloat(halfPtr[idx + 1])) : r
+                    let b = comps > 2 ? max(0.0, ImageInfiniteLight.float16BitsToFloat(halfPtr[idx + 2])) : r
+                    pixels[y * width + x] = simd_float3(r, g, b)
+                }
+            }
+        } else {
+            let comps = max(1, cgImage.bitsPerPixel / 8)
+            for y in 0..<height {
+                for x in 0..<width {
+                    let idx = y * cgImage.bytesPerRow + x * comps
+                    let r = Float(ptr[idx]) / 255.0
+                    let g = comps > 1 ? Float(ptr[idx + 1]) / 255.0 : r
+                    let b = comps > 2 ? Float(ptr[idx + 2]) / 255.0 : r
+                    pixels[y * width + x] = simd_float3(r, g, b)
+                }
+            }
+        }
+        return (width, height, pixels)
+    }
+
+    private func averageGoniometricMapY(filename: String) -> Float? {
+        guard let image = loadLightImageRGB(filename: filename), !image.pixels.isEmpty else {
+            return nil
+        }
+        let sum = image.pixels.reduce(Float(0)) { $0 + (($1.x + $1.y + $1.z) / 3.0) }
+        return sum / Float(image.pixels.count)
+    }
+
+    private func projectionMapKe(filename: String, fov: Float) -> Float? {
+        guard let image = loadLightImageRGB(filename: filename), !image.pixels.isEmpty else {
+            return nil
+        }
+        let aspect = Float(image.width) / Float(max(image.height, 1))
+        let xMin: Float = aspect > 1 ? -aspect : -1.0
+        let xMax: Float = aspect > 1 ? aspect : 1.0
+        let yMin: Float = aspect > 1 ? -1.0 : -1.0 / max(aspect, 1e-8)
+        let yMax: Float = aspect > 1 ? 1.0 : 1.0 / max(aspect, 1e-8)
+        let area = 4.0 * pow(tan(fov * Float.pi / 360.0), 2.0) * (aspect > 1 ? aspect : (1.0 / max(aspect, 1e-8)))
+        var sum: Float = 0
+        for y in 0..<image.height {
+            let v = (Float(y) + 0.5) / Float(image.height)
+            let py = yMin + (yMax - yMin) * v
+            for x in 0..<image.width {
+                let u = (Float(x) + 0.5) / Float(image.width)
+                let px = xMin + (xMax - xMin) * u
+                let w = simd_normalize(simd_float3(px, py, 1.0))
+                let dwdA = pow(max(w.z, 0.0), 3.0)
+                let p = image.pixels[y * image.width + x]
+                let luminance = p.x * 0.2126 + p.y * 0.7152 + p.z * 0.0722
+                sum += luminance * dwdA
+            }
+        }
+        let average = sum / Float(image.width * image.height)
+        return max(area * average, 1e-8)
     }
 
     public func addLightSource(type: String, params: [String: Any]) {
@@ -1613,7 +1874,7 @@ public class SceneBuilder {
             if let power = params["power"] as? Float {
                 // pbrt-v4: Phi = 4π * I → I = power / 4π
                 let powerScale = power / (4.0 * .pi)
-                I = I * (powerScale / Self.spectrumToPhotometricD65)
+                I = I * (scale * powerScale / Self.spectrumToPhotometricD65)
             } else {
                 I = I * lightScale(params: params, paramName: "I", scale: scale)
             }
@@ -1627,7 +1888,7 @@ public class SceneBuilder {
             if let illuminance = params["illuminance"] as? Float {
                 // pbrt-v4: illuminance (lux) directly sets the scale
                 // E = L * spectrumToPhotometric → L = illuminance / spectrumToPhotometric
-                L = L * (illuminance / Self.spectrumToPhotometricD65)
+                L = L * (scale * illuminance / Self.spectrumToPhotometricD65)
             } else {
                 L = L * lightScale(params: params, paramName: "L", scale: scale)
             }
@@ -1639,6 +1900,7 @@ public class SceneBuilder {
         case "infinite":
             var L = (params["L"] as? Spectrumf) ?? Spectrumf(constant: 1)
             let scale = (params["scale"] as? Float) ?? 1.0
+            var envScale = lightScale(params: params, paramName: "L", scale: scale)
             var filename: String? = nil
             if let texName = params["filename"] as? String {
                 if texName.hasPrefix("/") || texName.hasPrefix("http") {
@@ -1650,7 +1912,11 @@ public class SceneBuilder {
                 }
             }
             if let fn = filename {
-                let light = ImageInfiniteLight(lightToWorld: currentTransform, L: L * lightScale(params: params, paramName: "L", scale: scale), filename: fn)
+                let light = ImageInfiniteLight(
+                    lightToWorld: currentTransform,
+                    L: L * envScale,
+                    filename: fn,
+                    illuminance: params["illuminance"] as? Float)
                 // Parse portal quad vertices if specified
                 if let portalPts = params["portal"] as? [Point3f], portalPts.count == 4 {
                     let worldPortal = portalPts.map { currentTransform.apply($0) }
@@ -1658,7 +1924,12 @@ public class SceneBuilder {
                 }
                 lights.append(light)
             } else {
-                L = L * lightScale(params: params, paramName: "L", scale: scale)
+                if let illuminance = params["illuminance"] as? Float, illuminance > 0 {
+                    // pbrt-v4 scales uniform infinite lights so upper-hemisphere
+                    // illuminance is the requested lux value: E = pi * L_v.
+                    envScale *= illuminance / Float.pi
+                }
+                L = L * envScale
                 print("  [Infinite] L=\(L.toSIMD3())")
                 let light = InfiniteAreaLight(lightToWorld: currentTransform, L: L, filename: nil)
                 lights.append(light)
@@ -1674,25 +1945,23 @@ public class SceneBuilder {
                 let cosFalloffStart = cos(((coneAngle - coneDelta) * .pi / 180.0))
                 let solidAngle = 2.0 * Float.pi * (1.0 - (cosFalloffStart + cosTotalWidth) / 2.0)
                 let powerScale = power / max(solidAngle, 1e-8)
-                I = I * (powerScale / Self.spectrumToPhotometricD65)
+                I = I * (scale * powerScale / Self.spectrumToPhotometricD65)
             } else {
                 I = I * lightScale(params: params, paramName: "I", scale: scale)
             }
             let from = (params["from"] as? Point3f) ?? Point3f(0, 0, 0)
             let to = (params["to"] as? Point3f) ?? Point3f(0, 0, 1)
             let dir = (to - from).normalized()
-            // Orient Z+ axis matching spotlight direction vector
             let up = abs(dir.z) < 0.999 ? Vector3f(0,0,1) : Vector3f(1,0,0)
-            let rx = dir.cross(up).normalized()
-            let ry = rx.cross(dir).normalized()
-            let T = Transform.translate(from.toVector())
-            let R = Matrix4x4([
-                [rx.x, rx.y, rx.z, 0],
-                [ry.x, ry.y, ry.z, 0],
-                [dir.x, dir.y, dir.z, 0],
+            let right = up.cross(dir).normalized()
+            let lightUp = dir.cross(right).normalized()
+            let lightToWorld = Matrix4x4([
+                [right.x, lightUp.x, dir.x, from.x],
+                [right.y, lightUp.y, dir.y, from.y],
+                [right.z, lightUp.z, dir.z, from.z],
                 [0, 0, 0, 1]
             ])
-            let objToWorld = currentTransform * T * Transform(R)
+            let objToWorld = currentTransform * Transform(lightToWorld)
             
             let light = SpotLight(pObjToWorld: objToWorld, I: I, totalWidth: coneAngle, falloffStart: coneAngle - coneDelta)
             print("  [Spot] pos=\(light.pLight), I=\(I.toSIMD3()), cone=\(coneAngle), from=\(from), to=\(to)")
@@ -1700,41 +1969,40 @@ public class SceneBuilder {
         case "goniometric":
             var I = (params["I"] as? Spectrumf) ?? Spectrumf(constant: 1)
             let scale = (params["scale"] as? Float) ?? 1.0
+            let filename = resolveLightTextureFilename(params: params)
             if let power = params["power"] as? Float {
-                // Approximate: treat as isotropic. pbrt-v4 integrates the IES profile.
-                let powerScale = power / (4.0 * .pi)
-                I = I * (powerScale / Self.spectrumToPhotometricD65)
+                let averageY = averageGoniometricMapY(filename: filename) ?? 1.0
+                let kE = 4.0 * Float.pi * max(averageY, 1e-8)
+                I = I * (scale * power / kE / Self.spectrumToPhotometricD65)
             } else {
                 I = I * lightScale(params: params, paramName: "I", scale: scale)
             }
-            var filename: String = ""
-            if let texName = params["mapname"] as? String {
-                filename = texName
-                if let base = self.baseURL, !filename.hasPrefix("/") {
-                    filename = base.deletingLastPathComponent().appendingPathComponent(filename).path
-                }
-            }
-            let light = GoniometricLight(pObjToWorld: currentTransform, I: I, texMapName: filename)
+            let swapYZ = Transform(Matrix4x4([
+                [1, 0, 0, 0],
+                [0, 0, 1, 0],
+                [0, 1, 0, 0],
+                [0, 0, 0, 1]
+            ]))
+            let light = GoniometricLight(pObjToWorld: currentTransform * swapYZ, I: I, texMapName: filename)
             lights.append(light)
         case "projection":
             var I = (params["I"] as? Spectrumf) ?? Spectrumf(constant: 1)
             let scale = (params["scale"] as? Float) ?? 1.0
+            let fov = (params["fov"] as? Float) ?? 90.0
+            let filename = resolveLightTextureFilename(params: params)
             if let power = params["power"] as? Float {
-                // Approximate: treat as isotropic. pbrt-v4 integrates the projection image.
-                let powerScale = power / (4.0 * .pi)
-                I = I * (powerScale / Self.spectrumToPhotometricD65)
+                let kE = projectionMapKe(filename: filename, fov: fov) ?? (4.0 * Float.pi)
+                I = I * (scale * power / max(kE, 1e-8) / Self.spectrumToPhotometricD65)
             } else {
                 I = I * lightScale(params: params, paramName: "I", scale: scale)
             }
-            let fov = (params["fov"] as? Float) ?? 45.0
-            var filename: String = ""
-            if let texName = params["mapname"] as? String {
-                filename = texName
-                if let base = self.baseURL, !filename.hasPrefix("/") {
-                    filename = base.deletingLastPathComponent().appendingPathComponent(filename).path
-                }
-            }
-            let light = ProjectionLight(pObjToWorld: currentTransform, I: I, texMapName: filename, fov: fov)
+            let flipY = Transform(Matrix4x4([
+                [1, 0, 0, 0],
+                [0, -1, 0, 0],
+                [0, 0, 1, 0],
+                [0, 0, 0, 1]
+            ]))
+            let light = ProjectionLight(pObjToWorld: currentTransform * flipY, I: I, texMapName: filename, fov: fov)
             lights.append(light)
         default:
             warnUnimplemented("LightSource '\(type)'")
@@ -1754,23 +2022,23 @@ public class SceneBuilder {
             print("Configured SobolSampler with \(pixelsamples) samples per pixel.")
         } else if name == "paddedsobol" {
             let randomization = SobolRandomization(sceneValue: params["randomization"] as? String)
-            let seed = (params["seed"] as? Int) ?? 0
+            let seed = (params["seed"] as? Int) ?? globalSeed
             self.sampler = PaddedSobolSampler(samplesPerPixel: pixelsamples, randomization: randomization, seed: seed)
             print("Configured PaddedSobolSampler with \(pixelsamples) samples per pixel.")
         } else if name == "zsobol" {
             let randomization = SobolRandomization(sceneValue: params["randomization"] as? String)
-            let seed = (params["seed"] as? Int) ?? 0
+            let seed = (params["seed"] as? Int) ?? globalSeed
             self.sampler = ZSobolSampler(samplesPerPixel: pixelsamples, fullResolution: (1920, 1080), randomization: randomization, seed: seed)
             print("Configured ZSobolSampler with \(pixelsamples) samples per pixel.")
         } else if name == "pmj02bn" {
-            let seed = (params["seed"] as? Int) ?? 0
+            let seed = (params["seed"] as? Int) ?? globalSeed
             self.sampler = PMJ02BNSampler(samplesPerPixel: pixelsamples, seed: seed)
             print("Configured PMJ02BNSampler with \(pixelsamples) samples per pixel.")
         } else if name == "stratified" {
             let defaultSide = max(1, Int((Float(pixelsamples).squareRoot()).rounded(.down)))
             let xSamples = (params["xsamples"] as? Int) ?? defaultSide
             let ySamples = (params["ysamples"] as? Int) ?? max(1, pixelsamples / defaultSide)
-            let jitter = (params["jitter"] as? Bool) ?? true
+            let jitter = (params["jitter"] as? Bool) ?? !disablePixelJitter
             self.sampler = StratifiedSampler(xSamples: xSamples, ySamples: ySamples, jitter: jitter)
             print("Configured StratifiedSampler with \(max(1, xSamples))x\(max(1, ySamples)) samples per pixel.")
         } else if name == "independent" {
@@ -1784,9 +2052,14 @@ public class SceneBuilder {
     
     public func makePixelFilter(name: String, params: [String: Any]) {
         if name == "gaussian" {
-            let xradius = (params["xradius"] as? Float) ?? 2.0
-            let yradius = (params["yradius"] as? Float) ?? 2.0
-            let alpha = (params["alpha"] as? Float) ?? 2.0
+            let xradius = (params["xradius"] as? Float) ?? 1.5
+            let yradius = (params["yradius"] as? Float) ?? 1.5
+            let alpha: Float
+            if let sigma = params["sigma"] as? Float, sigma > 0 {
+                alpha = 1.0 / (2.0 * sigma * sigma)
+            } else {
+                alpha = (params["alpha"] as? Float) ?? 2.0
+            }
             self.pixelFilter = GaussianFilter(radius: simd_float2(xradius, yradius), alpha: alpha)
             print("Configured GaussianFilter with radius [\(xradius), \(yradius)] and alpha \(alpha)")
         } else if name == "triangle" {
@@ -1832,8 +2105,14 @@ public class SceneBuilder {
             if let a = params["alpha"] as? Float {
                 sppmSettings.alpha = a
             }
+            if let seed = params["seed"] as? Int {
+                sppmSettings.seed = seed
+                sppmSeedExplicit = true
+            } else if !sppmSeedExplicit {
+                sppmSettings.seed = globalSeed
+            }
             // SPPM uses its own depth default (typically 5), don't override
-            print("Configured SPPM Integrator: photonsPerIteration=\(sppmSettings.photonsPerIteration), radius=\(sppmSettings.initialRadius), alpha=\(sppmSettings.alpha), maxDepth=\(self.maxDepth)")
+            print("Configured SPPM Integrator: photonsPerIteration=\(sppmSettings.photonsPerIteration), radius=\(sppmSettings.initialRadius), alpha=\(sppmSettings.alpha), seed=\(sppmSettings.seed), maxDepth=\(self.maxDepth)")
         } else if name.lowercased() == "simplepath" {
             if let sampleLights = params["samplelights"] as? Bool {
                 simplePathSettings.sampleLights = sampleLights
@@ -1876,11 +2155,15 @@ public class SceneBuilder {
             print("Material dedup: \(dedup.totalMaterialCount) → \(dedup.uniqueMaterialCount) unique")
         }
 
+        let sceneSampler = sampler ?? ZSobolSampler(samplesPerPixel: 16,
+                                                    fullResolution: state.filmResolution,
+                                                    seed: globalSeed)
+
         return PBRTScene(aggregate: aggregate,
                          lights: lights,
                          namedMedia: namedMedia,
                          namedMaterials: dedup.namedMaterials,
-                         sampler: sampler,
+                         sampler: sceneSampler,
                          pixelFilter: pixelFilter,
                          integratorName: integratorName,
                          maxDepth: maxDepth,
@@ -1889,6 +2172,10 @@ public class SceneBuilder {
                          filmCropWindow: state.filmCropWindow,
                          sppmSettings: sppmSettings,
                          simplePathSettings: simplePathSettings,
-                         aoSettings: aoSettings)
+                         aoSettings: aoSettings,
+                         renderOptions: RenderOptions(seed: globalSeed,
+                                                      disablePixelJitter: disablePixelJitter,
+                                                      disableWavelengthJitter: disableWavelengthJitter,
+                                                      renderCoordinateSystem: renderCoordinateSystem))
     }
 }

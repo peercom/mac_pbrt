@@ -1,8 +1,8 @@
 # Loom Binary Scene Format (.loom)
 
-**Version:** 1
+**Version:** 3
 **Byte order:** Little-endian
-**Status:** Stable (v1)
+**Status:** Stable (v3)
 
 ## Overview
 
@@ -37,7 +37,7 @@ The primary use case is caching: parse a `.pbrt` scene file once (which may invo
 | Offset | Size | Type   | Description                          |
 |--------|------|--------|--------------------------------------|
 | 0      | 4    | UInt32 | Magic number: `0x4D4F4F4C` ("LOOM") |
-| 4      | 4    | UInt32 | Version (currently `1`)              |
+| 4      | 4    | UInt32 | Version (currently `3`)              |
 | 8      | 4    | UInt32 | Flags (reserved, must be `0`)        |
 | 12     | 4    | UInt32 | Section count (N)                    |
 
@@ -438,6 +438,7 @@ Each light has a type discriminator UInt32 followed by type-specific data:
 | pLight     | Point3f   | Position                 |
 | texMapName | String    | Projection texture file  |
 | fov        | Float     | Projection FOV (degrees) |
+| objToWorld | Transform | Object-to-world transform (v3+) |
 
 #### Type 5: InfiniteArea
 | Field        | Type      | Description              |

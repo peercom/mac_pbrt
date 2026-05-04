@@ -33,23 +33,29 @@ public class MIPMap<T> {
     public let filename: String
     public let scale: Float
     public let cacheTag: String
+    public let disableFiltering: Bool
+    public let disableImageTextures: Bool
     private let convert: (Spectrumf) -> T
 
-    public init(filename: String, wrapMode: ImageWrapMode = .repeatMode, scale: Float = 1.0, cacheTag: String = "", convert: @escaping (Spectrumf) -> T) {
+    public init(filename: String, wrapMode: ImageWrapMode = .repeatMode, scale: Float = 1.0, cacheTag: String = "", disableFiltering: Bool = false, disableImageTextures: Bool = false, convert: @escaping (Spectrumf) -> T) {
         self.filename = filename
         self.wrapMode = wrapMode
         self.scale = scale
         self.cacheTag = cacheTag
+        self.disableFiltering = disableFiltering
+        self.disableImageTextures = disableImageTextures
         self.convert = convert
         self.fallback = convert(Spectrumf(constant: 0))
     }
 
     /// Initialize a MIPMap with pre-loaded pixel data (used by LoomReader).
-    public init(data: [T], width: Int, height: Int, wrapMode: ImageWrapMode = .repeatMode, filename: String = "", scale: Float = 1.0, cacheTag: String = "", convert: @escaping (Spectrumf) -> T) {
+    public init(data: [T], width: Int, height: Int, wrapMode: ImageWrapMode = .repeatMode, filename: String = "", scale: Float = 1.0, cacheTag: String = "", disableFiltering: Bool = false, disableImageTextures: Bool = false, convert: @escaping (Spectrumf) -> T) {
         self.filename = filename
         self.wrapMode = wrapMode
         self.scale = scale
         self.cacheTag = cacheTag
+        self.disableFiltering = disableFiltering
+        self.disableImageTextures = disableImageTextures
         self.convert = convert
         self.fallback = convert(Spectrumf(constant: 0))
         self.data = data
@@ -62,7 +68,7 @@ public class MIPMap<T> {
         // Set flag first to avoid re-entry
         isLoaded = true
 
-        let cacheKey = "\(filename)_\(scale)_\(cacheTag)_\(T.self)"
+        let cacheKey = "\(filename)_\(scale)_\(cacheTag)_\(disableImageTextures)_\(T.self)"
         var loadedFromCache = false
         mipmapCacheQueue.sync {
             if let cachedData = mipmapDataCache[cacheKey] as? [T], let cachedRes = mipmapResCache[cacheKey] {
@@ -100,23 +106,43 @@ public class MIPMap<T> {
 
         let bytesPerPixel = bitmapRep.bitsPerPixel / 8
 
-        var texData = [T]()
-        texData.reserveCapacity(width * height)
-        for y in 0..<height {
-            for x in 0..<width {
-                let i = (y * bitmapRep.bytesPerRow) + (x * bytesPerPixel)
+        if disableImageTextures {
+            var sum = Spectrumf(values: [0, 0, 0, 0])
+            for y in 0..<height {
+                for x in 0..<width {
+                    let i = (y * bitmapRep.bytesPerRow) + (x * bytesPerPixel)
 
-                let r = Float(ptr[i]) / 255.0
-                let g = (bytesPerPixel > 1) ? Float(ptr[i+1]) / 255.0 : r
-                let b = (bytesPerPixel > 2) ? Float(ptr[i+2]) / 255.0 : r
-                let a = (bytesPerPixel > 3) ? Float(ptr[i+3]) / 255.0 : 1.0
+                    let r = Float(ptr[i]) / 255.0
+                    let g = (bytesPerPixel > 1) ? Float(ptr[i+1]) / 255.0 : r
+                    let b = (bytesPerPixel > 2) ? Float(ptr[i+2]) / 255.0 : r
+                    let a = (bytesPerPixel > 3) ? Float(ptr[i+3]) / 255.0 : 1.0
 
-                let spec = Spectrumf(values: [r * scale, g * scale, b * scale, a])
-                texData.append(convert(spec))
+                    sum = sum + Spectrumf(values: [r * scale, g * scale, b * scale, a])
+                }
             }
+            let invCount = 1.0 / Float(max(1, width * height))
+            self.data = [convert(sum * invCount)]
+            self.resolution = (1, 1)
+            print("MIPMap: Image textures disabled; collapsed \(width)x\(height) texture to 1x1 average.")
+        } else {
+            var texData = [T]()
+            texData.reserveCapacity(width * height)
+            for y in 0..<height {
+                for x in 0..<width {
+                    let i = (y * bitmapRep.bytesPerRow) + (x * bytesPerPixel)
+
+                    let r = Float(ptr[i]) / 255.0
+                    let g = (bytesPerPixel > 1) ? Float(ptr[i+1]) / 255.0 : r
+                    let b = (bytesPerPixel > 2) ? Float(ptr[i+2]) / 255.0 : r
+                    let a = (bytesPerPixel > 3) ? Float(ptr[i+3]) / 255.0 : 1.0
+
+                    let spec = Spectrumf(values: [r * scale, g * scale, b * scale, a])
+                    texData.append(convert(spec))
+                }
+            }
+            self.data = texData
+            print("MIPMap: Successfully loaded \(width)x\(height) texture.")
         }
-        self.data = texData
-        print("MIPMap: Successfully loaded \(width)x\(height) texture.")
 
         mipmapCacheQueue.sync {
             mipmapDataCache[cacheKey] = self.data
@@ -155,11 +181,11 @@ public class ImageTexture<T>: Texture<T> {
     public let mipmap: MIPMap<T>
     public let channelHint: ImageTextureChannel
 
-    public init(mapping: TextureMapping2D, filename: String, wrapMode: ImageWrapMode = .repeatMode, scale: Float = 1.0, channelHint: ImageTextureChannel = .red, convert: @escaping (Spectrumf) -> T) {
+    public init(mapping: TextureMapping2D, filename: String, wrapMode: ImageWrapMode = .repeatMode, scale: Float = 1.0, channelHint: ImageTextureChannel = .red, disableFiltering: Bool = false, disableImageTextures: Bool = false, convert: @escaping (Spectrumf) -> T) {
         self.filename = filename
         self.mapping = mapping
         self.channelHint = channelHint
-        self.mipmap = MIPMap(filename: filename, wrapMode: wrapMode, scale: scale, cacheTag: channelHint.rawValue, convert: convert)
+        self.mipmap = MIPMap(filename: filename, wrapMode: wrapMode, scale: scale, cacheTag: channelHint.rawValue, disableFiltering: disableFiltering, disableImageTextures: disableImageTextures, convert: convert)
         super.init()
     }
 

@@ -72,13 +72,15 @@ public struct FilmCropWindow: Equatable {
 }
 
 public struct SPPMSettings {
-    public var photonsPerIteration: Int = -1     // -1 = auto (nPixels)
-    public var initialRadius: Float = -1.0       // -1 = auto (diagonal/1000)
+    public var photonsPerIteration: Int = -1     // -1 = PBRT default (film pixel area)
+    public var initialRadius: Float = -1.0       // -1 = PBRT default (1.0)
     public var alpha: Float = 2.0 / 3.0
-    public init(photonsPerIteration: Int = -1, initialRadius: Float = -1.0, alpha: Float = 2.0 / 3.0) {
+    public var seed: Int = 0
+    public init(photonsPerIteration: Int = -1, initialRadius: Float = -1.0, alpha: Float = 2.0 / 3.0, seed: Int = 0) {
         self.photonsPerIteration = photonsPerIteration
         self.initialRadius = initialRadius
         self.alpha = alpha
+        self.seed = seed
     }
 }
 
@@ -102,6 +104,23 @@ public struct AOSettings {
     }
 }
 
+public struct RenderOptions {
+    public var seed: Int
+    public var disablePixelJitter: Bool
+    public var disableWavelengthJitter: Bool
+    public var renderCoordinateSystem: String
+
+    public init(seed: Int = 0,
+                disablePixelJitter: Bool = false,
+                disableWavelengthJitter: Bool = false,
+                renderCoordinateSystem: String = "camera") {
+        self.seed = seed
+        self.disablePixelJitter = disablePixelJitter
+        self.disableWavelengthJitter = disableWavelengthJitter
+        self.renderCoordinateSystem = renderCoordinateSystem
+    }
+}
+
 public class PBRTScene {
     public let aggregate: Primitive
     public var lights: [Light]
@@ -119,6 +138,7 @@ public class PBRTScene {
     public let sppmSettings: SPPMSettings
     public let simplePathSettings: SimplePathSettings
     public let aoSettings: AOSettings
+    public let renderOptions: RenderOptions
 
     public init(aggregate: Primitive,
                 lights: [Light] = [],
@@ -133,7 +153,8 @@ public class PBRTScene {
                 filmCropWindow: FilmCropWindow = .full,
                 sppmSettings: SPPMSettings = SPPMSettings(),
                 simplePathSettings: SimplePathSettings = SimplePathSettings(),
-                aoSettings: AOSettings = AOSettings()) {
+                aoSettings: AOSettings = AOSettings(),
+                renderOptions: RenderOptions = RenderOptions()) {
         self.aggregate = aggregate
         self.lights = lights
         self.namedMedia = namedMedia
@@ -148,6 +169,7 @@ public class PBRTScene {
         self.sppmSettings = sppmSettings
         self.simplePathSettings = simplePathSettings
         self.aoSettings = aoSettings
+        self.renderOptions = renderOptions
 
         var infLights: [EnvironmentLight] = []
         for light in lights {

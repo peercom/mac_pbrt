@@ -1,0 +1,11 @@
+Film "rgb" "integer xresolution" [32] "integer yresolution" [32]
+Sampler "independent" "integer pixelsamples" [1]
+Integrator "path" "integer maxdepth" [1]
+Camera "perspective"
+    "float frameaspectratio" [2]
+    "float fov" [45]
+WorldBegin
+LightSource "point" "point3 from" [0 3 3] "rgb I" [30 30 30]
+Material "matte" "rgb reflectance" [0.5 0.5 0.5]
+Shape "sphere" "float radius" [1]
+WorldEnd

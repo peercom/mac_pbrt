@@ -1,0 +1,21 @@
+LookAt 0 3 7  0 0 0  0 1 0
+Camera "perspective" "float fov" [35]
+Film "rgb" "integer xresolution" [96] "integer yresolution" [96] "string filename" ["bdpt_distant_test.png"]
+Sampler "independent" "integer pixelsamples" [4]
+Integrator "bdpt" "integer maxdepth" [3]
+
+WorldBegin
+  LightSource "distant" "rgb L" [2 2 2] "point3 from" [2 4 3] "point3 to" [0 0 0]
+
+  AttributeBegin
+    Translate 0 -1 0
+    Material "diffuse" "rgb reflectance" [0.55 0.55 0.55]
+    Shape "disk" "float radius" [5]
+  AttributeEnd
+
+  AttributeBegin
+    Translate 0 0 0
+    Material "matte" "rgb Kd" [0.85 0.35 0.25]
+    Shape "sphere" "float radius" [1]
+  AttributeEnd
+WorldEnd

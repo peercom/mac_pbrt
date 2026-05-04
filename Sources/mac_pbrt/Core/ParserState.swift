@@ -17,6 +17,7 @@ public class GraphicsState {
     public var currentInsideMedium: String
     public var currentOutsideMedium: String
     public var reverseOrientation: Bool
+    public var colorSpaceName: String
     
     public init() {
         let identity = Transform()
@@ -29,6 +30,7 @@ public class GraphicsState {
         self.currentInsideMedium = ""
         self.currentOutsideMedium = ""
         self.reverseOrientation = false
+        self.colorSpaceName = "srgb"
     }
     
     public init(copy: GraphicsState) {
@@ -41,6 +43,7 @@ public class GraphicsState {
         self.currentInsideMedium = copy.currentInsideMedium
         self.currentOutsideMedium = copy.currentOutsideMedium
         self.reverseOrientation = copy.reverseOrientation
+        self.colorSpaceName = copy.colorSpaceName
     }
 }
 
@@ -61,6 +64,7 @@ public class ParserState {
     public var lensRadius: Float = 0.0
     public var focalDistance: Float = 1e6  // essentially infinity = pinhole default
     public var screenWindow: Bounds3f?
+    public var frameAspectRatio: Float?
     public var filmResolution: (x: Int, y: Int) = (400, 300)
     public var filmSettings: FilmSettings = FilmSettings()
     public var filmSensorSettings: FilmSensorSettings = FilmSensorSettings()

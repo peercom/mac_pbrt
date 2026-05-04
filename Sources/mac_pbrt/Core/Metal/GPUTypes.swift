@@ -125,6 +125,10 @@ public struct GPU_Camera {
     public var pad0: Int32
     public var fullResolution: simd_uint2
     public var rasterOffset: simd_uint2
+    public var rngSeed: UInt32
+    public var renderOptions: UInt32
+    public var pad1: UInt32
+    public var pad2: UInt32
     
     public init(cameraToWorld: simd_float4x4,
                 rasterToCamera: simd_float4x4,
@@ -132,7 +136,9 @@ public struct GPU_Camera {
                 focalDistance: Float,
                 type: Int32,
                 fullResolution: simd_uint2 = simd_uint2(1, 1),
-                rasterOffset: simd_uint2 = simd_uint2(0, 0)) {
+                rasterOffset: simd_uint2 = simd_uint2(0, 0),
+                rngSeed: UInt32 = 0,
+                renderOptions: UInt32 = 0) {
         self.cameraToWorld = cameraToWorld
         self.rasterToCamera = rasterToCamera
         self.lensRadius = lensRadius
@@ -141,6 +147,10 @@ public struct GPU_Camera {
         self.pad0 = 0
         self.fullResolution = fullResolution
         self.rasterOffset = rasterOffset
+        self.rngSeed = rngSeed
+        self.renderOptions = renderOptions
+        self.pad1 = 0
+        self.pad2 = 0
     }
 }
 
@@ -332,8 +342,16 @@ public struct GPU_Material {
     public var texScaleR: Float = 1.0
     public var texScaleG: Float = 1.0
     public var texScaleB: Float = 1.0
+    public var albedoWrapMode: Int32 = 0
+    public var bumpWrapMode: Int32 = 0
+    public var alphaWrapMode: Int32 = 0
+    public var normalWrapMode: Int32 = 0
+    public var transmittanceWrapMode: Int32 = 0
+    public var padding0: Int32 = 0
+    public var padding1: Int32 = 0
+    public var padding2: Int32 = 0
 
-    public init(albedo: simd_float3, type: Int32, albedoTexIndex: Int32 = -1, roughness: simd_float2 = .zero, eta: simd_float3 = .zero, k: simd_float3 = .zero, emission: simd_float3 = .zero, sigmaA: simd_float3 = .zero, betaM: Float = 0.0, betaN: Float = 0.0, hairEta: Float = 0.0, alpha: Float = 0.0, bumpTexIndex: Int32 = -1, bumpScale: Float = 1.0, alphaTexIndex: Int32 = -1, normalTexIndex: Int32 = -1, texUScale: Float = 1.0, texVScale: Float = 1.0, texScaleR: Float = 1.0, texScaleG: Float = 1.0, texScaleB: Float = 1.0) {
+    public init(albedo: simd_float3, type: Int32, albedoTexIndex: Int32 = -1, roughness: simd_float2 = .zero, eta: simd_float3 = .zero, k: simd_float3 = .zero, emission: simd_float3 = .zero, sigmaA: simd_float3 = .zero, betaM: Float = 0.0, betaN: Float = 0.0, hairEta: Float = 0.0, alpha: Float = 0.0, bumpTexIndex: Int32 = -1, bumpScale: Float = 1.0, alphaTexIndex: Int32 = -1, normalTexIndex: Int32 = -1, texUScale: Float = 1.0, texVScale: Float = 1.0, texScaleR: Float = 1.0, texScaleG: Float = 1.0, texScaleB: Float = 1.0, albedoWrapMode: Int32 = 0, bumpWrapMode: Int32 = 0, alphaWrapMode: Int32 = 0, normalWrapMode: Int32 = 0, transmittanceWrapMode: Int32 = 0) {
         self.albedo = albedo
         self.type = type
         self.albedoTexIndex = albedoTexIndex
@@ -355,6 +373,14 @@ public struct GPU_Material {
         self.texScaleR = texScaleR
         self.texScaleG = texScaleG
         self.texScaleB = texScaleB
+        self.albedoWrapMode = albedoWrapMode
+        self.bumpWrapMode = bumpWrapMode
+        self.alphaWrapMode = alphaWrapMode
+        self.normalWrapMode = normalWrapMode
+        self.transmittanceWrapMode = transmittanceWrapMode
+        self.padding0 = 0
+        self.padding1 = 0
+        self.padding2 = 0
     }
 }
 

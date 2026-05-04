@@ -5,7 +5,7 @@ import simd
 // Serializes SceneBuilder state for fast loading.
 
 private let loomMagic: UInt32 = 0x4D4F4F4C // "LOOM" in little-endian
-private let loomVersion: UInt32 = 2
+private let loomVersion: UInt32 = 3
 private let nilSentinel: UInt32 = 0xFFFF_FFFF
 
 // Section IDs
@@ -617,6 +617,10 @@ public class LoomWriter {
         w.writePoint3f(state.lookAt.look)
         w.writeVector3f(state.lookAt.up)
         w.writeString(state.sphericalMapping)
+        w.writeBool(state.frameAspectRatio != nil)
+        if let frameAspectRatio = state.frameAspectRatio {
+            w.writeFloat(frameAspectRatio)
+        }
         return w.data
     }
 
@@ -1024,6 +1028,7 @@ public class LoomWriter {
             w.writePoint3f(pl.pLight)
             w.writeString(pl.texMapName)
             w.writeFloat(pl.fov)
+            w.writeTransform(pl.pWorldToObj.inverse())
         } else if let il = light as? ImageInfiniteLight {
             w.writeUInt32(6) // imageInfinite
             w.writeSpectrumf(il.L)
@@ -1363,6 +1368,12 @@ public class LoomReader {
         state.lookAt = (eye, look, up)
         if r.remaining >= 4 {
             state.sphericalMapping = r.readString()
+        }
+        if r.remaining >= 1 {
+            let hasFrameAspectRatio = r.readBool()
+            if hasFrameAspectRatio, r.remaining >= 4 {
+                state.frameAspectRatio = r.readFloat()
+            }
         }
     }
 
@@ -1795,9 +1806,8 @@ public class LoomReader {
             let _ = r.readPoint3f() // pLight
             let texMapName = r.readString()
             let fov = r.readFloat()
-            // ProjectionLight doesn't expose its transform constructor well — use pLight position
-            // We reconstruct from I, texMapName, fov
-            return ProjectionLight(pObjToWorld: Transform(), I: I, texMapName: texMapName, fov: fov)
+            let objToWorld = fileVersion >= 3 ? r.readTransform() : Transform()
+            return ProjectionLight(pObjToWorld: objToWorld, I: I, texMapName: texMapName, fov: fov)
         case 5: // infiniteArea
             let L = r.readSpectrumf()
             let lightToWorld = r.readTransform()

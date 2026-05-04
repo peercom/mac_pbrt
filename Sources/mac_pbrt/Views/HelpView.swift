@@ -1213,16 +1213,18 @@ enum HelpContent {
 
                 ```
                 Integrator "sppm"
-                    "integer maxdepth" [10]
-                    "integer photonsperiteration" [100000]
+                    "integer maxdepth" [5]
+                    "integer photonsperiteration" [film pixel count]
                     "float radius" [1.0]
+                    "integer seed" [0]
                 ```
 
                 Parameters:
                 - `maxdepth` (integer) — Bounce limit
-                - `photonsperiteration` (integer) — Photons traced per pass
+                - `photonsperiteration` (integer) — Photons traced per pass; omitted values use one photon per film pixel
                 - `radius` (float) — Initial photon search radius
                 - `alpha` (float) — Radius reduction factor per iteration
+                - `seed` (integer) — Sampling seed
 
                 SPPM runs on the GPU using a 5-phase kernel loop. It is automatically \
                 selected when scenes request `mlt` or `lightpath` integrators, \

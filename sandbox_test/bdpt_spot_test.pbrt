@@ -1,0 +1,21 @@
+LookAt 0 4 8  0 0 0  0 1 0
+Camera "perspective" "float fov" [35]
+Film "rgb" "integer xresolution" [96] "integer yresolution" [96] "string filename" ["bdpt_spot_test.png"]
+Sampler "independent" "integer pixelsamples" [4]
+Integrator "bdpt" "integer maxdepth" [3]
+
+WorldBegin
+  LightSource "spot" "rgb I" [800 760 680] "point3 from" [0 5 3] "point3 to" [0 0 0] "float coneangle" [20] "float conedeltaangle" [5]
+
+  AttributeBegin
+    Translate 0 -1 0
+    Material "diffuse" "rgb reflectance" [0.55 0.55 0.55]
+    Shape "disk" "float radius" [5]
+  AttributeEnd
+
+  AttributeBegin
+    Translate 0 0 0
+    Material "matte" "rgb Kd" [0.25 0.55 0.85]
+    Shape "sphere" "float radius" [1]
+  AttributeEnd
+WorldEnd

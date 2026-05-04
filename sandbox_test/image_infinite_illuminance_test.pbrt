@@ -1,0 +1,10 @@
+Film "rgb" "string filename" ["image_infinite_illuminance_test.exr"] "integer xresolution" [32] "integer yresolution" [32]
+Camera "perspective" "float fov" [45]
+Sampler "zsobol" "integer pixelsamples" [1]
+Integrator "path" "integer maxdepth" [1]
+
+WorldBegin
+  LightSource "infinite" "string filename" ["sunflowers_equiarea.exr"] "float illuminance" [100]
+  Material "matte" "rgb reflectance" [0.5 0.5 0.5]
+  Shape "sphere" "float radius" [0.5]
+WorldEnd

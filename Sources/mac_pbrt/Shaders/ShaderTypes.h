@@ -49,6 +49,10 @@ typedef struct {
   int pad0;
   simd_uint2 fullResolution;
   simd_uint2 rasterOffset;
+  unsigned int rngSeed;
+  unsigned int renderOptions; // bit 0: disable pixel jitter, bit 1: disable wavelength jitter
+  unsigned int pad1;
+  unsigned int pad2;
 } GPU_Camera;
 
 typedef struct {
@@ -119,6 +123,14 @@ typedef struct {
   float texScaleR;   // RGB multiplier from ScaleTexture wrapper (default 1.0)
   float texScaleG;
   float texScaleB;
+  int albedoWrapMode; // bits 0-1: 0 repeat, 1 black, 2 clamp; bit 2: nearest filtering
+  int bumpWrapMode;
+  int alphaWrapMode;
+  int normalWrapMode;
+  int transmittanceWrapMode;
+  int padding0;
+  int padding1;
+  int padding2;
 } GPU_Material;
 
 typedef struct {

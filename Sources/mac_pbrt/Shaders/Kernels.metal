@@ -6,16 +6,42 @@ using namespace metal;
 
 // Verify struct sizes match between Metal and Swift
 static_assert(sizeof(GPU_Intersection) == 64, "GPU_Intersection size mismatch");
-static_assert(sizeof(GPU_Material) == 160, "GPU_Material size mismatch");
+static_assert(sizeof(GPU_Material) == 192, "GPU_Material size mismatch");
+
+inline float4 sample_texture_wrap(texture2d<float> tex, float2 uv, int wrapMode) {
+    constexpr sampler repeatSampler(coord::normalized, filter::linear, address::repeat);
+    constexpr sampler blackSampler(coord::normalized, filter::linear, address::clamp_to_zero);
+    constexpr sampler clampSampler(coord::normalized, filter::linear, address::clamp_to_edge);
+    constexpr sampler nearestRepeatSampler(coord::normalized, filter::nearest, address::repeat);
+    constexpr sampler nearestBlackSampler(coord::normalized, filter::nearest, address::clamp_to_zero);
+    constexpr sampler nearestClampSampler(coord::normalized, filter::nearest, address::clamp_to_edge);
+    int wrap = wrapMode & 3;
+    bool nearest = (wrapMode & 4) != 0;
+    if (nearest) {
+        if (wrap == 1) {
+            return tex.sample(nearestBlackSampler, uv);
+        }
+        if (wrap == 2) {
+            return tex.sample(nearestClampSampler, uv);
+        }
+        return tex.sample(nearestRepeatSampler, uv);
+    }
+    if (wrap == 1) {
+        return tex.sample(blackSampler, uv);
+    }
+    if (wrap == 2) {
+        return tex.sample(clampSampler, uv);
+    }
+    return tex.sample(repeatSampler, uv);
+}
 
 inline float mix_material_amount(GPU_Material mat, float2 uv,
                                  array<texture2d<float>, 127> textures) {
     float amount = mat.roughness.x;
     int amountTexIndex = as_type<int>(mat.sigmaA.x);
     if (amountTexIndex >= 0) {
-        constexpr sampler amountSampler(coord::normalized, filter::linear, address::repeat);
         float2 scaledUV = float2(uv.x * mat.texUScale, uv.y * mat.texVScale);
-        amount = textures[amountTexIndex].sample(amountSampler, scaledUV).r * mat.texScaleR;
+        amount = sample_texture_wrap(textures[amountTexIndex], scaledUV, mat.albedoWrapMode).r * mat.texScaleR;
     }
     return clamp(amount, 0.0f, 1.0f);
 }
@@ -25,9 +51,8 @@ inline float mix_material_amount_sppm(GPU_Material mat, float2 uv,
     float amount = mat.roughness.x;
     int amountTexIndex = as_type<int>(mat.sigmaA.x);
     if (amountTexIndex >= 0 && amountTexIndex < 119) {
-        constexpr sampler amountSampler(coord::normalized, filter::linear, address::repeat);
         float2 scaledUV = float2(uv.x * mat.texUScale, uv.y * mat.texVScale);
-        amount = textures[amountTexIndex].sample(amountSampler, scaledUV).r * mat.texScaleR;
+        amount = sample_texture_wrap(textures[amountTexIndex], scaledUV, mat.albedoWrapMode).r * mat.texScaleR;
     }
     return clamp(amount, 0.0f, 1.0f);
 }
@@ -339,8 +364,18 @@ inline float sample_visible_wavelength(float u) {
     return 538.0f - 138.888889f * atanh(0.85691062f - 1.82750197f * uc);
 }
 
-inline GPU_SampledWavelengths sample_sppm_iteration_wavelengths(uint iterationIndex) {
-    float base = fract((float(iterationIndex) + 0.5f) * 0.7548776662466927f);
+struct GPU_SceneLaunch {
+    float4 bounds;
+    uint rngSeed;
+    uint renderOptions;
+    uint pad1;
+    uint pad2;
+};
+
+constant uint GPU_RENDER_OPTION_DISABLE_PIXEL_JITTER = 1u;
+constant uint GPU_RENDER_OPTION_DISABLE_WAVELENGTH_JITTER = 2u;
+
+inline GPU_SampledWavelengths sample_visible_wavelength_packet(float base) {
     GPU_SampledWavelengths wav;
     wav.lambda = float4(
         sample_visible_wavelength(fract(base + 0.00f)),
@@ -355,6 +390,14 @@ inline GPU_SampledWavelengths sample_sppm_iteration_wavelengths(uint iterationIn
         max(1e-8f, visible_wavelengths_pdf(wav.lambda.w))
     );
     return wav;
+}
+
+inline GPU_SampledWavelengths sample_sppm_iteration_wavelengths(uint iterationIndex, uint rngSeed, uint renderOptions) {
+    float seedOffset = fract(float(rngSeed) * 0.61803398875f);
+    float base = ((renderOptions & GPU_RENDER_OPTION_DISABLE_WAVELENGTH_JITTER) != 0u)
+        ? 0.5f
+        : fract((float(iterationIndex) + 0.5f) * 0.7548776662466927f + seedOffset);
+    return sample_visible_wavelength_packet(base);
 }
 
 inline float3 spectral_packet_to_sensor_rgb(float4 L,
@@ -1191,21 +1234,26 @@ kernel void generate_rays(
 
     RNG rng;
     // We want a unique sequence for each pixel. We keep the state per-pixel and advance it based on the sample index.
-    init_rng(&rng, index, sampleIndex * 3812497ULL);
+    init_rng(&rng,
+             uint64_t(index) ^ uint64_t(camera.rngSeed),
+             uint64_t(sampleIndex) * 3812497ULL + uint64_t(camera.rngSeed) * 1442695040888963407ULL);
 
     // Sample sub-pixel position using filter importance sampling
     float r1 = rand_float(&rng);
     float r2 = rand_float(&rng);
 
-    float2 u = float2(r1, r2);
-    Sample2DResult fs = samplePiecewiseConstant2D(
-        filterMarginalCDF,   filterConfig.gridN,
-        filterConditionalCDF, filterConfig.gridN,
-        u);
-    // fs.value is in [0,1]²; map to [-radius, radius]²
-    float2 jitter = float2(
-        filterConfig.radiusX * (2.0f * fs.value.x - 1.0f),
-        filterConfig.radiusY * (2.0f * fs.value.y - 1.0f));
+    float2 jitter = float2(0.0f);
+    if ((camera.renderOptions & GPU_RENDER_OPTION_DISABLE_PIXEL_JITTER) == 0u) {
+        float2 u = float2(r1, r2);
+        Sample2DResult fs = samplePiecewiseConstant2D(
+            filterMarginalCDF,   filterConfig.gridN,
+            filterConditionalCDF, filterConfig.gridN,
+            u);
+        // fs.value is in [0,1]²; map to [-radius, radius]²
+        jitter = float2(
+            filterConfig.radiusX * (2.0f * fs.value.x - 1.0f),
+            filterConfig.radiusY * (2.0f * fs.value.y - 1.0f));
+    }
     float2 pRaster = float2(id.x + camera.rasterOffset.x,
                             id.y + camera.rasterOffset.y) + 0.5f + jitter;
     
@@ -1252,24 +1300,10 @@ kernel void generate_rays(
     float3 direction = normalize((camera.cameraToWorld * float4(dirCamera, 0.0f)).xyz);
     
     // PBRT-like visible wavelength packet sampling.
-    float base = rand_float(&rng);
-    float u0 = fract(base + 0.00f);
-    float u1 = fract(base + 0.25f);
-    float u2 = fract(base + 0.50f);
-    float u3 = fract(base + 0.75f);
-    float l0 = sample_visible_wavelength(u0);
-    float l1 = sample_visible_wavelength(u1);
-    float l2 = sample_visible_wavelength(u2);
-    float l3 = sample_visible_wavelength(u3);
-    
-    GPU_SampledWavelengths wav;
-    wav.lambda = float4(l0, l1, l2, l3);
-    wav.pdf = float4(
-        max(1e-8f, visible_wavelengths_pdf(l0)),
-        max(1e-8f, visible_wavelengths_pdf(l1)),
-        max(1e-8f, visible_wavelengths_pdf(l2)),
-        max(1e-8f, visible_wavelengths_pdf(l3))
-    );
+    float base = ((camera.renderOptions & GPU_RENDER_OPTION_DISABLE_WAVELENGTH_JITTER) != 0u)
+        ? 0.5f
+        : rand_float(&rng);
+    GPU_SampledWavelengths wav = sample_visible_wavelength_packet(base);
 
     rays[index].origin = origin;
     rays[index].direction = direction;
@@ -2538,7 +2572,6 @@ inline bool shadow_ray_unoccluded_alpha(
     array<texture2d<float>, 127> textures,
     uint mask
 ) {
-    constexpr sampler alphaSampler(coord::normalized, filter::linear, address::repeat);
     raytracing::intersection_query<raytracing::instancing, raytracing::triangle_data> q;
     q.reset(shadowRay, accel, mask);
 
@@ -2560,7 +2593,7 @@ inline bool shadow_ray_unoccluded_alpha(
                     float2 uv2 = uvs[inst.vertexOffset + i2];
                     float b_w = 1.0f - bary.x - bary.y;
                     float2 hitUV = b_w * uv0 + bary.x * uv1 + bary.y * uv2;
-                    float alphaVal = textures[mat.alphaTexIndex].sample(alphaSampler, hitUV).x;
+                    float alphaVal = sample_texture_wrap(textures[mat.alphaTexIndex], hitUV, mat.alphaWrapMode).x;
                     if (alphaVal < 0.5f) continue;
                 }
             }
@@ -2584,7 +2617,6 @@ inline bool sppm_shadow_unoccluded_alpha_glass(
     uint numAnalyticShapes,
     array<texture2d<float>, 119> textures
 ) {
-    constexpr sampler alphaSampler(coord::normalized, filter::linear, address::repeat);
     float3 shadowOrig = initialShadowRay.origin;
     float3 shadowDir = initialShadowRay.direction;
     float shadowMaxDist = initialShadowRay.max_distance;
@@ -2617,7 +2649,7 @@ inline bool sppm_shadow_unoccluded_alpha_glass(
                         float2 uv2 = uvs[inst.vertexOffset + i2];
                         float b_w = 1.0f - bary.x - bary.y;
                         float2 hitUV = b_w * uv0 + bary.x * uv1 + bary.y * uv2;
-                        float alphaVal = textures[mat.alphaTexIndex].sample(alphaSampler, hitUV).x;
+                        float alphaVal = sample_texture_wrap(textures[mat.alphaTexIndex], hitUV, mat.alphaWrapMode).x;
                         if (alphaVal < 0.5f) continue;
                     }
                 }
@@ -2739,8 +2771,6 @@ kernel void intersect_rays(
     ray.min_distance = 1e-4f;
     ray.max_distance = r.tMax;
 
-    constexpr sampler alphaSampler(coord::normalized, filter::linear, address::repeat);
-
     raytracing::intersection_query<raytracing::instancing, raytracing::triangle_data> q;
     q.reset(ray, accel, 0xFF);
 
@@ -2767,7 +2797,7 @@ kernel void intersect_rays(
                     float2 uv2 = uvs[inst.vertexOffset + i2];
                     float b_w = 1.0f - bary.x - bary.y;
                     float2 hitUV = b_w * uv0 + bary.x * uv1 + bary.y * uv2;
-                    float alphaVal = textures[mat.alphaTexIndex].sample(alphaSampler, hitUV).x;
+                    float alphaVal = sample_texture_wrap(textures[mat.alphaTexIndex], hitUV, mat.alphaWrapMode).x;
                     if (alphaVal < 0.5f) {
                         continue; // Skip this intersection — transparent pixel
                     }
@@ -2855,8 +2885,6 @@ kernel void intersect_rays_queued(
     ray.min_distance = 1e-4f;
     ray.max_distance = r.tMax;
 
-    constexpr sampler alphaSampler(coord::normalized, filter::linear, address::repeat);
-
     raytracing::intersection_query<raytracing::instancing, raytracing::triangle_data> q;
     q.reset(ray, accel, 0xFF);
 
@@ -2883,7 +2911,7 @@ kernel void intersect_rays_queued(
                     float2 uv2 = uvs[inst.vertexOffset + i2];
                     float b_w = 1.0f - bary.x - bary.y;
                     float2 hitUV = b_w * uv0 + bary.x * uv1 + bary.y * uv2;
-                    float alphaVal = textures[mat.alphaTexIndex].sample(alphaSampler, hitUV).x;
+                    float alphaVal = sample_texture_wrap(textures[mat.alphaTexIndex], hitUV, mat.alphaWrapMode).x;
                     if (alphaVal < 0.5f) {
                         continue;
                     }
@@ -3851,7 +3879,6 @@ kernel void trace_shadow_rays_queued(
 
     // Use intersection_query to properly handle both triangle and bounding box geometry.
     // The simple intersector API has undefined behavior with bounding box BLASes.
-    constexpr sampler alphaSampler(coord::normalized, filter::linear, address::repeat);
     raytracing::intersection_query<raytracing::instancing, raytracing::triangle_data> q;
     // Mask 0xFD = skip glass/transparent instances (mask 0x02) so shadow rays pass through windows
     q.reset(shadowRay, accel, 0xFD);
@@ -3875,7 +3902,7 @@ kernel void trace_shadow_rays_queued(
                     float2 uv2 = uvs[inst.vertexOffset + i2];
                     float b_w = 1.0f - bary.x - bary.y;
                     float2 hitUV = b_w * uv0 + bary.x * uv1 + bary.y * uv2;
-                    float alphaVal = textures[mat.alphaTexIndex].sample(alphaSampler, hitUV).x;
+                    float alphaVal = sample_texture_wrap(textures[mat.alphaTexIndex], hitUV, mat.alphaWrapMode).x;
                     if (alphaVal < 0.5f) {
                         continue;
                     }
@@ -3936,19 +3963,18 @@ kernel void accumulate_shadow_contributions_queued(
 }
 
 // Bump mapping: perturb shading normal using height-map finite differences
-inline float3 bump_normal(int bumpTexIndex, float bumpScale,
+inline float3 bump_normal(int bumpTexIndex, float bumpScale, int wrapMode,
                           float2 hit_uv,
                           float3 p0, float3 p1, float3 p2,
                           float2 uv0, float2 uv1, float2 uv2,
                           float3 n,
                           array<texture2d<float>, 127> textures) {
-    constexpr sampler bumpSampler(mag_filter::linear, min_filter::linear, mip_filter::linear, address::repeat);
     float du = 0.0005f;
     float dv = 0.0005f;
 
-    float h0 = textures[bumpTexIndex].sample(bumpSampler, hit_uv).r * bumpScale;
-    float hu = textures[bumpTexIndex].sample(bumpSampler, hit_uv + float2(du, 0.0f)).r * bumpScale;
-    float hv = textures[bumpTexIndex].sample(bumpSampler, hit_uv + float2(0.0f, dv)).r * bumpScale;
+    float h0 = sample_texture_wrap(textures[bumpTexIndex], hit_uv, wrapMode).r * bumpScale;
+    float hu = sample_texture_wrap(textures[bumpTexIndex], hit_uv + float2(du, 0.0f), wrapMode).r * bumpScale;
+    float hv = sample_texture_wrap(textures[bumpTexIndex], hit_uv + float2(0.0f, dv), wrapMode).r * bumpScale;
 
     float dhdu = (hu - h0) / du;
     float dhdv = (hv - h0) / dv;
@@ -4022,14 +4048,14 @@ inline void tangent_frame_from_triangle(float2 uv0, float2 uv1, float2 uv2,
 }
 
 inline float3 normal_map_normal(int normalTexIndex,
+                                int wrapMode,
                                 float2 hit_uv,
                                 float3 p0, float3 p1, float3 p2,
                                 float2 uv0, float2 uv1, float2 uv2,
                                 float3 n,
                                 float3 geom_n,
                                 array<texture2d<float>, 127> textures) {
-    constexpr sampler normalSampler(mag_filter::linear, min_filter::linear, mip_filter::linear, address::repeat);
-    float3 encoded = textures[normalTexIndex].sample(normalSampler, hit_uv).rgb;
+    float3 encoded = sample_texture_wrap(textures[normalTexIndex], hit_uv, wrapMode).rgb;
     float3 local = encoded * 2.0f - 1.0f;
     if (length(local) < 1e-5f || isnan(local.x)) return n;
     local = normalize(local);
@@ -4050,27 +4076,26 @@ inline float3 material_shading_normal(GPU_Material mat,
                                       float3 geom_n,
                                       array<texture2d<float>, 127> textures) {
     if (mat.normalTexIndex >= 0) {
-        n = normal_map_normal(mat.normalTexIndex, hit_uv, p0, p1, p2, uv0, uv1, uv2, n, geom_n, textures);
+        n = normal_map_normal(mat.normalTexIndex, mat.normalWrapMode, hit_uv, p0, p1, p2, uv0, uv1, uv2, n, geom_n, textures);
     }
     if (mat.bumpTexIndex >= 0) {
-        n = bump_normal(mat.bumpTexIndex, mat.bumpScale, hit_uv, p0, p1, p2, uv0, uv1, uv2, n, textures);
+        n = bump_normal(mat.bumpTexIndex, mat.bumpScale, mat.bumpWrapMode, hit_uv, p0, p1, p2, uv0, uv1, uv2, n, textures);
     }
     return n;
 }
 
-inline float3 bump_normal_sppm(int bumpTexIndex, float bumpScale,
+inline float3 bump_normal_sppm(int bumpTexIndex, float bumpScale, int wrapMode,
                                float2 hit_uv,
                                float3 p0, float3 p1, float3 p2,
                                float2 uv0, float2 uv1, float2 uv2,
                                float3 n,
                                array<texture2d<float>, 119> textures) {
-    constexpr sampler bumpSampler(mag_filter::linear, min_filter::linear, mip_filter::linear, address::repeat);
     float du = 0.0005f;
     float dv = 0.0005f;
 
-    float h0 = textures[bumpTexIndex].sample(bumpSampler, hit_uv).r * bumpScale;
-    float hu = textures[bumpTexIndex].sample(bumpSampler, hit_uv + float2(du, 0.0f)).r * bumpScale;
-    float hv = textures[bumpTexIndex].sample(bumpSampler, hit_uv + float2(0.0f, dv)).r * bumpScale;
+    float h0 = sample_texture_wrap(textures[bumpTexIndex], hit_uv, wrapMode).r * bumpScale;
+    float hu = sample_texture_wrap(textures[bumpTexIndex], hit_uv + float2(du, 0.0f), wrapMode).r * bumpScale;
+    float hv = sample_texture_wrap(textures[bumpTexIndex], hit_uv + float2(0.0f, dv), wrapMode).r * bumpScale;
 
     float dhdu = (hu - h0) / du;
     float dhdv = (hv - h0) / dv;
@@ -4105,14 +4130,14 @@ inline float3 bump_normal_sppm(int bumpTexIndex, float bumpScale,
 }
 
 inline float3 normal_map_normal_sppm(int normalTexIndex,
+                                     int wrapMode,
                                      float2 hit_uv,
                                      float3 p0, float3 p1, float3 p2,
                                      float2 uv0, float2 uv1, float2 uv2,
                                      float3 n,
                                      float3 geom_n,
                                      array<texture2d<float>, 119> textures) {
-    constexpr sampler normalSampler(mag_filter::linear, min_filter::linear, mip_filter::linear, address::repeat);
-    float3 encoded = textures[normalTexIndex].sample(normalSampler, hit_uv).rgb;
+    float3 encoded = sample_texture_wrap(textures[normalTexIndex], hit_uv, wrapMode).rgb;
     float3 local = encoded * 2.0f - 1.0f;
     if (length(local) < 1e-5f || isnan(local.x)) return n;
     local = normalize(local);
@@ -4133,10 +4158,10 @@ inline float3 material_shading_normal_sppm(GPU_Material mat,
                                            float3 geom_n,
                                            array<texture2d<float>, 119> textures) {
     if (mat.normalTexIndex >= 0) {
-        n = normal_map_normal_sppm(mat.normalTexIndex, hit_uv, p0, p1, p2, uv0, uv1, uv2, n, geom_n, textures);
+        n = normal_map_normal_sppm(mat.normalTexIndex, mat.normalWrapMode, hit_uv, p0, p1, p2, uv0, uv1, uv2, n, geom_n, textures);
     }
     if (mat.bumpTexIndex >= 0) {
-        n = bump_normal_sppm(mat.bumpTexIndex, mat.bumpScale, hit_uv, p0, p1, p2, uv0, uv1, uv2, n, textures);
+        n = bump_normal_sppm(mat.bumpTexIndex, mat.bumpScale, mat.bumpWrapMode, hit_uv, p0, p1, p2, uv0, uv1, uv2, n, textures);
     }
     return n;
 }
@@ -4251,9 +4276,8 @@ kernel void shade_surface_mirror(
 
     float3 albedo = mat.albedo;
     if (mat.albedoTexIndex >= 0) {
-        constexpr sampler textureSampler(mag_filter::linear, min_filter::linear, mip_filter::linear, address::repeat);
         float2 scaled_uv = hit_uv * float2(mat.texUScale, mat.texVScale);
-        float4 texColor = textures[mat.albedoTexIndex].sample(textureSampler, scaled_uv);
+        float4 texColor = sample_texture_wrap(textures[mat.albedoTexIndex], scaled_uv, mat.albedoWrapMode);
         albedo = texColor.rgb * float3(mat.texScaleR, mat.texScaleG, mat.texScaleB);
     }
     float4 albedo_spectral = sample_rgb_spectrum_runtime(albedo, ray.lambda.lambda, rgb2specData);
@@ -4428,9 +4452,8 @@ kernel void shade_surface_glass(
 
     float3 albedo = mat.albedo;
     if (mat.albedoTexIndex >= 0) {
-        constexpr sampler textureSampler(mag_filter::linear, min_filter::linear, mip_filter::linear, address::repeat);
         float2 scaled_uv = hit_uv * float2(mat.texUScale, mat.texVScale);
-        float4 texColor = textures[mat.albedoTexIndex].sample(textureSampler, scaled_uv);
+        float4 texColor = sample_texture_wrap(textures[mat.albedoTexIndex], scaled_uv, mat.albedoWrapMode);
         albedo = texColor.rgb * float3(mat.texScaleR, mat.texScaleG, mat.texScaleB);
     }
 
@@ -4550,7 +4573,7 @@ kernel void shade_surface_glass(
                     dist = length(toLight);
                     L = toLight / dist;
                     float3 wLocal = normalize((light.worldToLight * float4(-L, 0.0f)).xyz);
-                float cosThetaLight = -wLocal.z; // LookAt convention: forward = -z
+                float cosThetaLight = wLocal.z;
                     float falloff = 0.0f;
                     float cosTotalWidth = light.coneAngles.x;
                     float cosFalloffStart = light.coneAngles.y;
@@ -5075,9 +5098,8 @@ kernel void shade_surface_metal(
     
     float3 albedo = mat.albedo;
     if (mat.albedoTexIndex >= 0) {
-        constexpr sampler textureSampler(mag_filter::linear, min_filter::linear, mip_filter::linear, address::repeat);
         float2 scaled_uv = hit_uv * float2(mat.texUScale, mat.texVScale);
-        float4 texColor = textures[mat.albedoTexIndex].sample(textureSampler, scaled_uv);
+        float4 texColor = sample_texture_wrap(textures[mat.albedoTexIndex], scaled_uv, mat.albedoWrapMode);
         albedo = texColor.rgb * float3(mat.texScaleR, mat.texScaleG, mat.texScaleB);
     }
     
@@ -5185,7 +5207,7 @@ kernel void shade_surface_metal(
                 dist = length(toLight);
                 L = toLight / dist;
                 float3 wLocal = normalize((light.worldToLight * float4(-L, 0.0f)).xyz);
-                float cosThetaLight = -wLocal.z; // LookAt convention: forward = -z
+                float cosThetaLight = wLocal.z;
                 float falloff = 0.0f;
                 float cosTotalWidth = light.coneAngles.x;
                 float cosFalloffStart = light.coneAngles.y;
@@ -6495,9 +6517,8 @@ kernel void shade_surface_plastic_coated(
     
     float3 albedo = mat.albedo;
     if (mat.albedoTexIndex >= 0) {
-        constexpr sampler textureSampler(mag_filter::linear, min_filter::linear, mip_filter::linear, address::repeat);
         float2 scaled_uv = hit_uv * float2(mat.texUScale, mat.texVScale);
-        float4 texColor = textures[mat.albedoTexIndex].sample(textureSampler, scaled_uv);
+        float4 texColor = sample_texture_wrap(textures[mat.albedoTexIndex], scaled_uv, mat.albedoWrapMode);
         albedo = texColor.rgb * float3(mat.texScaleR, mat.texScaleG, mat.texScaleB);
     }
     
@@ -6617,7 +6638,7 @@ kernel void shade_surface_plastic_coated(
                 dist = length(toLight);
                 L = toLight / dist;
                 float3 wLocal = normalize((light.worldToLight * float4(-L, 0.0f)).xyz);
-                float cosThetaLight = -wLocal.z; // LookAt convention: forward = -z
+                float cosThetaLight = wLocal.z;
                 float falloff = 0.0f;
                 float cosTotalWidth = light.coneAngles.x;
                 float cosFalloffStart = light.coneAngles.y;
@@ -7146,9 +7167,8 @@ kernel void shade_surface_hair(
 
     float3 albedo = mat.albedo;
     if (mat.albedoTexIndex >= 0) {
-        constexpr sampler textureSampler(mag_filter::linear, min_filter::linear, mip_filter::linear, address::repeat);
         float2 scaled_uv = hit_uv * float2(mat.texUScale, mat.texVScale);
-        float4 texColor = textures[mat.albedoTexIndex].sample(textureSampler, scaled_uv);
+        float4 texColor = sample_texture_wrap(textures[mat.albedoTexIndex], scaled_uv, mat.albedoWrapMode);
         albedo = texColor.rgb * float3(mat.texScaleR, mat.texScaleG, mat.texScaleB);
     }
 
@@ -7491,9 +7511,8 @@ kernel void shade_surface_matte(
 
     float3 albedo = mat.albedo;
     if (mat.albedoTexIndex >= 0) {
-        constexpr sampler textureSampler(mag_filter::linear, min_filter::linear, mip_filter::linear, address::repeat);
         float2 scaled_uv = hit_uv * float2(mat.texUScale, mat.texVScale);
-        float4 texColor = textures[mat.albedoTexIndex].sample(textureSampler, scaled_uv);
+        float4 texColor = sample_texture_wrap(textures[mat.albedoTexIndex], scaled_uv, mat.albedoWrapMode);
         albedo = texColor.rgb * float3(mat.texScaleR, mat.texScaleG, mat.texScaleB);
     }
     float4 albedo_spectral = sample_rgb_spectrum_runtime(albedo, ray.lambda.lambda, rgb2specData);
@@ -7501,9 +7520,8 @@ kernel void shade_surface_matte(
     if (mat.type == 11) {
         int transTexIdx = as_type<int>(mat.roughness.x);
         if (transTexIdx >= 0) {
-            constexpr sampler textureSampler(mag_filter::linear, min_filter::linear, mip_filter::linear, address::repeat);
             float2 trans_uv = hit_uv * float2(mat.texUScale, mat.texVScale);
-            float4 transTexColor = textures[transTexIdx].sample(textureSampler, trans_uv);
+            float4 transTexColor = sample_texture_wrap(textures[transTexIdx], trans_uv, mat.transmittanceWrapMode);
             mat.k = transTexColor.rgb;
         }
     }
@@ -7590,7 +7608,7 @@ kernel void shade_surface_matte(
                 // PBRT: transform direction-from-light-to-surface into light local space,
                 // then cosTheta = localDir.z (spot light emits along +z in local space)
                 float3 wLocal = normalize((light.worldToLight * float4(-L, 0.0f)).xyz);
-                float cosThetaLight = -wLocal.z; // LookAt convention: forward = -z
+                float cosThetaLight = wLocal.z;
                 float falloff = 0.0f;
                 float cosTotalWidth = light.coneAngles.x;
                 float cosFalloffStart = light.coneAngles.y;
@@ -8707,7 +8725,7 @@ kernel void shade_surface_measured(
         } else if (light.type == 3) {
             float3 toLight = light.position - hit.p; dist = length(toLight); L = toLight / dist;
             float3 wLocal = normalize((light.worldToLight * float4(-L, 0)).xyz);
-            float cosThetaLight = -wLocal.z;
+            float cosThetaLight = wLocal.z;
             float falloff = 0.0f;
             if (cosThetaLight >= light.coneAngles.y) falloff = 1.0f;
             else if (cosThetaLight > light.coneAngles.x && light.coneAngles.x != light.coneAngles.y) {
@@ -8864,11 +8882,10 @@ inline int3 sppm_to_grid(float3 pos, float3 gridMin, float invCellSize) {
 
 inline float3 sppm_material_albedo_rgb(GPU_Material mat, float2 uv,
                                        array<texture2d<float>, 119> textures) {
-    constexpr sampler textureSampler(coord::normalized, filter::linear, address::repeat);
     float3 albedo = mat.albedo;
     if (mat.albedoTexIndex >= 0) {
         float2 scaled_uv = float2(uv.x * mat.texUScale, uv.y * mat.texVScale);
-        float4 texColor = textures[mat.albedoTexIndex].sample(textureSampler, scaled_uv);
+        float4 texColor = sample_texture_wrap(textures[mat.albedoTexIndex], scaled_uv, mat.albedoWrapMode);
         albedo = texColor.rgb * float3(mat.texScaleR, mat.texScaleG, mat.texScaleB);
     }
     return albedo;
@@ -8880,9 +8897,8 @@ inline float3 sppm_material_transmission_rgb(GPU_Material mat, float2 uv,
     if (mat.type == 11) {
         int transTexIdx = as_type<int>(mat.roughness.x);
         if (transTexIdx >= 0) {
-            constexpr sampler textureSampler(coord::normalized, filter::linear, address::repeat);
             float2 scaled_uv = float2(uv.x * mat.texUScale, uv.y * mat.texVScale);
-            float4 texColor = textures[transTexIdx].sample(textureSampler, scaled_uv);
+            float4 texColor = sample_texture_wrap(textures[transTexIdx], scaled_uv, mat.transmittanceWrapMode);
             transmission = clamp(texColor.rgb, float3(0.0f), float3(1.0f));
         }
     }
@@ -9736,6 +9752,7 @@ kernel void sppm_generate_visible_points(
     constant uint &mediumSlotCount              [[buffer(27)]],
     device const float *measuredBRDFData        [[buffer(28)]],
     device const float *majorantGridData        [[buffer(29)]],
+    constant uint &rngSeed                      [[buffer(30)]],
     array<texture2d<float>, 119> textures       [[texture(0)]],
     array<texture3d<float>, 8> mediumTextures   [[texture(119)]],
     texture2d<float> envMap                     [[texture(127)]],
@@ -9764,10 +9781,14 @@ kernel void sppm_generate_visible_points(
     }
 
     RNG rng;
-    init_rng(&rng, pixelIndex, iterationIndex * 7654321ULL);
+    init_rng(&rng,
+             uint64_t(pixelIndex) ^ uint64_t(rngSeed),
+             uint64_t(iterationIndex) * 7654321ULL + uint64_t(rngSeed) * 1442695040888963407ULL);
 
     // Generate camera ray
-    float2 jitter = float2(rand_float(&rng) - 0.5f, rand_float(&rng) - 0.5f);
+    float2 jitter = ((camera.renderOptions & GPU_RENDER_OPTION_DISABLE_PIXEL_JITTER) != 0u)
+        ? float2(0.0f)
+        : float2(rand_float(&rng) - 0.5f, rand_float(&rng) - 0.5f);
     float2 pRaster = float2(id.x + camera.rasterOffset.x,
                             id.y + camera.rasterOffset.y) + 0.5f + jitter;
 
@@ -9810,11 +9831,9 @@ kernel void sppm_generate_visible_points(
 
     // SPPM uses one shared wavelength packet per iteration so visible-point
     // flux and photon flux live on the same spectral basis.
-    GPU_SampledWavelengths wav = sample_sppm_iteration_wavelengths(iterationIndex);
+    GPU_SampledWavelengths wav = sample_sppm_iteration_wavelengths(iterationIndex, rngSeed, camera.renderOptions);
 
     float4 throughput = float4(1.0f);
-
-    constexpr sampler alphaSampler(coord::normalized, filter::linear, address::repeat);
 
     int currentMediumIndex = initialMediumIndex;
 
@@ -9850,7 +9869,7 @@ kernel void sppm_generate_visible_points(
                         float2 uv2 = uvs[inst.vertexOffset + i2];
                         float b_w = 1.0f - bary.x - bary.y;
                         float2 hitUV = b_w * uv0 + bary.x * uv1 + bary.y * uv2;
-                        float alphaVal = textures[mat.alphaTexIndex].sample(alphaSampler, hitUV).x;
+                        float alphaVal = sample_texture_wrap(textures[mat.alphaTexIndex], hitUV, mat.alphaWrapMode).x;
                         if (alphaVal < 0.5f) continue;
                     }
                 }
@@ -10127,12 +10146,13 @@ kernel void sppm_generate_visible_points(
                     float3 toLight = light.position - hitP;
                     lightDist = length(toLight);
                     L_dir = toLight / lightDist;
-                    float cosA = dot(-L_dir, light.direction);
-                    float falloff = 1.0f;
-                    if (cosA < light.coneAngles.y) {
-                        falloff = 0.0f;
-                    } else if (cosA < light.coneAngles.x) {
-                        float delta = (cosA - light.coneAngles.y) / (light.coneAngles.x - light.coneAngles.y);
+                    float3 wLocal = normalize((light.worldToLight * float4(-L_dir, 0.0f)).xyz);
+                    float cosA = wLocal.z;
+                    float falloff = 0.0f;
+                    if (cosA >= light.coneAngles.y) {
+                        falloff = 1.0f;
+                    } else if (cosA > light.coneAngles.x && light.coneAngles.x != light.coneAngles.y) {
+                        float delta = (cosA - light.coneAngles.x) / (light.coneAngles.y - light.coneAngles.x);
                         falloff = delta * delta * delta * delta;
                     }
                     Li = light.color * falloff / (lightDist * lightDist);
@@ -10258,6 +10278,7 @@ kernel void bdpt_connect_visible_points(
     device GPU_Medium *media                     [[buffer(22)]],
     constant uint &mediumSlotCount               [[buffer(23)]],
     device const float *majorantGridData         [[buffer(24)]],
+    constant GPU_SceneLaunch &sceneLaunch       [[buffer(25)]],
     array<texture2d<float>, 119> textures        [[texture(0)]],
     array<texture3d<float>, 8> mediumTextures    [[texture(119)]],
     uint tid [[thread_position_in_grid]]
@@ -10265,9 +10286,14 @@ kernel void bdpt_connect_visible_points(
     if (tid >= nPixels || lightCount == 0) return;
     GPU_SPPMVisiblePoint vp = visiblePoints[tid];
     if (vp.valid == 0) return;
+    float3 sceneCenter = sceneLaunch.bounds.xyz;
+    float sceneRadius = max(sceneLaunch.bounds.w, 1e-3f);
+    uint rngSeed = sceneLaunch.rngSeed;
 
     RNG rng;
-    init_rng(&rng, tid + nPixels * 17, iterationIndex * 1777777ULL + tid);
+    init_rng(&rng,
+             uint64_t(tid + nPixels * 17) ^ uint64_t(rngSeed),
+             uint64_t(iterationIndex) * 1777777ULL + uint64_t(tid) + uint64_t(rngSeed) * 1442695040888963407ULL);
 
     float lightSelectU = rand_float(&rng);
     uint selectedLight = sample_light_index_from_pmf(lightPMF, lightCount, lightSelectU);
@@ -10297,10 +10323,10 @@ kernel void bdpt_connect_visible_points(
         float3 tangent = abs(dir.x) > 0.9f ? normalize(cross(float3(0, 1, 0), dir)) : normalize(cross(float3(1, 0, 0), dir));
         float3 bitangent = cross(dir, tangent);
         float2 diskSample = sample_concentric_disk(float2(u1, u2));
-        float sceneRadius = 1000.0f;
-        origin = -dir * sceneRadius * 2.0f + (diskSample.x * tangent + diskSample.y * bitangent) * sceneRadius;
+        float launchRadius = sceneRadius;
+        origin = sceneCenter - dir * launchRadius * 2.0f + (diskSample.x * tangent + diskSample.y * bitangent) * launchRadius;
         power = light.color;
-        emitPdf = 1.0f / (M_PI_F * sceneRadius * sceneRadius);
+        emitPdf = 1.0f / (M_PI_F * launchRadius * launchRadius);
     } else if (light.type == 3) {
         origin = light.position;
         float cosTotalWidth = light.coneAngles.x;
@@ -10308,10 +10334,7 @@ kernel void bdpt_connect_visible_points(
         float sinTheta = sqrt(max(0.0f, 1.0f - cosTheta * cosTheta));
         float phi = 2.0f * M_PI_F * u2;
         float3 localDir = float3(sinTheta * cos(phi), sinTheta * sin(phi), cosTheta);
-        float3 spotDir = normalize(light.direction);
-        float3 tangent = abs(spotDir.x) > 0.9f ? normalize(cross(float3(0, 1, 0), spotDir)) : normalize(cross(float3(1, 0, 0), spotDir));
-        float3 bitangent = cross(spotDir, tangent);
-        dir = normalize(localDir.x * tangent + localDir.y * bitangent + localDir.z * spotDir);
+        dir = normalize(light_to_world_dir(light, localDir));
         power = light.color;
         emitPdf = 1.0f / max(2.0f * M_PI_F * (1.0f - cosTotalWidth), 1e-8f);
     } else if (light.type == 6 && emissiveTriangleCount > 0) {
@@ -10342,7 +10365,7 @@ kernel void bdpt_connect_visible_points(
         float sinTheta = sqrt(max(0.0f, 1.0f - cosTheta * cosTheta));
         float phi = 2.0f * M_PI_F * u2;
         dir = normalize(float3(sinTheta * cos(phi), sinTheta * sin(phi), cosTheta));
-        origin = -dir * 1000.0f;
+        origin = sceneCenter - dir * sceneRadius;
         power = light.color;
         emitPdf = 1.0f / (4.0f * M_PI_F);
     }
@@ -10355,8 +10378,6 @@ kernel void bdpt_connect_visible_points(
     spectralL.z = sample_rgb_illuminant_spectrum_runtime(power, pLambda.z, rgb2specData);
     spectralL.w = sample_rgb_illuminant_spectrum_runtime(power, pLambda.w, rgb2specData);
     float4 beta = spectralL / max(lightPdf * emitPdf, 1e-8f);
-
-    constexpr sampler alphaSampler(coord::normalized, filter::linear, address::repeat);
     for (uint depth = 0; depth < maxDepth; depth++) {
         raytracing::ray ray;
         ray.origin = origin;
@@ -10386,7 +10407,7 @@ kernel void bdpt_connect_visible_points(
                         float2 uv2 = uvs[inst.vertexOffset + i2];
                         float b_w = 1.0f - bary.x - bary.y;
                         float2 hitUV = b_w * uv0 + bary.x * uv1 + bary.y * uv2;
-                        float alphaVal = textures[mat.alphaTexIndex].sample(alphaSampler, hitUV).x;
+                        float alphaVal = sample_texture_wrap(textures[mat.alphaTexIndex], hitUV, mat.alphaWrapMode).x;
                         if (alphaVal < 0.5f) continue;
                     }
                 }
@@ -10683,7 +10704,7 @@ kernel void sppm_trace_photons(
     constant uint &maxDepth                      [[buffer(22)]],
     device GPU_AnalyticShape *analyticShapes     [[buffer(23)]],
     constant uint &numAnalyticShapes             [[buffer(24)]],
-    constant uint &nPhotons                      [[buffer(25)]],
+    constant GPU_SceneLaunch &sceneLaunch       [[buffer(25)]],
     device const float *rgb2specData             [[buffer(26)]],
     device GPU_Medium *media                     [[buffer(27)]],
     constant uint &mediumSlotCount               [[buffer(28)]],
@@ -10694,11 +10715,15 @@ kernel void sppm_trace_photons(
     texture2d<float> envMap                      [[texture(127)]],
     uint tid [[thread_position_in_grid]]
 ) {
-    if (tid >= nPhotons) return;
     if (lightCount == 0 && emissiveTriangleCount == 0) return;
+    float3 sceneCenter = sceneLaunch.bounds.xyz;
+    float sceneRadius = max(sceneLaunch.bounds.w, 1e-3f);
+    uint rngSeed = sceneLaunch.rngSeed;
 
     RNG rng;
-    init_rng(&rng, tid + nPixels * 2, iterationIndex * 9876543ULL + tid);
+    init_rng(&rng,
+             uint64_t(tid + nPixels * 2) ^ uint64_t(rngSeed),
+             uint64_t(iterationIndex) * 9876543ULL + uint64_t(tid) + uint64_t(rngSeed) * 1442695040888963407ULL);
 
     // Sample a light source
     float lightSelectU = rand_float(&rng);
@@ -10742,12 +10767,12 @@ kernel void sppm_trace_photons(
             }
             bitangent = cross(photonDir, tangent);
             float2 diskSample = sample_concentric_disk(float2(u1, u2));
-            float sceneRadius = 1000.0f; // TODO: pass from Swift side
-            photonOrigin = -photonDir * sceneRadius * 2.0f + (diskSample.x * tangent + diskSample.y * bitangent) * sceneRadius;
+            float launchRadius = sceneRadius;
+            photonOrigin = sceneCenter - photonDir * launchRadius * 2.0f + (diskSample.x * tangent + diskSample.y * bitangent) * launchRadius;
             // Le = radiance, pdfPos = 1/(π*r²), pdfDir = 1
             // beta = L / (pChoice * 1/(π*r²)) = L * π*r² / pChoice
             photonPower = light.color;
-            emitPdf = 1.0f / (M_PI_F * sceneRadius * sceneRadius);
+            emitPdf = 1.0f / (M_PI_F * launchRadius * launchRadius);
             break;
         }
         case 3: { // Spot light
@@ -10758,16 +10783,7 @@ kernel void sppm_trace_photons(
             float sinTheta = sqrt(max(0.0f, 1.0f - cosTheta * cosTheta));
             float phi = 2.0f * M_PI_F * u2;
             float3 localDir = float3(sinTheta * cos(phi), sinTheta * sin(phi), cosTheta);
-            // Transform to world (spot direction is light.direction)
-            float3 spotDir = normalize(light.direction);
-            float3 tangent, bitangent;
-            if (abs(spotDir.x) > 0.9f) {
-                tangent = normalize(cross(float3(0, 1, 0), spotDir));
-            } else {
-                tangent = normalize(cross(float3(1, 0, 0), spotDir));
-            }
-            bitangent = cross(spotDir, tangent);
-            photonDir = localDir.x * tangent + localDir.y * bitangent + localDir.z * spotDir;
+            photonDir = normalize(light_to_world_dir(light, localDir));
             // Le = intensity, pdfDir = 1/(2π*(1-cos)), pdfPos = 1
             // beta = I / (pChoice * 1/(2π*(1-cos))) = I * 2π*(1-cos) / pChoice
             photonPower = light.color;
@@ -10818,7 +10834,7 @@ kernel void sppm_trace_photons(
             float sinTheta = sqrt(max(0.0f, 1.0f - cosTheta * cosTheta));
             float phi = 2.0f * M_PI_F * u2;
             photonDir = float3(sinTheta * cos(phi), sinTheta * sin(phi), cosTheta);
-            photonOrigin = -photonDir * 1000.0f;
+            photonOrigin = sceneCenter - photonDir * sceneRadius;
             photonPower = light.color;
             emitPdf = 1.0f / (4.0f * M_PI_F);
             break;
@@ -10829,7 +10845,7 @@ kernel void sppm_trace_photons(
     // Light values in GPU buffers are divided by ~10567 (SpectrumToPhotometric).
     // The illuminant spectrum conversion compensates for this normalization,
     // matching how the wavefront PT handles light values.
-    GPU_SampledWavelengths photonWav = sample_sppm_iteration_wavelengths(iterationIndex);
+    GPU_SampledWavelengths photonWav = sample_sppm_iteration_wavelengths(iterationIndex, rngSeed, sceneLaunch.renderOptions);
     float4 pLambda = photonWav.lambda;
     float4 spectralL;
     spectralL.x = sample_rgb_illuminant_spectrum_runtime(photonPower, pLambda.x, rgb2specData);
@@ -10841,8 +10857,6 @@ kernel void sppm_trace_photons(
     // Clamp initial photon power to prevent firefly contributions
     float maxBeta0 = max(max(beta.x, beta.y), max(beta.z, beta.w));
     if (maxBeta0 > 1e6f) beta *= 1e6f / maxBeta0;
-
-    constexpr sampler alphaSampler(coord::normalized, filter::linear, address::repeat);
 
     // Determine initial medium for photon based on light type
     int photonMediumIndex = -1;
@@ -10892,7 +10906,7 @@ kernel void sppm_trace_photons(
                         float2 uv2 = uvs[inst.vertexOffset + i2];
                         float b_w = 1.0f - bary.x - bary.y;
                         float2 hitUV = b_w * uv0 + bary.x * uv1 + bary.y * uv2;
-                        float alphaVal = textures[mat.alphaTexIndex].sample(alphaSampler, hitUV).x;
+                        float alphaVal = sample_texture_wrap(textures[mat.alphaTexIndex], hitUV, mat.alphaWrapMode).x;
                         if (alphaVal < 0.5f) continue;
                     }
                 }
