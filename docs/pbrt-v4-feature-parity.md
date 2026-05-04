@@ -36,13 +36,13 @@
 | `coatedconductor` | Implemented | 8 | LayeredBxDF with conductor bottom |
 | `thindielectric` | Implemented | 5 | Thin-film approximation |
 | `hair` | Implemented | 6 | Marschner hair BCSDF |
-| `mix` | Implemented with caveat | 9 | GPU encodes both sub-materials. Mix amount is currently evaluated once at build time, so spatially varying mix textures are not PBRT-equivalent |
+| `mix` | Implemented with caveat | 9 | GPU encodes both sub-materials and now samples the mix amount texture per hit. Remaining caveat: the GPU resolves one sub-material stochastically from the amount instead of evaluating PBRT's exact combined mixed BSDF |
 | `interface` / `none` | Implemented | 2 | Glass with eta = 1.0 (transparent medium boundary) |
 | `subsurface` | Approximate | 10 | Spectral layered random-walk approximation, not PBRT's BSSRDF/probe-ray implementation |
 | `diffusetransmission` | Implemented | 11 | Lambertian reflection/transmission branch |
 | `measured` | Implemented | 12 | Loads RGL `.bsdf`; spectral `_spec.bsdf` tensors are evaluated at active render wavelengths on GPU |
 
-**Summary:** Core PBRT v4 materials are GPU-supported. Remaining material parity caveats are true BSSRDF subsurface and spatially varying `mix` amounts.
+**Summary:** Core PBRT v4 materials are GPU-supported. Remaining material parity caveats are true BSSRDF subsurface and exact non-stochastic `mix` BSDF evaluation.
 
 ---
 
@@ -107,12 +107,12 @@
 | `independent` | Implemented | Uniform random |
 | `halton` | Implemented | Low-discrepancy Halton sequence |
 | `sobol` | **Aliased** | Parsed but silently replaced with `HaltonSampler` (with warning) |
-| `stratified` | **Missing** | Falls back to `IndependentSampler` |
+| `stratified` | Implemented | CPU jittered-grid sampler with `xsamples`, `ysamples`, and `jitter`; GPU wavefront still uses its native sampling path |
 | `pmj02bn` | **Missing** | Falls back to `IndependentSampler` |
 | `paddedsobol` | **Missing** | Falls back to `IndependentSampler` |
 | `zsobol` | **Missing** | Falls back to `IndependentSampler` |
 
-**Summary:** 2 samplers implemented, 1 aliased, 4 missing (all fall back gracefully).
+**Summary:** 3 samplers implemented, 1 aliased, 3 missing (all fall back gracefully).
 
 ---
 
@@ -123,12 +123,12 @@
 | `volpath` (GPU wavefront) | Implemented | Full 15-kernel wavefront path tracer with volumetric support |
 | `path` / `volpath` (CPU) | **Minimal** | `SamplerIntegrator` does direct lighting + specular bounces only; no full path tracing |
 | `simplepath` | **Missing** | |
-| `bdpt` | **Mapped to SPPM** | Bidirectional path tracing is not implemented; app maps requested `bdpt` to GPU SPPM |
+| `bdpt` | **CPU implementation** | Dedicated CPU BDPT integrator is wired for requested `bdpt`; it traces camera and light subpaths, connects visible non-delta surface vertices, samples area/mesh-area/point/distant/infinite light emission, uses area-measure path PDFs, applies direct-light MIS, handles surface-hit area-light emission, and compensates GPU-normalized light spectra for CPU RGB transport. Remaining non-parity is camera endpoint PDFs/importance splats, full PBRT light endpoint APIs, and media vertices |
 | `mlt` | **Mapped to SPPM** | Metropolis light transport is not implemented; app maps requested `mlt` to GPU SPPM |
 | `lightpath` | **Mapped to SPPM** | Light tracing integrator is not implemented; app maps requested `lightpath` to GPU SPPM |
 | `sppm` | Implemented with caveat | GPU stochastic progressive photon mapping exists, but defaults/light sampling/photon launch are not fully PBRT-reference-equivalent |
 
-**Summary:** GPU wavefront path and GPU SPPM are the primary renderers. CPU integrator is minimal. True BDPT/MLT/LightPath are still absent.
+**Summary:** GPU wavefront path and GPU SPPM are the primary renderers. Requested `bdpt` now runs through a dedicated CPU bidirectional integrator instead of the SPPM fallback. True PBRT-equivalent MLT/LightPath are still absent.
 
 ---
 
@@ -223,7 +223,7 @@ These fixes unlock many existing PBRT v4 scenes with minimal code changes.
 |---|---|---|---|
 | ~~Fix DoF parsing~~ | ~~High~~ | ~~Very Low~~ | **Done.** Parser now reads `lensradius`/`focaldistance` from camera params. Also wired through Loom format. |
 | ~~Wire up plastic material~~ | ~~High~~ | ~~Very Low~~ | **Done.** Added `"plastic"` case to `SceneBuilder.makeMaterial()` with `Kd`/`reflectance` fallback, `Ks`, `roughness`. |
-| **Spatially varying mix material on GPU** | High | Medium | GPU mix exists, but mix amount is currently build-time constant. Evaluate the mix texture at each hit for PBRT-equivalent spatial variation. |
+| ~~Spatially varying mix material on GPU~~ | ~~High~~ | ~~Medium~~ | **Done.** GPU mix-material selection now samples the amount texture at the hit UV in wavefront and SPPM paths. Exact PBRT combined-BSDF evaluation remains a smaller material-model caveat. |
 | **Sobol sampler** | Medium | Medium | Replace Halton alias with a proper Sobol sequence. Requires Sobol direction vectors and scrambling. Benefits convergence for many-sample renders. |
 | **True PBRT BSSRDF subsurface** | Medium | High | Replace the current spectral layered approximation with PBRT-style BSSRDF/probe-ray subsurface scattering. |
 
@@ -233,7 +233,7 @@ Common in complex scenes; improves compatibility with the broader PBRT v4 scene 
 
 | Feature | Impact | Effort | Details |
 |---|---|---|---|
-| Stratified sampler | Medium | Low | Jittered grid sampling. Straightforward to implement on CPU; GPU variant needs per-pixel state. |
+| ~~Stratified sampler~~ | ~~Medium~~ | ~~Low~~ | **Done.** CPU sampler supports jittered `xsamples`/`ysamples`; GPU wavefront retains its existing native sampler path. |
 | Missing procedural textures | Low | Low-Med | `marble`, `dots`, `windy`, `uv` — mostly noise-based; can be evaluated on CPU and baked to image textures for GPU. |
 | Portal light parity pass | Medium | High | Portal sampling exists; remaining work is PBRT-equivalent estimator/MIS validation in all environment-light contexts. |
 | Animated transforms / motion blur | Medium | High | Requires `AnimatedTransform` with time interpolation, per-ray time sampling, and rebuilding acceleration structures or using motion keys. |
@@ -256,7 +256,7 @@ Academic interest or specialized use cases. Not needed for scene compatibility.
 
 | Feature | Impact | Effort | Details |
 |---|---|---|---|
-| BDPT integrator | Low | Very High | Bidirectional path tracing — difficult to parallelize on GPU. |
+| PBRT-exact BDPT endpoint/media parity | Low | High | CPU BDPT is wired and functional with area-measure PDFs, direct-light MIS, CPU light-scale compensation, and hit-emission support, but still needs reference-equivalent camera endpoint importance/PDFs/splats, full `SampleLe`/`PDF_Le` coverage, and medium vertices before it can be called PBRT-identical. |
 | MLT integrator | Low | Very High | Metropolis light transport — inherently sequential. |
 | SPPM parity pass | Low | High | GPU SPPM exists; remaining work is PBRT-equivalent defaults, scene-radius plumbing, light/photon sampling, and regression validation. |
 | `pmj02bn` sampler | Low | Medium | Progressive multi-jittered sequences. |
@@ -275,7 +275,7 @@ Academic interest or specialized use cases. Not needed for scene compatibility.
 | Lights | 8 | 1 partial | 0 | ~92% |
 | Shapes | 11 | — | 1 | ~92% |
 | Cameras | 3 + DoF | — | 2 | ~75% |
-| Samplers | 2 | 1 | 4 | ~29% |
+| Samplers | 3 | 1 | 3 | ~43% |
 | Integrators | 2 GPU + 1 minimal CPU | 3 mapped | 1 | ~50% |
 | Textures | 8 | — | 5 | ~62% |
 | Media | 2 | 1 partial | 1 | ~60% |
@@ -283,4 +283,4 @@ Academic interest or specialized use cases. Not needed for scene compatibility.
 | Film | Core done | — | 3 | ~60% |
 
 **Overall estimated feature parity: ~80%** of PBRT v4 features that matter for rendering standard scenes.
-The remaining largest gaps are true BDPT/MLT/LightPath, PBRT-equivalent SPPM validation, true BSSRDF subsurface, full medium queue parity, advanced samplers, and missing camera/texture/film variants.
+The remaining largest gaps are PBRT-exact BDPT endpoint/media parity, true MLT/LightPath, PBRT-equivalent SPPM validation, true BSSRDF subsurface, full medium queue parity, advanced samplers, and missing camera/texture/film variants.

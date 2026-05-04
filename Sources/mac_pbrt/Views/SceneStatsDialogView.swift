@@ -4,7 +4,6 @@ struct SceneStatsDialogView: View {
     @Environment(\.dismiss) private var dismiss
     let sceneStats: SceneStats?
     let activeSceneName: String
-    let activeEngine: String
     let activeResolution: (x: Int, y: Int)
     let activeSamples: Int
     let activeMaxDepth: Int
@@ -25,7 +24,7 @@ struct SceneStatsDialogView: View {
                         .font(.headline)
 
                     statRow("Scene", activeSceneName)
-                    statRow("Engine", activeEngine)
+                    statRow("Engine", "GPU (Metal)")
                     statRow("Resolution", "\(activeResolution.x) x \(activeResolution.y)")
                     statRow("Samples/Pixel", "\(activeSamples)")
                     statRow("Max Depth", "\(activeMaxDepth)")

@@ -8,17 +8,63 @@ using namespace metal;
 static_assert(sizeof(GPU_Intersection) == 64, "GPU_Intersection size mismatch");
 static_assert(sizeof(GPU_Material) == 144, "GPU_Material size mismatch");
 
+inline float mix_material_amount(GPU_Material mat, float2 uv,
+                                 array<texture2d<float>, 127> textures) {
+    float amount = mat.roughness.x;
+    int amountTexIndex = as_type<int>(mat.sigmaA.x);
+    if (amountTexIndex >= 0) {
+        constexpr sampler amountSampler(coord::normalized, filter::linear, address::repeat);
+        float2 scaledUV = float2(uv.x * mat.texUScale, uv.y * mat.texVScale);
+        amount = textures[amountTexIndex].sample(amountSampler, scaledUV).r * mat.texScaleR;
+    }
+    return clamp(amount, 0.0f, 1.0f);
+}
+
+inline float mix_material_amount_sppm(GPU_Material mat, float2 uv,
+                                      array<texture2d<float>, 123> textures) {
+    float amount = mat.roughness.x;
+    int amountTexIndex = as_type<int>(mat.sigmaA.x);
+    if (amountTexIndex >= 0 && amountTexIndex < 123) {
+        constexpr sampler amountSampler(coord::normalized, filter::linear, address::repeat);
+        float2 scaledUV = float2(uv.x * mat.texUScale, uv.y * mat.texVScale);
+        amount = textures[amountTexIndex].sample(amountSampler, scaledUV).r * mat.texScaleR;
+    }
+    return clamp(amount, 0.0f, 1.0f);
+}
+
 // Resolve mix materials (type 9) by deterministic probabilistic selection.
 // Uses a hash of (pixelIndex, sampleIndex, materialIndex) to pick sub-material.
 // Returns the resolved (non-mix) material index and writes the resolved GPU_Material to outMat.
 inline int resolve_mix_material(int startMatIdx, uint pixelIndex, uint sampleIdx,
-                                device GPU_Material *materials, thread GPU_Material &outMat) {
+                                float2 uv, device GPU_Material *materials,
+                                array<texture2d<float>, 127> textures,
+                                thread GPU_Material &outMat) {
     int resolvedMatIdx = startMatIdx;
     GPU_Material mat = materials[resolvedMatIdx];
     while (mat.type == 9) {
         int sub1 = mat.albedoTexIndex;
         int sub2 = mat.bumpTexIndex;
-        float amount = mat.roughness.x;
+        float amount = mix_material_amount(mat, uv, textures);
+        uint h = (pixelIndex * 2654435761u) ^ (sampleIdx * 2246822519u)
+               ^ (uint(resolvedMatIdx) * 3266489917u);
+        float r = float(h & 0xFFFFu) / 65535.0f;
+        resolvedMatIdx = (r < amount) ? sub2 : sub1;
+        mat = materials[resolvedMatIdx];
+    }
+    outMat = mat;
+    return resolvedMatIdx;
+}
+
+inline int resolve_mix_material_sppm(int startMatIdx, uint pixelIndex, uint sampleIdx,
+                                     float2 uv, device GPU_Material *materials,
+                                     array<texture2d<float>, 123> textures,
+                                     thread GPU_Material &outMat) {
+    int resolvedMatIdx = startMatIdx;
+    GPU_Material mat = materials[resolvedMatIdx];
+    while (mat.type == 9) {
+        int sub1 = mat.albedoTexIndex;
+        int sub2 = mat.bumpTexIndex;
+        float amount = mix_material_amount_sppm(mat, uv, textures);
         uint h = (pixelIndex * 2654435761u) ^ (sampleIdx * 2246822519u)
                ^ (uint(resolvedMatIdx) * 3266489917u);
         float r = float(h & 0xFFFFu) / 65535.0f;
@@ -2732,6 +2778,7 @@ kernel void compact_surface_hits(
     device uint *activeRayIndices [[buffer(2)]],
     device atomic_uint *activeRayCount [[buffer(3)]],
     device GPU_Material *materials [[buffer(4)]],
+    array<texture2d<float>, 127> textures [[texture(0)]],
     device GPU_InstanceData *instanceData [[buffer(5)]],
     device uint *matteHitIndices [[buffer(6)]],
     device atomic_uint *matteHitCount [[buffer(7)]],
@@ -2763,7 +2810,7 @@ kernel void compact_surface_hits(
 
     // Resolve mix materials (type 9) by probabilistic selection
     GPU_Material mat;
-    int resolvedMatIdx = resolve_mix_material(inst.materialIndex, index, sampleIndex, materials, mat);
+    int resolvedMatIdx = resolve_mix_material(inst.materialIndex, index, sampleIndex, hits[index].uv, materials, textures, mat);
     if (resolvedMatIdx != inst.materialIndex) {
         hits[index].materialOverrideIndex = resolvedMatIdx;
     }
@@ -3598,7 +3645,7 @@ kernel void shade_surface_mirror(
 
     // Resolve mix materials: re-derive the same deterministic choice as compact_surface_hits
     GPU_Material resolvedMat;
-    int matIdx = resolve_mix_material(inst.materialIndex, index, sampleIndex, materials, resolvedMat);
+    int matIdx = resolve_mix_material(inst.materialIndex, index, sampleIndex, hit.uv, materials, textures, resolvedMat);
 
     float3 geom_n;
     float2 hit_uv;
@@ -3777,7 +3824,7 @@ kernel void shade_surface_glass(
 
     // Resolve mix materials: re-derive the same deterministic choice as compact_surface_hits
     GPU_Material resolvedMat;
-    int matIdx = resolve_mix_material(inst.materialIndex, index, sampleIndex, materials, resolvedMat);
+    int matIdx = resolve_mix_material(inst.materialIndex, index, sampleIndex, hit.uv, materials, textures, resolvedMat);
 
     float3 geom_n;
     float2 hit_uv;
@@ -4433,7 +4480,7 @@ kernel void shade_surface_metal(
 
     // Resolve mix materials: re-derive the same deterministic choice as compact_surface_hits
     GPU_Material resolvedMat;
-    int matIdx = resolve_mix_material(inst.materialIndex, index, sampleIndex, materials, resolvedMat);
+    int matIdx = resolve_mix_material(inst.materialIndex, index, sampleIndex, hit.uv, materials, textures, resolvedMat);
 
     float3 geom_n;
     float2 hit_uv;
@@ -5875,7 +5922,7 @@ kernel void shade_surface_plastic_coated(
 
     // Resolve mix materials: re-derive the same deterministic choice as compact_surface_hits
     GPU_Material resolvedMat;
-    int matIdx = resolve_mix_material(inst.materialIndex, index, sampleIndex, materials, resolvedMat);
+    int matIdx = resolve_mix_material(inst.materialIndex, index, sampleIndex, hit.uv, materials, textures, resolvedMat);
 
     float3 geom_n;
     float2 hit_uv;
@@ -6549,7 +6596,7 @@ kernel void shade_surface_hair(
 
     // Resolve mix materials: re-derive the same deterministic choice as compact_surface_hits
     GPU_Material resolvedMat;
-    int matIdx = resolve_mix_material(inst.materialIndex, index, sampleIndex, materials, resolvedMat);
+    int matIdx = resolve_mix_material(inst.materialIndex, index, sampleIndex, hit.uv, materials, textures, resolvedMat);
 
     float3 geom_n;
     float2 hit_uv;
@@ -6899,7 +6946,7 @@ kernel void shade_surface_matte(
 
     // Resolve mix materials: re-derive the same deterministic choice as compact_surface_hits
     GPU_Material resolvedMat;
-    int matIdx = resolve_mix_material(inst.materialIndex, index, sampleIndex, materials, resolvedMat);
+    int matIdx = resolve_mix_material(inst.materialIndex, index, sampleIndex, hit.uv, materials, textures, resolvedMat);
 
     float3 geom_n;
     float2 hit_uv;
@@ -8093,7 +8140,7 @@ kernel void shade_surface_measured(
 
     // Resolve mix materials
     GPU_Material resolvedMat;
-    int matIdx = resolve_mix_material(inst.materialIndex, index, sampleIndex, materials, resolvedMat);
+    int matIdx = resolve_mix_material(inst.materialIndex, index, sampleIndex, hit.uv, materials, textures, resolvedMat);
 
     // Load measured BRDF header from the packed buffer
     int brdfIdx = resolvedMat.albedoTexIndex;
@@ -9430,10 +9477,6 @@ kernel void sppm_generate_visible_points(
         int matIdx = inst.materialIndex;
         if (matIdx < 0) break;
 
-        // Resolve mix materials
-        GPU_Material mat;
-        int resolvedMatIdx = resolve_mix_material(matIdx, pixelIndex, iterationIndex, materials, mat);
-
         float hitDist = q.get_committed_distance();
         float3 hitP = origin + direction * hitDist;
         float3 hitN;
@@ -9463,6 +9506,9 @@ kernel void sppm_generate_visible_points(
             hitN = bestAnalyticN;
             hitUV = bestAnalyticUV;
         }
+
+        GPU_Material mat;
+        int resolvedMatIdx = resolve_mix_material_sppm(matIdx, pixelIndex, iterationIndex, hitUV, materials, textures, mat);
 
         // Flip normal to face ray direction — but NOT for dielectrics,
         // where the sign determines entering vs exiting for refraction
@@ -10128,9 +10174,6 @@ kernel void sppm_trace_photons(
         int matIdx = inst.materialIndex;
         if (matIdx < 0) break;
 
-        GPU_Material mat;
-        resolve_mix_material(matIdx, tid, iterationIndex + depth * 31337, materials, mat);
-
         float hitDist = q.get_committed_distance();
         float3 hitP = origin + dir * hitDist;
         float3 hitN;
@@ -10160,6 +10203,9 @@ kernel void sppm_trace_photons(
             hitN = bestAnalyticN;
             hitUV = bestAnalyticUV;
         }
+
+        GPU_Material mat;
+        resolve_mix_material_sppm(matIdx, tid, iterationIndex + depth * 31337, hitUV, materials, textures, mat);
 
         // Flip normal to face ray — but NOT for dielectrics (need entering/exiting info)
         bool isGlassPhoton = (mat.type == 2 || mat.type == 5);

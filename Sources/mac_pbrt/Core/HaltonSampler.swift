@@ -99,6 +99,11 @@ public class HaltonSampler: Sampler {
         haltonIndex = 0
         // Currently treating sampleIndex as 0 since we're using a pixel loop over SamplesPerPixel internally
     }
+
+    public func startNextSample(sampleIndex: Int) {
+        haltonIndex += UInt64(sampleIndex == 0 ? 0 : 1)
+        dimension = 2
+    }
     
     // To maintain compatibility with our rendering loop, where we iterate `samplesPerPixel` times,
     // we introduce an offset to `startPixel` based on the internal sequence.

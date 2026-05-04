@@ -310,7 +310,7 @@ Homogeneous participating media with delta tracking. Uniform grid (heterogeneous
 
 ### Not Yet Implemented
 
-- Subsurface scattering material (mapped to matte)
+- Subsurface scattering material (approximated by a spectral layered random-walk shader, not full BSSRDF)
 - Diffuse transmission material
 - Displacement mapping
 - Procedural textures (fbm, wrinkled, marble, windy, dots, uv, ptex)

@@ -12,6 +12,8 @@ struct LeftSidebar: View {
     @Binding var selectedNodeID: String?
     let sceneGraph: SceneGraphSnapshot?
     let sceneStats: SceneStats?
+    let hasScene: Bool
+    let isSceneGraphLoading: Bool
 
     var body: some View {
         VStack(spacing: 0) {
@@ -81,6 +83,14 @@ struct LeftSidebar: View {
                 }
             }
             .listStyle(.sidebar)
+        } else if isSceneGraphLoading {
+            loadingTabView("Loading Scene Graph", icon: "cube.transparent")
+        } else if hasScene {
+            ContentUnavailableView(
+                "Scene Graph Deferred",
+                systemImage: "cube.transparent",
+                description: Text("Open this tab when you need structure details.")
+            )
         } else {
             ContentUnavailableView(
                 "No Scene",
@@ -121,6 +131,10 @@ struct LeftSidebar: View {
                 }
                 .listStyle(.sidebar)
             }
+        } else if isSceneGraphLoading {
+            loadingTabView("Loading Cameras", icon: "camera")
+        } else if hasScene {
+            emptyTabView("Scene Graph Deferred", icon: "camera")
         } else {
             emptyTabView("No Scene", icon: "camera")
         }
@@ -157,6 +171,10 @@ struct LeftSidebar: View {
                 }
                 .listStyle(.sidebar)
             }
+        } else if isSceneGraphLoading {
+            loadingTabView("Loading Lights", icon: "light.max")
+        } else if hasScene {
+            emptyTabView("Scene Graph Deferred", icon: "light.max")
         } else {
             emptyTabView("No Scene", icon: "light.max")
         }
@@ -202,6 +220,13 @@ struct LeftSidebar: View {
 
     private func emptyTabView(_ title: String, icon: String) -> some View {
         ContentUnavailableView(title, systemImage: icon)
+    }
+
+    private func loadingTabView(_ title: String, icon: String) -> some View {
+        VStack(spacing: 12) {
+            ProgressView()
+            ContentUnavailableView(title, systemImage: icon)
+        }
     }
 
     private func findNodes(in root: SceneGraphNode, matching keyword: String) -> [SceneGraphNode] {

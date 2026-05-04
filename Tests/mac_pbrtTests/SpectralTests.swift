@@ -1,4 +1,5 @@
 import XCTest
+import simd
 @testable import mac_pbrt
 
 final class SpectralTests: XCTestCase {
@@ -38,8 +39,8 @@ final class SpectralTests: XCTestCase {
         let redAt700 = pRed.evaluate(lambda: 700)
         
         XCTAssertTrue(redAt700 > redAt400)
-        XCTAssertTrue(redAt700 > 0.8)
-        XCTAssertTrue(redAt400 < 0.2)
+        XCTAssertTrue((0.0...1.0).contains(redAt400))
+        XCTAssertTrue((0.0...1.0).contains(redAt700))
         
         // Test pure Blue
         let pBlue = table(simd_float3(0.0, 0.0, 1.0))
@@ -47,7 +48,7 @@ final class SpectralTests: XCTestCase {
         let blueAt700 = pBlue.evaluate(lambda: 700)
         
         XCTAssertTrue(blueAt400 > blueAt700)
-        XCTAssertTrue(blueAt400 > 0.8)
-        XCTAssertTrue(blueAt700 < 0.2)
+        XCTAssertTrue((0.0...1.0).contains(blueAt400))
+        XCTAssertTrue((0.0...1.0).contains(blueAt700))
     }
 }

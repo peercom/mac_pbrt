@@ -11,6 +11,8 @@ enum InspectorTab: String, CaseIterable {
 struct RightInspector: View {
     @Binding var selectedTab: InspectorTab
     let sceneGraph: SceneGraphSnapshot?
+    let hasScene: Bool
+    let isSceneGraphLoading: Bool
     let selectedNodeID: String?
     let namedMaterials: [String: Material]?
 
@@ -24,7 +26,6 @@ struct RightInspector: View {
     // Render settings
     @Binding var samples: Int
     @Binding var maxDepth: Int
-    @Binding var renderEngine: String
     @Binding var denoiserEnabled: Bool
     let isActive: Bool
 
@@ -105,6 +106,21 @@ struct RightInspector: View {
                 systemImage: "sidebar.right",
                 description: Text("Select an item in the scene tree.")
             )
+        } else if isSceneGraphLoading {
+            VStack(spacing: 12) {
+                ProgressView()
+                ContentUnavailableView(
+                    "Loading Inspector",
+                    systemImage: "sidebar.right",
+                    description: Text("Building scene graph details.")
+                )
+            }
+        } else if hasScene {
+            ContentUnavailableView(
+                "Scene Graph Deferred",
+                systemImage: "cube.transparent",
+                description: Text("Open Object or Material when you need deep inspection.")
+            )
         } else {
             ContentUnavailableView(
                 "No Scene",
@@ -133,11 +149,28 @@ struct RightInspector: View {
                 onLightChange: {}
             )
         } else {
-            ContentUnavailableView(
-                "No Material Selected",
-                systemImage: "paintpalette",
-                description: Text("Select a material or object to inspect its material.")
-            )
+            if isSceneGraphLoading {
+                VStack(spacing: 12) {
+                    ProgressView()
+                    ContentUnavailableView(
+                        "Loading Materials",
+                        systemImage: "paintpalette",
+                        description: Text("Building scene graph details.")
+                    )
+                }
+            } else if hasScene && sceneGraph == nil {
+                ContentUnavailableView(
+                    "Scene Graph Deferred",
+                    systemImage: "paintpalette",
+                    description: Text("Open this tab when you need material inspection.")
+                )
+            } else {
+                ContentUnavailableView(
+                    "No Material Selected",
+                    systemImage: "paintpalette",
+                    description: Text("Select a material or object to inspect its material.")
+                )
+            }
         }
     }
 
@@ -176,19 +209,10 @@ struct RightInspector: View {
             }
 
             InspectorSectionHeader(title: "Performance")
-            PropertyRow("Engine") {
-                Picker("", selection: $renderEngine) {
-                    Text("GPU").tag("GPU")
-                    Text("CPU").tag("CPU")
-                }
-                .pickerStyle(.segmented)
-                .frame(width: 100)
-                .disabled(isActive)
-            }
             PropertyRow("Denoise") {
                 Toggle("", isOn: $denoiserEnabled)
                     .toggleStyle(.checkbox)
-                    .disabled(isActive || renderEngine != "GPU")
+                    .disabled(isActive)
             }
         }
     }

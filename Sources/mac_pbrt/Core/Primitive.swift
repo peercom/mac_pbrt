@@ -30,6 +30,7 @@ public struct GeometricPrimitive: Primitive {
         
         // Compute BSDF if material is present
         material?.computeBSDF(si: &hit.si)
+        hit.si.areaLight = areaLight
         
         return (hit.tHit, hit.si)
     }
@@ -108,6 +109,9 @@ public struct MeshPrimitive: Primitive {
             let tri = Triangle(objectToWorld: objectToWorld, worldToObject: worldToObject, reverseOrientation: false, mesh: mesh, triangleIndex: i)
             if var hit = tri.intersect(ray: rayCopy) {
                 material?.computeBSDF(si: &hit.si)
+                if let areaLightEmission, !areaLightEmission.isBlack() {
+                    hit.si.areaLight = DiffuseAreaLight(Lemit: areaLightEmission, shape: tri, twoSided: areaLightTwoSided)
+                }
                 closestHit = hit
                 rayCopy.tMax = hit.tHit
             }

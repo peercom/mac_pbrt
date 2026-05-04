@@ -22,6 +22,15 @@ public func sinPhi(_ w: Vector3f) -> Float { let st = sinTheta(w); return st == 
 public func cos2Phi(_ w: Vector3f) -> Float { let cp = cosPhi(w); return cp * cp }
 public func sin2Phi(_ w: Vector3f) -> Float { let sp = sinPhi(w); return sp * sp }
 
+public func cosineSampleHemisphere(_ u: (x: Float, y: Float)) -> Vector3f {
+    let r = sqrt(max(0, u.x))
+    let theta = 2.0 * Float.pi * u.y
+    let x = r * cos(theta)
+    let y = r * sin(theta)
+    let z = sqrt(max(0, 1.0 - x * x - y * y))
+    return Vector3f(x, y, z)
+}
+
 public protocol BxDF {
     var type: [BxDFType] { get }
     func f(wo: Vector3f, wi: Vector3f) -> Spectrumf
@@ -65,19 +74,38 @@ public class BSDF {
         return f
     }
 
+    public func pdf(woW: Vector3f, wiW: Vector3f, type: BxDFType? = nil) -> Float {
+        let matchingBxDFs = bxdfs.filter { type == nil || $0.type.contains(type!) }
+        guard !matchingBxDFs.isEmpty else { return 0 }
+
+        let wo = worldToLocal(woW)
+        let wi = worldToLocal(wiW)
+        var pdf: Float = 0
+        for bxdf in matchingBxDFs {
+            pdf += bxdf.pdf(wo: wo, wi: wi)
+        }
+        return pdf / Float(matchingBxDFs.count)
+    }
+
     public func sample_f(woW: Vector3f, u: (x: Float, y: Float), type: BxDFType? = nil) -> (f: Spectrumf, wiW: Vector3f, pdf: Float, sampledType: [BxDFType])? {
         let matchingBxDFs = bxdfs.filter { type == nil || $0.type.contains(type!) }
         guard !matchingBxDFs.isEmpty else { return nil }
         
         let index = Int(min(u.x * Float(matchingBxDFs.count), Float(matchingBxDFs.count - 1)))
         let chosen = matchingBxDFs[index]
+        let remappedU = (
+            x: min(max(u.x * Float(matchingBxDFs.count) - Float(index), 0), 0.999999),
+            y: u.y
+        )
         
         let wo = worldToLocal(woW)
-        guard let sample = chosen.sample_f(wo: wo, u: u) else { return nil }
+        guard let sample = chosen.sample_f(wo: wo, u: remappedU) else { return nil }
         if sample.pdf == 0 || sample.f.isBlack() { return nil }
         
         let wiW = localToWorld(sample.wi).normalized()
-        return (f: sample.f, wiW: wiW, pdf: sample.pdf, sampledType: chosen.type)
+        let pdf = self.pdf(woW: woW, wiW: wiW, type: type)
+        if pdf == 0 { return nil }
+        return (f: f(woW: woW, wiW: wiW), wiW: wiW, pdf: pdf, sampledType: chosen.type)
     }
 
     public func worldToLocal(_ v: Vector3f) -> Vector3f {

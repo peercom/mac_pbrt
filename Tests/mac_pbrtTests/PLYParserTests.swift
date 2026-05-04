@@ -4,6 +4,9 @@ import XCTest
 final class PLYParserTests: XCTestCase {
     func testParseBMWMesh() throws {
         let url = URL(fileURLWithPath: "/Users/holgervonameln/Downloads/pbrt-v4-scenes-master/bmw-m6/geometry/mesh_00095.ply")
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            throw XCTSkip("External PLY fixture not available at \(url.path)")
+        }
         let mesh = PLYParser.parse(url: url)
         XCTAssertNotNil(mesh)
         

@@ -1,6 +1,8 @@
 import Foundation
 import simd
 
+private final class RGBSpectrumResourceLocator: NSObject {}
+
 /// `RGBSigmoidPolynomial` represents a continuous spectrum polynomial `s(w)`
 /// defined by three coefficients. It is used to smoothly "lift" an RGB color
 /// back into a continuous physical spectrum for evaluation.
@@ -52,10 +54,22 @@ public final class RGBToSpectrumTable: @unchecked Sendable {
     public let res: Int
     fileprivate let zNodes: [Float]
     fileprivate let coeffs: [Float] // 1D array of size 3x64x64x64x3
+
+    private static func resourceURL() -> URL? {
+        #if SWIFT_PACKAGE
+        if let url = Bundle.module.url(forResource: "srgb_spectrum_table", withExtension: "bin") {
+            return url
+        }
+        #endif
+        if let url = Bundle.main.url(forResource: "srgb_spectrum_table", withExtension: "bin") {
+            return url
+        }
+        return Bundle(for: RGBSpectrumResourceLocator.self).url(forResource: "srgb_spectrum_table", withExtension: "bin")
+    }
     
     private init() {
         // Load the binary payload from resources
-        guard let url = Bundle.main.url(forResource: "srgb_spectrum_table", withExtension: "bin") else {
+        guard let url = Self.resourceURL() else {
             fatalError("Could not find srgb_spectrum_table.bin in resources")
         }
         

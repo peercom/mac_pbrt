@@ -7,7 +7,6 @@ struct StatusBar: View {
     let totalSamples: Int
     let renderStartTime: Date?
     let resolution: (x: Int, y: Int)
-    let engineName: String
     let memoryBytes: UInt64
 
     var body: some View {
@@ -47,7 +46,7 @@ struct StatusBar: View {
             statusDivider
 
             // Device
-            statusItem("Device", engineName)
+            statusItem("Device", "GPU (Metal)")
 
             Spacer()
 

@@ -2,6 +2,9 @@ import Foundation
 import simd
 
 public class SceneBuilder {
+    nonisolated(unsafe) private static var implicitAlphaCacheQueue = DispatchQueue(label: "SceneBuilderImplicitAlphaCache")
+    nonisolated(unsafe) private static var implicitAlphaCache: [String: Bool] = [:]
+
     public var state: ParserState
     public var primitives: [Primitive] = []
     public var lights: [Light] = []
@@ -12,6 +15,7 @@ public class SceneBuilder {
     public var namedFloatTextures: [String: Texture<Float>] = [:]
     public var namedMedia: [String: Medium] = [:]
     public var instancedPrimitives: [String: [Primitive]] = [:]
+    public var cachedInstancePrototypes: [String: Primitive] = [:]
     public var activeInstanceName: String? = nil
     public var baseURL: URL?
     public var sampler: Sampler?
@@ -26,6 +30,97 @@ public class SceneBuilder {
     
     public func warnUnimplemented(_ message: String) {
         print("Warning: Unimplemented pbrt-v4 feature: \(message)")
+    }
+
+    private func inferredAlphaTexture(from tex: Texture<Spectrumf>) -> Texture<Float>? {
+        if let imageTex = tex as? ImageTexture<Spectrumf> {
+            guard imageHasMeaningfulAlpha(at: imageTex.filename) else {
+                return nil
+            }
+            return ImageTexture<Float>(
+                mapping: imageTex.mapping,
+                filename: imageTex.filename,
+                wrapMode: imageTex.mipmap.wrapMode,
+                scale: 1.0,
+                channelHint: .alpha
+            ) { spec in
+                spec.values[3]
+            }
+        }
+        if let scaleTex = tex as? ScaleTexture<Spectrumf> {
+            return inferredAlphaTexture(from: scaleTex.tex)
+        }
+        if let mixTex = tex as? MixTexture<Spectrumf> {
+            return inferredAlphaTexture(from: mixTex.tex1) ?? inferredAlphaTexture(from: mixTex.tex2)
+        }
+        return nil
+    }
+
+    private func imageHasMeaningfulAlpha(at filename: String) -> Bool {
+        var cached: Bool?
+        Self.implicitAlphaCacheQueue.sync {
+            cached = Self.implicitAlphaCache[filename]
+        }
+        if let cached {
+            return cached
+        }
+
+        let hasMeaningfulAlpha: Bool = {
+            let url = URL(fileURLWithPath: filename)
+            guard let image = decodeImageRGBA(url: url) else {
+                return false
+            }
+            for y in 0..<image.height {
+                for x in 0..<image.width {
+                    let index = y * image.bytesPerRow + x * 4 + 3
+                    if image.data[index] < 255 {
+                        return true
+                    }
+                }
+            }
+            return false
+        }()
+
+        Self.implicitAlphaCacheQueue.sync {
+            Self.implicitAlphaCache[filename] = hasMeaningfulAlpha
+        }
+        return hasMeaningfulAlpha
+    }
+
+    private func implicitAlphaTexture(for material: Material) -> Texture<Float>? {
+        if let matte = material as? MatteMaterial {
+            return inferredAlphaTexture(from: matte.kd)
+        }
+        if let plastic = material as? PlasticMaterial {
+            return inferredAlphaTexture(from: plastic.kd)
+        }
+        if let subsurface = material as? SubsurfaceMaterial {
+            return inferredAlphaTexture(from: subsurface.reflectance)
+        }
+        if let diffuseTransmission = material as? DiffuseTransmissionMaterial {
+            return inferredAlphaTexture(from: diffuseTransmission.reflectance)
+        }
+        if let coatedDiffuse = material as? CoatedDiffuseMaterial {
+            return inferredAlphaTexture(from: coatedDiffuse.reflectance)
+        }
+        return nil
+    }
+
+    public func instancePrototype(named name: String) -> Primitive? {
+        if let cached = cachedInstancePrototypes[name] {
+            return cached
+        }
+        guard let primitives = instancedPrimitives[name] else {
+            return nil
+        }
+        let prototype: Primitive
+        if primitives.count == 1 {
+            prototype = primitives[0]
+        } else {
+            prototype = BVHAccel(primitives: primitives)
+        }
+        cachedInstancePrototypes[name] = prototype
+        return prototype
     }
 
     private func paramValue(_ name: String, params: [String: Any]) -> Any? {
@@ -436,6 +531,12 @@ public class SceneBuilder {
             }
         }
 
+        if type != "hair", paramValue("alpha", params: params) != nil {
+            material.alphaTexture = getFloatTexture(name: "alpha", params: params, defaultVal: 1.0)
+        } else if material.alphaTexture == nil {
+            material.alphaTexture = implicitAlphaTexture(for: material)
+        }
+
         // Look up displacement/bump map texture and attach to material
         if let dispTexName = paramValue("displacement", params: params) as? String,
            let dispTex = namedFloatTextures[dispTexName] {
@@ -537,6 +638,19 @@ public class SceneBuilder {
             let tex1 = getSpectrumTexture(name: "tex1", params: params, defaultVal: Spectrumf(constant: 1.0))
             let tex2 = getSpectrumTexture(name: "tex2", params: params, defaultVal: Spectrumf(constant: 0.0))
             return CheckerboardTexture<Spectrumf>(mapping: mapping, tex1: tex1, tex2: tex2)
+        } else if texClass == "bilerp" {
+            let v00 = (params["v00"] as? Spectrumf) ?? Spectrumf(constant: 0.0)
+            let v01 = (params["v01"] as? Spectrumf) ?? Spectrumf(constant: 1.0)
+            let v10 = (params["v10"] as? Spectrumf) ?? Spectrumf(constant: 0.0)
+            let v11 = (params["v11"] as? Spectrumf) ?? Spectrumf(constant: 1.0)
+            return BilerpTexture<Spectrumf>(mapping: mapping, v00: v00, v01: v01, v10: v10, v11: v11) { v00, v01, v10, v11, s, t in
+                let sClamped = min(max(s, 0.0), 1.0)
+                let tClamped = min(max(t, 0.0), 1.0)
+                return v00 * ((1.0 - sClamped) * (1.0 - tClamped))
+                    + v10 * (sClamped * (1.0 - tClamped))
+                    + v01 * ((1.0 - sClamped) * tClamped)
+                    + v11 * (sClamped * tClamped)
+            }
         } else if texClass == "mix" {
             let tex1 = getSpectrumTexture(name: "tex1", params: params, defaultVal: Spectrumf(constant: 0.0))
             let tex2 = getSpectrumTexture(name: "tex2", params: params, defaultVal: Spectrumf(constant: 1.0))
@@ -581,6 +695,19 @@ public class SceneBuilder {
             let tex1 = getFloatTexture(name: "tex1", params: params, defaultVal: 1.0)
             let tex2 = getFloatTexture(name: "tex2", params: params, defaultVal: 0.0)
             return CheckerboardTexture<Float>(mapping: mapping, tex1: tex1, tex2: tex2)
+        } else if texClass == "bilerp" {
+            let v00 = (params["v00"] as? Float) ?? 0.0
+            let v01 = (params["v01"] as? Float) ?? 1.0
+            let v10 = (params["v10"] as? Float) ?? 0.0
+            let v11 = (params["v11"] as? Float) ?? 1.0
+            return BilerpTexture<Float>(mapping: mapping, v00: v00, v01: v01, v10: v10, v11: v11) { v00, v01, v10, v11, s, t in
+                let sClamped = min(max(s, 0.0), 1.0)
+                let tClamped = min(max(t, 0.0), 1.0)
+                return (1.0 - sClamped) * (1.0 - tClamped) * v00
+                    + sClamped * (1.0 - tClamped) * v10
+                    + (1.0 - sClamped) * tClamped * v01
+                    + sClamped * tClamped * v11
+            }
         } else if texClass == "mix" {
             let tex1 = getFloatTexture(name: "tex1", params: params, defaultVal: 0.0)
             let tex2 = getFloatTexture(name: "tex2", params: params, defaultVal: 1.0)
@@ -774,6 +901,13 @@ public class SceneBuilder {
                                          worldToObject: currentTransform.inverse(),
                                          areaLightEmission: areaEmission,
                                          areaLightTwoSided: areaTwoSided)
+            if activeInstanceName == nil {
+                appendTriangleAreaLights(for: mesh,
+                                         objectToWorld: currentTransform,
+                                         worldToObject: currentTransform.inverse(),
+                                         emission: areaEmission,
+                                         twoSided: areaTwoSided)
+            }
 
             if let activeInstance = activeInstanceName {
                 instancedPrimitives[activeInstance, default: []].append(meshPrim)
@@ -856,6 +990,13 @@ public class SceneBuilder {
                                              worldToObject: currentTransform.inverse(),
                                              areaLightEmission: areaEmission,
                                              areaLightTwoSided: areaTwoSided)
+                if activeInstanceName == nil {
+                    appendTriangleAreaLights(for: mesh,
+                                             objectToWorld: currentTransform,
+                                             worldToObject: currentTransform.inverse(),
+                                             emission: areaEmission,
+                                             twoSided: areaTwoSided)
+                }
                 
                 if let activeInstance = activeInstanceName {
                     instancedPrimitives[activeInstance, default: []].append(meshPrim)
@@ -922,6 +1063,13 @@ public class SceneBuilder {
                                          outsideMedium: state.graphicsState.currentOutsideMedium,
                                          areaLightEmission: areaEmission,
                                          areaLightTwoSided: areaTwoSided)
+            if activeInstanceName == nil {
+                appendTriangleAreaLights(for: mesh,
+                                         objectToWorld: currentTransform,
+                                         worldToObject: currentTransform.inverse(),
+                                         emission: areaEmission,
+                                         twoSided: areaTwoSided)
+            }
             
             if let activeInstance = activeInstanceName {
                 instancedPrimitives[activeInstance, default: []].append(meshPrim)
@@ -971,6 +1119,13 @@ public class SceneBuilder {
                                          worldToObject: currentTransform.inverse(),
                                          areaLightEmission: areaEmission,
                                          areaLightTwoSided: areaTwoSided)
+            if activeInstanceName == nil {
+                appendTriangleAreaLights(for: mesh,
+                                         objectToWorld: currentTransform,
+                                         worldToObject: currentTransform.inverse(),
+                                         emission: areaEmission,
+                                         twoSided: areaTwoSided)
+            }
 
             if let activeInstance = activeInstanceName {
                 instancedPrimitives[activeInstance, default: []].append(meshPrim)
@@ -1043,6 +1198,23 @@ public class SceneBuilder {
             totalArea += 0.5 * e1.cross(e2).length
         }
         return totalArea
+    }
+
+    /// Register mesh-backed area emission as sampleable triangle lights for CPU integrators.
+    private func appendTriangleAreaLights(for mesh: TriangleMesh,
+                                          objectToWorld: Transform,
+                                          worldToObject: Transform,
+                                          emission: Spectrumf?,
+                                          twoSided: Bool) {
+        guard let emission, !emission.isBlack() else { return }
+        for triangleIndex in 0..<mesh.nTriangles {
+            let triangle = Triangle(objectToWorld: objectToWorld,
+                                    worldToObject: worldToObject,
+                                    reverseOrientation: false,
+                                    mesh: mesh,
+                                    triangleIndex: triangleIndex)
+            lights.append(DiffuseAreaLight(Lemit: emission, shape: triangle, twoSided: twoSided))
+        }
     }
 
     /// Compute area light emission from params, with optional power specification.
@@ -1210,6 +1382,13 @@ public class SceneBuilder {
             let fullRes = simd_int2(1920, 1080)
             self.sampler = HaltonSampler(samplesPerPixel: pixelsamples, fullResolution: fullRes)
             print("Configured \(name == "sobol" ? "HaltonSampler (aliased from Sobol)" : "HaltonSampler") with \(pixelsamples) samples per pixel.")
+        } else if name == "stratified" {
+            let defaultSide = max(1, Int((Float(pixelsamples).squareRoot()).rounded(.down)))
+            let xSamples = (params["xsamples"] as? Int) ?? defaultSide
+            let ySamples = (params["ysamples"] as? Int) ?? max(1, pixelsamples / defaultSide)
+            let jitter = (params["jitter"] as? Bool) ?? true
+            self.sampler = StratifiedSampler(xSamples: xSamples, ySamples: ySamples, jitter: jitter)
+            print("Configured StratifiedSampler with \(max(1, xSamples))x\(max(1, ySamples)) samples per pixel.")
         } else if name == "independent" {
             self.sampler = IndependentSampler(samplesPerPixel: pixelsamples)
             print("Configured IndependentSampler with \(pixelsamples) samples per pixel.")

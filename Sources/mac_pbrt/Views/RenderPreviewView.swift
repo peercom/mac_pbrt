@@ -6,6 +6,7 @@ struct RenderPreviewView: View {
     let previewScene: SCNScene?
     let previewCameraNode: SCNNode?
     let previewSceneBounds: (min: simd_float3, max: simd_float3)?
+    let isPreviewLoading: Bool
     let cameraState: EditableCameraState?
     let selectedNodeID: String?
     let showPreview: Bool
@@ -26,20 +27,38 @@ struct RenderPreviewView: View {
             RayLoomColors.viewportSurround
 
             // Main content
-            if showPreview, let scene = previewScene {
-                SceneKitPreviewView(
-                    scene: scene,
-                    pointOfView: previewCameraNode,
-                    sceneBounds: previewSceneBounds,
-                    initialEye: cameraState.map { simd_float3($0.eyeX, $0.eyeY, $0.eyeZ) },
-                    initialLookAt: cameraState.map { simd_float3($0.lookAtX, $0.lookAtY, $0.lookAtZ) },
-                    initialUp: cameraState.map { simd_float3($0.upX, $0.upY, $0.upZ) },
-                    fov: cameraState?.fov,
-                    onCameraChanged: onCameraChanged,
-                    frameAllTrigger: frameAllTrigger,
-                    selectedNodeID: selectedNodeID
-                )
-                .padding(2)
+            if showPreview {
+                if let scene = previewScene {
+                    SceneKitPreviewView(
+                        scene: scene,
+                        pointOfView: previewCameraNode,
+                        sceneBounds: previewSceneBounds,
+                        initialEye: cameraState.map { simd_float3($0.eyeX, $0.eyeY, $0.eyeZ) },
+                        initialLookAt: cameraState.map { simd_float3($0.lookAtX, $0.lookAtY, $0.lookAtZ) },
+                        initialUp: cameraState.map { simd_float3($0.upX, $0.upY, $0.upZ) },
+                        fov: cameraState?.fov,
+                        onCameraChanged: onCameraChanged,
+                        frameAllTrigger: frameAllTrigger,
+                        selectedNodeID: selectedNodeID
+                    )
+                    .padding(2)
+                } else if isPreviewLoading {
+                    VStack(spacing: 10) {
+                        ProgressView()
+                        Text("Building 3D Preview")
+                            .font(.system(size: 13))
+                            .foregroundStyle(RayLoomColors.textSecondary.opacity(0.7))
+                    }
+                } else {
+                    VStack(spacing: 8) {
+                        Image(systemName: "cube.transparent")
+                            .font(.system(size: 40))
+                            .foregroundStyle(RayLoomColors.textSecondary.opacity(0.3))
+                        Text("Preview loads on demand")
+                            .font(.system(size: 13))
+                            .foregroundStyle(RayLoomColors.textSecondary.opacity(0.5))
+                    }
+                }
             } else if let image = renderedImage {
                 Image(nsImage: image)
                     .interpolation(.none)

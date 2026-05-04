@@ -49,12 +49,18 @@ private struct CachedParseResult: @unchecked Sendable {
     let importSummary: GltfImportSummary?
 }
 
+private struct SendableCameraBox: @unchecked Sendable {
+    let camera: Camera
+}
+
 struct ContentView: View {
     // MARK: - Render State
     @State private var isRendering = false
     @State private var isLoadingScene = false
     @State private var loadingMessage: String = ""
     @State private var loadingTask: Task<Void, Never>?
+    @State private var previewBuildTask: Task<Void, Never>?
+    @State private var sceneGraphBuildTask: Task<Void, Never>?
     @State private var progress: Double = 0.0
     @State private var currentStep: String = "Idle"
     @State private var renderedImage: NSImage?
@@ -68,10 +74,11 @@ struct ContentView: View {
     @State private var sceneGraphSnapshot: SceneGraphSnapshot?
     @State private var selectedNodeID: String?
     @State private var showSceneStats = false
+    @State private var isPreviewLoading = false
+    @State private var isSceneGraphLoading = false
 
     // Runtime state
     @State private var activeSceneName: String = "RayLoom"
-    @State private var activeEngine: String = "GPU (Metal)"
     @State private var activeResolution: (x: Int, y: Int) = (400, 300)
     @State private var activeSamples: Int = 16
     @State private var activeMaxDepth: Int = 5
@@ -94,6 +101,7 @@ struct ContentView: View {
     @State private var lightStates: [EditableLightState]?
     @State private var editManager = SceneEditManager()
     @StateObject private var securityAccess = SecurityScopedAccessController()
+    @State private var derivedContentVersion: Int = 0
 
     // Sidebar & Inspector tabs
     @State private var sidebarTab: SidebarTab = .scene
@@ -106,7 +114,6 @@ struct ContentView: View {
     @AppStorage("exposure") private var exposure: Double = 1.0
     @AppStorage("useACESToneMap") private var useACESToneMap: Bool = false
     @AppStorage("exposureMigrationV3Complete") private var exposureMigrationV3Complete: Bool = false
-    @AppStorage("renderEngine") private var renderEngine = "GPU"
     @State private var denoiserEnabled = false
     @AppStorage("maxDepth") private var maxBounceDepth: Int = 5
 
@@ -123,6 +130,22 @@ struct ContentView: View {
         isRendering || isLoadingScene
     }
 
+    private var shouldLoadSceneGraph: Bool {
+        switch sidebarTab {
+        case .scene, .cameras, .lights:
+            return true
+        case .assets:
+            break
+        }
+
+        switch inspectorTab {
+        case .object, .material:
+            return true
+        case .render, .camera, .image:
+            return false
+        }
+    }
+
     // MARK: - Body
 
     var body: some View {
@@ -135,7 +158,6 @@ struct ContentView: View {
                 hasSceneAccess: hasSceneAssetAccess,
                 samples: $samples,
                 maxDepth: $maxBounceDepth,
-                renderEngine: $renderEngine,
                 denoiserEnabled: $denoiserEnabled,
                 useACES: $useACESToneMap,
                 exposure: $exposure,
@@ -158,7 +180,9 @@ struct ContentView: View {
                     selectedTab: $sidebarTab,
                     selectedNodeID: $selectedNodeID,
                     sceneGraph: sceneGraphSnapshot,
-                    sceneStats: sceneStats
+                    sceneStats: sceneStats,
+                    hasScene: cachedParse != nil,
+                    isSceneGraphLoading: isSceneGraphLoading
                 )
                 .frame(minWidth: 200, idealWidth: 280, maxWidth: 400)
 
@@ -168,9 +192,10 @@ struct ContentView: View {
                     previewScene: previewScene,
                     previewCameraNode: previewCameraNode,
                     previewSceneBounds: previewSceneBounds,
+                    isPreviewLoading: isPreviewLoading,
                     cameraState: cameraState,
                     selectedNodeID: selectedNodeID,
-                    showPreview: showPreview && previewScene != nil,
+                    showPreview: showPreview,
                     renderState: renderState,
                     resolution: activeResolution,
                     completedSamples: Int(progress * Double(activeSamples)),
@@ -187,6 +212,8 @@ struct ContentView: View {
                 RightInspector(
                     selectedTab: $inspectorTab,
                     sceneGraph: sceneGraphSnapshot,
+                    hasScene: cachedParse != nil,
+                    isSceneGraphLoading: isSceneGraphLoading,
                     selectedNodeID: selectedNodeID,
                     namedMaterials: cachedParse?.scene.namedMaterials,
                     onColorChange: { material, key, r, g, b in
@@ -198,7 +225,6 @@ struct ContentView: View {
                     onLightChange: { handleLightChange() },
                     samples: $samples,
                     maxDepth: $maxBounceDepth,
-                    renderEngine: $renderEngine,
                     denoiserEnabled: $denoiserEnabled,
                     isActive: isActive,
                     exposure: $exposure,
@@ -219,7 +245,6 @@ struct ContentView: View {
                 totalSamples: activeSamples,
                 renderStartTime: renderStartTime,
                 resolution: activeResolution,
-                engineName: activeEngine,
                 memoryBytes: appResidentMemoryBytes
             )
         }
@@ -227,6 +252,15 @@ struct ContentView: View {
         .background(RayLoomColors.mainBackground)
         .background { UndoManagerInjector(undoManager: editManager.undoManager) }
         .onChange(of: selectedNodeID) { editManager.flushPending() }
+        .onChange(of: showPreview) {
+            updatePreviewDemand()
+        }
+        .onChange(of: sidebarTab) {
+            updateSceneGraphDemand()
+        }
+        .onChange(of: inspectorTab) {
+            updateSceneGraphDemand()
+        }
         .sheet(isPresented: $showAbout) { AboutView() }
         .onReceive(NotificationCenter.default.publisher(for: .loadSceneNotification)) { _ in
             openSceneFile()
@@ -253,7 +287,6 @@ struct ContentView: View {
             SceneStatsDialogView(
                 sceneStats: sceneStats,
                 activeSceneName: activeSceneName,
-                activeEngine: activeEngine,
                 activeResolution: activeResolution,
                 activeSamples: activeSamples,
                 activeMaxDepth: activeMaxDepth,
@@ -326,12 +359,11 @@ struct ContentView: View {
             loadedSceneURL = url
             hasSceneAssetAccess = hasAccess
             sceneAccessMessage = hasAccess ? nil : "Grant folder access for scene assets to load referenced meshes and textures."
+            resetDerivedSceneArtifacts()
             cachedParse = nil
             cameraState = nil
             lightStates = nil
             renderedImage = nil
-            previewScene = nil
-            previewCameraNode = nil
             latestImportReport = nil
             latestImportSummary = nil
             selectedNodeID = nil
@@ -363,12 +395,11 @@ struct ContentView: View {
             loadedSceneURL = url
             hasSceneAssetAccess = hasAccess
             sceneAccessMessage = hasAccess ? nil : "Grant folder access for scene assets."
+            resetDerivedSceneArtifacts()
             cachedParse = nil
             cameraState = nil
             lightStates = nil
             renderedImage = nil
-            previewScene = nil
-            previewCameraNode = nil
             latestImportReport = nil
             latestImportSummary = nil
             selectedNodeID = nil
@@ -398,12 +429,11 @@ struct ContentView: View {
             loadedSceneURL = url
             hasSceneAssetAccess = hasAccess
             sceneAccessMessage = hasAccess ? nil : "Grant folder access for scene assets."
+            resetDerivedSceneArtifacts()
             cachedParse = nil
             cameraState = nil
             lightStates = nil
             renderedImage = nil
-            previewScene = nil
-            previewCameraNode = nil
             latestImportReport = nil
             latestImportSummary = nil
             selectedNodeID = nil
@@ -420,16 +450,21 @@ struct ContentView: View {
     private func analyzeSceneForStats(url: URL) {
         let targetWidth = width
         let targetHeight = height
-        let samplesValue = samples
 
         loadingTask = Task.detached(priority: .userInitiated) {
             do {
                 let parsed = try parseScene(url: url, resolution: (x: targetWidth, y: targetHeight))
                 let stats = buildSceneStats(scene: parsed.scene, sceneName: url.lastPathComponent)
-                let graph = buildSceneGraphSnapshot(scene: parsed.scene, camera: parsed.camera, sceneName: url.lastPathComponent)
-                let preview = buildPreviewScene(from: parsed.scene, camera: parsed.camera)
                 let bounds = parsed.scene.aggregate.bounds()
                 let sceneSamples = parsed.sceneSamples
+                let parsedResolution = parsed.resolution
+                let importReport = parsed.importReport
+                let importSummary = parsed.importSummary
+                let integratorName = parsed.scene.integratorName.isEmpty ? "Path" : parsed.scene.integratorName
+                let previewBounds = (
+                    min: simd_float3(bounds.pMin.x, bounds.pMin.y, bounds.pMin.z),
+                    max: simd_float3(bounds.pMax.x, bounds.pMax.y, bounds.pMax.z)
+                )
 
                 let editableCam = EditableCameraState(from: parsed.camera)
                 let editableLights = parsed.scene.lights.enumerated().map { (idx, light) in
@@ -445,30 +480,29 @@ struct ContentView: View {
                 )
 
                 await MainActor.run {
+                    self.derivedContentVersion += 1
                     self.sceneStats = stats
-                    self.sceneGraphSnapshot = graph
                     self.cachedParse = cachedResult
-                    self.previewScene = preview.scene
-                    self.previewCameraNode = preview.cameraNode
-                    self.previewSceneBounds = (
-                        min: simd_float3(bounds.pMin.x, bounds.pMin.y, bounds.pMin.z),
-                        max: simd_float3(bounds.pMax.x, bounds.pMax.y, bounds.pMax.z)
-                    )
+                    self.previewSceneBounds = previewBounds
                     self.activeSceneName = url.lastPathComponent
-                    self.activeResolution = parsed.resolution
-                    self.width = parsed.resolution.x
-                    self.height = parsed.resolution.y
+                    self.activeResolution = parsedResolution
+                    self.width = parsedResolution.x
+                    self.height = parsedResolution.y
                     self.cameraState = editableCam
                     self.lightStates = editableLights
-                    self.latestImportReport = parsed.importReport
-                    self.latestImportSummary = parsed.importSummary
+                    self.sidebarTab = .assets
+                    self.inspectorTab = .render
+                    self.showPreview = false
+                    self.latestImportReport = importReport
+                    self.latestImportSummary = importSummary
                     if let ss = sceneSamples, ss > 0 {
                         self.samples = ss
                     }
-                    self.activeIntegratorName = parsed.scene.integratorName.isEmpty ? "Path" : parsed.scene.integratorName
+                    self.activeIntegratorName = integratorName
                     self.isLoadingScene = false
-                    self.showPreview = true
-                    self.currentStep = "Scene loaded"
+                    self.currentStep = "Scene loaded. Preview and scene graph will load on demand."
+                    self.updateSceneGraphDemand()
+                    self.updatePreviewDemand()
                 }
             } catch {
                 await MainActor.run {
@@ -530,15 +564,20 @@ struct ContentView: View {
     }
 
     private func exportAsLoom() {
-        guard let builder = lastParsedSceneBuilder,
-              let state = lastParsedParserState else {
-            currentStep = "No parsed scene to export."
+        guard let sceneURL = loadedSceneURL else {
+            currentStep = "No scene loaded to export."
+            return
+        }
+
+        let ext = sceneURL.pathExtension.lowercased()
+        guard ext == "pbrt" else {
+            currentStep = "Loom export currently reparses PBRT scenes only."
             return
         }
 
         let panel = NSSavePanel()
         panel.title = "Export Loom File"
-        panel.nameFieldStringValue = (loadedSceneURL?.deletingPathExtension().lastPathComponent ?? "scene") + ".loom"
+        panel.nameFieldStringValue = sceneURL.deletingPathExtension().lastPathComponent + ".loom"
         if let loomType = UTType(filenameExtension: "loom") {
             panel.allowedContentTypes = [loomType]
         }
@@ -546,10 +585,116 @@ struct ContentView: View {
         guard panel.runModal() == .OK, let url = panel.url else { return }
 
         do {
+            currentStep = "Reparsing scene for Loom export..."
+            let lexer = try PBRTLexer(contentsOf: sceneURL)
+            let parser = PBRTParser(lexer: lexer)
+            guard parser.parse() != nil else {
+                throw NSError(domain: "PBRTSwift", code: 1002, userInfo: [NSLocalizedDescriptionKey: "Could not reparse PBRT scene for Loom export"])
+            }
+            let builder = parser.builder
+            let state = builder.state
             try writeLoomFile(builder: builder, state: state, to: url)
             currentStep = "Exported \(url.lastPathComponent)"
         } catch {
             currentStep = "Loom export failed: \(error.localizedDescription)"
+        }
+    }
+
+    private func resetDerivedSceneArtifacts() {
+        previewBuildTask?.cancel()
+        previewBuildTask = nil
+        sceneGraphBuildTask?.cancel()
+        sceneGraphBuildTask = nil
+        sceneGraphSnapshot = nil
+        previewScene = nil
+        previewCameraNode = nil
+        previewSceneBounds = nil
+        isPreviewLoading = false
+        isSceneGraphLoading = false
+    }
+
+    private func updateSceneGraphDemand() {
+        guard cachedParse != nil else {
+            sceneGraphBuildTask?.cancel()
+            sceneGraphBuildTask = nil
+            sceneGraphSnapshot = nil
+            isSceneGraphLoading = false
+            return
+        }
+        guard shouldLoadSceneGraph else {
+            sceneGraphBuildTask?.cancel()
+            sceneGraphBuildTask = nil
+            sceneGraphSnapshot = nil
+            isSceneGraphLoading = false
+            return
+        }
+        scheduleSceneGraphBuild(force: sceneGraphSnapshot == nil)
+    }
+
+    private func updatePreviewDemand() {
+        guard cachedParse != nil else {
+            previewBuildTask?.cancel()
+            previewBuildTask = nil
+            previewScene = nil
+            previewCameraNode = nil
+            isPreviewLoading = false
+            return
+        }
+        guard showPreview else {
+            previewBuildTask?.cancel()
+            previewBuildTask = nil
+            previewScene = nil
+            previewCameraNode = nil
+            isPreviewLoading = false
+            return
+        }
+        schedulePreviewBuild(force: previewScene == nil)
+    }
+
+    private func scheduleSceneGraphBuild(force: Bool) {
+        guard let cached = cachedParse else { return }
+        if !force && sceneGraphSnapshot != nil { return }
+
+        sceneGraphBuildTask?.cancel()
+        isSceneGraphLoading = true
+
+        let version = derivedContentVersion
+        let scene = cached.scene
+        let camera = cameraState?.reconstructCamera() ?? cached.camera
+        let sceneName = loadedSceneURL?.lastPathComponent ?? activeSceneName
+
+        sceneGraphBuildTask = Task.detached(priority: .utility) {
+            let snapshot = buildSceneGraphSnapshot(scene: scene, camera: camera, sceneName: sceneName)
+            await MainActor.run {
+                guard self.derivedContentVersion == version else { return }
+                self.sceneGraphSnapshot = snapshot
+                self.isSceneGraphLoading = false
+                if self.selectedNodeID == nil {
+                    self.selectedNodeID = snapshot.root.id
+                }
+            }
+        }
+    }
+
+    private func schedulePreviewBuild(force: Bool) {
+        guard let cached = cachedParse else { return }
+        if !force && previewScene != nil { return }
+
+        previewBuildTask?.cancel()
+        isPreviewLoading = true
+
+        let version = derivedContentVersion
+        let scene = cached.scene
+        let camera = cameraState?.reconstructCamera() ?? cached.camera
+
+        previewBuildTask = Task.detached(priority: .utility) {
+            let preview = buildPreviewScene(from: scene, camera: camera)
+            await MainActor.run {
+                guard self.derivedContentVersion == version else { return }
+                self.previewScene = preview.scene
+                self.previewCameraNode = preview.cameraNode
+                self.isPreviewLoading = false
+            }
         }
     }
 
@@ -648,23 +793,20 @@ struct ContentView: View {
 
     private func refreshPreview() {
         guard let cached = cachedParse else { return }
-        let camera = cameraState?.reconstructCamera() ?? cached.camera
-        sceneGraphSnapshot = buildSceneGraphSnapshot(
-            scene: cached.scene, camera: camera,
-            sceneName: loadedSceneURL?.lastPathComponent ?? "Scene"
-        )
-        let preview = buildPreviewScene(from: cached.scene, camera: camera)
-        previewScene = preview.scene
-        previewCameraNode = preview.cameraNode
+        derivedContentVersion += 1
         let bounds = cached.scene.aggregate.bounds()
         previewSceneBounds = (min: simd_float3(bounds.pMin.x, bounds.pMin.y, bounds.pMin.z),
                               max: simd_float3(bounds.pMax.x, bounds.pMax.y, bounds.pMax.z))
+        schedulePreviewBuild(force: true)
+        if shouldLoadSceneGraph {
+            scheduleSceneGraphBuild(force: true)
+        }
     }
 
     // MARK: - Render
 
     func startRender() {
-        if renderEngine == "GPU" && !isGPUCompatible {
+        if !isGPUCompatible {
             currentStep = incompatibleGPUMessage
             return
         }
@@ -683,13 +825,12 @@ struct ContentView: View {
         let currentWidth = width
         let currentHeight = height
         let currentSamples = samples
-        let isGPU = renderEngine == "GPU"
-        let currentDenoiserEnabled = denoiserEnabled && isGPU
+        let currentDenoiserEnabled = denoiserEnabled
         let currentExposure = Float(exposure)
         let currentUseACES = useACESToneMap
         let customSceneURL = loadedSceneURL
         let cached = cachedParse
-        let taskEditedCamera = cameraState?.reconstructCamera()
+        let taskEditedCamera = cameraState.map { SendableCameraBox(camera: $0.reconstructCamera()) }
 
         Task.detached(priority: .userInitiated) { @Sendable in
             var scene: PBRTScene
@@ -700,11 +841,13 @@ struct ContentView: View {
             do {
                 if let cached, cached.resolution.x == currentWidth && cached.resolution.y == currentHeight {
                     scene = cached.scene
-                    camera = taskEditedCamera ?? cached.camera
+                    camera = taskEditedCamera?.camera ?? cached.camera
                     res = cached.resolution
+                    let importReport = cached.importReport
+                    let importSummary = cached.importSummary
                     await MainActor.run {
-                        self.latestImportReport = cached.importReport
-                        self.latestImportSummary = cached.importSummary
+                        self.latestImportReport = importReport
+                        self.latestImportSummary = importSummary
                         self.currentStep = "Building acceleration structures..."
                     }
                 } else if let targetURL = customSceneURL {
@@ -713,9 +856,11 @@ struct ContentView: View {
                     scene = parsed.scene
                     camera = parsed.camera
                     res = parsed.resolution
+                    let importReport = parsed.importReport
+                    let importSummary = parsed.importSummary
                     await MainActor.run {
-                        self.latestImportReport = parsed.importReport
-                        self.latestImportSummary = parsed.importSummary
+                        self.latestImportReport = importReport
+                        self.latestImportSummary = importSummary
                     }
                 } else {
                     await MainActor.run { self.currentStep = "Parsing scene..." }
@@ -748,22 +893,20 @@ struct ContentView: View {
             }
 
             let stats = buildSceneStats(scene: scene, sceneName: customSceneURL?.lastPathComponent ?? "Demo Scene")
-            let graphSnapshot = buildSceneGraphSnapshot(scene: scene, camera: camera, sceneName: customSceneURL?.lastPathComponent ?? "Demo Scene")
             let sceneMaxDepth = scene.maxDepth
             let resolvedRes = res
+            let activeIntegratorName = scene.integratorName.isEmpty ? "Path" : scene.integratorName
 
             await MainActor.run {
                 self.sceneStats = stats
-                self.sceneGraphSnapshot = graphSnapshot
                 self.activeSceneName = stats.sceneName
-                self.activeEngine = isGPU ? "GPU (Metal)" : "CPU"
                 self.activeResolution = resolvedRes
                 self.activeSamples = samplesPerPixel
-                self.activeIntegratorName = scene.integratorName.isEmpty ? "Path" : scene.integratorName
+                self.activeIntegratorName = activeIntegratorName
                 let overrideMaxDepthFlag = UserDefaults.standard.bool(forKey: "overrideMaxDepth")
                 let maxDepthFromSettings = UserDefaults.standard.integer(forKey: "maxDepth")
                 self.activeMaxDepth = overrideMaxDepthFlag ? max(maxDepthFromSettings, 1) : sceneMaxDepth
-                self.estimatedRendererMemoryBytes = estimateRendererMemoryBytes(isGPU: isGPU, resolution: resolvedRes)
+                self.estimatedRendererMemoryBytes = estimateRendererMemoryBytes(resolution: resolvedRes)
                 self.appResidentMemoryBytes = currentResidentMemoryBytes()
                 self.currentStep = "Building acceleration structures..."
             }
@@ -778,12 +921,17 @@ struct ContentView: View {
             if samplerOverride == "halton" {
                 sampler = HaltonSampler(samplesPerPixel: samplesPerPixel,
                                         fullResolution: simd_int2(Int32(res.x), Int32(res.y)))
+            } else if samplerOverride == "stratified" {
+                let side = max(1, Int((Float(samplesPerPixel).squareRoot()).rounded(.down)))
+                sampler = StratifiedSampler(xSamples: side, ySamples: max(1, samplesPerPixel / side))
             } else if samplerOverride == "independent" {
                 sampler = IndependentSampler(samplesPerPixel: samplesPerPixel)
             } else if let sceneSampler = scene.sampler {
                 if sceneSampler is HaltonSampler {
                     sampler = HaltonSampler(samplesPerPixel: samplesPerPixel,
                                             fullResolution: simd_int2(Int32(res.x), Int32(res.y)))
+                } else if sceneSampler is StratifiedSampler {
+                    sampler = sceneSampler
                 } else {
                     sampler = IndependentSampler(samplesPerPixel: samplesPerPixel)
                 }
@@ -795,8 +943,7 @@ struct ContentView: View {
 
             let integratorOverride = UserDefaults.standard.string(forKey: "integratorOverride") ?? "scene"
             let sceneIntegrator = scene.integratorName.lowercased()
-            let bidirectionalIntegrators = ["bdpt", "mlt", "lightpath"]
-            let mappedIntegrator = bidirectionalIntegrators.contains(sceneIntegrator) ? "sppm" : sceneIntegrator
+            let mappedIntegrator = ["mlt", "lightpath"].contains(sceneIntegrator) ? "sppm" : sceneIntegrator
             let effectiveIntegratorName = (integratorOverride == "scene") ? mappedIntegrator : integratorOverride
             if mappedIntegrator != sceneIntegrator {
                 print("Mapping integrator '\(sceneIntegrator)' -> 'sppm' (best available for caustic-heavy scenes)")
@@ -807,17 +954,18 @@ struct ContentView: View {
 
             let integrator: Integrator
             do {
-                if isGPU && effectiveIntegratorName == "sppm" {
+                if effectiveIntegratorName == "bdpt" {
+                    integrator = BDPTIntegrator(camera: camera, sampler: sampler, film: film,
+                                                maxDepth: effectiveMaxDepth)
+                } else if effectiveIntegratorName == "sppm" {
                     integrator = try SPPMIntegrator(camera: camera, sampler: sampler, film: film,
                                                      maxDepth: effectiveMaxDepth,
                                                      sensorSettings: scene.filmSensorSettings,
                                                      sppmSettings: scene.sppmSettings)
-                } else if isGPU {
+                } else {
                     integrator = try WavefrontIntegrator(camera: camera, sampler: sampler, film: film,
                                                          maxDepth: effectiveMaxDepth,
                                                          sensorSettings: scene.filmSensorSettings)
-                } else {
-                    integrator = SamplerIntegrator(camera: camera, sampler: sampler, film: film, maxDepth: effectiveMaxDepth)
                 }
             } catch {
                 let message = Self.gpuSetupMessage(for: error)
@@ -827,7 +975,6 @@ struct ContentView: View {
                     self.isGPUCompatible = false
                     self.gpuCompatibilityMessage = message
                     self.currentStep = message
-                    self.activeEngine = "Unavailable"
                     self.appResidentMemoryBytes = currentResidentMemoryBytes()
                 }
                 return
@@ -919,7 +1066,6 @@ struct ContentView: View {
                 isGPUCompatible = false
                 gpuCompatibilityMessage = message
                 currentStep = message
-                activeEngine = "Unavailable"
             }
         }
     }
@@ -1034,9 +1180,6 @@ private final class SecurityScopedAccessController: ObservableObject {
 
 // MARK: - Free Functions (Scene Parsing, Stats, etc.)
 
-nonisolated(unsafe) private var lastParsedSceneBuilder: SceneBuilder?
-nonisolated(unsafe) private var lastParsedParserState: ParserState?
-
 private func parseScene(url: URL, resolution: (x: Int, y: Int)?) throws -> (scene: PBRTScene, camera: Camera, resolution: (x: Int, y: Int), sceneSamples: Int?, importReport: ImportReport?, importSummary: GltfImportSummary?) {
     let ext = url.pathExtension.lowercased()
 
@@ -1067,8 +1210,6 @@ private func parseScene(url: URL, resolution: (x: Int, y: Int)?) throws -> (scen
     guard let parsed = parser.parse() else {
         throw NSError(domain: "PBRTSwift", code: 1001, userInfo: [NSLocalizedDescriptionKey: "Could not parse PBRT scene"])
     }
-    lastParsedSceneBuilder = parser.builder
-    lastParsedParserState = parser.builder.state
 
     var effectiveResolution = resolution ?? (x: 1280, y: 720)
     if let perspective = parsed.camera as? PerspectiveCamera { effectiveResolution = perspective.fullResolution }
@@ -1168,19 +1309,16 @@ private func collectPrimitiveStats(primitive: Primitive, into stats: inout Primi
     stats.objectCount += 1
 }
 
-private func estimateRendererMemoryBytes(isGPU: Bool, resolution: (x: Int, y: Int)) -> UInt64 {
+private func estimateRendererMemoryBytes(resolution: (x: Int, y: Int)) -> UInt64 {
     let nPixels = max(1, resolution.x * resolution.y)
-    if isGPU {
-        let shadowMultiplier = nPixels <= 1_000_000 ? 4 : 2
-        let bytes = nPixels * MemoryLayout<GPU_Ray>.stride +
-            nPixels * MemoryLayout<GPU_Intersection>.stride +
-            nPixels * MemoryLayout<GPU_FilmPixel>.stride +
-            nPixels * MemoryLayout<UInt32>.stride * 3 +
-            (nPixels * shadowMultiplier) * MemoryLayout<GPU_ShadowRay>.stride +
-            (nPixels * shadowMultiplier) * MemoryLayout<UInt32>.stride
-        return UInt64(bytes)
-    }
-    return UInt64(nPixels * (MemoryLayout<simd_float3>.stride + MemoryLayout<Float>.stride + MemoryLayout<UInt32>.stride))
+    let shadowMultiplier = nPixels <= 1_000_000 ? 4 : 2
+    let bytes = nPixels * MemoryLayout<GPU_Ray>.stride +
+        nPixels * MemoryLayout<GPU_Intersection>.stride +
+        nPixels * MemoryLayout<GPU_FilmPixel>.stride +
+        nPixels * MemoryLayout<UInt32>.stride * 3 +
+        (nPixels * shadowMultiplier) * MemoryLayout<GPU_ShadowRay>.stride +
+        (nPixels * shadowMultiplier) * MemoryLayout<UInt32>.stride
+    return UInt64(bytes)
 }
 
 private func currentResidentMemoryBytes() -> UInt64 {

@@ -9,7 +9,7 @@ enum CameraType: String, CaseIterable {
 }
 
 @Observable
-final class EditableCameraState {
+final class EditableCameraState: @unchecked Sendable {
     var cameraType: CameraType
     var eyeX: Float
     var eyeY: Float

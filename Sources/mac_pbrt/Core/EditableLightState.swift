@@ -14,7 +14,7 @@ enum EditableLightType: String, CaseIterable {
 }
 
 @Observable
-final class EditableLightState: Identifiable {
+final class EditableLightState: Identifiable, @unchecked Sendable {
     let id: String
     let lightType: EditableLightType
 

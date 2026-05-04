@@ -8,6 +8,21 @@ import simd
 /// Reuses WavefrontIntegrator for geometry/AS building, then runs 5-phase
 /// SPPM kernel loop: visible points → hash grid → photon tracing → stats update → film write.
 public class SPPMIntegrator: Integrator {
+    private static let rgb2specScaleCount = 64
+    private static let rgb2specCoeffCount = 3 * 64 * 64 * 64 * 3
+    private static let sensorParamBase = rgb2specScaleCount + rgb2specCoeffCount
+    private static let sensorModeOffset = 10
+    private static let sensorLambdaMinOffset = 11
+    private static let sensorLambdaMaxOffset = 12
+    private static let sensorSampleCountOffset = 13
+    private static let sensorMaxComponentOffset = 14
+    private static let sensorCurveBaseOffset = 16
+    private static let defaultRGBFromXYZ = simd_float3x3(rows: [
+        simd_float3(3.2406, -1.5372, -0.4986),
+        simd_float3(-0.9689, 1.8758, 0.0415),
+        simd_float3(0.0557, -0.2040, 1.0570)
+    ])
+
     private let wavefront: WavefrontIntegrator
     private let sppmSettings: SPPMSettings
 
@@ -56,6 +71,96 @@ public class SPPMIntegrator: Integrator {
         max(1, pipeline.threadExecutionWidth)
     }
 
+    private func sampleSensorCurve(channel: Int, lambda: Float, rgb2specData: [Float]) -> Float {
+        let base = Self.sensorParamBase
+        guard rgb2specData.count > base + Self.sensorCurveBaseOffset else {
+            if let cie = Spectrumf.cieTables {
+                let clamped = min(max(lambda, 360), 830)
+                let x = clamped - 360
+                let i0 = max(0, min(Int(floor(x)), cie.x.count - 2))
+                let i1 = i0 + 1
+                let t = x - Float(i0)
+                switch channel {
+                case 0: return cie.x[i0] + (cie.x[i1] - cie.x[i0]) * t
+                case 1: return cie.y[i0] + (cie.y[i1] - cie.y[i0]) * t
+                default: return cie.z[i0] + (cie.z[i1] - cie.z[i0]) * t
+                }
+            }
+            return 0
+        }
+
+        let mode = rgb2specData[base + Self.sensorModeOffset]
+        if mode < 0.5 {
+            guard let cie = Spectrumf.cieTables else { return 0 }
+            let clamped = min(max(lambda, 360), 830)
+            let x = clamped - 360
+            let i0 = max(0, min(Int(floor(x)), cie.x.count - 2))
+            let i1 = i0 + 1
+            let t = x - Float(i0)
+            switch channel {
+            case 0: return cie.x[i0] + (cie.x[i1] - cie.x[i0]) * t
+            case 1: return cie.y[i0] + (cie.y[i1] - cie.y[i0]) * t
+            default: return cie.z[i0] + (cie.z[i1] - cie.z[i0]) * t
+            }
+        }
+
+        let lambdaMin = rgb2specData[base + Self.sensorLambdaMinOffset]
+        let lambdaMax = rgb2specData[base + Self.sensorLambdaMaxOffset]
+        let sampleCount = max(2, Int(rgb2specData[base + Self.sensorSampleCountOffset]))
+        let clamped = min(max(lambda, lambdaMin), lambdaMax)
+        let x = (clamped - lambdaMin) * (Float(sampleCount - 1) / max(1e-6, lambdaMax - lambdaMin))
+        let i0 = max(0, min(Int(floor(x)), sampleCount - 2))
+        let i1 = i0 + 1
+        let t = x - Float(i0)
+        let channelBase = base + Self.sensorCurveBaseOffset + channel * sampleCount
+        let v0 = rgb2specData[channelBase + i0]
+        let v1 = rgb2specData[channelBase + i1]
+        return v0 + (v1 - v0) * t
+    }
+
+    private func spectralPacketToOutputRGB(_ values: simd_float4,
+                                           wavelengths: GPU_SampledWavelengths,
+                                           rgb2specData: [Float]) -> simd_float3 {
+        var xyz = simd_float3.zero
+        for i in 0..<4 {
+            let pdf = wavelengths.pdf[i]
+            guard pdf > 0 else { continue }
+            let v = values[i] / pdf
+            let lambda = wavelengths.lambda[i]
+            xyz.x += v * sampleSensorCurve(channel: 0, lambda: lambda, rgb2specData: rgb2specData)
+            xyz.y += v * sampleSensorCurve(channel: 1, lambda: lambda, rgb2specData: rgb2specData)
+            xyz.z += v * sampleSensorCurve(channel: 2, lambda: lambda, rgb2specData: rgb2specData)
+        }
+
+        let imagingRatio: Float = rgb2specData.count > Self.sensorParamBase
+            ? max(1e-6, rgb2specData[Self.sensorParamBase])
+            : 1.0
+        let sensorRGB = xyz * (imagingRatio * 0.25)
+
+        let matrix: simd_float3x3
+        if rgb2specData.count > Self.sensorParamBase + 9 {
+            matrix = simd_float3x3(rows: [
+                simd_float3(rgb2specData[Self.sensorParamBase + 1], rgb2specData[Self.sensorParamBase + 2], rgb2specData[Self.sensorParamBase + 3]),
+                simd_float3(rgb2specData[Self.sensorParamBase + 4], rgb2specData[Self.sensorParamBase + 5], rgb2specData[Self.sensorParamBase + 6]),
+                simd_float3(rgb2specData[Self.sensorParamBase + 7], rgb2specData[Self.sensorParamBase + 8], rgb2specData[Self.sensorParamBase + 9])
+            ])
+        } else {
+            matrix = Self.defaultRGBFromXYZ
+        }
+
+        var rgb = matrix * sensorRGB
+        if rgb2specData.count > Self.sensorParamBase + Self.sensorMaxComponentOffset {
+            let maxComponent = rgb2specData[Self.sensorParamBase + Self.sensorMaxComponentOffset]
+            if maxComponent > 0 {
+                let m = max(rgb.x, max(rgb.y, rgb.z))
+                if m > maxComponent {
+                    rgb *= maxComponent / max(m, 1e-8)
+                }
+            }
+        }
+        return rgb
+    }
+
     public func render(scene: PBRTScene, progress: ((Double) -> Void)?, shouldCancel: (() -> Bool)? = nil) {
         if shouldCancel?() == true { return }
 
@@ -90,6 +195,23 @@ public class SPPMIntegrator: Integrator {
             print("[SPPM] Error: Required geometry buffers not built.")
             return
         }
+        let majorantBuf = wavefront.majorantGridBuffer ?? context.device.makeBuffer(length: MemoryLayout<Float>.stride, options: .storageModeShared)!
+        let dummyDensityTex = wavefront.dummyDensityTexture3D ?? {
+            let desc = MTLTextureDescriptor()
+            desc.textureType = .type3D
+            desc.pixelFormat = .r32Float
+            desc.width = 1
+            desc.height = 1
+            desc.depth = 1
+            desc.usage = [.shaderRead]
+            desc.storageMode = .shared
+            let tex = context.device.makeTexture(descriptor: desc)!
+            var zero: Float = 0
+            tex.replace(region: MTLRegion(origin: MTLOrigin(), size: MTLSize(width: 1, height: 1, depth: 1)),
+                        mipmapLevel: 0, slice: 0, withBytes: &zero,
+                        bytesPerRow: MemoryLayout<Float>.stride, bytesPerImage: MemoryLayout<Float>.stride)
+            return tex
+        }()
 
         // Compute scene bounds for grid and initial radius
         let worldBounds = scene.worldBound()
@@ -223,12 +345,21 @@ public class SPPMIntegrator: Integrator {
         }
         let envMapMargCDF = wavefront.envMapMarginalCDF ?? context.device.makeBuffer(length: MemoryLayout<Float>.stride, options: .storageModeShared)!
         let envMapCondCDF = wavefront.envMapConditionalCDF ?? context.device.makeBuffer(length: MemoryLayout<Float>.stride, options: .storageModeShared)!
+        let measuredBRDFBuf = wavefront.measuredBRDFBuffer ?? context.device.makeBuffer(length: MemoryLayout<Float>.stride, options: .storageModeShared)!
 
         // Accumulated direct lighting on CPU (averaged over iterations)
         var directLightAccum = [simd_float3](repeating: .zero, count: nPixels)
+        let rgb2specCount = rgb2specBuf.length / MemoryLayout<Float>.stride
+        let rgb2specData = Array(UnsafeBufferPointer(
+            start: rgb2specBuf.contents().assumingMemoryBound(to: Float.self),
+            count: rgb2specCount
+        ))
 
         // Build texture argument array (same as wavefront)
         let textureArray = wavefront.textures
+        if textureArray.count > 123 {
+            print("[SPPM] Warning: \(textureArray.count) 2D textures present, but SPPM reserves 4 Metal texture slots for grid media. Textures above index 122 will be unavailable in SPPM.")
+        }
 
         print("[SPPM] Starting render loop...")
         var totalPhotonsEmitted: UInt32 = 0
@@ -310,9 +441,15 @@ public class SPPMIntegrator: Integrator {
                     enc.setBuffer(medBuf, offset: 0, index: 26)
                     var medSlotCount = wavefront.mediumSlotCount
                     enc.setBytes(&medSlotCount, length: MemoryLayout<UInt32>.stride, index: 27)
+                    enc.setBuffer(measuredBRDFBuf, offset: 0, index: 28)
+                    enc.setBuffer(majorantBuf, offset: 0, index: 29)
 
                     if !textureArray.isEmpty {
-                        enc.setTextures(textureArray, range: 0..<min(textureArray.count, 127))
+                        enc.setTextures(textureArray, range: 0..<min(textureArray.count, 123))
+                    }
+                    for i in 0..<4 {
+                        let tex = i < wavefront.densityTextures3D.count ? wavefront.densityTextures3D[i] : dummyDensityTex
+                        enc.setTexture(tex, index: 123 + i)
                     }
                     enc.setTexture(envMap, index: 127)
 
@@ -388,9 +525,15 @@ public class SPPMIntegrator: Integrator {
                     enc.setBuffer(photonMedBuf, offset: 0, index: 27)
                     var photonMedSlotCount = wavefront.mediumSlotCount
                     enc.setBytes(&photonMedSlotCount, length: MemoryLayout<UInt32>.stride, index: 28)
+                    enc.setBuffer(measuredBRDFBuf, offset: 0, index: 29)
+                    enc.setBuffer(majorantBuf, offset: 0, index: 30)
 
                     if !textureArray.isEmpty {
-                        enc.setTextures(textureArray, range: 0..<min(textureArray.count, 127))
+                        enc.setTextures(textureArray, range: 0..<min(textureArray.count, 123))
+                    }
+                    for i in 0..<4 {
+                        let tex = i < wavefront.densityTextures3D.count ? wavefront.densityTextures3D[i] : dummyDensityTex
+                        enc.setTexture(tex, index: 123 + i)
                     }
                     enc.setTexture(envMap, index: 127)
 
@@ -449,14 +592,13 @@ public class SPPMIntegrator: Integrator {
                     var photon = simd_float3.zero
                     if vpPtr[idx].valid != 0 {
                         let r = vpPtr[idx].searchRadius
-                        let tau = simd_float3(vpPtr[idx].tau.x, vpPtr[idx].tau.y, vpPtr[idx].tau.z)
+                        let tau = vpPtr[idx].tau
                         let isVolumetric = vpPtr[idx].mediumIndex >= 0
                         // Surface VP: disk area = pi*r^2. Volumetric VP: sphere volume = (4/3)*pi*r^3
                         let kernelSize = isVolumetric ? (4.0 / 3.0) * Float.pi * r * r * r : Float.pi * r * r
                         let denom = kernelSize * max(Float(totalPhotonsEmitted), 1.0)
-                        // throughput is already converted to output RGB on GPU
-                        let tRGB = simd_float3(vpPtr[idx].throughput.x, vpPtr[idx].throughput.y, vpPtr[idx].throughput.z)
-                        photon = tau / denom * tRGB
+                        let spectral = (tau / denom) * vpPtr[idx].throughput
+                        photon = spectralPacketToOutputRGB(spectral, wavelengths: vpPtr[idx].lambda, rgb2specData: rgb2specData)
                     }
                     let combined = direct + photon
                     let L = Spectrumf(values: [combined.x, combined.y, combined.z, 1.0])
@@ -481,12 +623,12 @@ public class SPPMIntegrator: Integrator {
                         totalRadius += vpPtr[i].searchRadius
                         maxR = max(maxR, vpPtr[i].searchRadius)
                         let r = vpPtr[i].searchRadius
-                        let tau = simd_float3(vpPtr[i].tau.x, vpPtr[i].tau.y, vpPtr[i].tau.z)
+                        let tau = vpPtr[i].tau
                         let isVol = vpPtr[i].mediumIndex >= 0
                         let ks = isVol ? (4.0 / 3.0) * Float.pi * r * r * r : Float.pi * r * r
                         let denom = ks * max(Float(totalPhotonsEmitted), 1.0)
-                        let tRGB = simd_float3(vpPtr[i].throughput.x, vpPtr[i].throughput.y, vpPtr[i].throughput.z)
-                        sumPhoton += tau / denom * tRGB
+                        let spectral = (tau / denom) * vpPtr[i].throughput
+                        sumPhoton += spectralPacketToOutputRGB(spectral, wavelengths: vpPtr[i].lambda, rgb2specData: rgb2specData)
                     }
                 }
                 let avgD = sumDirect / Float(max(nPixels, 1))

@@ -228,3 +228,32 @@ public class CheckerboardTexture<T>: Texture<T> {
         }
     }
 }
+
+public class BilerpTexture<T>: Texture<T> {
+    public let mapping: TextureMapping2D
+    public let v00: T
+    public let v01: T
+    public let v10: T
+    public let v11: T
+    private let bilerp: (T, T, T, T, Float, Float) -> T
+
+    public init(mapping: TextureMapping2D,
+                v00: T,
+                v01: T,
+                v10: T,
+                v11: T,
+                bilerp: @escaping (T, T, T, T, Float, Float) -> T) {
+        self.mapping = mapping
+        self.v00 = v00
+        self.v01 = v01
+        self.v10 = v10
+        self.v11 = v11
+        self.bilerp = bilerp
+        super.init()
+    }
+
+    public override func evaluate(si: SurfaceInteraction) -> T {
+        let st = mapping.map(si: si)
+        return bilerp(v00, v01, v10, v11, st.s, st.t)
+    }
+}

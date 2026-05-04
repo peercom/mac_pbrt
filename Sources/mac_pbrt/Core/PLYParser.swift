@@ -38,6 +38,65 @@ public class PLYParser {
         let count: Int
         var properties: [Property] = []
     }
+
+    private struct ASCIIDataScanner {
+        let data: Data
+        var index: Int
+        var scratch: [CChar] = Array(repeating: 0, count: 64)
+
+        mutating func scanInt() -> Int? {
+            guard prepareToken() else { return nil }
+            var end: UnsafeMutablePointer<CChar>? = nil
+            let value = scratch.withUnsafeMutableBufferPointer { buf -> Int in
+                Int(strtol(buf.baseAddress!, &end, 10))
+            }
+            return scratch.withUnsafeMutableBufferPointer { buf -> Int? in
+                guard let end, end != buf.baseAddress else { return nil }
+                return value
+            }
+        }
+
+        mutating func scanFloat() -> Float? {
+            guard prepareToken() else { return nil }
+            var end: UnsafeMutablePointer<CChar>? = nil
+            let value = scratch.withUnsafeMutableBufferPointer { buf -> Float in
+                strtof(buf.baseAddress!, &end)
+            }
+            return scratch.withUnsafeMutableBufferPointer { buf -> Float? in
+                guard let end, end != buf.baseAddress else { return nil }
+                return value
+            }
+        }
+
+        private mutating func prepareToken() -> Bool {
+            skipWhitespace()
+            guard index < data.count else { return false }
+            let start = index
+            while index < data.count && !Self.isWhitespace(data[index]) {
+                index += 1
+            }
+            let length = index - start
+            guard length > 0 else { return false }
+            if scratch.count < length + 1 {
+                scratch = Array(repeating: 0, count: max(length + 1, scratch.count * 2))
+            }
+            for i in 0..<length {
+                scratch[i] = CChar(bitPattern: data[start + i])
+            }
+            scratch[length] = 0
+            return true
+        }
+
+        private mutating func skipWhitespace() {
+            while index < data.count && Self.isWhitespace(data[index]) {
+                index += 1
+            }
+        }
+
+        private static func isWhitespace(_ byte: UInt8) -> Bool {
+            byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0D
+        }
+    }
     
     public static func parse(url: URL, reverseOrientation: Bool = false) -> TriangleMesh? {
         let data: Data
@@ -147,17 +206,29 @@ public class PLYParser {
         var normals: [Normal3f]? = nil
         var uvs: [(u: Float, v: Float)]? = nil
         var indices: [Int] = []
+
+        if let vertexElement = elements.first(where: { $0.name == "vertex" }) {
+            vertices.reserveCapacity(vertexElement.count)
+            let hasNormals = vertexElement.properties.contains { ["nx", "ny", "nz"].contains($0.name) }
+            let hasUVs = vertexElement.properties.contains { ["u", "s", "texture_u", "v", "t", "texture_v"].contains($0.name) }
+            if hasNormals {
+                normals = []
+                normals?.reserveCapacity(vertexElement.count)
+            }
+            if hasUVs {
+                uvs = []
+                uvs?.reserveCapacity(vertexElement.count)
+            }
+        }
+        if let faceElement = elements.first(where: { $0.name == "face" }) {
+            indices.reserveCapacity(faceElement.count * 6)
+        }
         
         if format == .ascii {
-            // Read ASCII
-            guard let text = String(data: data[startOffset...], encoding: .ascii) else { return nil }
-            let scanner = Scanner(string: text)
-            scanner.charactersToBeSkipped = .whitespacesAndNewlines
+            var scanner = ASCIIDataScanner(data: data, index: startOffset)
             
             for element in elements {
                 if element.name == "vertex" {
-                    normals = []
-                    uvs = []
                     for _ in 0..<element.count {
                         var x: Float = 0, y: Float = 0, z: Float = 0
                         var nx: Float = 0, ny: Float = 0, nz: Float = 0
@@ -168,7 +239,7 @@ public class PLYParser {
                         
                         for prop in element.properties {
                             var val: Float = 0
-                            if let d = scanner.scanDouble() { val = Float(d) }
+                            if let f = scanner.scanFloat() { val = f }
                             
                             switch prop.name {
                             case "x": x = val
@@ -194,22 +265,21 @@ public class PLYParser {
                             if prop.isList {
                                 var count = 0
                                 if let c = scanner.scanInt() { count = c }
-                                var faceIndices: [Int] = []
-                                for _ in 0..<count {
-                                    if let idx = scanner.scanInt() { faceIndices.append(idx) }
-                                }
-                                
-                                // Triangulate generic polygon into fans
-                                if faceIndices.count >= 3 {
-                                    let v0 = faceIndices[0]
-                                    for i in 1..<(faceIndices.count - 1) {
+                                if count >= 3 {
+                                    let v0 = scanner.scanInt() ?? 0
+                                    var prev = scanner.scanInt() ?? 0
+                                    for _ in 2..<count {
+                                        let next = scanner.scanInt() ?? 0
                                         indices.append(v0)
-                                        indices.append(faceIndices[i])
-                                        indices.append(faceIndices[i+1])
+                                        indices.append(prev)
+                                        indices.append(next)
+                                        prev = next
                                     }
+                                } else {
+                                    for _ in 0..<count { _ = scanner.scanInt() }
                                 }
                             } else {
-                                _ = scanner.scanDouble()
+                                _ = scanner.scanFloat()
                             }
                         }
                     }
@@ -220,9 +290,9 @@ public class PLYParser {
                             if prop.isList {
                                 var count = 0
                                 if let c = scanner.scanInt() { count = c }
-                                for _ in 0..<count { _ = scanner.scanDouble() }
+                                for _ in 0..<count { _ = scanner.scanFloat() }
                             } else {
-                                _ = scanner.scanDouble()
+                                _ = scanner.scanFloat()
                             }
                         }
                     }
@@ -286,8 +356,6 @@ public class PLYParser {
             
             for element in elements {
                 if element.name == "vertex" {
-                    normals = []
-                    uvs = []
                     for _ in 0..<element.count {
                         var x: Float = 0, y: Float = 0, z: Float = 0
                         var nx: Float = 0, ny: Float = 0, nz: Float = 0
@@ -320,17 +388,19 @@ public class PLYParser {
                         for prop in element.properties {
                             if prop.isList, let countType = prop.listCountType {
                                 let count = readInt(countType)
-                                var faceIndices: [Int] = []
-                                for _ in 0..<count {
-                                    faceIndices.append(readInt(prop.type))
-                                }
-                                
-                                if faceIndices.count >= 3 {
-                                    let v0 = faceIndices[0]
-                                    for i in 1..<(faceIndices.count - 1) {
+                                if count >= 3 {
+                                    let v0 = readInt(prop.type)
+                                    var prev = readInt(prop.type)
+                                    for _ in 2..<count {
+                                        let next = readInt(prop.type)
                                         indices.append(v0)
-                                        indices.append(faceIndices[i])
-                                        indices.append(faceIndices[i+1])
+                                        indices.append(prev)
+                                        indices.append(next)
+                                        prev = next
+                                    }
+                                } else {
+                                    for _ in 0..<count {
+                                        _ = readInt(prop.type)
                                     }
                                 }
                             } else {

@@ -19,17 +19,17 @@ struct mac_pbrtApp: App {
                     NotificationCenter.default.post(name: .importGltfNotification, object: nil)
                 }
                 .keyboardShortcut("o", modifiers: [.command, .shift])
-                
+
                 Button("Import Blender Scene...") {
                     NotificationCenter.default.post(name: .importBlenderNotification, object: nil)
                 }
                 .keyboardShortcut("b", modifiers: [.command, .shift])
-                
+
                 Button("Save Image...") {
                     NotificationCenter.default.post(name: .saveImageNotification, object: nil)
                 }
                 .keyboardShortcut("s", modifiers: .command)
-                
+
                 Button("Export as Loom...") {
                     NotificationCenter.default.post(name: .exportLoomNotification, object: nil)
                 }
@@ -44,6 +44,12 @@ struct mac_pbrtApp: App {
                     NotificationCenter.default.post(name: .showSceneStatsNotification, object: nil)
                 }
                 .keyboardShortcut("s", modifiers: [.command, .shift])
+            }
+            CommandGroup(replacing: .help) {
+                Button("RayLoom Help") {
+                    HelpWindowController.shared.showHelp()
+                }
+                .keyboardShortcut("?", modifiers: .command)
             }
         }
         
@@ -74,7 +80,6 @@ enum MainLoader {
         }
         
         if let rawPath = filePath, let fileURL = resolveSceneURL(rawPath) {
-            let isGPU = args.contains("--gpu")
             let importOnly = args.contains("--import-only")
             let importDebug = args.contains("--import-debug")
             let outPath = args.firstIndex(of: "--out").map { args[$0 + 1] } ?? "/tmp/output.png"
@@ -82,7 +87,6 @@ enum MainLoader {
             let samplesOpt = args.firstIndex(of: "--samples").flatMap { Int(args[$0 + 1]) }
             
             print("Starting Headless CLI Render for: \(fileURL.path)")
-            print("GPU Engine: \(isGPU)")
             print("Output Path: \(outPath)")
             print("Import Debug: \(importDebug)")
             if importOnly {
@@ -91,7 +95,6 @@ enum MainLoader {
             
             // Render headlessly
             await runHeadless(sceneURL: fileURL,
-                              isGPU: isGPU,
                               outPath: outPath,
                               samplesOverride: samplesOpt,
                               importOnly: importOnly,
@@ -107,7 +110,6 @@ enum MainLoader {
     }
     
     static func runHeadless(sceneURL: URL,
-                            isGPU: Bool,
                             outPath: String,
                             samplesOverride: Int?,
                             importOnly: Bool,
@@ -192,6 +194,9 @@ enum MainLoader {
             } else if samplerOverrideSetting == "halton" {
                 sampler = HaltonSampler(samplesPerPixel: samplesPerPixel,
                                         fullResolution: simd_int2(Int32(res.x), Int32(res.y)))
+            } else if samplerOverrideSetting == "stratified" {
+                let side = max(1, Int((Float(samplesPerPixel).squareRoot()).rounded(.down)))
+                sampler = StratifiedSampler(xSamples: side, ySamples: max(1, samplesPerPixel / side))
             } else if samplerOverrideSetting == "independent" {
                 sampler = IndependentSampler(samplesPerPixel: samplesPerPixel)
             } else {
@@ -201,8 +206,7 @@ enum MainLoader {
             // Integrator + max depth overrides from settings
             let integratorOverrideSetting = UserDefaults.standard.string(forKey: "integratorOverride") ?? "scene"
             let sceneIntegrator = scene.integratorName.lowercased()
-            let bidirectionalIntegrators = ["bdpt", "mlt", "lightpath"]
-            let mappedIntegrator = bidirectionalIntegrators.contains(sceneIntegrator) ? "sppm" : sceneIntegrator
+            let mappedIntegrator = ["mlt", "lightpath"].contains(sceneIntegrator) ? "sppm" : sceneIntegrator
             let effectiveIntegratorName = (integratorOverrideSetting == "scene") ? mappedIntegrator : integratorOverrideSetting
             if mappedIntegrator != sceneIntegrator {
                 print("Mapping integrator '\(sceneIntegrator)' → 'sppm' (best available for caustic-heavy scenes)")
@@ -212,30 +216,32 @@ enum MainLoader {
             let effectiveMaxDepth = shouldOverrideMaxDepth ? max(maxDepthFromSettings, 1) : scene.maxDepth
 
             let integrator: Integrator
-            if isGPU {
-                do {
-                    if effectiveIntegratorName == "sppm" {
-                        integrator = try SPPMIntegrator(camera: camera,
+            do {
+                if effectiveIntegratorName == "bdpt" {
+                    integrator = BDPTIntegrator(camera: camera,
+                                                sampler: sampler,
+                                                film: film,
+                                                maxDepth: effectiveMaxDepth)
+                    print("Using BDPT Integrator")
+                } else if effectiveIntegratorName == "sppm" {
+                    integrator = try SPPMIntegrator(camera: camera,
+                                                     sampler: sampler,
+                                                     film: film,
+                                                     maxDepth: effectiveMaxDepth,
+                                                     sensorSettings: scene.filmSensorSettings,
+                                                     sppmSettings: scene.sppmSettings)
+                    print("Using SPPM Integrator")
+                } else {
+                    integrator = try WavefrontIntegrator(camera: camera,
                                                          sampler: sampler,
                                                          film: film,
                                                          maxDepth: effectiveMaxDepth,
-                                                         sensorSettings: scene.filmSensorSettings,
-                                                         sppmSettings: scene.sppmSettings)
-                        print("Using SPPM Integrator")
-                    } else {
-                        integrator = try WavefrontIntegrator(camera: camera,
-                                                             sampler: sampler,
-                                                             film: film,
-                                                             maxDepth: effectiveMaxDepth,
-                                                             sensorSettings: scene.filmSensorSettings)
-                    }
-                } catch {
-                    print("A compatible GPU is required.")
-                    print("GPU setup failed: \(error.localizedDescription)")
-                    return
+                                                         sensorSettings: scene.filmSensorSettings)
                 }
-            } else {
-                integrator = SamplerIntegrator(camera: camera, sampler: sampler, film: film, maxDepth: effectiveMaxDepth)
+            } catch {
+                print("A compatible GPU is required.")
+                print("GPU setup failed: \(error.localizedDescription)")
+                return
             }
             
             print("Building Acceleration Structures & Tracing Rays...")

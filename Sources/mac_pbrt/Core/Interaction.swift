@@ -32,6 +32,7 @@ public class SurfaceInteraction {
     public var dvdx: Float = 0
     public var dvdy: Float = 0
     public var bsdf: BSDF?
+    public var areaLight: AreaLight?
     // shape, bssrdf omitted for now
 
     public init(p: Point3f, n: Normal3f, wo: Vector3f, uv: (u: Float, v: Float), 

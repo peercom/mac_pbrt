@@ -436,16 +436,20 @@ private func buildPrimitiveNode(primitive: Primitive, path: String) -> SceneGrap
     }
 
     if let instance = primitive as? InstancePrimitive {
-        let prototype = buildPrimitiveNode(primitive: instance.prototype, path: "\(path).prototype")
+        let summary = summarizePrimitive(instance.prototype)
         return SceneGraphNode(
             id: path,
             title: "Instance Primitive",
             subtitle: "\(type(of: instance.prototype))",
             symbolName: "square.stack.3d.down.right",
             properties: [
-                SceneGraphProperty(key: "InstanceToWorld", value: matrixString(instance.instanceToWorld.m))
+                SceneGraphProperty(key: "InstanceToWorld", value: matrixString(instance.instanceToWorld.m)),
+                SceneGraphProperty(key: "Prototype Kind", value: summary.kind),
+                SceneGraphProperty(key: "Prototype Meshes", value: "\(summary.meshCount)"),
+                SceneGraphProperty(key: "Prototype Triangles", value: "\(summary.triangleCount)"),
+                SceneGraphProperty(key: "Prototype Vertices", value: "\(summary.vertexCount)")
             ],
-            children: [prototype]
+            children: []
         )
     }
 
@@ -457,6 +461,49 @@ private func buildPrimitiveNode(primitive: Primitive, path: String) -> SceneGrap
         properties: [],
         children: []
     )
+}
+
+private func summarizePrimitive(_ primitive: Primitive) -> (kind: String, meshCount: Int, triangleCount: Int, vertexCount: Int) {
+    if let simple = primitive as? SimpleAggregate {
+        return simple.primitives.reduce(
+            (kind: "SimpleAggregate", meshCount: 0, triangleCount: 0, vertexCount: 0)
+        ) { partial, child in
+            let next = summarizePrimitive(child)
+            return (
+                kind: partial.kind,
+                meshCount: partial.meshCount + next.meshCount,
+                triangleCount: partial.triangleCount + next.triangleCount,
+                vertexCount: partial.vertexCount + next.vertexCount
+            )
+        }
+    }
+    if let bvh = primitive as? BVHAccel {
+        return bvh.primitives.reduce(
+            (kind: "BVHAccel", meshCount: 0, triangleCount: 0, vertexCount: 0)
+        ) { partial, child in
+            let next = summarizePrimitive(child)
+            return (
+                kind: partial.kind,
+                meshCount: partial.meshCount + next.meshCount,
+                triangleCount: partial.triangleCount + next.triangleCount,
+                vertexCount: partial.vertexCount + next.vertexCount
+            )
+        }
+    }
+    if let mesh = primitive as? MeshPrimitive {
+        return ("MeshPrimitive", 1, mesh.mesh.nTriangles, mesh.mesh.nVertices)
+    }
+    if let geo = primitive as? GeometricPrimitive {
+        if let tri = geo.shape as? Triangle {
+            return ("GeometricPrimitive", 1, tri.mesh.nTriangles, tri.mesh.nVertices)
+        }
+        return ("GeometricPrimitive", 0, 0, 0)
+    }
+    if let instance = primitive as? InstancePrimitive {
+        let nested = summarizePrimitive(instance.prototype)
+        return ("InstancePrimitive", nested.meshCount, nested.triangleCount, nested.vertexCount)
+    }
+    return ("\(type(of: primitive))", 0, 0, 0)
 }
 
 private func buildShapeNode(shape: Shape, path: String) -> SceneGraphNode {

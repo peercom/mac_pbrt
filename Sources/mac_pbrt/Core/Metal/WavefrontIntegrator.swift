@@ -1056,6 +1056,29 @@ public class WavefrontIntegrator: Integrator {
         return result
     }
 
+    private func loadGPUFloatTextureWithInfo(tex: Texture<Float>, textures: inout [MTLTexture], textureMap: inout [String: Int32], textureLoader: MTKTextureLoader) -> GPUTextureResult {
+        let plain = loadGPUFloatTexture(tex: tex, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
+        var result = GPUTextureResult(index: plain)
+
+        var imgTex: ImageTexture<Float>? = nil
+        if let img = tex as? ImageTexture<Float> {
+            imgTex = img
+        } else if let scaleTex = tex as? ScaleTexture<Float>, let img = scaleTex.tex as? ImageTexture<Float> {
+            imgTex = img
+        }
+        if let img = imgTex, let uvMap = img.mapping as? UVMapping2D {
+            result.uScale = uvMap.su
+            result.vScale = uvMap.sv
+        }
+
+        if let scaleTex = tex as? ScaleTexture<Float> {
+            let dummySI = SurfaceInteraction(p: Point3f(0,0,0), n: Normal3f(0,1,0), wo: Vector3f(0,1,0), uv: (0.5, 0.5), dpdu: Vector3f(0,0,1), dpdv: Vector3f(1,0,0), dndu: Normal3f(0,0,0), dndv: Normal3f(0,0,0), time: 0)
+            result.rgbScale = simd_float3(evaluateFloatOrDefault(scaleTex.scale, si: dummySI, defaultValue: 1.0), 1, 1)
+        }
+
+        return result
+    }
+
     // MARK: - Texture Compression & Downscaling
 
     /// Max texture dimension (0 = unlimited).
@@ -1375,12 +1398,19 @@ public class WavefrontIntegrator: Integrator {
             let subIdx1 = encodeGPUMaterialIndex(mix.m1, emission: .zero, gpuMaterials: &gpuMaterials, materialMap: &materialMap, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
             let subIdx2 = encodeGPUMaterialIndex(mix.m2, emission: .zero, gpuMaterials: &gpuMaterials, materialMap: &materialMap, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
             let amount = min(max(evaluateFloatOrDefault(mix.amount, si: dummySI, defaultValue: 0.5), 0.0), 1.0)
+            let amountTexInfo = loadGPUFloatTextureWithInfo(tex: mix.amount, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
+            let amountTexIndex = amountTexInfo.index
+            let encodedAmountTexIndex = Float(bitPattern: UInt32(bitPattern: amountTexIndex))
             // Fill in the reserved slot with actual sub-material indices
             gpuMaterials[Int(matIdx)] = GPU_Material(albedo: .zero, type: 9,
                 albedoTexIndex: subIdx1,
                 roughness: simd_float2(amount, 0),
+                sigmaA: simd_float3(encodedAmountTexIndex, 0, 0),
                 bumpTexIndex: subIdx2,
-                alphaTexIndex: alphaTexIdx)
+                alphaTexIndex: alphaTexIdx,
+                texUScale: amountTexInfo.uScale,
+                texVScale: amountTexInfo.vScale,
+                texScaleR: amountTexInfo.rgbScale.x)
             return matIdx
         }
 
@@ -3330,6 +3360,9 @@ public class WavefrontIntegrator: Integrator {
                     compactHitsEncoder.setBytes(&sampleIdx, length: MemoryLayout<UInt32>.size, index: 19)
                     compactHitsEncoder.setBuffer(measuredHitIndexBuffer, offset: 0, index: 20)
                     compactHitsEncoder.setBuffer(measuredHitCountBuffer, offset: 0, index: 21)
+                    if !self.textures.isEmpty {
+                        compactHitsEncoder.setTextures(self.textures, range: 0..<min(self.textures.count, 127))
+                    }
                     let compactHitThreads = MTLSize(width: nPixels, height: 1, depth: 1)
                     let compactHitTgWidth = max(1, min(compactHitsThreadsPerThreadgroupWidth, nPixels))
                     let compactHitThreadgroup = MTLSize(width: compactHitTgWidth, height: 1, depth: 1)

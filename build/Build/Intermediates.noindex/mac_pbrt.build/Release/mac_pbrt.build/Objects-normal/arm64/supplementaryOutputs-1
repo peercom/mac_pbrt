@@ -1,0 +1,12 @@
+{
+  "/Users/holgervonameln/Projects/mac_pbrt/Sources/mac_pbrt/Core/AdvancedMaterials.swift" : {
+    "abi-baseline-json" : "/Users/holgervonameln/Projects/mac_pbrt/build/Build/Intermediates.noindex/mac_pbrt.build/Release/mac_pbrt.build/Objects-normal/arm64/mac_pbrt.abi.json",
+    "const-values" : "/Users/holgervonameln/Projects/mac_pbrt/build/Build/Intermediates.noindex/mac_pbrt.build/Release/mac_pbrt.build/Objects-normal/arm64/mac_pbrt-primary.swiftconstvalues",
+    "dependencies" : "/Users/holgervonameln/Projects/mac_pbrt/build/Build/Intermediates.noindex/mac_pbrt.build/Release/mac_pbrt.build/Objects-normal/arm64/mac_pbrt-primary.d",
+    "diagnostics" : "/Users/holgervonameln/Projects/mac_pbrt/build/Build/Intermediates.noindex/mac_pbrt.build/Release/mac_pbrt.build/Objects-normal/arm64/mac_pbrt-primary.dia",
+    "objc-header" : "/Users/holgervonameln/Projects/mac_pbrt/build/Build/Intermediates.noindex/mac_pbrt.build/Release/mac_pbrt.build/Objects-normal/arm64/mac_pbrt-Swift.h",
+    "swiftdoc" : "/Users/holgervonameln/Projects/mac_pbrt/build/Build/Intermediates.noindex/mac_pbrt.build/Release/mac_pbrt.build/Objects-normal/arm64/mac_pbrt.swiftdoc",
+    "swiftmodule" : "/Users/holgervonameln/Projects/mac_pbrt/build/Build/Intermediates.noindex/mac_pbrt.build/Release/mac_pbrt.build/Objects-normal/arm64/mac_pbrt.swiftmodule",
+    "swiftsourceinfo" : "/Users/holgervonameln/Projects/mac_pbrt/build/Build/Intermediates.noindex/mac_pbrt.build/Release/mac_pbrt.build/Objects-normal/arm64/mac_pbrt.swiftsourceinfo"
+  }
+}

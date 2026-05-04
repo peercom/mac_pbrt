@@ -4,7 +4,8 @@ import XCTest
 final class QuadricBVHTests: XCTestCase {
     func testQuadricBVH() throws {
         let id = Transform()
-        let m = MatteMaterial(kd: ConstantTexture(value: Spectrumf(constant: 0.5)))
+        let m = MatteMaterial(kd: ConstantTexture(value: Spectrumf(constant: 0.5)),
+                              sigma: ConstantTexture(value: 0.0))
         
         let cyl = Cylinder(objectToWorld: id, worldToObject: id, reverseOrientation: false, radius: 0.5, zMin: -1.0, zMax: 1.0, phiMax: 360)
         let p1 = GeometricPrimitive(shape: cyl, material: m, areaLight: nil)

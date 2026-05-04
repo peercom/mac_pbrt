@@ -8,7 +8,6 @@ struct RayLoomToolbar: View {
 
     @Binding var samples: Int
     @Binding var maxDepth: Int
-    @Binding var renderEngine: String
     @Binding var denoiserEnabled: Bool
     @Binding var useACES: Bool
     @Binding var exposure: Double
@@ -26,7 +25,7 @@ struct RayLoomToolbar: View {
     }
 
     private var canRender: Bool {
-        hasScene && !isActive && (isGPUCompatible || renderEngine != "GPU") && hasSceneAccess
+        hasScene && !isActive && isGPUCompatible && hasSceneAccess
     }
 
     var body: some View {
@@ -134,18 +133,10 @@ struct RayLoomToolbar: View {
                     .disabled(isActive)
             }
 
-            Picker("", selection: $renderEngine) {
-                Text("GPU").tag("GPU")
-                Text("CPU").tag("CPU")
-            }
-            .pickerStyle(.segmented)
-            .frame(width: 80)
-            .disabled(isActive)
-
             Toggle("Denoise", isOn: $denoiserEnabled)
                 .toggleStyle(.checkbox)
                 .font(.system(size: 11))
-                .disabled(isActive || renderEngine != "GPU")
+                .disabled(isActive)
         }
     }
 

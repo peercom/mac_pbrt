@@ -1,0 +1,5 @@
+dependencies: \
+  /Users/holgervonameln/Projects/mac_pbrt/Sources/mac_pbrt/Shaders/Kernels.metal \
+  /private/var/run/com.apple.security.cryptexd/mnt/com.apple.MobileAsset.MetalToolchain-v17.3.7003.10.n9fKAs/Metal.xctoolchain/usr/metal/32023/lib/clang/32023.864/include/metal/module.modulemap \
+  /Users/holgervonameln/Projects/mac_pbrt/Sources/mac_pbrt/Shaders/ShaderTypes.h \
+  /Users/holgervonameln/Projects/mac_pbrt/Sources/mac_pbrt/Shaders/CIETables.metalh

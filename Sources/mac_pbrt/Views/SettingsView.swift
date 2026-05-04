@@ -36,7 +36,6 @@ struct SettingsView: View {
 // MARK: - Rendering
 
 struct RenderingSettingsView: View {
-    @AppStorage("renderEngine") private var renderEngine = "GPU"
     @AppStorage("integratorOverride") private var integratorOverride = "scene"
     @AppStorage("overrideMaxDepth") private var overrideMaxDepth = false
     @AppStorage("maxDepth") private var maxDepth: Int = 5
@@ -44,12 +43,6 @@ struct RenderingSettingsView: View {
 
     var body: some View {
         Form {
-            Picker("Engine:", selection: $renderEngine) {
-                Text("CPU").tag("CPU")
-                Text("GPU (Metal)").tag("GPU")
-            }
-            .pickerStyle(.menu)
-
             Picker("Integrator:", selection: $integratorOverride) {
                 Text("Use Scene Default").tag("scene")
                 Text("Path Tracer (GPU)").tag("path")

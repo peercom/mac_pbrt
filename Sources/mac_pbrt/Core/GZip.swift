@@ -17,7 +17,7 @@ enum GZipError: LocalizedError {
 
 func loadDataFromPossiblyGzippedFile(_ url: URL) throws -> Data {
     guard url.pathExtension.lowercased() == "gz" else {
-        return try Data(contentsOf: url)
+        return try Data(contentsOf: url, options: .mappedIfSafe)
     }
     return try decompressGZipFile(at: url)
 }

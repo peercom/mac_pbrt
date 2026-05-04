@@ -1,7 +1,7 @@
 import SceneKit
 import simd
 
-struct SceneKitPreviewResult {
+struct SceneKitPreviewResult: @unchecked Sendable {
     let scene: SCNScene
     let cameraNode: SCNNode?
 }

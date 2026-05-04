@@ -14,8 +14,9 @@ public enum PBRTToken: Equatable {
 // MARK: - Lexer
 
 public class PBRTLexer {
-    private let bytes: [UInt8]
+    private let bytes: Data
     private var pos: Int = 0
+    private var numberScratch: [CChar] = Array(repeating: 0, count: 64)
     /// Base URL for resolving Include directives with relative paths
     public let baseURL: URL?
 
@@ -41,13 +42,12 @@ public class PBRTLexer {
     public  static let quoteByte:    UInt8 = 0x22
 
     public init(string: String) {
-        self.bytes = Array(string.utf8)
+        self.bytes = Data(string.utf8)
         self.baseURL = nil
     }
 
     public init(contentsOf url: URL) throws {
-        let data = try loadDataFromPossiblyGzippedFile(url)
-        self.bytes = Array(data)
+        self.bytes = try loadDataFromPossiblyGzippedFile(url)
         self.baseURL = url
     }
 
@@ -185,21 +185,23 @@ public class PBRTLexer {
         }
         let len = pos - start
         guard len > 0 else { return nil }
-        // Use strtof directly on the byte buffer to avoid String allocation
-        return bytes[start..<pos].withContiguousStorageIfAvailable { buf -> Float? in
-            // We need a null-terminated buffer for strtof
-            let tmp = UnsafeMutablePointer<CChar>.allocate(capacity: len + 1)
-            defer { tmp.deallocate() }
-            for i in 0..<len {
-                tmp[i] = CChar(bitPattern: buf[i])
-            }
-            tmp[len] = 0
-            var end: UnsafeMutablePointer<CChar>? = nil
-            let result = strtof(tmp, &end)
-            // Check that strtof consumed something
-            guard let endPtr = end, endPtr != tmp else { return nil }
+        if numberScratch.count < len + 1 {
+            numberScratch = Array(repeating: 0, count: max(len + 1, numberScratch.count * 2))
+        }
+        for i in 0..<len {
+            numberScratch[i] = CChar(bitPattern: bytes[start + i])
+        }
+        numberScratch[len] = 0
+
+        var end: UnsafeMutablePointer<CChar>? = nil
+        let result = numberScratch.withUnsafeMutableBufferPointer { buf -> Float in
+            strtof(buf.baseAddress!, &end)
+        }
+        guard let endPtr = end else { return nil }
+        return numberScratch.withUnsafeMutableBufferPointer { buf -> Float? in
+            guard endPtr != buf.baseAddress else { return nil }
             return result
-        } ?? nil
+        }
     }
 
     private func readUnquoted() -> String {
@@ -572,15 +574,7 @@ public class PBRTParser {
             
         case "ObjectInstance":
             let name = parseString()
-            if let primitives = builder.instancedPrimitives[name] {
-                // Determine whether it's a single primitive or multiple
-                let prototype: Primitive
-                if primitives.count == 1 {
-                    prototype = primitives[0]
-                } else {
-                    prototype = BVHAccel(primitives: primitives)
-                }
-                
+            if let prototype = builder.instancePrototype(named: name) {
                 let instance = InstancePrimitive(prototype: prototype, instanceToWorld: state.graphicsState.currentTransform)
                 builder.primitives.append(instance)
             } else {

@@ -45,8 +45,13 @@ public struct LambertianReflection: BxDF {
     }
 
     public func sample_f(wo: Vector3f, u: (x: Float, y: Float)) -> (f: Spectrumf, wi: Vector3f, pdf: Float)? {
-        // Uniform hemisphere sampling placeholder (returning nil disables diffuse path tracing for now)
-        return nil
+        var wi = cosineSampleHemisphere(u)
+        if wo.z < 0 {
+            wi.z *= -1
+        }
+        let pdf = self.pdf(wo: wo, wi: wi)
+        if pdf == 0 { return nil }
+        return (f(wo: wo, wi: wi), wi, pdf)
     }
 }
 
@@ -91,8 +96,13 @@ public struct OrenNayar: BxDF {
     }
 
     public func sample_f(wo: Vector3f, u: (x: Float, y: Float)) -> (f: Spectrumf, wi: Vector3f, pdf: Float)? {
-        // Uniform hemisphere sampling placeholder (returning nil disables diffuse path tracing for now)
-        return nil
+        var wi = cosineSampleHemisphere(u)
+        if wo.z < 0 {
+            wi.z *= -1
+        }
+        let pdf = self.pdf(wo: wo, wi: wi)
+        if pdf == 0 { return nil }
+        return (f(wo: wo, wi: wi), wi, pdf)
     }
 }
 
@@ -303,4 +313,3 @@ public class MixMaterial: Material {
         si.bsdf = mixedBSDF
     }
 }
-

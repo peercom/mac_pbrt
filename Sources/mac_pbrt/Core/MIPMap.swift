@@ -5,6 +5,11 @@ public enum ImageWrapMode {
     case repeatMode, black, clamp
 }
 
+public enum ImageTextureChannel: String {
+    case red
+    case alpha
+}
+
 nonisolated(unsafe) fileprivate var mipmapCacheQueue = DispatchQueue(label: "MIPMapCacheQueue")
 nonisolated(unsafe) fileprivate var mipmapDataCache: [String: Any] = [:]
 nonisolated(unsafe) fileprivate var mipmapResCache: [String: (width: Int, height: Int)] = [:]
@@ -27,21 +32,24 @@ public class MIPMap<T> {
     private var isLoaded = false
     public let filename: String
     public let scale: Float
+    public let cacheTag: String
     private let convert: (Spectrumf) -> T
 
-    public init(filename: String, wrapMode: ImageWrapMode = .repeatMode, scale: Float = 1.0, convert: @escaping (Spectrumf) -> T) {
+    public init(filename: String, wrapMode: ImageWrapMode = .repeatMode, scale: Float = 1.0, cacheTag: String = "", convert: @escaping (Spectrumf) -> T) {
         self.filename = filename
         self.wrapMode = wrapMode
         self.scale = scale
+        self.cacheTag = cacheTag
         self.convert = convert
         self.fallback = convert(Spectrumf(constant: 0))
     }
 
     /// Initialize a MIPMap with pre-loaded pixel data (used by LoomReader).
-    public init(data: [T], width: Int, height: Int, wrapMode: ImageWrapMode = .repeatMode, filename: String = "", scale: Float = 1.0, convert: @escaping (Spectrumf) -> T) {
+    public init(data: [T], width: Int, height: Int, wrapMode: ImageWrapMode = .repeatMode, filename: String = "", scale: Float = 1.0, cacheTag: String = "", convert: @escaping (Spectrumf) -> T) {
         self.filename = filename
         self.wrapMode = wrapMode
         self.scale = scale
+        self.cacheTag = cacheTag
         self.convert = convert
         self.fallback = convert(Spectrumf(constant: 0))
         self.data = data
@@ -54,7 +62,7 @@ public class MIPMap<T> {
         // Set flag first to avoid re-entry
         isLoaded = true
 
-        let cacheKey = "\(filename)_\(scale)_\(T.self)"
+        let cacheKey = "\(filename)_\(scale)_\(cacheTag)_\(T.self)"
         var loadedFromCache = false
         mipmapCacheQueue.sync {
             if let cachedData = mipmapDataCache[cacheKey] as? [T], let cachedRes = mipmapResCache[cacheKey] {
@@ -101,8 +109,9 @@ public class MIPMap<T> {
                 let r = Float(ptr[i]) / 255.0
                 let g = (bytesPerPixel > 1) ? Float(ptr[i+1]) / 255.0 : r
                 let b = (bytesPerPixel > 2) ? Float(ptr[i+2]) / 255.0 : r
+                let a = (bytesPerPixel > 3) ? Float(ptr[i+3]) / 255.0 : 1.0
 
-                let spec = Spectrumf(values: [r * scale, g * scale, b * scale, 1.0])
+                let spec = Spectrumf(values: [r * scale, g * scale, b * scale, a])
                 texData.append(convert(spec))
             }
         }
@@ -144,19 +153,22 @@ public class ImageTexture<T>: Texture<T> {
     public let filename: String
     public let mapping: TextureMapping2D
     public let mipmap: MIPMap<T>
+    public let channelHint: ImageTextureChannel
 
-    public init(mapping: TextureMapping2D, filename: String, wrapMode: ImageWrapMode = .repeatMode, scale: Float = 1.0, convert: @escaping (Spectrumf) -> T) {
+    public init(mapping: TextureMapping2D, filename: String, wrapMode: ImageWrapMode = .repeatMode, scale: Float = 1.0, channelHint: ImageTextureChannel = .red, convert: @escaping (Spectrumf) -> T) {
         self.filename = filename
         self.mapping = mapping
-        self.mipmap = MIPMap(filename: filename, wrapMode: wrapMode, scale: scale, convert: convert)
+        self.channelHint = channelHint
+        self.mipmap = MIPMap(filename: filename, wrapMode: wrapMode, scale: scale, cacheTag: channelHint.rawValue, convert: convert)
         super.init()
     }
 
     /// Initialize with a pre-loaded MIPMap (used by LoomReader).
-    public init(mapping: TextureMapping2D, mipmap: MIPMap<T>, filename: String) {
+    public init(mapping: TextureMapping2D, mipmap: MIPMap<T>, filename: String, channelHint: ImageTextureChannel = .red) {
         self.filename = filename
         self.mapping = mapping
         self.mipmap = mipmap
+        self.channelHint = channelHint
         super.init()
     }
 
