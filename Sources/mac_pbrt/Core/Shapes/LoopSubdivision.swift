@@ -182,7 +182,7 @@ private func weightBoundary(_ vert: SDVertex, _ beta: Float) -> Point3f {
 // MARK: - Main Loop Subdivision Function
 
 func loopSubdivide(nLevels: Int, indices: [Int], points: [Point3f],
-                   objectToWorld: Transform, reverseOrientation: Bool) -> TriangleMesh {
+                   reverseOrientation: Bool) -> TriangleMesh {
     // 1. Build initial mesh topology
     let nVertices = points.count
     let nFaces = indices.count / 3
@@ -443,13 +443,8 @@ func loopSubdivide(nLevels: Int, indices: [Int], points: [Point3f],
         }
     }
 
-    // 6. Apply objectToWorld transform
-    for i in 0..<pLimit.count {
-        pLimit[i] = objectToWorld.apply(pLimit[i])
-        ns[i] = objectToWorld.apply(ns[i]).normalized()
-    }
-
-    // 7. Build triangle index array
+    // 6. Build triangle index array. The mesh remains in object space; MeshPrimitive
+    // and the GPU instance transform apply ObjectToWorld once, matching trianglemesh.
     let nTris = currentFaces.count
     var triIndices = [Int]()
     triIndices.reserveCapacity(nTris * 3)

@@ -200,16 +200,18 @@ Quick reference for domain-specific abbreviations, variable names, and rendering
 |------|-----------|
 | **PLY** | Polygon File Format — common mesh file format. Parsed in `SceneBuilder`. |
 | **bilinearmesh** | Bilinear patch mesh — tessellated to triangles during scene building. |
-| **tessellation** | Subdividing analytic shapes (cone, hyperboloid, paraboloid) or bilinear patches into triangle meshes for GPU ray tracing. |
+| **tessellation** | Subdividing curved/patch geometry such as curves, bilinear patches, loop subdivision, NURBS, and legacy quadrics into triangle meshes for GPU ray tracing. |
 | **bump map** | Height-map texture used to perturb surface normals for apparent detail without changing geometry. `GPU_Material.bumpTexIndex`, `bumpScale`. Applied in Metal material shade queues and GPU SPPM visible-point/photon passes via finite-difference normal perturbation. |
 | **normal map** | Tangent-space RGB texture used to perturb the shading normal directly. PBRT `normalmap` material parameters upload to `GPU_Material.normalTexIndex` and are applied before height-map bump mapping in Metal material shade queues and GPU SPPM visible-point/photon passes. |
 | **cropwindow** | PBRT film parameter with normalized `[xMin xMax yMin yMax]` bounds. The app stores cropped output while offsetting CPU/GPU camera samples into the full camera raster. |
 | **diagonal** | PBRT film parameter for the physical film diagonal, in millimeters. Parsed into `FilmSettings.diagonal` and passed to runtime `Film` construction. |
 | **screenwindow** | PBRT projective-camera parameter `[xMin xMax yMin yMax]` that maps raster coordinates to screen space before camera projection. Perspective and orthographic cameras parse it; omitted values use PBRT's aspect-ratio default. |
 | **CoordinateSystem / CoordSysTransform** | PBRT directives for saving and restoring named transforms. The parser stores user-defined coordinate systems plus built-in `world` and `camera` transforms. |
+| **ActiveTransform** | PBRT directive selecting whether following transform operations edit the start-time transform, end-time transform, or both. Parser state tracks both; current static render paths use the start-time transform. |
 | **medium queue** | GPU wavefront stage that processes rays traveling through participating media before surface or escaped-ray shading. It samples transmittance/scatter events, updates throughput, emits phase-scattered continuation rays, and now carries finite homogeneous transmittance into queued surface shadow accumulation. |
+| **rgbgrid** | PBRT medium with RGB-valued sigma grids. The wavefront GPU path supports non-emissive `sigma_a`/`sigma_s` grids via 3D RGB textures; `Le` emission-grid and SPPM scattering parity remain open. |
 | **displacement** | Actual geometric deformation by a texture. `Material.displacement` — not yet implemented on GPU. |
-| **NURBS** | Non-Uniform Rational B-Splines — not implemented. |
+| **NURBS** | Non-Uniform Rational B-Splines — tessellated to triangle meshes at scene build time; current parser support is partial for homogeneous `Pw` syntax. |
 | **phiMax** | Maximum azimuthal sweep angle for revolution surfaces (sphere, cylinder, disk, cone, etc.). `GPU_AnalyticShape.phiMax`. |
 | **zMin / zMax** | Axial extent clipping for revolution surfaces. `GPU_AnalyticShape.zMin`, `zMax`. |
 | **dpdu / dpdv** | Partial derivatives of surface position with respect to UV parameters. Used for shading frame construction and bump mapping. |
@@ -253,7 +255,7 @@ Quick reference for domain-specific abbreviations, variable names, and rendering
 | **compact_surface_hits** | Sort surface hits by material type for coherent shading dispatch. |
 | **compact_medium_rays** | Compact rays currently inside a participating medium. |
 | **process_medium_rays_queued** | Delta tracking, scattering/absorption, and volumetric NEE inside media. |
-| **trace_shadow_rays_queued** | Test shadow ray visibility against acceleration structures, including triangle alpha-cutout texture checks for queued direct-light shadows. |
+| **trace_shadow_rays_queued** | Test shadow ray visibility against acceleration structures, including triangle alpha-cutout texture checks and analytic-shape candidate tests for queued direct-light shadows. |
 | **accumulate_shadow_contributions_queued** | Add unblocked shadow ray lighting contributions to the film. |
 | **GPU_Ray** | Per-ray state struct: origin, direction, throughput, wavelengths, medium index, MIS weights, flags. `ShaderTypes.h` / `GPUTypes.swift`. |
 | **GPU_Material** | Packed material descriptor: type, albedo, roughness, eta, k, emission, bump/alpha texture indices. |

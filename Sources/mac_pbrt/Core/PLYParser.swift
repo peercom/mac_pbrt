@@ -440,7 +440,8 @@ public class PLYParser {
             vertexIndices: indices,
             p: vertices,
             n: normals,
-            uv: uvs
+            uv: uvs,
+            reverseOrientation: reverseOrientation
         )
     }
 }

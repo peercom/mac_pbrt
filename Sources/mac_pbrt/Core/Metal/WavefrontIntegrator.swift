@@ -2160,6 +2160,63 @@ public class WavefrontIntegrator: Integrator {
                 print("  worldToMedium col3=\(m.worldToMedium.columns.3)")
                 print("  GPU_Medium type=\(m.type), densityTexIdx=\(m.densityTexIndex)")
                 print("  MemoryLayout<GPU_Medium>.size=\(MemoryLayout<GPU_Medium>.size), stride=\(MemoryLayout<GPU_Medium>.stride)")
+            } else if let rgm = medium as? RGBGridMedium {
+                func makeRGBGridTexture(_ values: [Spectrumf], label: String) -> MTLTexture? {
+                    let texDesc = MTLTextureDescriptor()
+                    texDesc.textureType = .type3D
+                    texDesc.pixelFormat = .rgba32Float
+                    texDesc.width = rgm.nx
+                    texDesc.height = rgm.ny
+                    texDesc.depth = rgm.nz
+                    texDesc.usage = [.shaderRead]
+                    texDesc.storageMode = .shared
+                    guard let tex = context.device.makeTexture(descriptor: texDesc) else {
+                        print("Failed to create 3D \(label) texture for rgbgrid medium '\(name)'")
+                        return nil
+                    }
+                    let packed = values.map { s -> simd_float4 in
+                        let v = s.toSIMD3()
+                        return simd_float4(v.x, v.y, v.z, 0)
+                    }
+                    let region = MTLRegion(origin: MTLOrigin(x: 0, y: 0, z: 0),
+                                           size: MTLSize(width: rgm.nx, height: rgm.ny, depth: rgm.nz))
+                    packed.withUnsafeBufferPointer { ptr in
+                        tex.replace(region: region, mipmapLevel: 0, slice: 0,
+                                    withBytes: ptr.baseAddress!,
+                                    bytesPerRow: rgm.nx * MemoryLayout<simd_float4>.stride,
+                                    bytesPerImage: rgm.nx * rgm.ny * MemoryLayout<simd_float4>.stride)
+                    }
+                    MemoryTracker.shared.track("MTLTexture.rgbgrid.\(label)", bytes: packed.count * MemoryLayout<simd_float4>.stride)
+                    return tex
+                }
+
+                guard let sigmaATex = makeRGBGridTexture(rgm.sigmaAGrid, label: "sigmaA"),
+                      let sigmaSTex = makeRGBGridTexture(rgm.sigmaSGrid, label: "sigmaS") else {
+                    gpuMedia.append(GPU_Medium())
+                    continue
+                }
+                let sigmaATexIndex = Int32(densityTextures.count)
+                densityTextures.append(sigmaATex)
+                let sigmaSTexIndex = Int32(densityTextures.count)
+                densityTextures.append(sigmaSTex)
+
+                var m = GPU_Medium()
+                m.sigma_a = .zero
+                m.sigma_s = .zero
+                m.g = rgm.g
+                m.type = 2
+                m.densityTexIndex = sigmaATexIndex
+                m.pad2 = sigmaSTexIndex
+                m.maxDensity = rgm.maxSigmaT
+                m.scale = rgm.scale
+                m.worldToMedium = rgm.worldToMedium
+                let byteOffset = allMajorantData.count * MemoryLayout<Float>.stride
+                m.majorantGridBufferOffset = Int32(byteOffset)
+                m.majorantRes = simd_int3(Int32(rgm.majorantRes.0), Int32(rgm.majorantRes.1), Int32(rgm.majorantRes.2))
+                allMajorantData.append(contentsOf: rgm.majorantGrid)
+                gpuMedia.append(m)
+                print("[RGBGridMedium] '\(name)': \(rgm.nx)x\(rgm.ny)x\(rgm.nz), majorant grid \(rgm.majorantRes.0)x\(rgm.majorantRes.1)x\(rgm.majorantRes.2)")
+                print("  maxSigmaT=\(rgm.maxSigmaT), scale=\(rgm.scale), sigmaAtex=\(sigmaATexIndex), sigmaStex=\(sigmaSTexIndex)")
             }
         }
         // Create a dummy 1x1x1 3D texture for unused density texture slots

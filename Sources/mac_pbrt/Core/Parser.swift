@@ -465,7 +465,8 @@ public class PBRTParser {
             
         case "WorldBegin":
             inWorldBlock = true
-            state.graphicsState.currentTransform = Transform()
+            state.setActiveTransform("all")
+            state.resetTransform()
             state.namedCoordinateSystems["world"] = Transform()
             
         // World Block
@@ -539,7 +540,7 @@ public class PBRTParser {
             // pbrt file format stores matrices column-major; transpose to row-major
             var mt = [[Float]](repeating: [Float](repeating: 0, count: 4), count: 4)
             for r in 0..<4 { for c in 0..<4 { mt[r][c] = m[c][r] } }
-            state.graphicsState.currentTransform = Transform(Matrix4x4(mt))
+            state.setTransform(Transform(Matrix4x4(mt)))
 
         // File Include
         case "Include":
@@ -659,12 +660,25 @@ public class PBRTParser {
             let params = parseParamList()
             builder.makeIntegrator(name: name, params: params)
             
-        case "ColorSpace", "ActiveTransform":
+        case "ColorSpace":
             var name = ""
             if let next = lexer.peekToken(), case .string = next {
                 name = parseString()
             }
             builder.warnUnimplemented("\(directive) '\(name)'")
+
+        case "ActiveTransform":
+            var name = ""
+            if let next = lexer.peekToken(), case .string = next {
+                name = parseString()
+            }
+            state.setActiveTransform(name)
+
+        case "TransformTimes":
+            let start = parseFloat()
+            let end = parseFloat()
+            state.shutterOpen = start
+            state.shutterClose = end
             
         case "CoordinateSystem":
             var name = ""
@@ -681,17 +695,17 @@ public class PBRTParser {
                 name = parseString()
             }
             if name == "world" {
-                state.graphicsState.currentTransform = Transform()
+                state.resetTransform()
             } else if name == "camera" {
-                state.graphicsState.currentTransform = state.cameraTransform
+                state.setTransform(state.cameraTransform)
             } else if let transform = state.namedCoordinateSystems[name] {
-                state.graphicsState.currentTransform = transform
+                state.setTransform(transform)
             } else {
                 builder.warnUnimplemented("\(directive) '\(name)'")
             }
             
         case "Identity":
-            state.graphicsState.currentTransform = Transform()
+            state.resetTransform()
             
         case "ReverseOrientation":
             state.graphicsState.reverseOrientation.toggle()
@@ -781,11 +795,21 @@ public class PBRTParser {
                 let boolStr = parseString()
                 params[name] = (boolStr == "true")
             case "color", "rgb":
-                // Color always reads 3 floats (optionally bracketed)
-                let r = parseFloat()
-                let g = parseFloat()
-                let b = parseFloat()
-                params[name] = Spectrumf(values: [r, g, b, 1.0])
+                if isArray {
+                    var vals: [Spectrumf] = []
+                    while lexer.peekByte() != PBRTLexer.rbracketByte {
+                        let r = parseFloat()
+                        let g = parseFloat()
+                        let b = parseFloat()
+                        vals.append(Spectrumf(values: [r, g, b, 1.0]))
+                    }
+                    params[name] = vals.count == 1 ? vals[0] : vals
+                } else {
+                    let r = parseFloat()
+                    let g = parseFloat()
+                    let b = parseFloat()
+                    params[name] = Spectrumf(values: [r, g, b, 1.0])
+                }
             case "point", "point3": // Point3
                 if isArray {
                     var vals: [Point3f] = []

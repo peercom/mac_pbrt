@@ -1,6 +1,6 @@
 ## PBRT-v4 GPU Parity Audit (First Principles)
 
-**Current Parity Estimate: ~88%**
+**Current Parity Estimate: ~85%**
 *(Continually updated based on completed tracking items versus reference PBRT-v4)*
 
 Last updated: May 4, 2026
@@ -10,18 +10,21 @@ Method: Fresh source comparison (no assumptions from prior change lists).
 ## Executive Summary
 Parity has improved significantly in spectral handling, direct-light MIS contracts, and coated/dielectric behavior.
 The GPU path now has:
-- exactly PBRT-compliant LightSampler PMF construction and contextual spatial weighting (`CompactLightBounds::Importance`).
-- fully PBRT-compliant LayeredBxDF evaluation, sampling, and PDF generation for `coateddiffuse` materials via 1D random walks,
+- PBRT-aligned light power PMF construction plus contextual spatial weighting based on the `CompactLightBounds::Importance` contract. Source comparison shows this is a native Metal approximation of PBRT's `PowerLightSampler`/`ExhaustiveLightSampler`/bucket semantics, not a byte-for-byte port of every PBRT light-sampler backend.
+- PBRT-style LayeredBxDF evaluation, sampling, and PDF generation for `coateddiffuse` materials via 1D random walks,
 - PBRT-based sensor curve/runtime plumbing (including named sensor curves loaded from PBRT tables).
 - spectral measured-BSDF evaluation for `_spec.bsdf` data: the loader preserves measured spectra and the Metal path evaluates the tabulated BRDF at the active wavelength packet instead of baking to RGB first.
 - per-hit GPU mix-material amount texture sampling; spatially varying `mix` amounts are no longer frozen at material-build time.
 - GPU tangent-space normal-map support for PBRT material `normalmap` parameters, applied in Metal material shade queues and GPU SPPM visible-point/photon passes before existing height-map bump perturbation.
-- GPU queued shadow visibility honors PBRT alpha-cutout textures, so masked triangles no longer cast fully opaque direct-light shadows.
+- GPU shadow visibility honors PBRT alpha-cutout textures in queued, inline fallback, and GPU SPPM visible-point direct-light paths for triangle geometry, so masked triangles no longer cast fully opaque direct-light shadows.
+- PBRT `ActiveTransform` and `TransformTimes` are honored during parsing with distinct start/end transform tracks; static render paths use the start-time transform while full per-ray motion blur remains open.
 - PBRT film `cropwindow` support across CPU integrators, GPU wavefront, and GPU SPPM: output buffers are cropped while camera rays still use full-raster coordinates.
 - PBRT film `filename` and physical `diagonal` metadata is parsed, stored on scenes, preserved in `.loom`, and used by runtime `Film` construction.
 - PBRT projective camera `screenwindow` parsing plus PBRT default screen-window behavior for both landscape and portrait film aspect ratios.
 - PBRT v4 `Filter` directives are accepted for all implemented filter kernels, alongside the older `PixelFilter` spelling.
 - PBRT named coordinate-system directives are honored: `CoordinateSystem` snapshots current transforms and `CoordSysTransform` restores named transforms, including `world` and `camera`.
+- PBRT orientation state is propagated through triangle, bilinear, PLY, and loop-subdivision meshes: `ReverseOrientation` flips mesh winding/normals, and loop subdivision now leaves tessellated vertices in object space so CPU/GPU instance transforms are applied exactly once.
+- PBRT `Shape "nurbs"` now has a scene-build tessellation path, including non-rational `P`, `P` + `weights`, and `point3 Pw` fallback control data, so NURBS geometry reaches the same CPU/GPU triangle-mesh pipeline as other tessellated shapes. The PBRT parser path still lacks `point4` parameter parsing, so true homogeneous `Pw` syntax is not fully source-equivalent.
 - a GPU SPPM implementation used directly for `Integrator "sppm"` scenes and as the best-available fallback for requested `mlt` and `lightpath` scenes.
 - a CPU Ambient Occlusion integrator used directly for requested `Integrator "ambientocclusion"` scenes, preserving `cossample` and `maxdistance`.
 - a CPU SimplePath integrator used directly for requested `Integrator "simplepath"` scenes, preserving `samplelights` and `samplebsdf`.
@@ -32,29 +35,31 @@ However, the renderer is still not PBRT-wavefront-equivalent in several high-imp
 Largest remaining image-impact gaps are now:
 1. Requested `mlt` and `lightpath` integrators are not implemented; they are mapped to GPU SPPM. Requested `bdpt` now runs a dedicated CPU bidirectional integrator, but it is not yet PBRT-exact for camera endpoint PDFs, media vertices, and all PBRT light endpoint PDF APIs.
 2. SPPM is implemented, but its photon launch/default-radius/light handling is not reference-equivalent in all cases.
-3. Media and subsurface transport still diverge from PBRT's dedicated wavefront medium/BSSRDF queues.
-4. Some light/area-light cases and exact mixed-BSDF material semantics still use approximations or host-side simplifications.
+3. Media and subsurface transport still diverge from PBRT's dedicated wavefront medium/BSSRDF queues; non-emissive PBRT `rgbgrid` sigma grids now work in the GPU wavefront medium path, while `Le` emission-grid and SPPM RGB-grid parity remain open.
+4. Some light/area-light cases, contextual light-sampler behavior, and exact mixed-BSDF material semantics still use approximations or host-side simplifications.
 
 ## Detailed Deviations (Ordered by Visual Impact)
 
-### [COMPLETED] P0-5. Light PMF Construction
-- **Status: Complete.** Replaced the heuristic global light PMF proxies and ad-hoc contextual spatial importance with an exact port of PBRT-v4's `ExhaustiveLightSampler` and `PowerLightSampler` mathematical models (`CompactLightBounds::Importance`).
+### [IMPROVED] P0-5. Light PMF Construction
+- **Status: Implemented with caveat.** Replaced the older heuristic global light PMF proxies and ad-hoc contextual spatial importance with a PBRT-aligned power PMF and shader-side contextual sampler that follows the main `CompactLightBounds::Importance` terms, infinite/bounded bucket split, and zero-PMF behavior.
+- Source comparison shows this remains a native Metal sampler rather than an exact PBRT `LightSampler` port: PBRT also has distinct `UniformLightSampler`, `PowerLightSampler`, `BVHLightSampler`, and `ExhaustiveLightSampler` objects, while the shader uses packed `GPU_Light` bounds/proxies and an O(n) contextual bucket evaluator.
 
 ### [COMPLETED] P0-2. CoatedDiffuse Is Not PBRT Layered Model
 - **Status: Complete.** `Kernels.metal` now dynamically branches `mat.type == 7` to execute a full 1D random walk between interface layers (`layered_bxdf_f/sample_f/pdf`), mirroring the behavior of `LayeredBxDF<DielectricBxDF, DiffuseBxDF>` in `bxdfs.h`.
 
-### [COMPLETED] P0-3. Direct-Light Estimator: Major Contract Mismatches Closed; SpawnRayTo Parity Improved but Not Full
-- **Status: Complete.** 
+### [IMPROVED] P0-3. Direct-Light Estimator: Major Contract Mismatches Closed; SpawnRayTo Parity Improved but Not Full
+- **Status: Improved, not exact.**
 - PBRT-v4 calculates exact geometric offsets `pi.Error()` internally during BVH traversal to seed the `SpawnRayTo` origin and endpoint robustly. Because the Metal Performance Shaders BVH traversal bounds are completely opaque to the user, an exact floating-point port of `pi.Error()` cannot run dynamically without heavily inflating memory bandwidth and re-running expensive matrix interval arithmetic in the shader.
-- We have now implemented an effectively identical alternative: `spawn_surface_ray_origin` scales the base `1e-5f` epsilon by `max(abs(x,y,z))` of the coordinate vector. 
-- Furthermore, `setup_shadow_segment` now explicitly models a two-sided structural offset: the origin is bumped towards the light, and the destination endpoint is bumped towards the shadow ray origin, strictly matching the `SpawnRayTo(Interaction from, Interaction to)` math and allowing the maximum BVH traversal distance to be the exact distance between those two safe bounds vectors (resolving the previous `length(L) - 1e-4f` hardcoded shrinking).
+- We have now implemented a practical alternative: `spawn_surface_ray_origin` scales the base `1e-5f` epsilon by `max(abs(x,y,z))` of the coordinate vector.
+- Furthermore, `setup_shadow_segment` now explicitly models a two-sided structural offset: the origin is bumped towards the light, and the destination endpoint is bumped towards the shadow ray origin, matching the structure of `SpawnRayTo(Interaction from, Interaction to)` more closely and allowing the maximum BVH traversal distance to be the distance between those two safe bounds vectors.
+- Remaining caveat from source audit: queued shadow traversal can evaluate analytic bounding-box candidates with exact analytic tests, but inline direct-light fallback paths call `shadow_ray_unoccluded_alpha` without analytic shape buffers due Metal argument limits. Those inline fallback paths are alpha-aware for triangle hits but conservatively commit analytic bounding-box candidates.
 
 ### [COMPLETED] P0-4. Hair Direct Lighting Parity
 - **Status: Complete.**
 - PBRT-v4 models Hair as a distinct cylindrical BSDF (`GlossyReflection` and transmissive parameters). In direct lighting, PBRT generates lobe probabilities by analyzing the evaluated reflection/transmission events (the `Ap` terms).
 - For discrete pathing decisions (`HairBxDF::PDF` and `HairBxDF::Sample_f`), PBRT establishes the 1D randomized PMF explicitly using `MaxComponentValue()` over the evaluated spectral responses.
-- `mac_pbrt`'s previous implementation incorrectly summed an `Average` scalar `(x+y+z)/3.0f` across those channels natively, which introduced a small but mathematically divergent drift in probability scattering weighting (and hence broke exact MIS density mapping for direct lighting).
-- We have corrected `CalcApPDF` to construct discrete probabilities identically using `max(x, max(y, z))` and completely removed the `_approx` suffix from the hair PDF handlers. Hair Direct Lighting now structurally fulfills the PBRT semantic contract.
+- `mac_pbrt`'s previous implementation incorrectly summed an `Average` scalar `(x+y+z)/3.0f` across those channels, which introduced a small but mathematically divergent drift in probability scattering weighting.
+- We have corrected `CalcApPDF` to construct discrete probabilities identically using `max(x, max(y, z))` and removed the `_approx` suffix from the hair PDF handlers. Hair direct lighting now matches this PBRT PMF contract, while still sharing the renderer's broader light-sampler and SpawnRay caveats.
 
 ### [COMPLETED] P0-6. Measured BSDF Spectral Evaluation
 - **Status: Complete.**
@@ -96,9 +101,10 @@ Largest remaining image-impact gaps are now:
   - Evidence: `pbrt-v4/src/pbrt/wavefront/intersect.h`.
 - Current Swift/Metal behavior:
   - Homogeneous/grid media have GPU spectral attenuation and delta/null tracking paths, and the medium queue now processes both finite surface-hit segments and escaped-ray segments before environment evaluation.
-  - Queued surface direct-light shadow rays now carry the current medium index and apply finite homogeneous Beer transmittance after visibility, so surfaces shaded inside homogeneous media are no longer treated as vacuum for finite direct-light shadows.
+  - Queued surface direct-light shadow rays now carry the current medium index and apply finite homogeneous Beer transmittance after visibility, so surfaces shaded inside homogeneous media are no longer treated as vacuum for finite queued direct-light shadows.
   - Grid fallback scatter events now spawn phase-scattered continuation rays instead of dropping the path.
-  - Full phase-function MIS/PDF bookkeeping, heterogeneous shadow transmittance, boundary-aware medium shadow traversal, and all PBRT medium queue contracts are not yet equivalent.
+  - `rgbgrid` now parses RGB arrays for `sigma_a`/`sigma_s`, preserves them through `.loom`, uploads them as 3D RGB textures, and samples local spectral sigma values in the GPU wavefront medium queue.
+  - Full phase-function MIS/PDF bookkeeping, heterogeneous shadow transmittance, RGB grid emission (`Le`), SPPM RGB-grid scattering, boundary-aware medium shadow traversal, and all PBRT medium queue contracts are not yet equivalent.
   - Evidence: `Sources/mac_pbrt/Shaders/Kernels.metal` (`process_medium_rays_queued`).
 - Impact:
   - Significant mismatch for scenes with participating media.
@@ -239,7 +245,7 @@ Largest remaining image-impact gaps are now:
 ## Updated Priority List
 - [x] 1. Finalize and verify PBRT-equivalent film/export semantics after transitional scale removal. *(COMPLETED)*
 - [x] 2. Port full PBRT `LayeredBxDF` behavior for `coateddiffuse` (random walk + interface coupling + PDF). *(COMPLETED)*
-- [x] 3. Align light-sampler strategy with PBRT (not just PMF weighting): contextual query semantics equivalent to PBRT sampler backends. *(COMPLETED)*
+- [ ] 3. Finish source-equivalent light-sampler backend parity. Current Metal code has PBRT-aligned power/contextual weighting and bucket semantics, but it is not an exact `UniformLightSampler`/`PowerLightSampler`/`BVHLightSampler`/`ExhaustiveLightSampler` backend port.
 - [x] 4. Finalize hair BSDF sampling/PDF one-to-one parity with PBRT implementation. *(COMPLETED)*
 - [x] 5. Continue removing hybrid RGB/scalar shortcuts in direct/indirect transport stages. *(COMPLETED)*
 - [x] 6. Complete rgb2spec semantic parity (especially illuminant semantics). *(COMPLETED)*
@@ -271,6 +277,7 @@ Largest remaining image-impact gaps are now:
 - [ ] 14. Implement BSSRDF / Subsurface scattering on the GPU.
 - [ ] 16. Complete PBRT-exact BDPT endpoint/media parity and implement true MLT and LightPath instead of mapping those integrators to SPPM.
 - [ ] 17. Close SPPM parity gaps: scene-radius plumbing, reference light/photon sampling, and PBRT parameter/default matching.
+- [ ] 18. Complete PBRT `rgbgrid` medium support: `Le` emission grid plus SPPM RGB-grid scattering.
 
 ## Priority #1 Execution Checklist (Film / Output Semantics)
 Goal: eliminate transitional output calibration and match PBRT film/output behavior for both preview and export paths.
@@ -877,3 +884,27 @@ Goal: eliminate transitional output calibration and match PBRT film/output behav
 - 2026-05-04: Added alpha-cutout parity to queued GPU shadow visibility.
   - `trace_shadow_rays_queued` now receives material, index, UV, and texture bindings and samples `GPU_Material.alphaTexIndex` at candidate triangle UVs.
   - Shadow rays continue through alpha pixels below the cutout threshold instead of treating the whole triangle as opaque.
+- 2026-05-04: Extended alpha-cutout shadow parity to inline GPU shadow fallback.
+  - Added `shadow_ray_unoccluded_alpha`, an alpha-aware intersection-query helper used by non-queued and queue-overflow direct-light shadow tests.
+  - Source-level caveat: this helper is triangle alpha-aware, but it does not receive analytic-shape buffers; analytic bounding-box candidates are therefore conservatively committed in inline fallback paths.
+  - This keeps fallback direct-light visibility behavior aligned with the queued shadow kernel for masked foliage, decals, and cutout meshes.
+- 2026-05-04: Extended alpha-cutout visibility to GPU SPPM visible-point direct lighting.
+  - Added `sppm_shadow_unoccluded_alpha_glass`, which skips cutout texels while preserving the existing SPPM behavior that transmits direct-light shadow rays through glass/thin-dielectric surfaces.
+  - SPPM visible-point NEE now uses the same cutout threshold as camera, photon, queued-shadow, and inline-shadow GPU traversal.
+- 2026-05-04: Added parser-level PBRT animated-transform state parity.
+  - `ParserState` now tracks start and end transforms plus the active transform mask selected by `ActiveTransform "StartTime"`, `"EndTime"`, or `"All"`.
+  - `Translate`, `Scale`, `Rotate`, `ConcatTransform`, `Transform`, `Identity`, and coordinate-system restores now update only the selected transform tracks.
+  - `TransformTimes` updates the scene shutter interval. Static CPU/GPU paths continue to instantiate geometry with the start-time transform; true per-ray motion blur and animated acceleration structures remain follow-up work.
+- 2026-05-04: Tightened PBRT mesh orientation parity.
+  - PLY meshes now pass parser `ReverseOrientation` through to `TriangleMesh`, so imported winding and supplied vertex normals are flipped like inline triangle meshes.
+  - `loopsubdiv` tessellation now returns object-space vertices and normals; CPU/GPU mesh instance transforms apply `ObjectToWorld` once instead of double-transforming transformed subdivision meshes.
+- 2026-05-04: Added tessellated PBRT NURBS shape support.
+  - `Shape "nurbs"` now evaluates tensor-product B-spline/NURBS surfaces from PBRT `nu`/`nv`, order, knot, trim-domain, and `P`/`Pw` control data.
+  - Source-level caveat: the PBRT parser currently parses `point`/`point3` and raw float arrays, not `point4`, so true PBRT homogeneous `Pw` syntax still needs parser work.
+  - The generated object-space triangle mesh carries UVs, averaged normals, `ReverseOrientation`, material binding, instancing, and mesh area-light emission through the existing CPU/GPU mesh path.
+- 2026-05-04: Added non-emissive PBRT `rgbgrid` medium support to the GPU wavefront path.
+  - Parser `rgb`/`color` array declarations now preserve multiple RGB samples instead of collapsing bracketed arrays to one `Spectrumf`.
+  - `SceneBuilder` constructs `RGBGridMedium` from PBRT `nx`/`ny`/`nz`, `p0`/`p1`, `scale`, `g`, and RGB `sigma_a`/`sigma_s` grids, defaulting a missing sigma grid to PBRT's unit spectrum behavior.
+  - Wavefront upload packs sigma_a and sigma_s as 3D `rgba32Float` textures and provides a local majorant grid for delta tracking.
+  - `process_medium_rays_queued` samples RGB-grid sigma values at event positions, projects them to the active wavelength packet, and uses them for real/null collision decisions, throughput albedo, and medium NEE shadow transmittance.
+  - Remaining parity caveats: PBRT `Le` emission grids are not implemented, and SPPM still does not scatter through `rgbgrid` media.

@@ -71,17 +71,16 @@
 | `sphere` | Implemented | Analytic + Metal RT acceleration |
 | `cylinder` | Implemented | |
 | `disk` | Implemented | |
-| `cone` | Implemented | Tessellated to triangles |
-| `paraboloid` | Implemented | Tessellated to triangles |
-| `hyperboloid` | Implemented | Tessellated to triangles |
 | `trianglemesh` | Implemented | Native Metal acceleration structure |
-| `plymesh` | Implemented | PLY loader → triangle mesh |
+| `plymesh` | Implemented | PLY loader → triangle mesh; honors `ReverseOrientation` |
 | `bilinearmesh` | Implemented | Tessellated to triangles |
 | `curve` | Implemented | Bezier curves, tessellated |
-| `loopsubdiv` | Implemented | Tessellated at scene build time |
-| `nurbs` | **Missing** | NURBS surfaces not implemented |
+| `loopsubdiv` | Implemented | Tessellated at scene build time in object space; honors `ReverseOrientation` |
+| `nurbs` | Partial | Tessellated to triangle mesh at scene build time; supports non-rational `P`, `P` + `weights`, and `point3 Pw` fallback. The parser does not currently parse a `point4 Pw` declaration, so homogeneous `Pw` support is only available if data arrives as raw floats from another import path |
 
-**Summary:** All common shapes implemented. Curves, bilinear meshes, and loop subdivision are tessellated rather than intersected with PBRT's intrinsic shape implementations. NURBS missing.
+**Legacy compatibility shapes:** `cone`, `paraboloid`, and `hyperboloid` are supported by `SceneBuilder` and tessellated to triangles, but the local PBRT-v4 reference source does not register those names in `Shape::Create()`. They should not be counted as PBRT-v4 shape parity.
+
+**Summary:** All PBRT-v4 shape names in the local reference factory are represented, with NURBS as a compatibility extension. Curves, bilinear meshes, loop subdivision, and NURBS are tessellated rather than intersected with PBRT's intrinsic shape implementations.
 
 ---
 
@@ -160,10 +159,11 @@
 |---|---|---|
 | `homogeneous` | Implemented | Delta tracking on GPU, absorption + scattering; queued medium pass now handles both surface-hit and escaped-ray segments; queued surface shadow rays carry finite homogeneous Beer transmittance |
 | `uniformgrid` | Implemented | `GridMedium` → 3D texture + null-collision delta tracking; fallback grid scatter events now spawn phase-scattered continuation rays instead of dropping paths |
+| `rgbgrid` | Partial | Parser, scene builder, Loom, GPU upload, and wavefront medium sampling support RGB-varying `sigma_a`/`sigma_s` grids. Remaining caveats: PBRT `Le` emission grid is not implemented, and SPPM still treats RGB grids as non-scattering fallback media |
 | `nanovdb` | Partial | Parser/loader path exists for NanoVDB-style grids, but PBRT-equivalent sparse NanoVDB feature coverage remains incomplete |
 | `cloud` | **Missing** | Cloud medium (PBRT v4 extension) |
 
-**Summary:** Homogeneous and grid media work on GPU with a dedicated medium queue for active rays, including escaped-ray medium segments. Finite queued surface direct-light shadows now attenuate through the current homogeneous medium. Full PBRT `MediumScatterWorkItem` parity is still incomplete for exact MIS/PDF bookkeeping and boundary-aware medium shadow traversal across every volumetric path.
+**Summary:** Homogeneous, scalar grid, and RGB grid media work on the GPU wavefront medium path with a dedicated medium queue for active rays, including escaped-ray medium segments. Finite queued surface direct-light shadows now attenuate through the current homogeneous medium. Full PBRT `MediumScatterWorkItem` parity is still incomplete for exact MIS/PDF bookkeeping, RGB grid emission, SPPM RGB-grid scattering, heterogeneous shadow transmittance, and boundary-aware medium shadow traversal across every volumetric path.
 
 ---
 
@@ -201,15 +201,15 @@ All five PBRT v4 filters are implemented. PBRT `Filter` directives and legacy `P
 | Feature | Status | Notes |
 |---|---|---|
 | BVH (geometry) | Implemented | SAH BVH + Metal acceleration structures |
-| Light BVH | Implemented | Flux + cone clustering for importance sampling |
+| Light BVH | Implemented with caveat | Flux + cone clustering for importance sampling; shader contextual light sampling is PBRT-inspired but not a source-identical `BVHLightSampler`/`ExhaustiveLightSampler` port |
 | Bump mapping | Implemented | Height-map finite-difference normals in all 6 shade kernels |
-| Alpha cutout | Implemented | GPU intersection and queued shadow-visibility kernels discard hits below alpha threshold |
+| Alpha cutout | Implemented with caveat | GPU intersection, queued shadow visibility, inline shadow fallback, and GPU SPPM visible-point shadow paths discard triangle hits below alpha threshold. Inline fallback cannot evaluate alpha on analytic-shape bounding boxes because those candidates do not carry triangle UV/material payloads |
 | Instancing | Implemented | Metal instance acceleration structures |
 | Spectral rendering | Implemented | RGB2Spec, full spectral pipeline |
 | MetalFX denoiser | Implemented | Temporal denoiser for GPU wavefront path |
 | Coordinate systems | Implemented | PBRT `CoordinateSystem` snapshots and `CoordSysTransform` restores named transforms, plus built-in `world` and `camera` transforms |
 | True displacement | **Missing** | No mesh tessellation from displacement maps |
-| Animated transforms | **Missing** | `ActiveTransform` parsed but ignored; no per-ray time sampling; shutter open/close used for exposure only |
+| Animated transforms | Partial | Parser honors PBRT `ActiveTransform` and `TransformTimes` with separate start/end transform tracks; static CPU/GPU rendering uses start-time transforms and still lacks per-ray time sampling/motion-blur acceleration structures |
 | True SSS | Approximate | Spectral layered random-walk approximation exists, but no PBRT BSSRDF/probe-ray workflow |
 | Normal mapping | Implemented | PBRT `normalmap` material parameter is parsed, uploaded as a GPU texture, and applied in wavefront shade queues plus SPPM visible-point/photon passes before height-map bump perturbation |
 
@@ -247,11 +247,12 @@ Needed for specialized scenes; significant implementation work.
 
 | Feature | Impact | Effort | Details |
 |---|---|---|---|
+| `rgbgrid` completion | Medium | Medium | Non-emissive RGB sigma grids now work in the GPU wavefront path; remaining work is PBRT `Le` emission-grid support and SPPM RGB-grid scattering parity. |
 | NanoVDB volumes | Medium | High | Requires NanoVDB C library integration, 3D sparse texture upload, and grid traversal in Metal shaders. |
 | Realistic camera | Low | High | Lens-element tracing with exit-pupil sampling. Entirely new camera model. |
 | True PBRT subsurface scattering | Low | Very High | Dedicated BSSRDF/probe-ray queues and reference random-walk behavior. Current layered approximation is not exact. |
 | True displacement mapping | Low | High | Requires adaptive tessellation driven by displacement texture. Increases geometry substantially. |
-| NURBS | Very Low | Medium | NURBS evaluation + tessellation at build time. Rarely used in modern scenes. |
+| NURBS parity refinement | Very Low | Medium | Basic scene-build tessellation exists; remaining work is parser-level `point4 Pw` syntax, adaptive tessellation/error control, and closer validation against PBRT's NURBS conversion. |
 
 ### Tier 4 — Alternative Algorithms
 
@@ -277,15 +278,15 @@ Academic interest or specialized use cases. Not needed for scene compatibility.
 |---|---|---|---|---|
 | Materials | 12 | 2 partial | 0 | ~90% |
 | Lights | 8 | 1 partial | 0 | ~92% |
-| Shapes | 11 | — | 1 | ~92% |
+| Shapes | 8 + 1 extension | 1 partial | 0 PBRT-v4 names | ~90% |
 | Cameras | 3 + DoF | — | 1 | ~80% |
 | Samplers | 7 | — | 0 | 100%* |
 | Integrators | 2 GPU + 3 CPU | 2 mapped | 0 | ~62% |
 | Textures | 12 | — | 1 | ~92% |
-| Media | 2 | 1 partial | 1 | ~60% |
+| Media | 2 | 2 partial | 1 | ~62% |
 | Filters | 5 | — | 0 | 100% |
 | Film | Core + crop window + metadata | — | 2 | ~75% |
 
 **Overall estimated feature parity: ~81%** of PBRT v4 features that matter for rendering standard scenes.
 `*` Sampler names are covered, but exact PBRT Owen scrambling and PMJ02BN precomputed-table parity remain caveats.
-The remaining largest gaps are PBRT-exact BDPT endpoint/media parity, true MLT/LightPath, PBRT-equivalent SPPM validation, true BSSRDF subsurface, full boundary-aware medium queue parity, and missing realistic camera/texture/film variants.
+The remaining largest gaps are PBRT-exact BDPT endpoint/media parity, true MLT/LightPath, PBRT-equivalent SPPM validation, true BSSRDF subsurface, RGB-grid emission/SPPM completion, cloud media, full boundary-aware medium queue parity, and missing realistic camera/texture/film variants.

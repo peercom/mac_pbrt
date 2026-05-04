@@ -80,3 +80,65 @@ public struct GridMedium: Medium {
         self.majorantRes = (mx, my, mz)
     }
 }
+
+public struct RGBGridMedium: Medium {
+    public let sigmaAGrid: [Spectrumf]
+    public let sigmaSGrid: [Spectrumf]
+    public let g: Float
+    public let nx: Int, ny: Int, nz: Int
+    public let maxSigmaT: Float
+    public let mediumToWorld: simd_float4x4
+    public let worldToMedium: simd_float4x4
+    public let scale: Float
+    public let majorantGrid: [Float]
+    public let majorantRes: (Int, Int, Int)
+
+    public init(sigmaAGrid: [Spectrumf], sigmaSGrid: [Spectrumf], g: Float,
+                nx: Int, ny: Int, nz: Int,
+                mediumToWorld: simd_float4x4, worldToMedium: simd_float4x4, scale: Float) {
+        self.sigmaAGrid = sigmaAGrid
+        self.sigmaSGrid = sigmaSGrid
+        self.g = g
+        self.nx = nx; self.ny = ny; self.nz = nz
+        self.scale = scale
+        self.mediumToWorld = mediumToWorld
+        self.worldToMedium = worldToMedium
+
+        let blockSize = 8
+        let mx = (nx + blockSize - 1) / blockSize
+        let my = (ny + blockSize - 1) / blockSize
+        let mz = (nz + blockSize - 1) / blockSize
+        var maxSigmaT: Float = 0
+        var grid = [Float](repeating: 0, count: mx * my * mz)
+        for bz in 0..<mz {
+            let z0 = max(0, bz * blockSize - 1)
+            let z1 = min(bz * blockSize + blockSize + 1, nz)
+            for by in 0..<my {
+                let y0 = max(0, by * blockSize - 1)
+                let y1 = min(by * blockSize + blockSize + 1, ny)
+                for bx in 0..<mx {
+                    let x0 = max(0, bx * blockSize - 1)
+                    let x1 = min(bx * blockSize + blockSize + 1, nx)
+                    var blockMax: Float = 0
+                    for z in z0..<z1 {
+                        for y in y0..<y1 {
+                            for x in x0..<x1 {
+                                let i = x + nx * (y + ny * z)
+                                let a = sigmaAGrid[i].toSIMD3()
+                                let s = sigmaSGrid[i].toSIMD3()
+                                let t = a + s
+                                let m = max(t.x, max(t.y, t.z)) * scale
+                                blockMax = max(blockMax, m)
+                                maxSigmaT = max(maxSigmaT, m)
+                            }
+                        }
+                    }
+                    grid[bx + mx * (by + my * bz)] = blockMax
+                }
+            }
+        }
+        self.maxSigmaT = maxSigmaT
+        self.majorantGrid = grid
+        self.majorantRes = (mx, my, mz)
+    }
+}

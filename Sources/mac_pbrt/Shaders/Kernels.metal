@@ -1567,6 +1567,52 @@ inline float light_context_pmf_at(device const float *lightPMF,
     return max(0.0f, pBucket * (w / bucketSum));
 }
 
+inline float4 sample_medium_texture4(int texIndex,
+                                     float3 uvw,
+                                     texture3d<float, access::sample> densityTex0,
+                                     texture3d<float, access::sample> densityTex1,
+                                     texture3d<float, access::sample> densityTex2,
+                                     texture3d<float, access::sample> densityTex3) {
+    constexpr sampler linearSampler(coord::normalized, filter::linear, address::clamp_to_zero);
+    if (texIndex == 0) return densityTex0.sample(linearSampler, uvw);
+    if (texIndex == 1) return densityTex1.sample(linearSampler, uvw);
+    if (texIndex == 2) return densityTex2.sample(linearSampler, uvw);
+    if (texIndex == 3) return densityTex3.sample(linearSampler, uvw);
+    return float4(0.0f);
+}
+
+inline float4 sample_medium_sigma_a_spectral(GPU_Medium medium,
+                                             float3 uvw,
+                                             float4 lambda,
+                                             device const float *rgb2specData,
+                                             texture3d<float, access::sample> densityTex0,
+                                             texture3d<float, access::sample> densityTex1,
+                                             texture3d<float, access::sample> densityTex2,
+                                             texture3d<float, access::sample> densityTex3) {
+    if (medium.type == 2) {
+        float3 sigmaA = max(sample_medium_texture4(medium.densityTexIndex, uvw, densityTex0, densityTex1, densityTex2, densityTex3).rgb, float3(0.0f)) * medium.scale;
+        return sample_rgb_unbounded_spectrum_runtime(sigmaA, lambda, rgb2specData);
+    }
+    float density = sample_medium_texture4(medium.densityTexIndex, uvw, densityTex0, densityTex1, densityTex2, densityTex3).r * medium.scale;
+    return sample_rgb_unbounded_spectrum_runtime(max(medium.sigma_a, float3(0.0f)), lambda, rgb2specData) * density;
+}
+
+inline float4 sample_medium_sigma_s_spectral(GPU_Medium medium,
+                                             float3 uvw,
+                                             float4 lambda,
+                                             device const float *rgb2specData,
+                                             texture3d<float, access::sample> densityTex0,
+                                             texture3d<float, access::sample> densityTex1,
+                                             texture3d<float, access::sample> densityTex2,
+                                             texture3d<float, access::sample> densityTex3) {
+    if (medium.type == 2) {
+        float3 sigmaS = max(sample_medium_texture4(medium.pad2, uvw, densityTex0, densityTex1, densityTex2, densityTex3).rgb, float3(0.0f)) * medium.scale;
+        return sample_rgb_unbounded_spectrum_runtime(sigmaS, lambda, rgb2specData);
+    }
+    float density = sample_medium_texture4(medium.densityTexIndex, uvw, densityTex0, densityTex1, densityTex2, densityTex3).r * medium.scale;
+    return sample_rgb_unbounded_spectrum_runtime(max(medium.sigma_s, float3(0.0f)), lambda, rgb2specData) * density;
+}
+
 inline float sample_hg_cosine(float g, float u) {
     float gg = clamp(g, -0.99f, 0.99f);
     if (abs(gg) < 1e-3f) return 1.0f - 2.0f * u;
@@ -2443,6 +2489,134 @@ inline bool analytic_intersection_eval(raytracing::ray ray,
     return false;
 }
 
+inline bool shadow_ray_unoccluded_alpha(
+    raytracing::ray shadowRay,
+    raytracing::instance_acceleration_structure accel,
+    device GPU_InstanceData *instanceData,
+    device GPU_Material *materials,
+    device uint *indices,
+    device float2 *uvs,
+    array<texture2d<float>, 127> textures,
+    uint mask
+) {
+    constexpr sampler alphaSampler(coord::normalized, filter::linear, address::repeat);
+    raytracing::intersection_query<raytracing::instancing, raytracing::triangle_data> q;
+    q.reset(shadowRay, accel, mask);
+
+    while (q.next()) {
+        if (q.get_candidate_intersection_type() == raytracing::intersection_type::triangle) {
+            uint instId = q.get_candidate_instance_id();
+            GPU_InstanceData inst = instanceData[instId];
+            int matIdx = inst.materialIndex;
+            if (matIdx >= 0) {
+                GPU_Material mat = materials[matIdx];
+                if (mat.alphaTexIndex >= 0 && (inst.vertexOffset & 0x80000000) == 0) {
+                    uint primId = q.get_candidate_primitive_id();
+                    float2 bary = q.get_candidate_triangle_barycentric_coord();
+                    uint i0 = indices[inst.indexOffset + primId * 3];
+                    uint i1 = indices[inst.indexOffset + primId * 3 + 1];
+                    uint i2 = indices[inst.indexOffset + primId * 3 + 2];
+                    float2 uv0 = uvs[inst.vertexOffset + i0];
+                    float2 uv1 = uvs[inst.vertexOffset + i1];
+                    float2 uv2 = uvs[inst.vertexOffset + i2];
+                    float b_w = 1.0f - bary.x - bary.y;
+                    float2 hitUV = b_w * uv0 + bary.x * uv1 + bary.y * uv2;
+                    float alphaVal = textures[mat.alphaTexIndex].sample(alphaSampler, hitUV).x;
+                    if (alphaVal < 0.5f) continue;
+                }
+            }
+            q.commit_triangle_intersection();
+        } else if (q.get_candidate_intersection_type() == raytracing::intersection_type::bounding_box) {
+            q.commit_bounding_box_intersection(q.get_ray_min_distance());
+        }
+    }
+
+    return q.get_committed_intersection_type() == raytracing::intersection_type::none;
+}
+
+inline bool sppm_shadow_unoccluded_alpha_glass(
+    raytracing::ray initialShadowRay,
+    raytracing::instance_acceleration_structure accel,
+    device GPU_InstanceData *instanceData,
+    device GPU_Material *materials,
+    device uint *indices,
+    device float2 *uvs,
+    device GPU_AnalyticShape *analyticShapes,
+    uint numAnalyticShapes,
+    array<texture2d<float>, 123> textures
+) {
+    constexpr sampler alphaSampler(coord::normalized, filter::linear, address::repeat);
+    float3 shadowOrig = initialShadowRay.origin;
+    float3 shadowDir = initialShadowRay.direction;
+    float shadowMaxDist = initialShadowRay.max_distance;
+
+    for (int shadowBounce = 0; shadowBounce < 16; shadowBounce++) {
+        raytracing::ray shadowRay;
+        shadowRay.origin = shadowOrig;
+        shadowRay.direction = shadowDir;
+        shadowRay.min_distance = initialShadowRay.min_distance;
+        shadowRay.max_distance = shadowMaxDist;
+
+        raytracing::intersection_query<raytracing::instancing, raytracing::triangle_data> q;
+        q.reset(shadowRay, accel, 0xFF);
+
+        while (q.next()) {
+            if (q.get_candidate_intersection_type() == raytracing::intersection_type::triangle) {
+                uint instId = q.get_candidate_instance_id();
+                GPU_InstanceData inst = instanceData[instId];
+                int matIdx = inst.materialIndex;
+                if (matIdx >= 0) {
+                    GPU_Material mat = materials[matIdx];
+                    if (mat.alphaTexIndex >= 0 && (inst.vertexOffset & 0x80000000) == 0) {
+                        uint primId = q.get_candidate_primitive_id();
+                        float2 bary = q.get_candidate_triangle_barycentric_coord();
+                        uint i0 = indices[inst.indexOffset + primId * 3];
+                        uint i1 = indices[inst.indexOffset + primId * 3 + 1];
+                        uint i2 = indices[inst.indexOffset + primId * 3 + 2];
+                        float2 uv0 = uvs[inst.vertexOffset + i0];
+                        float2 uv1 = uvs[inst.vertexOffset + i1];
+                        float2 uv2 = uvs[inst.vertexOffset + i2];
+                        float b_w = 1.0f - bary.x - bary.y;
+                        float2 hitUV = b_w * uv0 + bary.x * uv1 + bary.y * uv2;
+                        float alphaVal = textures[mat.alphaTexIndex].sample(alphaSampler, hitUV).x;
+                        if (alphaVal < 0.5f) continue;
+                    }
+                }
+                q.commit_triangle_intersection();
+            } else if (q.get_candidate_intersection_type() == raytracing::intersection_type::bounding_box) {
+                float tHit;
+                float2 uv;
+                float3 localN;
+                if (analytic_intersection_eval(shadowRay, q.get_candidate_instance_id(), instanceData, analyticShapes, numAnalyticShapes,
+                                               q.get_ray_min_distance(), q.get_committed_distance(), tHit, uv, localN)) {
+                    q.commit_bounding_box_intersection(tHit);
+                }
+            }
+        }
+
+        if (q.get_committed_intersection_type() == raytracing::intersection_type::none) {
+            return true;
+        }
+
+        uint instId = q.get_committed_user_instance_id();
+        GPU_InstanceData inst = instanceData[instId];
+        int matIdx = inst.materialIndex;
+        if (matIdx >= 0) {
+            GPU_Material mat = materials[matIdx];
+            if (mat.type == 2 || mat.type == 5) {
+                float t = q.get_committed_distance();
+                shadowOrig += shadowDir * (t + 2e-4f);
+                shadowMaxDist -= (t + 2e-4f);
+                if (shadowMaxDist <= 0.0f) return false;
+                continue;
+            }
+        }
+
+        return false;
+    }
+
+    return false;
+}
 
 kernel void intersect_rays(
     device GPU_Ray *rays [[buffer(0)]],
@@ -2981,16 +3155,21 @@ kernel void process_medium_rays_queued(
 
     float tMax = distance;
 
-    if (medium.type == 1) {
+    if (medium.type == 1 || medium.type == 2) {
         atomic_fetch_add_explicit(&mediumDebugCounters[2], 1u, memory_order_relaxed);
         // ---- Grid medium: DDA-based delta tracking with local majorants ----
         float3 sigma_t_base = sigma_t;
         float sigma_t_rgb_max = max(sigma_t_base.x, max(sigma_t_base.y, sigma_t_base.z));
         float sigma_t_packet_max = spectrum_max_component(sigma_t_spectral);
         float majorantSpectralScale = (sigma_t_rgb_max > 1e-8f) ? (sigma_t_packet_max / sigma_t_rgb_max) : 0.0f;
+        if (medium.type == 2) {
+            sigma_t_rgb_max = max(medium.maxDensity, 1e-8f);
+            sigma_t_packet_max = max(medium.maxDensity, 1e-8f);
+            majorantSpectralScale = 1.0f;
+        }
 
         // Check for transparent grid using global majorant
-        float globalMajorant = medium.maxDensity * sigma_t_packet_max;
+        float globalMajorant = (medium.type == 2) ? medium.maxDensity : (medium.maxDensity * sigma_t_packet_max);
         if (globalMajorant <= 1e-8f) {
             atomic_fetch_add_explicit(&mediumDebugCounters[5], 1u, memory_order_relaxed);
             rays[index] = ray;
@@ -3102,26 +3281,16 @@ kernel void process_medium_rays_queued(
                     float3 pWorld = ray.origin + ray.direction * t;
                     float3 uvw = (medium.worldToMedium * float4(pWorld, 1.0f)).xyz;
 
-                    float density = 0.0f;
-                    if (medium.densityTexIndex == 0) {
-                        density = densityTex0.sample(linearSampler, uvw).r;
-                    } else if (medium.densityTexIndex == 1) {
-                        density = densityTex1.sample(linearSampler, uvw).r;
-                    } else if (medium.densityTexIndex == 2) {
-                        density = densityTex2.sample(linearSampler, uvw).r;
-                    } else if (medium.densityTexIndex == 3) {
-                        density = densityTex3.sample(linearSampler, uvw).r;
-                    }
-                    density *= medium.scale;
-
-                    float4 sigma_t_local_spectral = sigma_t_spectral * density;
+                    float4 sigma_a_local_spectral = sample_medium_sigma_a_spectral(medium, uvw, ray.lambda.lambda, rgb2specData,
+                                                                                   densityTex0, densityTex1, densityTex2, densityTex3);
+                    float4 sigma_s_local_spectral = sample_medium_sigma_s_spectral(medium, uvw, ray.lambda.lambda, rgb2specData,
+                                                                                   densityTex0, densityTex1, densityTex2, densityTex3);
+                    float4 sigma_t_local_spectral = sigma_a_local_spectral + sigma_s_local_spectral;
                     float sigma_t_local_max = spectrum_max_component(sigma_t_local_spectral);
                     float p_real = sigma_t_local_max / localMajorant;
 
                     if (rand_float(&rng_local) < p_real) {
                         // Real scatter event
-                        float4 sigma_s_local_spectral = sigma_s_spectral * density;
-                        float4 sigma_a_local_spectral = sigma_a_spectral * density;
                         float4 sigma_t_loc_spectral = sigma_a_local_spectral + sigma_s_local_spectral;
 
                         float3 p = pWorld;
@@ -3256,18 +3425,11 @@ kernel void process_medium_rays_queued(
                                                     if (ts >= sSegEnd || ts >= lightDist) break;
                                                     float3 pShad = p + L_dir * ts;
                                                     float3 sUvw = (medium.worldToMedium * float4(pShad, 1.0f)).xyz;
-                                                    float sd = 0.0f;
-                                                    if (medium.densityTexIndex == 0) {
-                                                        sd = densityTex0.sample(linearSampler, sUvw).r;
-                                                    } else if (medium.densityTexIndex == 1) {
-                                                        sd = densityTex1.sample(linearSampler, sUvw).r;
-                                                    } else if (medium.densityTexIndex == 2) {
-                                                        sd = densityTex2.sample(linearSampler, sUvw).r;
-                                                    } else if (medium.densityTexIndex == 3) {
-                                                        sd = densityTex3.sample(linearSampler, sUvw).r;
-                                                    }
-                                                    sd *= medium.scale;
-                                                    float4 sSigT_spectral = sigma_t_spectral * sd;
+                                                    float4 sSigA_spectral = sample_medium_sigma_a_spectral(medium, sUvw, ray.lambda.lambda, rgb2specData,
+                                                                                                            densityTex0, densityTex1, densityTex2, densityTex3);
+                                                    float4 sSigS_spectral = sample_medium_sigma_s_spectral(medium, sUvw, ray.lambda.lambda, rgb2specData,
+                                                                                                            densityTex0, densityTex1, densityTex2, densityTex3);
+                                                    float4 sSigT_spectral = sSigA_spectral + sSigS_spectral;
                                                     shadowTr_spectral *= max(float4(0.0f), 1.0f - sSigT_spectral / sLocMaj);
                                                 }
                                             }
@@ -3348,25 +3510,15 @@ kernel void process_medium_rays_queued(
                 float3 pWorld = ray.origin + ray.direction * t;
                 float3 uvw = (medium.worldToMedium * float4(pWorld, 1.0f)).xyz;
 
-                float density = 0.0f;
-                if (medium.densityTexIndex == 0) {
-                    density = densityTex0.sample(linearSampler, uvw).r;
-                } else if (medium.densityTexIndex == 1) {
-                    density = densityTex1.sample(linearSampler, uvw).r;
-                } else if (medium.densityTexIndex == 2) {
-                    density = densityTex2.sample(linearSampler, uvw).r;
-                } else if (medium.densityTexIndex == 3) {
-                    density = densityTex3.sample(linearSampler, uvw).r;
-                }
-                density *= medium.scale;
-
-                float4 sigma_t_local_spectral = sigma_t_spectral * density;
+                float4 sigma_a_local_spectral = sample_medium_sigma_a_spectral(medium, uvw, ray.lambda.lambda, rgb2specData,
+                                                                               densityTex0, densityTex1, densityTex2, densityTex3);
+                float4 sigma_s_local_spectral = sample_medium_sigma_s_spectral(medium, uvw, ray.lambda.lambda, rgb2specData,
+                                                                               densityTex0, densityTex1, densityTex2, densityTex3);
+                float4 sigma_t_local_spectral = sigma_a_local_spectral + sigma_s_local_spectral;
                 float sigma_t_local_max = spectrum_max_component(sigma_t_local_spectral);
                 float p_real = sigma_t_local_max / majorant;
 
                 if (rand_float(&rng_local) < p_real) {
-                    float4 sigma_s_local_spectral = sigma_s_spectral * density;
-                    float4 sigma_a_local_spectral = sigma_a_spectral * density;
                     float4 sigma_t_loc_spectral = sigma_a_local_spectral + sigma_s_local_spectral;
                     float4 albedo_local_spectral = select(float4(0.0f),
                                                           sigma_s_local_spectral / sigma_t_loc_spectral,
@@ -4379,11 +4531,7 @@ kernel void shade_surface_glass(
                         shadowRay.direction = shadowDirection;
                         shadowRay.min_distance = 0.0f;
                         shadowRay.max_distance = shadowMaxDistance;
-
-                        raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
-                        typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-                        result = inter.intersect(shadowRay, accel, 0xFD);
-                        if (result.type == raytracing::intersection_type::none) {
+                        if (shadow_ray_unoccluded_alpha(shadowRay, accel, instanceData, materials, indices, uvs, textures, 0xFD)) {
                             float denom = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
                             radiance += unoccluded / denom;
                         }
@@ -4394,11 +4542,7 @@ kernel void shade_surface_glass(
                     shadowRay.direction = shadowDirection;
                     shadowRay.min_distance = 0.0f;
                     shadowRay.max_distance = shadowMaxDistance;
-
-                    raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
-                    typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-                    result = inter.intersect(shadowRay, accel, 0xFD);
-                    if (result.type == raytracing::intersection_type::none) {
+                        if (shadow_ray_unoccluded_alpha(shadowRay, accel, instanceData, materials, indices, uvs, textures, 0xFD)) {
                         float denom = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
                         radiance += unoccluded / denom;
                     }
@@ -5030,12 +5174,7 @@ kernel void shade_surface_metal(
                             shadowRay.direction = shadowDirection;
                             shadowRay.min_distance = 0.0f;
                             shadowRay.max_distance = shadowMaxDistance;
-                            
-                            raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
-                            typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-                            result = inter.intersect(shadowRay, accel, 0xFD);
-                            
-                            if (result.type == raytracing::intersection_type::none) {
+                        if (shadow_ray_unoccluded_alpha(shadowRay, accel, instanceData, materials, indices, uvs, textures, 0xFD)) {
                                 float denomMIS = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
                                 radiance += unoccluded / denomMIS;
                             }
@@ -5046,12 +5185,7 @@ kernel void shade_surface_metal(
                         shadowRay.direction = shadowDirection;
                         shadowRay.min_distance = 0.0f;
                         shadowRay.max_distance = shadowMaxDistance;
-                        
-                        raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
-                        typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-                        result = inter.intersect(shadowRay, accel, 0xFD);
-                        
-                        if (result.type == raytracing::intersection_type::none) {
+                        if (shadow_ray_unoccluded_alpha(shadowRay, accel, instanceData, materials, indices, uvs, textures, 0xFD)) {
                             float denomMIS = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
                             radiance += unoccluded / denomMIS;
                         }
@@ -5110,12 +5244,7 @@ kernel void shade_surface_metal(
                                     shadowRay.direction = L_emit;
                                     shadowRay.min_distance = 0.0f;
                                     shadowRay.max_distance = dist_emit - 0.002f;
-                                    
-                                    raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
-                                    typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-                                    result = inter.intersect(shadowRay, accel, 0xFD);
-                                    
-                                    if (result.type == raytracing::intersection_type::none) {
+                        if (shadow_ray_unoccluded_alpha(shadowRay, accel, instanceData, materials, indices, uvs, textures, 0xFD)) {
                                         radiance += unoccludedEmit;
                                     }
                                 }
@@ -5125,12 +5254,7 @@ kernel void shade_surface_metal(
                                 shadowRay.direction = L_emit;
                                 shadowRay.min_distance = 0.0f;
                                 shadowRay.max_distance = dist_emit - 0.002f;
-                                
-                                raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
-                                typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-                                result = inter.intersect(shadowRay, accel, 0xFD);
-                                
-                                if (result.type == raytracing::intersection_type::none) {
+                        if (shadow_ray_unoccluded_alpha(shadowRay, accel, instanceData, materials, indices, uvs, textures, 0xFD)) {
                                     radiance += unoccludedEmit;
                                 }
                             }
@@ -6531,12 +6655,7 @@ kernel void shade_surface_plastic_coated(
                         shadowRay.direction = shadowDirection;
                         shadowRay.min_distance = 0.0f;
                         shadowRay.max_distance = shadowMaxDistance;
-                        
-                        raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
-                        typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-                        result = inter.intersect(shadowRay, accel, 0xFD);
-                        
-                        if (result.type == raytracing::intersection_type::none) {
+                        if (shadow_ray_unoccluded_alpha(shadowRay, accel, instanceData, materials, indices, uvs, textures, 0xFD)) {
                             float denomMIS = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
                             radiance += unoccluded / denomMIS;
                         }
@@ -6547,12 +6666,7 @@ kernel void shade_surface_plastic_coated(
                     shadowRay.direction = shadowDirection;
                     shadowRay.min_distance = 0.0f;
                     shadowRay.max_distance = shadowMaxDistance;
-                    
-                    raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
-                    typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-                    result = inter.intersect(shadowRay, accel, 0xFD);
-                    
-                    if (result.type == raytracing::intersection_type::none) {
+                        if (shadow_ray_unoccluded_alpha(shadowRay, accel, instanceData, materials, indices, uvs, textures, 0xFD)) {
                         float denomMIS = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
                         radiance += unoccluded / denomMIS;
                     }
@@ -6651,12 +6765,7 @@ kernel void shade_surface_plastic_coated(
                                 shadowRay.direction = L_emit;
                                 shadowRay.min_distance = 0.0f;
                                 shadowRay.max_distance = dist_emit - 0.002f;
-                                
-                                raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
-                                typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-                                result = inter.intersect(shadowRay, accel, 0xFD);
-                                
-                                if (result.type == raytracing::intersection_type::none) {
+                        if (shadow_ray_unoccluded_alpha(shadowRay, accel, instanceData, materials, indices, uvs, textures, 0xFD)) {
                                     radiance += unoccludedEmit;
                                 }
                             }
@@ -6667,12 +6776,7 @@ kernel void shade_surface_plastic_coated(
                             shadowRay.direction = L_emit;
                             shadowRay.min_distance = 0.0f;
                             shadowRay.max_distance = dist_emit - 0.002f;
-                            
-                            raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
-                            typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-                            result = inter.intersect(shadowRay, accel, 0xFD);
-                            
-                            if (result.type == raytracing::intersection_type::none) {
+                        if (shadow_ray_unoccluded_alpha(shadowRay, accel, instanceData, materials, indices, uvs, textures, 0xFD)) {
                                 radiance += unoccludedEmit;
                             }
                         }
@@ -7054,11 +7158,7 @@ kernel void shade_surface_hair(
                     shadowRay.direction = shadowDirection;
                     shadowRay.min_distance = 0.0f;
                     shadowRay.max_distance = shadowMaxDistance;
-
-                    raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
-                    typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-                    result = inter.intersect(shadowRay, accel, 0xFD);
-                    if (result.type == raytracing::intersection_type::none) {
+                        if (shadow_ray_unoccluded_alpha(shadowRay, accel, instanceData, materials, indices, uvs, textures, 0xFD)) {
                         float denomMIS = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
                         radiance += unoccluded / denomMIS;
                     }
@@ -7069,11 +7169,7 @@ kernel void shade_surface_hair(
                 shadowRay.direction = shadowDirection;
                 shadowRay.min_distance = 0.0f;
                 shadowRay.max_distance = shadowMaxDistance;
-
-                raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
-                typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-                result = inter.intersect(shadowRay, accel, 0xFD);
-                if (result.type == raytracing::intersection_type::none) {
+                        if (shadow_ray_unoccluded_alpha(shadowRay, accel, instanceData, materials, indices, uvs, textures, 0xFD)) {
                     float denomMIS = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
                     radiance += unoccluded / denomMIS;
                 }
@@ -7516,12 +7612,7 @@ kernel void shade_surface_matte(
                     shadowRay.direction = shadowDirection;
                     shadowRay.min_distance = 0.0f;
                     shadowRay.max_distance = shadowMaxDistance;
-
-                    raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
-                    typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-                    result = inter.intersect(shadowRay, accel, 0xFD);
-
-                    if (result.type == raytracing::intersection_type::none) {
+                        if (shadow_ray_unoccluded_alpha(shadowRay, accel, instanceData, materials, indices, uvs, textures, 0xFD)) {
                         float denomMIS = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
                         radiance += unoccluded / denomMIS;
                     }
@@ -7533,12 +7624,7 @@ kernel void shade_surface_matte(
                 shadowRay.direction = shadowDirection;
                 shadowRay.min_distance = 0.0f;
                 shadowRay.max_distance = shadowMaxDistance;
-                
-                raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
-                typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-                result = inter.intersect(shadowRay, accel, 0xFD);
-                
-                if (result.type == raytracing::intersection_type::none) {
+                        if (shadow_ray_unoccluded_alpha(shadowRay, accel, instanceData, materials, indices, uvs, textures, 0xFD)) {
                     float denomMIS = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
                     radiance += unoccluded / denomMIS;
                 }
@@ -7584,12 +7670,7 @@ kernel void shade_surface_matte(
                             shadowRay.direction = L_emit;
                             shadowRay.min_distance = 0.0f;
                             shadowRay.max_distance = dist_emit - 0.002f;
-                            
-                            raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
-                            typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-                            result = inter.intersect(shadowRay, accel, 0xFD);
-                            
-                            if (result.type == raytracing::intersection_type::none) {
+                        if (shadow_ray_unoccluded_alpha(shadowRay, accel, instanceData, materials, indices, uvs, textures, 0xFD)) {
                                 radiance += unoccludedEmit;
                             }
                         }
@@ -7599,12 +7680,7 @@ kernel void shade_surface_matte(
                         shadowRay.direction = L_emit;
                         shadowRay.min_distance = 0.0f;
                         shadowRay.max_distance = dist_emit - 0.002f;
-                        
-                        raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
-                        typename raytracing::intersector<raytracing::triangle_data, raytracing::instancing>::result_type result;
-                        result = inter.intersect(shadowRay, accel, 0xFD);
-                        
-                        if (result.type == raytracing::intersection_type::none) {
+                        if (shadow_ray_unoccluded_alpha(shadowRay, accel, instanceData, materials, indices, uvs, textures, 0xFD)) {
                             radiance += unoccludedEmit;
                         }
                     }
@@ -8565,9 +8641,7 @@ kernel void shade_surface_measured(
                 raytracing::ray sRay;
                 sRay.origin = shadowOrigin; sRay.direction = shadowDirection;
                 sRay.min_distance = 0; sRay.max_distance = shadowMaxDistance;
-                raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
-                auto result = inter.intersect(sRay, accel, 0xFD);
-                if (result.type == raytracing::intersection_type::none) {
+                if (shadow_ray_unoccluded_alpha(sRay, accel, instanceData, materials, indices, uvs, textures, 0xFD)) {
                     float denomMIS = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
                     radiance += unoccluded / denomMIS;
                 }
@@ -8576,9 +8650,7 @@ kernel void shade_surface_measured(
             raytracing::ray sRay;
             sRay.origin = shadowOrigin; sRay.direction = shadowDirection;
             sRay.min_distance = 0; sRay.max_distance = shadowMaxDistance;
-            raytracing::intersector<raytracing::triangle_data, raytracing::instancing> inter;
-            auto result = inter.intersect(sRay, accel, 0xFD);
-            if (result.type == raytracing::intersection_type::none) {
+            if (shadow_ray_unoccluded_alpha(sRay, accel, instanceData, materials, indices, uvs, textures, 0xFD)) {
                 float denomMIS = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
                 radiance += unoccluded / denomMIS;
             }
@@ -9907,41 +9979,14 @@ kernel void sppm_generate_visible_points(
                 if (p_light > 0.0f && pChoice > 0.0f && any(Li > 0.0f)) {
                     float cosTheta = dot(hitN, L_dir);
                     if (cosTheta > 0.0f) {
-                        // Shadow ray — trace through glass/dielectric surfaces
-                        bool occluded = false;
-                        float3 shadowOrig = hitP + hitN * 1e-4f;
-                        float shadowMaxDist = lightDist - 2e-4f;
-                        for (int shadowBounce = 0; shadowBounce < 16; shadowBounce++) {
-                            raytracing::ray shadowRay;
-                            shadowRay.origin = shadowOrig;
-                            shadowRay.direction = L_dir;
-                            shadowRay.min_distance = 0.0f;
-                            shadowRay.max_distance = shadowMaxDist;
+                        raytracing::ray shadowRay;
+                        shadowRay.origin = hitP + hitN * 1e-4f;
+                        shadowRay.direction = L_dir;
+                        shadowRay.min_distance = 0.0f;
+                        shadowRay.max_distance = lightDist - 2e-4f;
 
-                            raytracing::intersector<raytracing::triangle_data, raytracing::instancing> sInter;
-                            auto sResult = sInter.intersect(shadowRay, accel, 0xFF);
-                            if (sResult.type == raytracing::intersection_type::none) {
-                                break; // reached the light
-                            }
-                            uint sInstId = sResult.instance_id;
-                            GPU_InstanceData sInst = instanceData[sInstId];
-                            int sMatIdx = sInst.materialIndex;
-                            if (sMatIdx >= 0) {
-                                GPU_Material sMat = materials[sMatIdx];
-                                // Glass/ThinDielectric — transmit shadow ray through
-                                if (sMat.type == 2 || sMat.type == 5) {
-                                    float t = sResult.distance;
-                                    shadowOrig = shadowOrig + L_dir * (t + 2e-4f);
-                                    shadowMaxDist -= (t + 2e-4f);
-                                    if (shadowMaxDist <= 0.0f) { occluded = true; break; }
-                                    continue;
-                                }
-                            }
-                            occluded = true;
-                            break;
-                        }
-
-                        if (!occluded) {
+                        if (sppm_shadow_unoccluded_alpha_glass(shadowRay, accel, instanceData, materials, indices, uvs,
+                                                               analyticShapes, numAnalyticShapes, textures)) {
                             // Evaluate BSDF × cos(theta)
                             float3 wi_local = float3(dot(L_dir, tangent), dot(L_dir, bitangent), dot(L_dir, hitN));
                             float4 fSpectral = evaluate_bsdf_for_sppm(

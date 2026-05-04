@@ -153,12 +153,12 @@ typedef struct {
   simd_float3 sigma_s;
   float maxDensity;
   simd_float4x4 worldToMedium;
-  int type;            // 0 = homogeneous, 1 = grid
-  int densityTexIndex; // index into 3D texture array, -1 if homogeneous
+  int type;            // 0 = homogeneous, 1 = scalar grid, 2 = RGB grid
+  int densityTexIndex; // scalar grid texture, or RGB sigma_a texture for type 2
   float scale;
   int majorantGridBufferOffset; // Byte offset into majorant grid buffer (-1 if none)
   simd_int3 majorantRes;        // Coarse majorant grid dimensions (mx, my, mz)
-  int pad2;
+  int pad2; // RGB sigma_s texture index for type 2, otherwise unused
 } GPU_Medium;
 
 typedef struct {

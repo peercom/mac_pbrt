@@ -196,6 +196,55 @@ public class SceneBuilder {
                                     mediumToWorld: mediumToWorld, worldToMedium: worldToMedium, scale: scale)
             namedMedia[name] = medium
             print("Registered Grid Medium: '\(name)' \(nx)x\(ny)x\(nz), scale=\(scale), maxDensity=\(medium.maxDensity)")
+        } else if type == "rgbgrid" {
+            let sigmaAParam = params["sigma_a"] as? [Spectrumf]
+            let sigmaSParam = params["sigma_s"] as? [Spectrumf]
+            guard sigmaAParam != nil || sigmaSParam != nil else {
+                warnUnimplemented("rgbgrid medium '\(name)' missing sigma_a and sigma_s arrays")
+                return
+            }
+
+            var nx = (params["nx"] as? Int) ?? 0
+            var ny = (params["ny"] as? Int) ?? 0
+            var nz = (params["nz"] as? Int) ?? 0
+            let sampleCount = sigmaAParam?.count ?? sigmaSParam?.count ?? 0
+            if nx == 0 || ny == 0 || nz == 0 {
+                let cubeRoot = Int(round(pow(Double(sampleCount), 1.0 / 3.0)))
+                if cubeRoot * cubeRoot * cubeRoot == sampleCount {
+                    nx = cubeRoot; ny = cubeRoot; nz = cubeRoot
+                } else {
+                    print("Warning: rgbgrid '\(name)' sample count \(sampleCount) is not a perfect cube, cannot infer dimensions")
+                    return
+                }
+            }
+            guard nx * ny * nz == sampleCount else {
+                print("Warning: rgbgrid '\(name)' sample count \(sampleCount) != nx*ny*nz (\(nx)*\(ny)*\(nz)=\(nx*ny*nz))")
+                return
+            }
+            if let sigmaAParam, sigmaAParam.count != sampleCount {
+                print("Warning: rgbgrid '\(name)' sigma_a count mismatch")
+                return
+            }
+            if let sigmaSParam, sigmaSParam.count != sampleCount {
+                print("Warning: rgbgrid '\(name)' sigma_s count mismatch")
+                return
+            }
+
+            let p0: Point3f = (params["p0"] as? Point3f) ?? Point3f(0, 0, 0)
+            let p1: Point3f = (params["p1"] as? Point3f) ?? Point3f(1, 1, 1)
+            let ctm = state.graphicsState.currentTransform
+            let localToWorld = ctm * Transform.translate(Vector3f(p0.x, p0.y, p0.z))
+                                    * Transform.scale(p1.x - p0.x, p1.y - p0.y, p1.z - p0.z)
+            let defaultGrid = [Spectrumf](repeating: Spectrumf(constant: 1.0), count: sampleCount)
+            let medium = RGBGridMedium(sigmaAGrid: sigmaAParam ?? defaultGrid,
+                                       sigmaSGrid: sigmaSParam ?? defaultGrid,
+                                       g: (params["g"] as? Float) ?? 0.0,
+                                       nx: nx, ny: ny, nz: nz,
+                                       mediumToWorld: localToWorld.m.toSIMD4x4(),
+                                       worldToMedium: localToWorld.inverse().m.toSIMD4x4(),
+                                       scale: (params["scale"] as? Float) ?? 1.0)
+            namedMedia[name] = medium
+            print("Registered RGBGrid Medium: '\(name)' \(nx)x\(ny)x\(nz), scale=\(medium.scale), maxSigmaT=\(medium.maxSigmaT)")
         } else if type == "nanovdb" {
             let sigma_a = (params["sigma_a"] as? Spectrumf) ?? Spectrumf(constant: 1.0)
             let sigma_s = (params["sigma_s"] as? Spectrumf) ?? Spectrumf(constant: 1.0)
@@ -1148,9 +1197,51 @@ public class SceneBuilder {
                 nLevels: nLevels,
                 indices: loopIndices,
                 points: loopPoints,
-                objectToWorld: currentTransform,
                 reverseOrientation: state.graphicsState.reverseOrientation
             )
+
+            let matName = state.graphicsState.currentMaterial
+            let material: Material = {
+                if let m = namedMaterials[matName] { return m }
+                print("[WARNING] Named material '\(matName)' not found in namedMaterials (have \(namedMaterials.count) materials), using fallback")
+                return makeMaterial(type: matName, params: [:])
+            }()
+
+            var areaEmission: Spectrumf? = nil
+            var areaTwoSided = false
+            if let lightParams = state.graphicsState.currentAreaLight {
+                let area = (lightParams["power"] != nil) ? meshArea(mesh, transform: currentTransform) : Float(0)
+                let (L, ts) = areaLightEmission(params: lightParams, shapeArea: area)!
+                areaEmission = L
+                areaTwoSided = ts
+            }
+
+            let meshPrim = MeshPrimitive(mesh: mesh,
+                                         material: material,
+                                         objectToWorld: currentTransform,
+                                         worldToObject: currentTransform.inverse(),
+                                         areaLightEmission: areaEmission,
+                                         areaLightTwoSided: areaTwoSided)
+            if activeInstanceName == nil {
+                appendTriangleAreaLights(for: mesh,
+                                         objectToWorld: currentTransform,
+                                         worldToObject: currentTransform.inverse(),
+                                         emission: areaEmission,
+                                         twoSided: areaTwoSided)
+            }
+
+            if let activeInstance = activeInstanceName {
+                instancedPrimitives[activeInstance, default: []].append(meshPrim)
+            } else {
+                primitives.append(meshPrim)
+            }
+            return
+        case "nurbs":
+            guard let mesh = buildNURBSMesh(params: params,
+                                            reverseOrientation: state.graphicsState.reverseOrientation) else {
+                print("Warning: Failed to tessellate nurbs shape")
+                return
+            }
 
             let matName = state.graphicsState.currentMaterial
             let material: Material = {
@@ -1269,6 +1360,188 @@ public class SceneBuilder {
                                     mesh: mesh,
                                     triangleIndex: triangleIndex)
             lights.append(DiffuseAreaLight(Lemit: emission, shape: triangle, twoSided: twoSided))
+        }
+    }
+
+    private struct NURBSControlPoint {
+        var x: Float
+        var y: Float
+        var z: Float
+        var w: Float
+    }
+
+    private func buildNURBSMesh(params: [String: Any], reverseOrientation: Bool) -> TriangleMesh? {
+        guard let nu = params["nu"] as? Int,
+              let nv = params["nv"] as? Int,
+              let uOrder = params["uorder"] as? Int,
+              let vOrder = params["vorder"] as? Int,
+              let uKnots = params["uknots"] as? [Float],
+              let vKnots = params["vknots"] as? [Float],
+              nu > 0, nv > 0, uOrder > 0, vOrder > 0,
+              uKnots.count >= nu + uOrder,
+              vKnots.count >= nv + vOrder else {
+            return nil
+        }
+
+        let controlPoints: [NURBSControlPoint]
+        if let pw = params["Pw"] as? [Float], pw.count >= nu * nv * 4 {
+            controlPoints = stride(from: 0, to: nu * nv * 4, by: 4).map { i in
+                NURBSControlPoint(x: pw[i], y: pw[i + 1], z: pw[i + 2], w: pw[i + 3])
+            }
+        } else if let points = params["P"] as? [Point3f], points.count >= nu * nv {
+            if let weights = params["weights"] as? [Float], weights.count >= nu * nv {
+                controlPoints = points.indices.prefix(nu * nv).map { i in
+                    NURBSControlPoint(x: points[i].x * weights[i],
+                                      y: points[i].y * weights[i],
+                                      z: points[i].z * weights[i],
+                                      w: weights[i])
+                }
+            } else {
+                controlPoints = points.prefix(nu * nv).map { p in
+                    NURBSControlPoint(x: p.x, y: p.y, z: p.z, w: 1.0)
+                }
+            }
+        } else if let pwPoints = params["Pw"] as? [Point3f], pwPoints.count >= nu * nv {
+            controlPoints = pwPoints.prefix(nu * nv).map { p in
+                NURBSControlPoint(x: p.x, y: p.y, z: p.z, w: 1.0)
+            }
+        } else {
+            return nil
+        }
+
+        let uStart = (params["u0"] as? Float) ?? uKnots[uOrder - 1]
+        let uEnd = (params["u1"] as? Float) ?? uKnots[nu]
+        let vStart = (params["v0"] as? Float) ?? vKnots[vOrder - 1]
+        let vEnd = (params["v1"] as? Float) ?? vKnots[nv]
+        guard uEnd > uStart, vEnd > vStart else { return nil }
+
+        let uSteps = min(max((nu - 1) * 6, 16), 96)
+        let vSteps = min(max((nv - 1) * 6, 16), 96)
+        var points: [Point3f] = []
+        var uvs: [(u: Float, v: Float)] = []
+        points.reserveCapacity((uSteps + 1) * (vSteps + 1))
+        uvs.reserveCapacity((uSteps + 1) * (vSteps + 1))
+
+        for j in 0...vSteps {
+            let fv = Float(j) / Float(vSteps)
+            let v = vStart + (vEnd - vStart) * fv
+            for i in 0...uSteps {
+                let fu = Float(i) / Float(uSteps)
+                let u = uStart + (uEnd - uStart) * fu
+                points.append(evaluateNURBS(u: u, v: v,
+                                            nu: nu, nv: nv,
+                                            uOrder: uOrder, vOrder: vOrder,
+                                            uKnots: uKnots, vKnots: vKnots,
+                                            controlPoints: controlPoints))
+                uvs.append((fu, fv))
+            }
+        }
+
+        var indices: [Int] = []
+        indices.reserveCapacity(uSteps * vSteps * 6)
+        let row = uSteps + 1
+        for j in 0..<vSteps {
+            for i in 0..<uSteps {
+                let v00 = j * row + i
+                let v10 = v00 + 1
+                let v01 = v00 + row
+                let v11 = v01 + 1
+                indices.append(v00)
+                indices.append(v10)
+                indices.append(v11)
+                indices.append(v00)
+                indices.append(v11)
+                indices.append(v01)
+            }
+        }
+
+        let normals = vertexNormals(points: points, indices: indices)
+        return TriangleMesh(nTriangles: indices.count / 3,
+                            nVertices: points.count,
+                            vertexIndices: indices,
+                            p: points,
+                            n: normals,
+                            uv: uvs,
+                            reverseOrientation: reverseOrientation)
+    }
+
+    private func evaluateNURBS(u: Float, v: Float,
+                               nu: Int, nv: Int,
+                               uOrder: Int, vOrder: Int,
+                               uKnots: [Float], vKnots: [Float],
+                               controlPoints: [NURBSControlPoint]) -> Point3f {
+        let uBasis = bsplineBasisValues(t: u, order: uOrder, nControl: nu, knots: uKnots)
+        let vBasis = bsplineBasisValues(t: v, order: vOrder, nControl: nv, knots: vKnots)
+        var x: Float = 0
+        var y: Float = 0
+        var z: Float = 0
+        var w: Float = 0
+
+        for vv in 0..<nv {
+            for uu in 0..<nu {
+                let b = uBasis[uu] * vBasis[vv]
+                if b == 0 { continue }
+                let cp = controlPoints[vv * nu + uu]
+                x += b * cp.x
+                y += b * cp.y
+                z += b * cp.z
+                w += b * cp.w
+            }
+        }
+
+        if abs(w) <= 1e-8 {
+            return Point3f(x, y, z)
+        }
+        return Point3f(x / w, y / w, z / w)
+    }
+
+    private func bsplineBasisValues(t: Float, order: Int, nControl: Int, knots: [Float]) -> [Float] {
+        var basis = [Float](repeating: 0, count: nControl)
+        for i in 0..<nControl {
+            let lastKnot = knots[min(i + 1, knots.count - 1)]
+            let isLastControl = i == nControl - 1 && t == knots[min(nControl, knots.count - 1)]
+            basis[i] = ((knots[i] <= t && t < lastKnot) || isLastControl) ? 1.0 : 0.0
+        }
+        if order <= 1 { return basis }
+
+        for k in 2...order {
+            var next = [Float](repeating: 0, count: nControl)
+            for i in 0..<nControl {
+                var value: Float = 0
+                let leftDenom = knots[i + k - 1] - knots[i]
+                if leftDenom != 0 {
+                    value += ((t - knots[i]) / leftDenom) * basis[i]
+                }
+                if i + 1 < nControl {
+                    let rightDenom = knots[i + k] - knots[i + 1]
+                    if rightDenom != 0 {
+                        value += ((knots[i + k] - t) / rightDenom) * basis[i + 1]
+                    }
+                }
+                next[i] = value
+            }
+            basis = next
+        }
+        return basis
+    }
+
+    private func vertexNormals(points: [Point3f], indices: [Int]) -> [Normal3f] {
+        var accum = [Vector3f](repeating: Vector3f(0, 0, 0), count: points.count)
+        for i in stride(from: 0, to: indices.count, by: 3) {
+            let i0 = indices[i]
+            let i1 = indices[i + 1]
+            let i2 = indices[i + 2]
+            let n = (points[i1] - points[i0]).cross(points[i2] - points[i0])
+            accum[i0] = accum[i0] + n
+            accum[i1] = accum[i1] + n
+            accum[i2] = accum[i2] + n
+        }
+        return accum.map { v in
+            let len = v.length
+            if len > 1e-8 {
+                return Normal3f(v.x / len, v.y / len, v.z / len)
+            }
+            return Normal3f(0, 1, 0)
         }
     }
 

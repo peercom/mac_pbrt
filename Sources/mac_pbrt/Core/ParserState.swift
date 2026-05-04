@@ -2,7 +2,16 @@ import Foundation
 import simd
 
 public class GraphicsState {
+    public enum ActiveTransformBits {
+        public static let start: UInt8 = 1
+        public static let end: UInt8 = 2
+        public static let all: UInt8 = start | end
+    }
+
     public var currentTransform: Transform
+    public var startTransform: Transform
+    public var endTransform: Transform
+    public var activeTransformBits: UInt8
     public var currentMaterial: String
     public var currentAreaLight: [String: Any]?
     public var currentInsideMedium: String
@@ -10,7 +19,11 @@ public class GraphicsState {
     public var reverseOrientation: Bool
     
     public init() {
-        self.currentTransform = Transform()
+        let identity = Transform()
+        self.currentTransform = identity
+        self.startTransform = identity
+        self.endTransform = identity
+        self.activeTransformBits = ActiveTransformBits.all
         self.currentMaterial = "matte" // Default
         self.currentAreaLight = nil
         self.currentInsideMedium = ""
@@ -20,6 +33,9 @@ public class GraphicsState {
     
     public init(copy: GraphicsState) {
         self.currentTransform = copy.currentTransform
+        self.startTransform = copy.startTransform
+        self.endTransform = copy.endTransform
+        self.activeTransformBits = copy.activeTransformBits
         self.currentMaterial = copy.currentMaterial
         self.currentAreaLight = copy.currentAreaLight
         self.currentInsideMedium = copy.currentInsideMedium
@@ -30,7 +46,7 @@ public class GraphicsState {
 
 public class ParserState {
     public var graphicsState: GraphicsState
-    public var transformStack: [Transform]
+    public var transformStack: [GraphicsState]
     public var graphicsStateStack: [GraphicsState]
     
     // Global rendering settings accumulated during parsing
@@ -72,21 +88,60 @@ public class ParserState {
     }
     
     public func transformBegin() {
-        transformStack.append(graphicsState.currentTransform)
+        transformStack.append(GraphicsState(copy: graphicsState))
     }
     
     public func transformEnd() {
         if let popped = transformStack.popLast() {
-            graphicsState.currentTransform = popped
+            graphicsState.currentTransform = popped.currentTransform
+            graphicsState.startTransform = popped.startTransform
+            graphicsState.endTransform = popped.endTransform
+            graphicsState.activeTransformBits = popped.activeTransformBits
         } else {
             print("Warning: Unmatched TransformEnd")
         }
     }
     
     // MARK: - Transform Operations
+
+    public func setActiveTransform(_ name: String) {
+        switch name.lowercased() {
+        case "starttime", "start":
+            graphicsState.activeTransformBits = GraphicsState.ActiveTransformBits.start
+            graphicsState.currentTransform = graphicsState.startTransform
+        case "endtime", "end":
+            graphicsState.activeTransformBits = GraphicsState.ActiveTransformBits.end
+            graphicsState.currentTransform = graphicsState.startTransform
+        case "all":
+            graphicsState.activeTransformBits = GraphicsState.ActiveTransformBits.all
+            graphicsState.currentTransform = graphicsState.startTransform
+        default:
+            print("Warning: Unknown ActiveTransform '\(name)'")
+        }
+    }
+
+    public func resetTransform() {
+        setTransform(Transform())
+    }
+
+    public func setTransform(_ t: Transform) {
+        if graphicsState.activeTransformBits & GraphicsState.ActiveTransformBits.start != 0 {
+            graphicsState.startTransform = t
+            graphicsState.currentTransform = t
+        }
+        if graphicsState.activeTransformBits & GraphicsState.ActiveTransformBits.end != 0 {
+            graphicsState.endTransform = t
+        }
+    }
     
     public func concatTransform(_ t: Transform) {
-        graphicsState.currentTransform = graphicsState.currentTransform * t
+        if graphicsState.activeTransformBits & GraphicsState.ActiveTransformBits.start != 0 {
+            graphicsState.startTransform = graphicsState.startTransform * t
+            graphicsState.currentTransform = graphicsState.startTransform
+        }
+        if graphicsState.activeTransformBits & GraphicsState.ActiveTransformBits.end != 0 {
+            graphicsState.endTransform = graphicsState.endTransform * t
+        }
     }
     
     public func translate(dx: Float, dy: Float, dz: Float) {

@@ -55,6 +55,11 @@ public class LoomBinaryWriter {
         for i in 0..<4 { writeFloat(s.values[i]) }
     }
 
+    public func writeSpectrumfArray(_ arr: [Spectrumf]) {
+        writeUInt32(UInt32(arr.count))
+        for s in arr { writeSpectrumf(s) }
+    }
+
     public func writeTransform(_ t: Transform) {
         for r in 0..<4 { for c in 0..<4 { writeFloat(t.m.m[r][c]) } }
     }
@@ -155,6 +160,14 @@ public class LoomBinaryReader {
     public func readSpectrumf() -> Spectrumf {
         let c0 = readFloat(), c1 = readFloat(), c2 = readFloat(), c3 = readFloat()
         return Spectrumf(values: [c0, c1, c2, c3])
+    }
+
+    public func readSpectrumfArray() -> [Spectrumf] {
+        let count = Int(readUInt32())
+        var arr: [Spectrumf] = []
+        arr.reserveCapacity(count)
+        for _ in 0..<count { arr.append(readSpectrumf()) }
+        return arr
     }
 
     public func readTransform() -> Transform {
@@ -687,6 +700,17 @@ public class LoomWriter {
                 w.writeUInt32(UInt32(g.ny))
                 w.writeUInt32(UInt32(g.nz))
                 w.writeFloatArray(g.densityGrid)
+                w.writeSIMD4x4(g.mediumToWorld)
+                w.writeSIMD4x4(g.worldToMedium)
+            } else if let g = medium as? RGBGridMedium {
+                w.writeUInt32(2)
+                w.writeSpectrumfArray(g.sigmaAGrid)
+                w.writeSpectrumfArray(g.sigmaSGrid)
+                w.writeFloat(g.g)
+                w.writeFloat(g.scale)
+                w.writeUInt32(UInt32(g.nx))
+                w.writeUInt32(UInt32(g.ny))
+                w.writeUInt32(UInt32(g.nz))
                 w.writeSIMD4x4(g.mediumToWorld)
                 w.writeSIMD4x4(g.worldToMedium)
             }
@@ -1393,6 +1417,18 @@ public class LoomReader {
                 builder.namedMedia[name] = GridMedium(sigma_a: sigma_a, sigma_s: sigma_s, g: g,
                     densityGrid: density, nx: nx, ny: ny, nz: nz,
                     mediumToWorld: m2w, worldToMedium: w2m, scale: scale)
+            } else if type == 2 {
+                let sigmaA = r.readSpectrumfArray()
+                let sigmaS = r.readSpectrumfArray()
+                let g = r.readFloat()
+                let scale = r.readFloat()
+                let nx = Int(r.readUInt32())
+                let ny = Int(r.readUInt32())
+                let nz = Int(r.readUInt32())
+                let m2w = r.readSIMD4x4()
+                let w2m = r.readSIMD4x4()
+                builder.namedMedia[name] = RGBGridMedium(sigmaAGrid: sigmaA, sigmaSGrid: sigmaS, g: g,
+                    nx: nx, ny: ny, nz: nz, mediumToWorld: m2w, worldToMedium: w2m, scale: scale)
             }
         }
     }
