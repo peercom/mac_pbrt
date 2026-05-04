@@ -967,8 +967,12 @@ struct ContentView: View {
             let integrator: Integrator
             do {
                 if effectiveIntegratorName == "bdpt" {
-                    integrator = BDPTIntegrator(camera: camera, sampler: sampler, film: film,
-                                                maxDepth: effectiveMaxDepth)
+                    integrator = try GPUBDPTIntegrator(camera: camera,
+                                                        sampler: sampler,
+                                                        film: film,
+                                                        maxDepth: effectiveMaxDepth,
+                                                        sensorSettings: scene.filmSensorSettings,
+                                                        sceneSPPMSettings: scene.sppmSettings)
                 } else if effectiveIntegratorName == "simplepath" {
                     integrator = SimplePathIntegrator(camera: camera,
                                                       sampler: sampler,

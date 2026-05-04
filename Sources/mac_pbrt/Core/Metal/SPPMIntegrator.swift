@@ -30,8 +30,10 @@ public class SPPMIntegrator: Integrator {
     private let generateVisiblePointsPipeline: MTLComputePipelineState
     private let buildHashGridPipeline: MTLComputePipelineState
     private let tracePhotonsPipeline: MTLComputePipelineState
+    private let bdptConnectVisiblePointsPipeline: MTLComputePipelineState
     private let updateStatisticsPipeline: MTLComputePipelineState
     private let writeFilmPipeline: MTLComputePipelineState
+    private let bdptMode: Bool
 
     private let sppmSampler: Sampler
     private let sppmFilm: Film
@@ -44,8 +46,10 @@ public class SPPMIntegrator: Integrator {
                 film: Film,
                 maxDepth: Int,
                 sensorSettings: FilmSensorSettings = FilmSensorSettings(),
-                sppmSettings: SPPMSettings = SPPMSettings()) throws {
+                sppmSettings: SPPMSettings = SPPMSettings(),
+                bdptMode: Bool = false) throws {
         self.sppmSettings = sppmSettings
+        self.bdptMode = bdptMode
         self.sppmSampler = sampler
         self.sppmFilm = film
         self.sppmCamera = camera
@@ -63,6 +67,7 @@ public class SPPMIntegrator: Integrator {
         self.generateVisiblePointsPipeline = try context.makeComputePipelineState(functionName: "sppm_generate_visible_points")
         self.buildHashGridPipeline = try context.makeComputePipelineState(functionName: "sppm_build_hash_grid")
         self.tracePhotonsPipeline = try context.makeComputePipelineState(functionName: "sppm_trace_photons")
+        self.bdptConnectVisiblePointsPipeline = try context.makeComputePipelineState(functionName: "bdpt_connect_visible_points")
         self.updateStatisticsPipeline = try context.makeComputePipelineState(functionName: "sppm_update_statistics")
         self.writeFilmPipeline = try context.makeComputePipelineState(functionName: "sppm_write_film")
     }
@@ -477,6 +482,57 @@ public class SPPMIntegrator: Integrator {
                     let w = generateVisiblePointsPipeline.threadExecutionWidth
                     let h = max(1, generateVisiblePointsPipeline.maxTotalThreadsPerThreadgroup / w)
                     enc.dispatchThreads(threadsPerGrid, threadsPerThreadgroup: MTLSize(width: w, height: h, depth: 1))
+                    enc.endEncoding()
+                }
+
+                if bdptMode {
+                    let enc = cmdBuf.makeComputeCommandEncoder()!
+                    enc.setComputePipelineState(bdptConnectVisiblePointsPipeline)
+                    enc.setBuffer(visiblePointBuffer, offset: 0, index: 0)
+                    enc.setBuffer(pixelBuffer, offset: 0, index: 1)
+                    enc.setBytes(&nPixelsVal, length: MemoryLayout<UInt32>.stride, index: 2)
+                    enc.setBuffer(matBuf, offset: 0, index: 3)
+                    enc.setAccelerationStructure(accel, bufferIndex: 4)
+                    enc.setBuffer(instBuf, offset: 0, index: 5)
+                    enc.setBuffer(vBuf, offset: 0, index: 6)
+                    enc.setBuffer(iBuf, offset: 0, index: 7)
+                    enc.setBuffer(nBuf, offset: 0, index: 8)
+                    enc.setBuffer(uvBuf, offset: 0, index: 9)
+                    enc.setBuffer(lightBuf, offset: 0, index: 10)
+                    enc.setBytes(&lightCount, length: MemoryLayout<UInt32>.stride, index: 11)
+                    enc.setBuffer(lightPMFBuf, offset: 0, index: 12)
+                    enc.setBuffer(emissiveTriBuf, offset: 0, index: 13)
+                    enc.setBytes(&emissiveTriCount, length: MemoryLayout<UInt32>.stride, index: 14)
+                    enc.setBuffer(emissiveCDFBuf, offset: 0, index: 15)
+                    enc.setBytes(&iterationIndex, length: MemoryLayout<UInt32>.stride, index: 16)
+                    enc.setBytes(&maxDepthVal, length: MemoryLayout<UInt32>.stride, index: 17)
+                    enc.setBuffer(analyticBuf, offset: 0, index: 18)
+                    enc.setBytes(&analyticShapeCount, length: MemoryLayout<UInt32>.stride, index: 19)
+                    enc.setBuffer(rgb2specBuf, offset: 0, index: 20)
+                    enc.setBuffer(measuredBRDFBuf, offset: 0, index: 21)
+                    let bdptMedBuf = wavefront.mediumBuffer ?? context.device.makeBuffer(length: MemoryLayout<GPU_Medium>.stride, options: .storageModeShared)!
+                    enc.setBuffer(bdptMedBuf, offset: 0, index: 22)
+                    var bdptMedSlotCount = wavefront.mediumSlotCount
+                    enc.setBytes(&bdptMedSlotCount, length: MemoryLayout<UInt32>.stride, index: 23)
+                    enc.setBuffer(majorantBuf, offset: 0, index: 24)
+
+                    if !textureArray.isEmpty {
+                        enc.setTextures(textureArray, range: 0..<min(textureArray.count, 119))
+                    }
+                    for i in 0..<8 {
+                        let tex = i < wavefront.densityTextures3D.count ? wavefront.densityTextures3D[i] : dummyDensityTex
+                        enc.setTexture(tex, index: 119 + i)
+                    }
+                    if #available(macOS 13.0, iOS 16.0, *) {
+                        enc.useResources(wavefront.primitiveAccelerationStructures, usage: .read)
+                    } else {
+                        for pas in wavefront.primitiveAccelerationStructures { enc.useResource(pas, usage: .read) }
+                    }
+                    if let descBuf = wavefront.iasDescriptorBuffer { enc.useResource(descBuf, usage: .read) }
+
+                    let tw = threadgroupWidth1D(for: bdptConnectVisiblePointsPipeline)
+                    enc.dispatchThreads(MTLSize(width: nPixels, height: 1, depth: 1),
+                                        threadsPerThreadgroup: MTLSize(width: tw, height: 1, depth: 1))
                     enc.endEncoding()
                 }
 

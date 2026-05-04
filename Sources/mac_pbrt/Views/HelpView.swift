@@ -1240,7 +1240,7 @@ enum HelpContent {
                 - **Ambient Occlusion (CPU)** — Force PBRT ambient-occlusion-style CPU visibility
                 - **SPPM (GPU)** — Force stochastic progressive photon mapping
 
-                `bdpt` uses the CPU bidirectional integrator. `ambientocclusion` uses \
+                `bdpt` uses the GPU bidirectional path. `ambientocclusion` uses \
                 the CPU visibility integrator. `mlt` and `lightpath` are mapped to SPPM \
                 as the closest available alternative.
                 """

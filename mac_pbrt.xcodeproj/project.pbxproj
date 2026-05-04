@@ -78,6 +78,7 @@
 		96A8EB82B0A3446898E070CC /* RGBSigmoidPolynomial.swift in Sources */ = {isa = PBXBuildFile; fileRef = F18F38FCDFFB45A8855C8FF1 /* RGBSigmoidPolynomial.swift */; };
 		98460625A1011C04B21D7432 /* WavefrontIntegrator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 285120911F99D07872BE5535 /* WavefrontIntegrator.swift */; };
 		98460625A1011C04B21D7433 /* SPPMIntegrator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 285120911F99D07872BE5536 /* SPPMIntegrator.swift */; };
+		98460625A1011C04B21D7434 /* GPUBDPTIntegrator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 285120911F99D07872BE5537 /* GPUBDPTIntegrator.swift */; };
 		9888172F1805D1959534DC81 /* srgb_spectrum_table.bin in Resources */ = {isa = PBXBuildFile; fileRef = 451A5759338740019EFBF942 /* srgb_spectrum_table.bin */; };
 		9A61C586E93BD29F5A81ED46 /* HaltonSampler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4150A23015159503648B4B1C /* HaltonSampler.swift */; };
 		A0B0C8743EF7E781634D4071 /* LayeredBxDF.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F51E7DDF79101039377A989 /* LayeredBxDF.swift */; };
@@ -161,6 +162,7 @@
 		27683C214D0ED279AA9FB96F /* Texture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Texture.swift; sourceTree = "<group>"; };
 		285120911F99D07872BE5535 /* WavefrontIntegrator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WavefrontIntegrator.swift; sourceTree = "<group>"; };
 		285120911F99D07872BE5536 /* SPPMIntegrator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SPPMIntegrator.swift; sourceTree = "<group>"; };
+		285120911F99D07872BE5537 /* GPUBDPTIntegrator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GPUBDPTIntegrator.swift; sourceTree = "<group>"; };
 		286B764FBF4E685F6FC1E8DF /* Spectrum.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Spectrum.swift; sourceTree = "<group>"; };
 		298E0C22646C53B30B30192B /* Filter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Filter.swift; sourceTree = "<group>"; };
 		2BE3F241A98151ECCC542F27 /* Medium.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Medium.swift; sourceTree = "<group>"; };
@@ -405,6 +407,7 @@
 				D1E2F3A4B5C60728A9B0D1E3 /* MetalFXDenoiser.swift */,
 				285120911F99D07872BE5535 /* WavefrontIntegrator.swift */,
 				285120911F99D07872BE5536 /* SPPMIntegrator.swift */,
+				285120911F99D07872BE5537 /* GPUBDPTIntegrator.swift */,
 			);
 			path = Metal;
 			sourceTree = "<group>";
@@ -725,6 +728,7 @@
 				6E3489A6FFD76FAD0E573398 /* Vector.swift in Sources */,
 				98460625A1011C04B21D7432 /* WavefrontIntegrator.swift in Sources */,
 				98460625A1011C04B21D7433 /* SPPMIntegrator.swift in Sources */,
+				98460625A1011C04B21D7434 /* GPUBDPTIntegrator.swift in Sources */,
 				65662BCBCF3BF499FBE5EE41 /* mac_pbrtApp.swift in Sources */,
 				96A8EB82B0A3446898E070CC /* RGBSigmoidPolynomial.swift in Sources */,
 				F2780475A4BC5AA286772356 /* Color.swift in Sources */,

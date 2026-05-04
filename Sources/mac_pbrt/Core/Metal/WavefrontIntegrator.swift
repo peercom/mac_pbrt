@@ -1179,7 +1179,7 @@ public class WavefrontIntegrator: Integrator {
     // Rasterize procedural Textures like Checkerboard to Metal Maps instantly
     private func bakeProceduralTextureGPU(tex: Texture<Spectrumf>, textures: inout [MTLTexture]) -> Int32 {
         let texRes = 256
-        let ptr = UnsafeMutablePointer<UInt8>.allocate(capacity: texRes * texRes * 4)
+        let ptr = UnsafeMutablePointer<Float>.allocate(capacity: texRes * texRes * 4)
         defer { ptr.deallocate() }
 
         let dummySI = SurfaceInteraction(p: Point3f(0,0,0), n: Normal3f(0,0,1), wo: Vector3f(1,0,0), uv: (0,0), dpdu: Vector3f(1,0,0), dpdv: Vector3f(0,1,0), dndu: Normal3f(0,0,0), dndv: Normal3f(0,0,0), time: 0)
@@ -1192,24 +1192,24 @@ public class WavefrontIntegrator: Integrator {
                 si.uv = (u,v)
                 let c = tex.evaluate(si: si).toSIMD3()
                 let offset = (y * texRes + x) * 4
-                ptr[offset + 0] = UInt8(min(max(c.x, 0), 1) * 255 + 0.5)
-                ptr[offset + 1] = UInt8(min(max(c.y, 0), 1) * 255 + 0.5)
-                ptr[offset + 2] = UInt8(min(max(c.z, 0), 1) * 255 + 0.5)
-                ptr[offset + 3] = 255
+                ptr[offset + 0] = max(c.x, 0)
+                ptr[offset + 1] = max(c.y, 0)
+                ptr[offset + 2] = max(c.z, 0)
+                ptr[offset + 3] = 1
             }
         }
 
-        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm_srgb, width: texRes, height: texRes, mipmapped: false)
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba32Float, width: texRes, height: texRes, mipmapped: false)
         desc.usage = .shaderRead
         desc.storageMode = .shared
 
         guard let mtlTex = self.context.device.makeTexture(descriptor: desc) else { return -1 }
 
         let region = MTLRegionMake2D(0, 0, texRes, texRes)
-        mtlTex.replace(region: region, mipmapLevel: 0, withBytes: ptr, bytesPerRow: texRes * 4)
+        mtlTex.replace(region: region, mipmapLevel: 0, withBytes: ptr, bytesPerRow: texRes * 4 * MemoryLayout<Float>.stride)
 
-        let texBytes = texRes * texRes * 4
-        print("[TextureCache] Baked procedural color texture \(texRes)x\(texRes) as rgba8Unorm_srgb (\(texBytes / 1024) KB)")
+        let texBytes = texRes * texRes * 4 * MemoryLayout<Float>.stride
+        print("[TextureCache] Baked procedural color texture \(texRes)x\(texRes) as rgba32Float linear (\(texBytes / 1024) KB)")
         MemoryTracker.shared.track("MTLTexture.procedural", bytes: texBytes)
         let targetIndex = Int32(textures.count)
         textures.append(mtlTex)
@@ -1790,6 +1790,107 @@ public class WavefrontIntegrator: Integrator {
     /// Cached instance data for a processed prototype (accel + metadata, without transform).
     typealias PrototypeInstanceEntry = (accel: MTLAccelerationStructure, transform: Transform, vertexOffset: UInt32, indexOffset: UInt32, indexCount: UInt32, materialIndex: Int32, insideMediumIndex: Int32, outsideMediumIndex: Int32, areaLightTwoSided: Bool)
 
+    private struct CurveBatchKey {
+        let materialId: ObjectIdentifier?
+        let insideMedium: String
+        let outsideMedium: String
+
+        func matches(_ geo: GeometricPrimitive) -> Bool {
+            let otherId = geo.material.map { ObjectIdentifier($0) }
+            return materialId == otherId &&
+                insideMedium == geo.insideMedium &&
+                outsideMedium == geo.outsideMedium
+        }
+    }
+
+    private func flushCurveBatch(_ batch: inout [GeometricPrimitive],
+                                 key: inout CurveBatchKey?,
+                                 allVertices: inout [Point3f],
+                                 allNormals: inout [Normal3f],
+                                 allIndices: inout [UInt32],
+                                 allUVs: inout [simd_float2],
+                                 gpuMaterials: inout [GPU_Material],
+                                 materialMap: inout [MaterialCacheKey: Int32],
+                                 mediumNameToSlot: [String: Int32],
+                                 textures: inout [MTLTexture],
+                                 textureMap: inout [String: Int32],
+                                 textureLoader: MTKTextureLoader,
+                                 instances: inout [(accel: MTLAccelerationStructure, transform: Transform, vertexOffset: UInt32, indexOffset: UInt32, indexCount: UInt32, materialIndex: Int32, insideMediumIndex: Int32, outsideMediumIndex: Int32, areaLightTwoSided: Bool)],
+                                 instanceTransform: Transform) {
+        guard !batch.isEmpty else { return }
+
+        var batchVertices: [Point3f] = []
+        var batchNormals: [Normal3f] = []
+        var batchUVs: [(u: Float, v: Float)] = []
+        var batchIndices: [Int] = []
+        batchVertices.reserveCapacity(batch.count * 36)
+        batchNormals.reserveCapacity(batch.count * 36)
+        batchUVs.reserveCapacity(batch.count * 36)
+        batchIndices.reserveCapacity(batch.count * 96)
+
+        for geo in batch {
+            let mesh = geo.shape.tesselate()
+            let localOffset = batchVertices.count
+            batchVertices.append(contentsOf: mesh.p)
+            if let normals = mesh.n {
+                batchNormals.append(contentsOf: normals)
+            } else {
+                batchNormals.append(contentsOf: [Normal3f](repeating: Normal3f(0, 1, 0), count: mesh.p.count))
+            }
+            if let uvs = mesh.uv {
+                batchUVs.append(contentsOf: uvs)
+            } else {
+                batchUVs.append(contentsOf: [(u: Float, v: Float)](repeating: (0, 0), count: mesh.p.count))
+            }
+            batchIndices.append(contentsOf: mesh.vertexIndices.map { $0 + localOffset })
+        }
+
+        let mesh = TriangleMesh(nTriangles: batchIndices.count / 3,
+                                nVertices: batchVertices.count,
+                                vertexIndices: batchIndices,
+                                p: batchVertices,
+                                n: batchNormals,
+                                uv: batchUVs,
+                                reverseOrientation: false)
+        guard let buildResult = asBuilder.buildPrimitiveAccelerationStructure(mesh: mesh) else {
+            batch.removeAll(keepingCapacity: true)
+            key = nil
+            return
+        }
+
+        primitiveGeometryBuffers.append((vBuf: buildResult.vBuf, iBuf: buildResult.iBuf))
+
+        let vOffset = UInt32(allVertices.count)
+        let iOffset = UInt32(allIndices.count)
+        allVertices.append(contentsOf: mesh.p)
+        allNormals.append(contentsOf: batchNormals)
+        allIndices.append(contentsOf: mesh.vertexIndices.map { UInt32($0) })
+        allUVs.append(contentsOf: batchUVs.map { simd_float2($0.u, $0.v) })
+
+        var matIdx: Int32 = -1
+        if let mat = batch.first?.material {
+            matIdx = encodeGPUMaterialIndex(mat, emission: .zero, gpuMaterials: &gpuMaterials, materialMap: &materialMap, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
+        }
+
+        let insideMediumIndex = mediumNameToSlot[batch.first?.insideMedium ?? ""] ?? -1
+        let outsideMediumIndex = mediumNameToSlot[batch.first?.outsideMedium ?? ""] ?? -1
+        instances.append((accel: buildResult.accel,
+                          transform: instanceTransform,
+                          vertexOffset: vOffset,
+                          indexOffset: iOffset,
+                          indexCount: UInt32(mesh.vertexIndices.count),
+                          materialIndex: matIdx,
+                          insideMediumIndex: insideMediumIndex,
+                          outsideMediumIndex: outsideMediumIndex,
+                          areaLightTwoSided: false))
+
+        if batch.count >= 1000 {
+            print("[CurveBatch] Batched \(batch.count) curves into \(mesh.nTriangles) triangles.")
+        }
+        batch.removeAll(keepingCapacity: true)
+        key = nil
+    }
+
     func collectPrimitives(primitive: Primitive,
                                    allVertices: inout [Point3f],
                                    allNormals: inout [Normal3f],
@@ -1806,13 +1907,55 @@ public class WavefrontIntegrator: Integrator {
                                    prototypeCache: inout [ObjectIdentifier: [PrototypeInstanceEntry]]) {
 
         if let aggregate = primitive as? SimpleAggregate {
+            var curveBatch: [GeometricPrimitive] = []
+            var curveBatchKey: CurveBatchKey?
+            let maxCurvesPerBatch = 20_000
             for p in aggregate.primitives {
+                if let geo = p as? GeometricPrimitive,
+                   geo.shape is Curve,
+                   geo.areaLight == nil {
+                    let nextKey = CurveBatchKey(materialId: geo.material.map { ObjectIdentifier($0) },
+                                                insideMedium: geo.insideMedium,
+                                                outsideMedium: geo.outsideMedium)
+                    if curveBatchKey == nil {
+                        curveBatchKey = nextKey
+                    }
+                    if curveBatchKey?.matches(geo) != true || curveBatch.count >= maxCurvesPerBatch {
+                        flushCurveBatch(&curveBatch, key: &curveBatchKey, allVertices: &allVertices, allNormals: &allNormals, allIndices: &allIndices, allUVs: &allUVs, gpuMaterials: &gpuMaterials, materialMap: &materialMap, mediumNameToSlot: mediumNameToSlot, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader, instances: &instances, instanceTransform: instanceTransform)
+                        curveBatchKey = nextKey
+                    }
+                    curveBatch.append(geo)
+                    continue
+                }
+                flushCurveBatch(&curveBatch, key: &curveBatchKey, allVertices: &allVertices, allNormals: &allNormals, allIndices: &allIndices, allUVs: &allUVs, gpuMaterials: &gpuMaterials, materialMap: &materialMap, mediumNameToSlot: mediumNameToSlot, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader, instances: &instances, instanceTransform: instanceTransform)
                 collectPrimitives(primitive: p, allVertices: &allVertices, allNormals: &allNormals, allIndices: &allIndices, allUVs: &allUVs, gpuMaterials: &gpuMaterials, materialMap: &materialMap, mediumNameToSlot: mediumNameToSlot, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader, instances: &instances, instanceTransform: instanceTransform, prototypeCache: &prototypeCache)
             }
+            flushCurveBatch(&curveBatch, key: &curveBatchKey, allVertices: &allVertices, allNormals: &allNormals, allIndices: &allIndices, allUVs: &allUVs, gpuMaterials: &gpuMaterials, materialMap: &materialMap, mediumNameToSlot: mediumNameToSlot, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader, instances: &instances, instanceTransform: instanceTransform)
         } else if let bvh = primitive as? BVHAccel {
+            var curveBatch: [GeometricPrimitive] = []
+            var curveBatchKey: CurveBatchKey?
+            let maxCurvesPerBatch = 20_000
             for p in bvh.primitives {
+                if let geo = p as? GeometricPrimitive,
+                   geo.shape is Curve,
+                   geo.areaLight == nil {
+                    let nextKey = CurveBatchKey(materialId: geo.material.map { ObjectIdentifier($0) },
+                                                insideMedium: geo.insideMedium,
+                                                outsideMedium: geo.outsideMedium)
+                    if curveBatchKey == nil {
+                        curveBatchKey = nextKey
+                    }
+                    if curveBatchKey?.matches(geo) != true || curveBatch.count >= maxCurvesPerBatch {
+                        flushCurveBatch(&curveBatch, key: &curveBatchKey, allVertices: &allVertices, allNormals: &allNormals, allIndices: &allIndices, allUVs: &allUVs, gpuMaterials: &gpuMaterials, materialMap: &materialMap, mediumNameToSlot: mediumNameToSlot, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader, instances: &instances, instanceTransform: instanceTransform)
+                        curveBatchKey = nextKey
+                    }
+                    curveBatch.append(geo)
+                    continue
+                }
+                flushCurveBatch(&curveBatch, key: &curveBatchKey, allVertices: &allVertices, allNormals: &allNormals, allIndices: &allIndices, allUVs: &allUVs, gpuMaterials: &gpuMaterials, materialMap: &materialMap, mediumNameToSlot: mediumNameToSlot, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader, instances: &instances, instanceTransform: instanceTransform)
                 collectPrimitives(primitive: p, allVertices: &allVertices, allNormals: &allNormals, allIndices: &allIndices, allUVs: &allUVs, gpuMaterials: &gpuMaterials, materialMap: &materialMap, mediumNameToSlot: mediumNameToSlot, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader, instances: &instances, instanceTransform: instanceTransform, prototypeCache: &prototypeCache)
             }
+            flushCurveBatch(&curveBatch, key: &curveBatchKey, allVertices: &allVertices, allNormals: &allNormals, allIndices: &allIndices, allUVs: &allUVs, gpuMaterials: &gpuMaterials, materialMap: &materialMap, mediumNameToSlot: mediumNameToSlot, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader, instances: &instances, instanceTransform: instanceTransform)
         } else if let instance = primitive as? InstancePrimitive {
             let composedTransform = instanceTransform * instance.instanceToWorld
             let protoId = ObjectIdentifier(instance.prototype as AnyObject)

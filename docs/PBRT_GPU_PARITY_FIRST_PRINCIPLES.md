@@ -28,12 +28,12 @@ The GPU path now has:
 - a GPU SPPM implementation used directly for `Integrator "sppm"` scenes and as the best-available fallback for requested `mlt` and `lightpath` scenes.
 - a CPU Ambient Occlusion integrator used directly for requested `Integrator "ambientocclusion"` scenes, preserving `cossample` and `maxdistance`.
 - a CPU SimplePath integrator used directly for requested `Integrator "simplepath"` scenes, preserving `samplelights` and `samplebsdf`.
-- a CPU BDPT integrator used directly for requested `Integrator "bdpt"` scenes, including camera/light subpaths, surface-vertex connections, direct-light MIS, area-measure forward/reverse PDFs, CPU compensation for GPU-normalized light spectra, hit-surface area-light emission, and mesh area lights in the CPU light sampler.
+- a GPU BDPT integrator used directly for requested `Integrator "bdpt"` scenes, backed by the Metal camera-visible-point and light/photon traversal stack, with the CPU BDPT integrator retained in source as a reference/fallback aid.
 
 However, the renderer is still not PBRT-wavefront-equivalent in several high-impact architecture points.
 
 Largest remaining image-impact gaps are now:
-1. Requested `mlt` and `lightpath` integrators are not implemented; they are mapped to GPU SPPM. Requested `bdpt` now runs a dedicated CPU bidirectional integrator, but it is not yet PBRT-exact for camera endpoint PDFs, media vertices, and all PBRT light endpoint PDF APIs.
+1. Requested `mlt` and `lightpath` integrators are not implemented; they are mapped to GPU SPPM. Requested `bdpt` now runs on the GPU bidirectional path, but it is not yet PBRT-exact for endpoint PDFs, exact MIS strategy, and all PBRT light endpoint PDF APIs.
 2. SPPM is implemented, but its photon launch/default-radius/light handling is not reference-equivalent in all cases.
 3. Media and subsurface transport still diverge from PBRT's dedicated wavefront medium/BSSRDF queues; PBRT homogeneous, `uniformgrid`, and `rgbgrid` emission data now work in the GPU wavefront and SPPM medium paths, while exact emission-estimator and photometric-normalization parity remain open.
 4. Some light/area-light cases, contextual light-sampler behavior, and exact mixed-BSDF material semantics still use approximations or host-side simplifications.
@@ -109,18 +109,18 @@ Largest remaining image-impact gaps are now:
 - Impact:
   - Significant mismatch for scenes with participating media.
 
-### P1-4b. Requested MLT/LightPath Are Mapped to SPPM; AO/BDPT/SimplePath Are CPU-Only
+### P1-4b. Requested MLT/LightPath Are Mapped to SPPM; AO/SimplePath Are CPU-Only
 - PBRT behavior:
   - `ambientocclusion`, `simplepath`, `bdpt`, `mlt`, and `lightpath` are distinct integrators with different estimators and convergence behavior.
 - Current Swift/Metal behavior:
   - The app maps requested `mlt` and `lightpath` to `sppm` as the best available caustic-capable GPU option.
   - Requested `ambientocclusion` now selects `AmbientOcclusionIntegrator`, preserving `cossample` and `maxdistance` and using PBRT's white-visibility cosine/uniform hemisphere estimator.
   - Requested `simplepath` now selects `SimplePathIntegrator`, preserving `samplelights` and `samplebsdf` and using the simple direct-light/BSDF sampling logic from the reference algorithm family.
-  - Requested `bdpt` now selects `BDPTIntegrator`, which traces camera and light subpaths, samples area/point/distant/infinite emission, samples mesh area lights as triangle lights, connects visible non-delta surface vertices, uses area-measure forward/reverse PDFs plus direct-light power-heuristic MIS, compensates light spectra that `SceneBuilder` normalized for the GPU spectral pipeline, and includes a camera-medium single-scattering/emission/transmittance fallback for pure volumetric camera rays.
+  - Requested `bdpt` now selects `GPUBDPTIntegrator`, which runs on the Metal camera-visible-point and light/photon traversal stack, including volumetric visible points, medium boundary tracking, spectral light transport, GPU light-path connections, light-subpath medium sampling, and an explicit visible-point/light-subpath connection pass.
   - Evidence: `Sources/mac_pbrt/mac_pbrtApp.swift`, `Sources/mac_pbrt/Views/ContentView.swift`.
 - Impact:
   - `ambientocclusion` and `simplepath` scenes now use CPU estimators matching the requested integrator families, though still on the app's RGB CPU transport rather than PBRT's full sampled-spectrum CPU path.
-  - `bdpt` scenes now use a bidirectional estimator and no longer drop camera rays that only traverse participating media. Remaining differences are concentrated in camera endpoint importance/PDFs, true PBRT `SampleLe`/`PDF_Le` coverage for every light type, boundary-aware medium transitions, and reference-equivalent medium vertices.
+  - `bdpt` scenes now use a GPU bidirectional transport path with explicit shadow-tested light-subpath connections, HG phase evaluation for medium camera/light vertices, and spectral medium transmittance on explicit BDPT connections. Remaining differences are concentrated in camera endpoint importance/PDFs, true PBRT `SampleLe`/`PDF_Le` coverage for every light type, exact null-collision connection PDF bookkeeping, boundary-aware transmittance through arbitrary medium interfaces, and exact PBRT BDPT MIS.
   - `mlt` and `lightpath` scenes can render, but the estimator is intentionally different from the requested PBRT reference implementation.
 
 ### P1-4c. SPPM Implemented, Not Fully Reference-Equivalent
@@ -231,7 +231,7 @@ Largest remaining image-impact gaps are now:
 - Measured BSDF spectral `.bsdf` support now follows PBRT's spectral evaluation model instead of RGB pre-baking.
 - GPU `MixMaterial` now samples its amount texture at the hit UV for wavefront and SPPM paths; the previous build-time-frozen amount shortcut is removed.
 - SPPM exists on GPU and is wired to scene/app integrator selection, including fallback mapping for unsupported `mlt` and `lightpath` integrators.
-- BDPT exists as a dedicated CPU integrator and is selected for requested `bdpt` scenes; the most obvious dark-output issues were fixed by removing a duplicate SPP division before Film accumulation, propagating hit area-light emission through `SurfaceInteraction`, and undoing the GPU-normalized light encoding for CPU RGB transport.
+- BDPT now routes through `GPUBDPTIntegrator` for requested `bdpt` scenes; the CPU BDPT implementation remains as a reference/fallback aid and previously fixed dark-output issues around duplicate SPP division, hit area-light emission propagation, and GPU-normalized light compensation.
 - SimplePath exists as a dedicated CPU integrator and is selected for requested `simplepath` scenes, including PBRT-style `samplelights` / `samplebsdf` toggles.
 - CPU `StratifiedSampler` is now implemented for `Sampler "stratified"` scenes with `xsamples`, `ysamples`, and `jitter`; the CPU render loop now advances samplers per pixel sample, which also lets CPU Halton move between samples.
 - CPU `SobolSampler` is now implemented for `Sampler "sobol"` scenes instead of aliasing Sobol to Halton.
@@ -814,7 +814,7 @@ Goal: eliminate transitional output calibration and match PBRT film/output behav
   - Build: Debug `xcodebuild` succeeds (elevated toolchain run).
 - 2026-05-04: Parity audit refreshed after measured-BSDF and SPPM work.
   - Marked measured BSDF spectral tensor evaluation complete: `_spec.bsdf` data now remains spectral through GPU evaluation instead of being RGB-baked first.
-  - Updated bidirectional integrator status: `bdpt` now selects the CPU `BDPTIntegrator`; `mlt` and `lightpath` remain mapped to GPU SPPM.
+  - Updated bidirectional integrator status: `bdpt` initially selected the CPU `BDPTIntegrator`; `mlt` and `lightpath` remain mapped to GPU SPPM.
   - BDPT follow-up: fixed duplicate SPP averaging, included light-position density in first light-subpath PDF accounting, added direct-light BSDF/light power-heuristic MIS, kept delta-light first surface vertices connectible, propagated area-light emission on surface hits, compensated CPU BDPT for GPU-normalized light spectra, disabled the provisional non-reference camera-endpoint splat, and exposed mesh area lights to the CPU light sampler.
   - Marked GPU SPPM as implemented with remaining parity gaps around scene-radius plumbing, defaults, photon/light sampling, and regression validation.
   - Refreshed media/subsurface wording to reflect current spectral delta/null tracking and layered subsurface approximation while keeping true PBRT medium/BSSRDF queue parity open.
@@ -925,7 +925,21 @@ Goal: eliminate transitional output calibration and match PBRT film/output behav
   - The reader still accepts version-1 files and reconstructs the old medium layouts with zero emission defaults, avoiding misaligned reads from pre-emission caches.
   - Homogeneous medium `Le`/`Lescale` now round-trips through `.loom` instead of being upload-only from parsed PBRT scenes.
   - Remaining parity caveat: exact emission estimator weighting and PBRT photometric normalization remain open.
-- 2026-05-04: Stabilized CPU BDPT for volumetric scenes.
+- 2026-05-04: Added CPU BDPT medium vertices.
   - Empty camera/light subpaths no longer trigger invalid Swift ranges during connection.
-  - CPU BDPT now estimates camera-medium emission, transmittance, and one-sample direct in-scattering before surface hits and escaped environment rays, covering the all-black pure-volume caustic failure mode.
-  - Remaining parity caveat: this is a camera-medium fallback, not a full PBRT BDPT medium-vertex implementation with boundary-aware medium transitions and complete endpoint PDF/MIS bookkeeping.
+  - Surface interactions now carry PBRT medium-interface names; CPU BDPT camera/light subpaths update the active medium at boundaries.
+  - CPU BDPT now samples medium scattering vertices, evaluates Henyey-Greenstein phase functions for medium-medium and medium-surface connections, applies active-medium transmittance to sampled-light and vertex-connection visibility, and still accumulates medium emission along camera segments.
+  - Remaining parity caveat: the implementation is now structurally medium-vertex BDPT, but exact PBRT spectral majorant/null-collision PDF bookkeeping and endpoint `SampleLe`/`PDF_Le` coverage remain open validation work.
+- 2026-05-04: Routed requested BDPT through the GPU path.
+  - Added `GPUBDPTIntegrator` under the Metal integrators and selected it for `Integrator "bdpt"` in both UI and CLI render flows.
+  - The GPU BDPT path reuses the existing Metal camera-visible-point and light/photon traversal stack, including spectral transport, GPU light-path traversal, volumetric visible points, and medium boundary handling.
+  - Remaining parity caveat: this is now GPU-backed bidirectional transport, but exact PBRT BDPT endpoint PDFs and MIS weighting remain the next source-level parity target.
+- 2026-05-04: Added explicit GPU BDPT visible-point/light-subpath connection.
+  - `bdpt_connect_visible_points` samples light emission on the GPU, traces a light subpath, connects diffuse light vertices to the per-pixel camera visible point with a real shadow ray, evaluates both endpoint BSDFs, applies geometry terms, and accumulates the spectral contribution into the film buffer.
+  - This reduces reliance on progressive-radius photon connection for BDPT scenes; remaining work is complete multi-strategy MIS, full light endpoint PDFs, and medium-vertex connection coverage beyond the existing volumetric visible-point path.
+- 2026-05-04: Extended GPU BDPT connections to medium vertices.
+  - The explicit GPU connection pass now binds medium/majorant data, samples medium events along light subpaths, evaluates HG phase functions for medium-surface and medium-medium camera-visible-point connections, and tracks medium transitions across glass/interface surfaces.
+  - Remaining parity caveat: connection visibility is now shadow-tested, but PBRT-exact transmittance/PDF bookkeeping and full multi-strategy MIS weights are still pending.
+- 2026-05-04: Added medium transmittance to explicit GPU BDPT connections.
+  - `bdpt_connect_visible_points` now multiplies successful explicit connections by spectral medium transmittance: Beer-Lambert for homogeneous media, and bounded ratio tracking for scalar-grid/RGB-grid media on the active wavelength packet.
+  - This closes the previous vacuum-visibility approximation for many volumetric BDPT connections. Remaining caveat: exact PBRT null-collision PDF accounting and fully boundary-aware shadow transmittance through arbitrary medium-interface stacks still need a dedicated pass.

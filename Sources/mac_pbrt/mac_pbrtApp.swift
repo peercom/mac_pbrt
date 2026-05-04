@@ -224,11 +224,13 @@ enum MainLoader {
             let integrator: Integrator
             do {
                 if effectiveIntegratorName == "bdpt" {
-                    integrator = BDPTIntegrator(camera: camera,
-                                                sampler: sampler,
-                                                film: film,
-                                                maxDepth: effectiveMaxDepth)
-                    print("Using BDPT Integrator")
+                    integrator = try GPUBDPTIntegrator(camera: camera,
+                                                        sampler: sampler,
+                                                        film: film,
+                                                        maxDepth: effectiveMaxDepth,
+                                                        sensorSettings: scene.filmSensorSettings,
+                                                        sceneSPPMSettings: scene.sppmSettings)
+                    print("Using GPU BDPT Integrator")
                 } else if effectiveIntegratorName == "simplepath" {
                     integrator = SimplePathIntegrator(camera: camera,
                                                       sampler: sampler,

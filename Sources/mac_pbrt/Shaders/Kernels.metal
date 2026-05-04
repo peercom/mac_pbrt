@@ -2657,6 +2657,62 @@ inline bool sppm_shadow_unoccluded_alpha_glass(
     return false;
 }
 
+inline float4 bdpt_connection_medium_transmittance(float3 origin,
+                                                   float3 direction,
+                                                   float distance,
+                                                   int mediumIndex,
+                                                   device GPU_Medium *media,
+                                                   uint mediumSlotCount,
+                                                   float4 lambda,
+                                                   device const float *rgb2specData,
+                                                   device const float *majorantGridData,
+                                                   array<texture3d<float>, 8> mediumTextures,
+                                                   thread RNG *rng) {
+    (void)majorantGridData;
+    if (mediumIndex < 0 || uint(mediumIndex) >= mediumSlotCount || distance <= 1e-6f) {
+        return float4(1.0f);
+    }
+
+    GPU_Medium medium = media[mediumIndex];
+    float3 sigma_a = max(medium.sigma_a, float3(0.0f));
+    float3 sigma_s = max(medium.sigma_s, float3(0.0f));
+    float3 sigma_t = sigma_a + sigma_s;
+    float4 sigma_t_spectral = sample_rgb_unbounded_spectrum_runtime(sigma_t, lambda, rgb2specData);
+
+    if (medium.type == 0) {
+        return exp(-sigma_t_spectral * distance);
+    }
+
+    float sigma_t_rgb_max = max(max(sigma_t.x, sigma_t.y), sigma_t.z);
+    float sigma_t_packet_max = spectrum_max_component(sigma_t_spectral);
+    float majorantSpectralScale = (sigma_t_rgb_max > 1e-8f) ? (sigma_t_packet_max / sigma_t_rgb_max) : 0.0f;
+    float majorant = max(0.0f, medium.maxDensity * majorantSpectralScale);
+    if (medium.type == 2) {
+        majorant = max(0.0f, medium.maxDensity);
+    }
+    if (!(majorant > 1e-8f) || !isfinite(majorant)) {
+        return float4(1.0f);
+    }
+
+    float4 Tr = float4(1.0f);
+    float t = 0.0f;
+    for (uint i = 0; i < 256; i++) {
+        t += -log(max(1e-8f, 1.0f - rand_float(rng))) / majorant;
+        if (t >= distance) break;
+
+        float3 pWorld = origin + direction * t;
+        float3 uvw = (medium.worldToMedium * float4(pWorld, 1.0f)).xyz;
+        float4 sigma_a_local = sample_medium_sigma_a_spectral(medium, uvw, lambda, rgb2specData, mediumTextures);
+        float4 sigma_s_local = sample_medium_sigma_s_spectral(medium, uvw, lambda, rgb2specData, mediumTextures);
+        float4 sigma_t_local = max(float4(0.0f), sigma_a_local + sigma_s_local);
+        Tr *= max(float4(0.0f), 1.0f - sigma_t_local / majorant);
+        if (all(Tr < float4(1e-6f))) {
+            return float4(0.0f);
+        }
+    }
+    return Tr;
+}
+
 kernel void intersect_rays(
     device GPU_Ray *rays [[buffer(0)]],
     device GPU_Intersection *hits [[buffer(1)]],
@@ -10173,6 +10229,384 @@ kernel void sppm_generate_visible_points(
         } else {
             break; // Unknown material type
         }
+    }
+}
+
+kernel void bdpt_connect_visible_points(
+    device GPU_SPPMVisiblePoint *visiblePoints   [[buffer(0)]],
+    device GPU_FilmPixel *pixels                 [[buffer(1)]],
+    constant uint &nPixels                       [[buffer(2)]],
+    device GPU_Material *materials               [[buffer(3)]],
+    raytracing::instance_acceleration_structure accel [[buffer(4)]],
+    device GPU_InstanceData *instanceData        [[buffer(5)]],
+    device packed_float3 *vertices               [[buffer(6)]],
+    device uint *indices_buf                     [[buffer(7)]],
+    device packed_float3 *normals                [[buffer(8)]],
+    device float2 *uvs                           [[buffer(9)]],
+    device GPU_Light *lights                     [[buffer(10)]],
+    constant uint &lightCount                    [[buffer(11)]],
+    device const float *lightPMF                 [[buffer(12)]],
+    device GPU_EmissiveTriangle *emissiveTriangles [[buffer(13)]],
+    constant uint &emissiveTriangleCount         [[buffer(14)]],
+    device float *emissiveTriangleCDF            [[buffer(15)]],
+    constant uint &iterationIndex                [[buffer(16)]],
+    constant uint &maxDepth                      [[buffer(17)]],
+    device GPU_AnalyticShape *analyticShapes     [[buffer(18)]],
+    constant uint &numAnalyticShapes             [[buffer(19)]],
+    device const float *rgb2specData             [[buffer(20)]],
+    device const float *measuredBRDFData         [[buffer(21)]],
+    device GPU_Medium *media                     [[buffer(22)]],
+    constant uint &mediumSlotCount               [[buffer(23)]],
+    device const float *majorantGridData         [[buffer(24)]],
+    array<texture2d<float>, 119> textures        [[texture(0)]],
+    array<texture3d<float>, 8> mediumTextures    [[texture(119)]],
+    uint tid [[thread_position_in_grid]]
+) {
+    if (tid >= nPixels || lightCount == 0) return;
+    GPU_SPPMVisiblePoint vp = visiblePoints[tid];
+    if (vp.valid == 0) return;
+
+    RNG rng;
+    init_rng(&rng, tid + nPixels * 17, iterationIndex * 1777777ULL + tid);
+
+    float lightSelectU = rand_float(&rng);
+    uint selectedLight = sample_light_index_from_pmf(lightPMF, lightCount, lightSelectU);
+    float lightPdf = lightPMF ? max(lightPMF[selectedLight], 1e-8f) : (1.0f / max(float(lightCount), 1.0f));
+    GPU_Light light = lights[selectedLight];
+
+    float3 origin;
+    float3 dir;
+    float3 power;
+    float emitPdf = 1.0f;
+    int currentLightMediumIndex = -1;
+    float u1 = rand_float(&rng);
+    float u2 = rand_float(&rng);
+    float u3 = rand_float(&rng);
+    float u4 = rand_float(&rng);
+
+    if (light.type == 0) {
+        origin = light.position;
+        float cosTheta = 1.0f - 2.0f * u1;
+        float sinTheta = sqrt(max(0.0f, 1.0f - cosTheta * cosTheta));
+        float phi = 2.0f * M_PI_F * u2;
+        dir = normalize(float3(sinTheta * cos(phi), sinTheta * sin(phi), cosTheta));
+        power = light.color;
+        emitPdf = 1.0f / (4.0f * M_PI_F);
+    } else if (light.type == 1) {
+        dir = normalize(-light.direction);
+        float3 tangent = abs(dir.x) > 0.9f ? normalize(cross(float3(0, 1, 0), dir)) : normalize(cross(float3(1, 0, 0), dir));
+        float3 bitangent = cross(dir, tangent);
+        float2 diskSample = sample_concentric_disk(float2(u1, u2));
+        float sceneRadius = 1000.0f;
+        origin = -dir * sceneRadius * 2.0f + (diskSample.x * tangent + diskSample.y * bitangent) * sceneRadius;
+        power = light.color;
+        emitPdf = 1.0f / (M_PI_F * sceneRadius * sceneRadius);
+    } else if (light.type == 3) {
+        origin = light.position;
+        float cosTotalWidth = light.coneAngles.x;
+        float cosTheta = 1.0f - u1 * (1.0f - cosTotalWidth);
+        float sinTheta = sqrt(max(0.0f, 1.0f - cosTheta * cosTheta));
+        float phi = 2.0f * M_PI_F * u2;
+        float3 localDir = float3(sinTheta * cos(phi), sinTheta * sin(phi), cosTheta);
+        float3 spotDir = normalize(light.direction);
+        float3 tangent = abs(spotDir.x) > 0.9f ? normalize(cross(float3(0, 1, 0), spotDir)) : normalize(cross(float3(1, 0, 0), spotDir));
+        float3 bitangent = cross(spotDir, tangent);
+        dir = normalize(localDir.x * tangent + localDir.y * bitangent + localDir.z * spotDir);
+        power = light.color;
+        emitPdf = 1.0f / max(2.0f * M_PI_F * (1.0f - cosTotalWidth), 1e-8f);
+    } else if (light.type == 6 && emissiveTriangleCount > 0) {
+        float triU = rand_float(&rng);
+        uint triIdx = 0;
+        for (uint i = 0; i < emissiveTriangleCount; i++) {
+            if (triU <= emissiveTriangleCDF[i]) { triIdx = i; break; }
+        }
+        GPU_EmissiveTriangle tri = emissiveTriangles[triIdx];
+        currentLightMediumIndex = tri.outsideMediumIndex;
+        float su1 = sqrt(u1);
+        float b0 = 1.0f - su1;
+        float b1 = u2 * su1;
+        origin = b0 * tri.p0 + b1 * tri.p1 + (1.0f - b0 - b1) * tri.p2;
+        float3 triN = normalize(cross(tri.p1 - tri.p0, tri.p2 - tri.p0));
+        float r = sqrt(u3);
+        float phi = 2.0f * M_PI_F * u4;
+        float3 localDir = float3(r * cos(phi), r * sin(phi), sqrt(max(0.0f, 1.0f - u3)));
+        float3 tangent = abs(triN.x) > 0.9f ? normalize(cross(float3(0, 1, 0), triN)) : normalize(cross(float3(1, 0, 0), triN));
+        float3 bitangent = cross(triN, tangent);
+        dir = normalize(localDir.x * tangent + localDir.y * bitangent + localDir.z * triN);
+        origin += triN * 1e-4f;
+        float triPdf = max(1e-8f, emissiveTriangleCDF[triIdx] - (triIdx > 0 ? emissiveTriangleCDF[triIdx - 1] : 0.0f));
+        power = tri.emission;
+        emitPdf = triPdf / max(tri.area * M_PI_F, 1e-8f);
+    } else {
+        float cosTheta = 1.0f - 2.0f * u1;
+        float sinTheta = sqrt(max(0.0f, 1.0f - cosTheta * cosTheta));
+        float phi = 2.0f * M_PI_F * u2;
+        dir = normalize(float3(sinTheta * cos(phi), sinTheta * sin(phi), cosTheta));
+        origin = -dir * 1000.0f;
+        power = light.color;
+        emitPdf = 1.0f / (4.0f * M_PI_F);
+    }
+
+    GPU_SampledWavelengths wav = vp.lambda;
+    float4 pLambda = wav.lambda;
+    float4 spectralL;
+    spectralL.x = sample_rgb_illuminant_spectrum_runtime(power, pLambda.x, rgb2specData);
+    spectralL.y = sample_rgb_illuminant_spectrum_runtime(power, pLambda.y, rgb2specData);
+    spectralL.z = sample_rgb_illuminant_spectrum_runtime(power, pLambda.z, rgb2specData);
+    spectralL.w = sample_rgb_illuminant_spectrum_runtime(power, pLambda.w, rgb2specData);
+    float4 beta = spectralL / max(lightPdf * emitPdf, 1e-8f);
+
+    constexpr sampler alphaSampler(coord::normalized, filter::linear, address::repeat);
+    for (uint depth = 0; depth < maxDepth; depth++) {
+        raytracing::ray ray;
+        ray.origin = origin;
+        ray.direction = dir;
+        ray.min_distance = 1e-4f;
+        ray.max_distance = 1e30f;
+
+        float2 bestAnalyticUV = float2(0.0f);
+        float3 bestAnalyticN = float3(0.0f);
+        raytracing::intersection_query<raytracing::instancing, raytracing::triangle_data> q;
+        q.reset(ray, accel, 0xFF);
+        while (q.next()) {
+            if (q.get_candidate_intersection_type() == raytracing::intersection_type::triangle) {
+                uint instId = q.get_candidate_instance_id();
+                GPU_InstanceData inst = instanceData[instId];
+                int matIdx = inst.materialIndex;
+                if (matIdx >= 0) {
+                    GPU_Material mat = materials[matIdx];
+                    if (mat.alphaTexIndex >= 0 && (inst.vertexOffset & 0x80000000) == 0) {
+                        uint primId = q.get_candidate_primitive_id();
+                        float2 bary = q.get_candidate_triangle_barycentric_coord();
+                        uint i0 = indices_buf[inst.indexOffset + primId * 3];
+                        uint i1 = indices_buf[inst.indexOffset + primId * 3 + 1];
+                        uint i2 = indices_buf[inst.indexOffset + primId * 3 + 2];
+                        float2 uv0 = uvs[inst.vertexOffset + i0];
+                        float2 uv1 = uvs[inst.vertexOffset + i1];
+                        float2 uv2 = uvs[inst.vertexOffset + i2];
+                        float b_w = 1.0f - bary.x - bary.y;
+                        float2 hitUV = b_w * uv0 + bary.x * uv1 + bary.y * uv2;
+                        float alphaVal = textures[mat.alphaTexIndex].sample(alphaSampler, hitUV).x;
+                        if (alphaVal < 0.5f) continue;
+                    }
+                }
+                q.commit_triangle_intersection();
+            } else if (q.get_candidate_intersection_type() == raytracing::intersection_type::bounding_box) {
+                float tHit;
+                float2 uv;
+                float3 localN;
+                if (analytic_intersection_eval(ray, q.get_candidate_instance_id(), instanceData, analyticShapes, numAnalyticShapes, ray.min_distance, q.get_committed_distance(), tHit, uv, localN)) {
+                    bestAnalyticUV = uv;
+                    bestAnalyticN = localN;
+                    q.commit_bounding_box_intersection(tHit);
+                }
+            }
+        }
+
+        float surfaceDist = (q.get_committed_intersection_type() != raytracing::intersection_type::none)
+                            ? q.get_committed_distance() : 1e30f;
+        if (currentLightMediumIndex >= 0 && uint(currentLightMediumIndex) < mediumSlotCount) {
+            GPU_Medium medium = media[currentLightMediumIndex];
+            float3 sigma_a = max(medium.sigma_a, float3(0.0f));
+            float3 sigma_s = max(medium.sigma_s, float3(0.0f));
+            float3 sigma_t = sigma_a + sigma_s;
+            float4 sigma_s_spectral = sample_rgb_unbounded_spectrum_runtime(sigma_s, pLambda, rgb2specData);
+            float4 sigma_t_spectral = sample_rgb_unbounded_spectrum_runtime(sigma_t, pLambda, rgb2specData);
+            bool scatteredInMedium = false;
+            float tMedium = surfaceDist;
+            float4 mediumBeta = beta;
+
+            if (medium.type == 1 || medium.type == 2) {
+                float4 Tr_ratio_spectral;
+                float4 scatterSigmaS;
+                float4 scatterSigmaT;
+                if (sppm_sample_grid_medium_event(
+                        origin, dir, surfaceDist, medium, sigma_t_spectral, pLambda, rgb2specData, &rng,
+                        tMedium, Tr_ratio_spectral, scatterSigmaS, scatterSigmaT, majorantGridData,
+                        mediumTextures)) {
+                    mediumBeta *= Tr_ratio_spectral * (scatterSigmaS / max(scatterSigmaT, float4(1e-8f)));
+                    scatteredInMedium = true;
+                } else {
+                    beta *= Tr_ratio_spectral;
+                }
+            } else {
+                float sigma_t_max = spectrum_max_component(sigma_t_spectral);
+                if (sigma_t_max > 1e-8f) {
+                    tMedium = -log(max(1e-8f, 1.0f - rand_float(&rng))) / sigma_t_max;
+                    if (tMedium < surfaceDist) {
+                        mediumBeta *= sigma_s_spectral / max(sigma_t_spectral, float4(1e-8f));
+                        scatteredInMedium = true;
+                    } else {
+                        beta *= exp(-sigma_t_spectral * surfaceDist);
+                    }
+                }
+            }
+
+            if (scatteredInMedium) {
+                float3 mediumP = origin + dir * tMedium;
+                float3 toCamera = vp.position - mediumP;
+                float dist2 = dot(toCamera, toCamera);
+                if (depth > 0 && dist2 > 1e-8f) {
+                    float dist = sqrt(dist2);
+                    float3 wiLightWorld = toCamera / dist;
+                    raytracing::ray shadowRay;
+                    shadowRay.origin = mediumP + wiLightWorld * 1e-4f;
+                    shadowRay.direction = wiLightWorld;
+                    shadowRay.min_distance = 0.0f;
+                    shadowRay.max_distance = dist - 2e-4f;
+                    if (sppm_shadow_unoccluded_alpha_glass(shadowRay, accel, instanceData, materials, indices_buf, uvs,
+                                                           analyticShapes, numAnalyticShapes, textures)) {
+                        float lightPhase = hg_p(-dir, wiLightWorld, medium.g);
+                        bool cameraMedium = (vp.mediumIndex >= 0 && uint(vp.mediumIndex) < mediumSlotCount);
+                        int connectionMediumIndex = cameraMedium ? vp.mediumIndex : currentLightMediumIndex;
+                        float4 connectionTr = bdpt_connection_medium_transmittance(
+                            mediumP, wiLightWorld, dist, connectionMediumIndex, media, mediumSlotCount,
+                            pLambda, rgb2specData, majorantGridData, mediumTextures, &rng);
+                        float4 cameraEval = float4(0.0f);
+                        float geometry = 1.0f / dist2;
+                        if (cameraMedium) {
+                            GPU_Medium vpMedium = media[vp.mediumIndex];
+                            cameraEval = float4(hg_p(vp.normal, -wiLightWorld, vpMedium.g));
+                        } else if (vp.materialIndex >= 0) {
+                            float cosCamera = dot(vp.normal, -wiLightWorld);
+                            if (cosCamera > 0.0f) {
+                                GPU_Material vpMat = materials[vp.materialIndex];
+                                float3 vpTangent = abs(vp.normal.x) > 0.9f ? normalize(cross(float3(0, 1, 0), vp.normal)) : normalize(cross(float3(1, 0, 0), vp.normal));
+                                float3 vpBitangent = cross(vp.normal, vpTangent);
+                                float3 wiCameraWorld = -wiLightWorld;
+                                float3 wiCameraLocal = float3(dot(wiCameraWorld, vpTangent), dot(wiCameraWorld, vpBitangent), dot(wiCameraWorld, vp.normal));
+                                cameraEval = evaluate_bsdf_for_sppm(vpMat, vp.wo, wiCameraLocal, vp.uv, pLambda, rgb2specData, measuredBRDFData, &rng, textures);
+                                geometry *= cosCamera;
+                            }
+                        }
+
+                        float4 spectral = mediumBeta * connectionTr * lightPhase * cameraEval * geometry * vp.throughput;
+                        float3 sensorRGB = spectral_packet_to_sensor_rgb(spectral, pLambda, wav.pdf, rgb2specData);
+                        float3 outputRGB = clamp_max_component(sensor_rgb_to_output_rgb(sensorRGB, rgb2specData), rgb2specData);
+                        if (!any(isnan(outputRGB)) && !any(isinf(outputRGB))) {
+                            pixels[tid].color += float4(outputRGB, 0.0f);
+                        }
+                    }
+                }
+
+                float p_phase;
+                float3 wi = hg_sample_p(-dir, medium.g, float2(rand_float(&rng), rand_float(&rng)), &p_phase);
+                (void)p_phase;
+                beta = mediumBeta;
+                origin = mediumP + wi * 1e-4f;
+                dir = normalize(wi);
+                continue;
+            }
+        }
+
+        if (q.get_committed_intersection_type() == raytracing::intersection_type::none) return;
+
+        uint instId = q.get_committed_user_instance_id();
+        GPU_InstanceData inst = instanceData[instId];
+        int matIdx = inst.materialIndex;
+        if (matIdx < 0) return;
+        float hitDist = q.get_committed_distance();
+        float3 hitP = origin + dir * hitDist;
+        float3 hitN;
+        float2 hitUV = float2(0.0f);
+
+        if (q.get_committed_intersection_type() == raytracing::intersection_type::triangle && (inst.vertexOffset & 0x80000000) == 0) {
+            float2 bary = q.get_committed_triangle_barycentric_coord();
+            uint primId = q.get_committed_primitive_id();
+            uint i0 = indices_buf[inst.indexOffset + primId * 3];
+            uint i1 = indices_buf[inst.indexOffset + primId * 3 + 1];
+            uint i2 = indices_buf[inst.indexOffset + primId * 3 + 2];
+            float b_w = 1.0f - bary.x - bary.y;
+            float3 n0 = normals[inst.vertexOffset + i0];
+            float3 n1 = normals[inst.vertexOffset + i1];
+            float3 n2 = normals[inst.vertexOffset + i2];
+            float3 nObj = normalize(b_w * n0 + bary.x * n1 + bary.y * n2);
+            float3x3 normalMatrix = float3x3(inst.objectToWorld[0].xyz, inst.objectToWorld[1].xyz, inst.objectToWorld[2].xyz);
+            hitN = normalize(normalMatrix * nObj);
+            float2 uv0 = uvs[inst.vertexOffset + i0];
+            float2 uv1 = uvs[inst.vertexOffset + i1];
+            float2 uv2 = uvs[inst.vertexOffset + i2];
+            hitUV = b_w * uv0 + bary.x * uv1 + bary.y * uv2;
+        } else {
+            hitN = bestAnalyticN;
+            hitUV = bestAnalyticUV;
+        }
+
+        GPU_Material mat;
+        resolve_mix_material_sppm(matIdx, tid, iterationIndex + depth * 65537, hitUV, materials, textures, mat);
+        bool lightVertexConnectible = is_diffuse_material_sppm(mat);
+        if (lightVertexConnectible && depth > 0) {
+            float3 toCamera = vp.position - hitP;
+            float dist2 = dot(toCamera, toCamera);
+            if (dist2 > 1e-8f) {
+                float dist = sqrt(dist2);
+                float3 wiLightWorld = toCamera / dist;
+                float cosLight = dot(hitN, wiLightWorld);
+                bool cameraMedium = (vp.mediumIndex >= 0 && uint(vp.mediumIndex) < mediumSlotCount);
+                float cosCamera = cameraMedium ? 1.0f : dot(vp.normal, -wiLightWorld);
+                if (cosLight > 0.0f && cosCamera > 0.0f) {
+                    raytracing::ray shadowRay;
+                    shadowRay.origin = hitP + hitN * 1e-4f;
+                    shadowRay.direction = wiLightWorld;
+                    shadowRay.min_distance = 0.0f;
+                    shadowRay.max_distance = dist - 2e-4f;
+                    if (sppm_shadow_unoccluded_alpha_glass(shadowRay, accel, instanceData, materials, indices_buf, uvs,
+                                                           analyticShapes, numAnalyticShapes, textures)) {
+                        float3 lightTangent = abs(hitN.x) > 0.9f ? normalize(cross(float3(0, 1, 0), hitN)) : normalize(cross(float3(1, 0, 0), hitN));
+                        float3 lightBitangent = cross(hitN, lightTangent);
+                        float3 woLightLocal = float3(dot(-dir, lightTangent), dot(-dir, lightBitangent), dot(-dir, hitN));
+                        float3 wiLightLocal = float3(dot(wiLightWorld, lightTangent), dot(wiLightWorld, lightBitangent), dot(wiLightWorld, hitN));
+                        float4 fLight = evaluate_bsdf_for_sppm(mat, woLightLocal, wiLightLocal, hitUV, pLambda, rgb2specData, measuredBRDFData, &rng, textures);
+
+                        float4 fCamera = float4(0.0f);
+                        if (cameraMedium) {
+                            GPU_Medium vpMedium = media[vp.mediumIndex];
+                            fCamera = float4(hg_p(vp.normal, -wiLightWorld, vpMedium.g));
+                        } else if (vp.materialIndex >= 0) {
+                            GPU_Material vpMat = materials[vp.materialIndex];
+                            float3 vpTangent = abs(vp.normal.x) > 0.9f ? normalize(cross(float3(0, 1, 0), vp.normal)) : normalize(cross(float3(1, 0, 0), vp.normal));
+                            float3 vpBitangent = cross(vp.normal, vpTangent);
+                            float3 wiCameraWorld = -wiLightWorld;
+                            float3 wiCameraLocal = float3(dot(wiCameraWorld, vpTangent), dot(wiCameraWorld, vpBitangent), dot(wiCameraWorld, vp.normal));
+                            fCamera = evaluate_bsdf_for_sppm(vpMat, vp.wo, wiCameraLocal, vp.uv, pLambda, rgb2specData, measuredBRDFData, &rng, textures);
+                        }
+
+                        int connectionMediumIndex = cameraMedium ? vp.mediumIndex : currentLightMediumIndex;
+                        float4 connectionTr = bdpt_connection_medium_transmittance(
+                            hitP, wiLightWorld, dist, connectionMediumIndex, media, mediumSlotCount,
+                            pLambda, rgb2specData, majorantGridData, mediumTextures, &rng);
+                        float4 spectral = beta * connectionTr * fLight * fCamera * (cosLight * cosCamera / dist2) * vp.throughput;
+                        float3 sensorRGB = spectral_packet_to_sensor_rgb(spectral, pLambda, wav.pdf, rgb2specData);
+                        float3 outputRGB = clamp_max_component(sensor_rgb_to_output_rgb(sensorRGB, rgb2specData), rgb2specData);
+                        if (!any(isnan(outputRGB)) && !any(isinf(outputRGB))) {
+                            pixels[tid].color += float4(outputRGB, 0.0f);
+                        }
+                    }
+                }
+            }
+        }
+
+        float3 tangent = abs(hitN.x) > 0.9f ? normalize(cross(float3(0, 1, 0), hitN)) : normalize(cross(float3(1, 0, 0), hitN));
+        float3 bitangent = cross(hitN, tangent);
+        float3 woLocal = float3(dot(-dir, tangent), dot(-dir, bitangent), dot(-dir, hitN));
+        float4 fOverPdf;
+        float pdf;
+        bool isSpec;
+        float3 wiLocal = sample_bsdf_for_photon(mat, woLocal, hitUV, pLambda, rgb2specData, measuredBRDFData, fOverPdf, pdf, isSpec, &rng, textures);
+        if (pdf < 1e-8f) return;
+        beta *= fOverPdf;
+        if (any(isnan(beta)) || any(isinf(beta))) return;
+        float3 wiWorld = normalize(wiLocal.x * tangent + wiLocal.y * bitangent + wiLocal.z * hitN);
+        if (mat.type == 2 || mat.type == 5) {
+            bool transmitted = (wiLocal.z * woLocal.z < 0.0f);
+            if (transmitted) {
+                bool entering = (woLocal.z > 0.0f);
+                currentLightMediumIndex = resolve_transmitted_medium(entering, currentLightMediumIndex,
+                                                                     inst.insideMediumIndex, inst.outsideMediumIndex);
+            }
+        }
+        origin = hitP + wiWorld * 1e-4f;
+        dir = wiWorld;
     }
 }
 

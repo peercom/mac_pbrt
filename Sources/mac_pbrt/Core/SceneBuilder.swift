@@ -4,6 +4,7 @@ import simd
 public class SceneBuilder {
     nonisolated(unsafe) private static var implicitAlphaCacheQueue = DispatchQueue(label: "SceneBuilderImplicitAlphaCache")
     nonisolated(unsafe) private static var implicitAlphaCache: [String: Bool] = [:]
+    private let verboseParseLogging = ProcessInfo.processInfo.environment["PBRT_VERBOSE_PARSE"] == "1"
 
     public var state: ParserState
     public var primitives: [Primitive] = []
@@ -874,7 +875,7 @@ public class SceneBuilder {
         var shape: Shape?
         let currentTransform = state.graphicsState.currentTransform
         
-        print("Parsing shape: \(type)")
+        if verboseParseLogging { print("Parsing shape: \(type)") }
         
         switch type {
         case "sphere":
@@ -955,7 +956,7 @@ public class SceneBuilder {
                 phiMax: phiMax
             )
         case "bilinearmesh":
-            print("Parsing bilinearmesh")
+            if verboseParseLogging { print("Parsing bilinearmesh") }
             var indices = params["indices"] as? [Int]
             guard let points = params["P"] as? [Point3f] else {
                 print("Warning: Missing 'P' arrays in bilinear mesh")
@@ -1059,7 +1060,7 @@ public class SceneBuilder {
             
             return
         case "curve":
-            print("Parsing curve")
+            if verboseParseLogging { print("Parsing curve") }
             let curveType = (params["type"] as? String) ?? "flat"
             let basis = (params["basis"] as? String) ?? "bezier"
             guard let P = params["P"] as? [Point3f] else {
@@ -1088,7 +1089,7 @@ public class SceneBuilder {
                 width: widthArray
             )
         case "trianglemesh":
-            print("Parsing trianglemesh")
+            if verboseParseLogging { print("Parsing trianglemesh") }
             // 1. Extract raw arrays
             if let indices = params["indices"] as? [Int],
                let points = params["P"] as? [Point3f] {
@@ -1187,7 +1188,7 @@ public class SceneBuilder {
                let alphaTex = namedFloatTextures[alphaTexName] {
                 material.alphaTexture = alphaTex
             }
-            print("Binding PLYMesh to material: \(matName) -> \(material), alpha=\(material.alphaTexture != nil)")
+            if verboseParseLogging { print("Binding PLYMesh to material: \(matName) -> \(material), alpha=\(material.alphaTexture != nil)") }
 
             var areaEmission: Spectrumf? = nil
             var areaTwoSided = false
@@ -1334,11 +1335,11 @@ public class SceneBuilder {
                 let (L, twoSided) = areaLightEmission(params: lightParams, shapeArea: s.area())!
                 let light = DiffuseAreaLight(Lemit: L, shape: s, twoSided: twoSided)
                 areaLight = light
-                print("DEBUG: Attached AreaLight to shape '\(type)' with normalized L=\(L)")
+                if verboseParseLogging { print("DEBUG: Attached AreaLight to shape '\(type)' with normalized L=\(L)") }
                 lights.append(light)
             }
             
-            print("Finished Parsing shape: \(type)")
+            if verboseParseLogging { print("Finished Parsing shape: \(type)") }
             let primitive = GeometricPrimitive(shape: s, material: material, areaLight: areaLight, insideMedium: state.graphicsState.currentInsideMedium, outsideMedium: state.graphicsState.currentOutsideMedium)
             if let activeInstance = activeInstanceName {
                 instancedPrimitives[activeInstance, default: []].append(primitive)

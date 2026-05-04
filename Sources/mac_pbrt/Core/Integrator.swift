@@ -883,10 +883,8 @@ public final class BDPTIntegrator: Integrator {
             return nil
         }
 
-        let probe = ray.at(maxDistance * 0.5)
-        let probeProperties = mediumProperties(medium: medium, point: probe)
-        let majorant = max(1e-6, betaMax(probeProperties.sigmaT))
-        if majorant <= 1e-6 || probeProperties.sigmaS.isBlack() { return nil }
+        let majorant = max(1e-6, mediumMajorant(medium))
+        if majorant <= 1e-6 { return nil }
 
         let u = max(1e-6, min(0.999999, sampler.get1D()))
         let t = -log(1.0 - u) / majorant
@@ -1007,6 +1005,19 @@ public final class BDPTIntegrator: Integrator {
         return (Spectrumf(constant: 0), Spectrumf(constant: 0), Spectrumf(constant: 0), 0)
     }
 
+    private func mediumMajorant(_ medium: Medium) -> Float {
+        if let h = medium as? HomogeneousMedium {
+            return betaMax(h.sigma_t)
+        }
+        if let g = medium as? GridMedium {
+            return max(g.maxDensity * betaMax(g.sigma_a + g.sigma_s), betaMax(g.sigma_a + g.sigma_s))
+        }
+        if let g = medium as? RGBGridMedium {
+            return g.maxSigmaT
+        }
+        return 0
+    }
+
     private func sampleGridDensity(_ medium: GridMedium, point: Point3f) -> Float {
         let uvw = mediumUVW(medium.worldToMedium, point)
         guard insideUnitCube(uvw), !medium.densityGrid.isEmpty else { return 0 }
@@ -1115,6 +1126,12 @@ public final class BDPTIntegrator: Integrator {
         let sample = light.sampleLi(si: vertex.si.base, u: sampler.get2D())
         if sample.pdf <= 0 || sample.lightIntensity.isBlack() { return Spectrumf(constant: 0) }
         if !sample.visibility.unoccluded(scene: scene) { return Spectrumf(constant: 0) }
+        let distanceToLight = (sample.visibility.p1.p - vertex.interaction.p).length
+        let mediumName = vertex.isMedium ? vertex.mediumName : mediumForSurfaceSegment(vertex: vertex, direction: sample.wi)
+        let tr = mediumTransmittance(scene: scene,
+                                     mediumName: mediumName,
+                                     ray: Ray(o: vertex.interaction.p, d: sample.wi, tMax: distanceToLight),
+                                     distance: distanceToLight)
 
         let f: Spectrumf
         let geometryFactor: Float
@@ -1141,7 +1158,7 @@ public final class BDPTIntegrator: Integrator {
             weight = powerHeuristic(1, lightPdf, 1, scatteringPdf)
         }
 
-        return vertex.beta * f * compensateCPUEncodedLight(sample.lightIntensity) * (geometryFactor * weight / lightPdf)
+        return vertex.beta * f * compensateCPUEncodedLight(sample.lightIntensity) * tr * (geometryFactor * weight / lightPdf)
     }
 
     private func connectVertices(scene: PBRTScene,
