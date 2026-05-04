@@ -1,9 +1,9 @@
 ## PBRT-v4 GPU Parity Audit (First Principles)
 
-**Current Parity Estimate: ~85%**
+**Current Parity Estimate: ~88%**
 *(Continually updated based on completed tracking items versus reference PBRT-v4)*
 
-Last updated: February 28, 2026
+Last updated: May 4, 2026
 Scope: Lighting/material transport parity of Swift/Metal GPU renderer vs PBRT-v4 C++ wavefront path integrator.
 Method: Fresh source comparison (no assumptions from prior change lists).
 
@@ -13,13 +13,16 @@ The GPU path now has:
 - exactly PBRT-compliant LightSampler PMF construction and contextual spatial weighting (`CompactLightBounds::Importance`).
 - fully PBRT-compliant LayeredBxDF evaluation, sampling, and PDF generation for `coateddiffuse` materials via 1D random walks,
 - PBRT-based sensor curve/runtime plumbing (including named sensor curves loaded from PBRT tables).
+- spectral measured-BSDF evaluation for `_spec.bsdf` data: the loader preserves measured spectra and the Metal path evaluates the tabulated BRDF at the active wavelength packet instead of baking to RGB first.
+- a GPU SPPM implementation used directly for `Integrator "sppm"` scenes and as the best-available fallback for requested `bdpt`, `mlt`, and `lightpath` scenes.
 
 However, the renderer is still not PBRT-wavefront-equivalent in several high-impact architecture points.
 
 Largest remaining image-impact gaps are now:
-1. Hair direct-light/bounce PDF logic remains approximate vs PBRT’s exact hair `Sample_f/PDF`.
-2. Spectral transport is improved but still hybrid in multiple RGB-first stages.
-3. Media handling remains Beer attenuation-only and does not match PBRT wavefront volumetric scattering.
+1. Requested `bdpt`, `mlt`, and `lightpath` integrators are not implemented; they are mapped to GPU SPPM.
+2. SPPM is implemented, but its photon launch/default-radius/light handling is not reference-equivalent in all cases.
+3. Media and subsurface transport still diverge from PBRT's dedicated wavefront medium/BSSRDF queues.
+4. Some light/area-light and spatially varying material cases still use approximations or host-side simplifications.
 
 ## Detailed Deviations (Ordered by Visual Impact)
 
@@ -42,37 +45,69 @@ Largest remaining image-impact gaps are now:
 - `mac_pbrt`'s previous implementation incorrectly summed an `Average` scalar `(x+y+z)/3.0f` across those channels natively, which introduced a small but mathematically divergent drift in probability scattering weighting (and hence broke exact MIS density mapping for direct lighting).
 - We have corrected `CalcApPDF` to construct discrete probabilities identically using `max(x, max(y, z))` and completely removed the `_approx` suffix from the hair PDF handlers. Hair Direct Lighting now structurally fulfills the PBRT semantic contract.
 
-### P1-1. Spectral Transport Is Still Hybrid (RGB-First in Multiple Stages)
+### [COMPLETED] P0-6. Measured BSDF Spectral Evaluation
+- **Status: Complete.**
+- PBRT behavior:
+  - `MeasuredBxDF` evaluates the measured spectral tensor directly at the active sampled wavelengths and uses the Dupuy-Jakob parameterization for `f`, `Sample_f`, and `PDF`.
+  - Evidence: `pbrt-v4/src/pbrt/bxdfs.cpp`, `pbrt-v4/src/pbrt/util/sampling.h`.
+- Current Swift/Metal behavior:
+  - `BSDFLoader` preserves raw `spectra` and `wavelengths` from `_spec.bsdf` files.
+  - `MeasuredBRDFBuilder` packs spectra and wavelength tables into the measured-BRDF GPU buffer.
+  - `Kernels.metal` evaluates measured spectra directly for direct lighting, indirect sampling, and SPPM photon/visible-point evaluation. RGB measured files still use the RGB fallback path.
+  - Endpoint interval clamping and half-vector zero checks now match PBRT's `FindInterval`/`MeasuredBxDF::f` contracts.
+- Remaining caveat:
+  - Measured BRDF behavior still shares the renderer's broader wavefront/SPPM differences, but the previous RGB bake-and-reconstruct mismatch is removed.
+
+### P1-1. Spectral Transport Is Mostly Spectral, With Remaining RGB-Origin Inputs
 - PBRT behavior:
   - Maintains `SampledSpectrum` through BSDF/light/media and applies MIS weights in spectral throughput terms.
   - Evidence: `pbrt-v4/src/pbrt/wavefront/surfscatter.cpp`, `pbrt-v4/src/pbrt/wavefront/integrator.cpp`.
 - Current Swift/Metal behavior:
-  - Direct-light estimator improved: `Li` and `fCosWeighted` are now lifted separately to spectral and multiplied per-wavelength.
-  - However, many BSDF/light computations, MIS terms, and queue payloads still originate in RGB/scalar forms before spectral projection.
+  - Direct-light, material throughput, SPPM flux, and measured-BSDF paths now carry spectral `float4` packets for major transport quantities.
+  - Some artist RGB inputs, light power approximations, scalar PMFs, and texture/material payloads necessarily originate as RGB/scalar data before spectral projection.
   - Evidence: `Sources/mac_pbrt/Shaders/Kernels.metal`.
 - Impact:
-  - Residual color/energy mismatch remains in difficult glossy/emissive interactions.
+  - Residual color/energy mismatch can remain in strongly colored emitters, texture-heavy materials, and light power normalization paths.
 
-### [COMPLETED] P1-2. RGB->Spectrum Semantics Are Partially Split, Still Missing Illuminant-Parity
+### [COMPLETED] P1-2. RGB->Spectrum and Illuminant Semantics
 - **Status: Complete.**
 - `SpectrumToPhotometric(RGBIlluminantSpectrum)` now accurately divides the RGB vector output by the calculated integral of the illuminant (e.g., using `106.856895` internally for D65 whitepoints) matching PBRT's exact photometric scaling.
 - This functionally resolves the previous 100x over-brightness artifacts when loading scenes containing RGB-semantic infinite area lights.
 
-### [COMPLETED] P1-3. Wavelength Secondary Termination Is Partial
+### [COMPLETED] P1-3. Wavelength Secondary Termination
 - **Status: Complete.**
 - Secondary variance-reduction wavelength termination is now applied consistently across the `coateddiffuse` material's direct lighting paths.
 - The path now reads the locally-collapsed probability parameters (`lambdaPDFLocal`) during Direct Illumination MIS (`spectral_direct_estimate_runtime`) specifically when the material decides to collapse secondary bounds to curb pathological noise states.
 
-### P1-4. Media Transport Is Simplified
+### P1-4. Media Transport Is Not Full PBRT Wavefront Media
 - PBRT behavior:
   - Wavefront media path tracks majorant/sigma terms and updates `r_u/r_l` with volumetric scattering logic.
   - Evidence: `pbrt-v4/src/pbrt/wavefront/intersect.h`.
 - Current Swift/Metal behavior:
-  - Medium queue currently applies Beer attenuation (`exp(-sigma_t * distance)`) only.
-  - No volumetric scattering/majorant tracking parity.
+  - Homogeneous/grid media have GPU spectral attenuation and delta/null tracking paths, but fallback scatter paths can still terminate rather than enqueue PBRT-equivalent medium scatter work.
+  - Full phase-function scattering and all PBRT medium queue contracts are not equivalent.
   - Evidence: `Sources/mac_pbrt/Shaders/Kernels.metal` (`process_medium_rays_queued`).
 - Impact:
   - Significant mismatch for scenes with participating media.
+
+### P1-4b. Requested BDPT/MLT/LightPath Are Mapped to SPPM
+- PBRT behavior:
+  - `bdpt`, `mlt`, and `lightpath` are distinct integrators with different estimators and convergence behavior.
+- Current Swift/Metal behavior:
+  - The app maps requested `bdpt`, `mlt`, and `lightpath` to `sppm` as the best available caustic-capable GPU option.
+  - Evidence: `Sources/mac_pbrt/mac_pbrtApp.swift`, `Sources/mac_pbrt/Views/ContentView.swift`.
+- Impact:
+  - These scenes can render, but the estimator is intentionally different from the requested PBRT reference implementation.
+
+### P1-4c. SPPM Implemented, Not Fully Reference-Equivalent
+- PBRT behavior:
+  - PBRT's SPPM uses its own camera/photon sampling, radius progression, visible-point logic, and light sampling contracts.
+- Current Swift/Metal behavior:
+  - GPU SPPM exists and supports spectral visible-point/photon flux, measured BSDFs, subsurface approximation, and media contributions.
+  - Remaining differences include app-selected default radius/photons, infinite-light photon launch using a hardcoded scene-radius fallback, and light/area sampling differences shared with the wavefront renderer.
+  - Evidence: `Sources/mac_pbrt/Core/Metal/SPPMIntegrator.swift`, `Sources/mac_pbrt/Shaders/Kernels.metal`.
+- Impact:
+  - SPPM is useful for difficult indirect/caustic-heavy scenes, but numeric/visual comparisons should treat it as a native GPU implementation rather than PBRT SPPM parity.
 
 ### P1-5. Emissive Triangle Sampling Distribution Differs
 - PBRT behavior:
@@ -123,21 +158,23 @@ Largest remaining image-impact gaps are now:
 - Impact:
   - The sub-queue architecture eliminates massive warp divergence during material shading and substantially reduces GPU register pressure. The remaining AOS data layout may leave some memory bandwidth optimizations on the table compared to PBRT's strict SOA approach.
 
-### P1-8. BSSRDF and Subsurface Scattering Excluded From GPU
+### P1-8. BSSRDF and Subsurface Scattering Are Approximate
 - PBRT behavior:
   - Supports true Subsurface scattering by injecting probe rays, evaluating BSSRDF equations, and caching evaluations via specific wavefront queues `GetBSSRDFAndProbeRayWorkItem` and `SubsurfaceScatterWorkItem`.
 - Current Swift/Metal behavior:
-  - Absent fully. `Kernels.metal` has zero implementations for Subsurface scattering or BSSRDFs. Translucent scattering falls back to standard Matte.
+  - No true BSSRDF queue or probe-ray workflow yet.
+  - `SubsurfaceMaterial` uses a spectral layered random-walk approximation in both the main wavefront shader path and SPPM, driven by transport albedo plus mean-free-path-derived thickness/depth parameters.
+  - This is materially better than a Lambertian fallback, but it still does not match PBRT's dedicated BSSRDF / subsurface wavefront architecture.
 - Impact:
   - Fails to accurately render translucency in complex organic materials (skin, wax, leaves).
 
-### P1-9. Medium Transport Lacks Volumetric Scatter (Phase Functions)
+### P1-9. Medium Transport Still Lacks Full Phase-Function Queue Parity
 - PBRT behavior:
   - Executes Phase Functions, delta tracking, and full volumetric in-scattering via `MediumSampleWorkItem` and `MediumScatterWorkItem`.
 - Current Swift/Metal behavior:
-  - `process_medium_rays_queued` computes only basic transmittance via Beer's law (`exp(-sigmaT * distance)`). No phase functions are evaluated on the GPU.
+  - `process_medium_rays_queued` has spectral transmittance and delta/null tracking support, but does not fully reproduce PBRT's `MediumScatterWorkItem` queue and phase-function sampling/MIS contracts across all paths.
 - Impact:
-  - Volumes can attenuate background objects, but cannot cast volumetric shadows, glow, or scatter light rays.
+  - Volumes remain a high-risk parity area, especially for in-scattering, volumetric shadows, and grid fallback paths.
 
 ## Areas With Good/Improving Parity
 - **Sensor/Film Pipeline Parity (Resolved)**:
@@ -162,6 +199,8 @@ Largest remaining image-impact gaps are now:
 - Ray-state `prevRU/prevRL` is spectral (`float4`) on GPU and Swift mirror.
 - Rough dielectric and matte now use PMF-based one-light sampling.
 - Escaped infinite-light MIS now includes light PMF factor in the directional PDF term.
+- Measured BSDF spectral `.bsdf` support now follows PBRT's spectral evaluation model instead of RGB pre-baking.
+- SPPM exists on GPU and is wired to scene/app integrator selection, including fallback mapping for unsupported bidirectional integrators.
 
 ## Updated Priority List
 - [x] 1. Finalize and verify PBRT-equivalent film/export semantics after transitional scale removal. *(COMPLETED)*
@@ -172,14 +211,17 @@ Largest remaining image-impact gaps are now:
 - [x] 6. Complete rgb2spec semantic parity (especially illuminant semantics). *(COMPLETED)*
 - [x] 7. Expand wavelength secondary-termination parity across remaining transport paths. *(COMPLETED)*
 - [x] 12. Break up `shade_surface` mega-kernel into per-BSDF execution queues. *(COMPLETED)*
+- [x] 15. Preserve and evaluate measured-BSDF spectral tensors at render wavelengths. *(COMPLETED)*
 
 **Remaining Unfinished Parity Tasks:**
-- [ ] 8. Close medium transport parity gap beyond Beer attenuation (Phase functions / Delta Tracking).
+- [ ] 8. Close remaining medium transport parity gaps (phase functions, queue contracts, and fallback delta/null tracking paths).
 - [ ] 9. Complete remaining `SpawnRayTo` edge-case parity across all light/geometry contexts.
 - [ ] 10. Implement intrinsic ray intersection for `Curve` and `BilinearPatch` instead of tessellation.
 - [ ] 11. Add fully featured Camera models (Ray Differentials) replacing proxy lookups.
 - [ ] 13. Implement full Volumetric Scattering (majorant/null-collision tracing) on the GPU.
 - [ ] 14. Implement BSSRDF / Subsurface scattering on the GPU.
+- [ ] 16. Implement true BDPT, MLT, and LightPath instead of mapping those integrators to SPPM.
+- [ ] 17. Close SPPM parity gaps: scene-radius plumbing, reference light/photon sampling, and PBRT parameter/default matching.
 
 ## Priority #1 Execution Checklist (Film / Output Semantics)
 Goal: eliminate transitional output calibration and match PBRT film/output behavior for both preview and export paths.
@@ -714,3 +756,8 @@ Goal: eliminate transitional output calibration and match PBRT film/output behav
     - matte (`mat.type == 0`): `+wo`.
   - Rationale: both are reflective-only BSDF paths in current GPU implementation; PBRT applies `ctx.pi` offset with outgoing direction before light selection for reflective-only cases.
   - Build: Debug `xcodebuild` succeeds (elevated toolchain run).
+- 2026-05-04: Parity audit refreshed after measured-BSDF and SPPM work.
+  - Marked measured BSDF spectral tensor evaluation complete: `_spec.bsdf` data now remains spectral through GPU evaluation instead of being RGB-baked first.
+  - Updated unsupported bidirectional integrator status: `bdpt`, `mlt`, and `lightpath` are explicitly mapped to GPU SPPM, not implemented as reference PBRT integrators.
+  - Marked GPU SPPM as implemented with remaining parity gaps around scene-radius plumbing, defaults, photon/light sampling, and regression validation.
+  - Refreshed media/subsurface wording to reflect current spectral delta/null tracking and layered subsurface approximation while keeping true PBRT medium/BSSRDF queue parity open.

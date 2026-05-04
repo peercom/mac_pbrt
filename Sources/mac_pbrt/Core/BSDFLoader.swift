@@ -23,10 +23,16 @@ public struct BSDFData {
     public let lumYSize: Int
 
     // RGB data: [nPhi, nTheta, 3, ySize, xSize] stored flat.
-    // For _spec.bsdf files this is computed from spectra at load time.
+    // For _spec.bsdf files this is only a preview/fallback; rendering uses spectra.
     public let rgb: [Float]
     public let rgbXSize: Int
     public let rgbYSize: Int
+
+    // Spectral data: [nPhi, nTheta, nWavelengths, ySize, xSize] stored flat.
+    // Empty for legacy RGB-only measured BSDFs.
+    public let spectra: [Float]
+    public let spectraXSize: Int
+    public let spectraYSize: Int
 
     public var isotropic: Bool { phiI.count <= 2 }
     public var nPhi: Int { phiI.count }
@@ -143,8 +149,11 @@ public final class BSDFLoader {
 
         // RGB data: either from 'rgb' field or converted from 'spectra'
         let rgbData: [Float]
+        let spectraData: [Float]
         let rgbXSize: Int
         let rgbYSize: Int
+        let spectraXSize: Int
+        let spectraYSize: Int
         var wavelengths: [Float] = []
 
         if let rgbField = fields["rgb"] {
@@ -152,10 +161,13 @@ public final class BSDFLoader {
             rgbData = readFloats(data, offset: Int(rgbField.offset), count: product(rgbField.shape))
             rgbXSize = rgbField.shape[3]
             rgbYSize = rgbField.shape[2]
+            spectraData = []
+            spectraXSize = 0
+            spectraYSize = 0
         } else if let specField = fields["spectra"], let wlField = fields["wavelengths"] {
-            // Spectral variant: convert to RGB
+            // Spectral variant: keep raw spectra for rendering, plus RGB fallback for previews.
             wavelengths = readFloats(data, offset: Int(wlField.offset), count: product(wlField.shape))
-            let specData = readFloats(data, offset: Int(specField.offset), count: product(specField.shape))
+            spectraData = readFloats(data, offset: Int(specField.offset), count: product(specField.shape))
             let nWl = specField.shape[2]
             let sXSize = specField.shape[4]
             let sYSize = specField.shape[3]
@@ -163,11 +175,13 @@ public final class BSDFLoader {
             let nTheta = specField.shape[1]
 
             rgbData = convertSpectraToRGB(
-                spectra: specData, wavelengths: wavelengths,
+                spectra: spectraData, wavelengths: wavelengths,
                 nPhi: nPhi, nTheta: nTheta, nWavelengths: nWl,
                 xSize: sXSize, ySize: sYSize)
             rgbXSize = sXSize
             rgbYSize = sYSize
+            spectraXSize = sXSize
+            spectraYSize = sYSize
         } else {
             print("  [Measured] ERROR: No 'rgb' or 'spectra' field in \(path)")
             return nil
@@ -178,7 +192,8 @@ public final class BSDFLoader {
             ndf: ndfData, sigma: sigmaData, ndfXSize: ndfXSize, ndfYSize: ndfYSize,
             vndf: vndfData, vndfXSize: vndfXSize, vndfYSize: vndfYSize,
             luminance: lumData, lumXSize: lumXSize, lumYSize: lumYSize,
-            rgb: rgbData, rgbXSize: rgbXSize, rgbYSize: rgbYSize)
+            rgb: rgbData, rgbXSize: rgbXSize, rgbYSize: rgbYSize,
+            spectra: spectraData, spectraXSize: spectraXSize, spectraYSize: spectraYSize)
 
         let totalFloats = ndfData.count + sigmaData.count + vndfData.count + lumData.count + rgbData.count
         print("  [Measured] Loaded '\((path as NSString).lastPathComponent)': " +

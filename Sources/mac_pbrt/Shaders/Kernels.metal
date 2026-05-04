@@ -293,6 +293,24 @@ inline float sample_visible_wavelength(float u) {
     return 538.0f - 138.888889f * atanh(0.85691062f - 1.82750197f * uc);
 }
 
+inline GPU_SampledWavelengths sample_sppm_iteration_wavelengths(uint iterationIndex) {
+    float base = fract((float(iterationIndex) + 0.5f) * 0.7548776662466927f);
+    GPU_SampledWavelengths wav;
+    wav.lambda = float4(
+        sample_visible_wavelength(fract(base + 0.00f)),
+        sample_visible_wavelength(fract(base + 0.25f)),
+        sample_visible_wavelength(fract(base + 0.50f)),
+        sample_visible_wavelength(fract(base + 0.75f))
+    );
+    wav.pdf = float4(
+        max(1e-8f, visible_wavelengths_pdf(wav.lambda.x)),
+        max(1e-8f, visible_wavelengths_pdf(wav.lambda.y)),
+        max(1e-8f, visible_wavelengths_pdf(wav.lambda.z)),
+        max(1e-8f, visible_wavelengths_pdf(wav.lambda.w))
+    );
+    return wav;
+}
+
 inline float3 spectral_packet_to_sensor_rgb(float4 L,
                                             float4 lambda,
                                             float4 lambdaPDF,
@@ -2012,6 +2030,10 @@ inline float spectrum_average(float4 s) {
     return 0.25f * (s.x + s.y + s.z + s.w);
 }
 
+inline float spectrum_max_component(float4 s) {
+    return max(max(s.x, s.y), max(s.z, s.w));
+}
+
 inline bool apply_russian_roulette(thread RNG* rng,
                                    uint pathDepth,
                                    device GPU_SampledSpectrum* throughput,
@@ -2843,6 +2865,9 @@ kernel void process_medium_rays_queued(
     float3 sigma_a = max(medium.sigma_a, float3(0.0f));
     float3 sigma_s = max(medium.sigma_s, float3(0.0f));
     float3 sigma_t = sigma_a + sigma_s;
+    float4 sigma_a_spectral = sample_rgb_unbounded_spectrum_runtime(sigma_a, ray.lambda.lambda, rgb2specData);
+    float4 sigma_s_spectral = sample_rgb_unbounded_spectrum_runtime(sigma_s, ray.lambda.lambda, rgb2specData);
+    float4 sigma_t_spectral = sigma_a_spectral + sigma_s_spectral;
 
     // Debug counters: [0] = total processed, [1] = type0, [2] = type1,
     // [3] = grid scatter, [4] = grid passthrough, [5] = grid majorant zero
@@ -2857,10 +2882,12 @@ kernel void process_medium_rays_queued(
         atomic_fetch_add_explicit(&mediumDebugCounters[2], 1u, memory_order_relaxed);
         // ---- Grid medium: DDA-based delta tracking with local majorants ----
         float3 sigma_t_base = sigma_t;
-        float sigma_t_max = max(sigma_t_base.x, max(sigma_t_base.y, sigma_t_base.z));
+        float sigma_t_rgb_max = max(sigma_t_base.x, max(sigma_t_base.y, sigma_t_base.z));
+        float sigma_t_packet_max = spectrum_max_component(sigma_t_spectral);
+        float majorantSpectralScale = (sigma_t_rgb_max > 1e-8f) ? (sigma_t_packet_max / sigma_t_rgb_max) : 0.0f;
 
         // Check for transparent grid using global majorant
-        float globalMajorant = medium.maxDensity * sigma_t_max;
+        float globalMajorant = medium.maxDensity * sigma_t_packet_max;
         if (globalMajorant <= 1e-8f) {
             atomic_fetch_add_explicit(&mediumDebugCounters[5], 1u, memory_order_relaxed);
             rays[index] = ray;
@@ -2899,7 +2926,7 @@ kernel void process_medium_rays_queued(
         }
         tMaxClip = min(tMaxClip, tMax);
 
-        float3 Tr_ratio = float3(1.0f);
+        float4 Tr_ratio_spectral = float4(1.0f);
         bool scattered = false;
 
         if (tMin < tMaxClip && hasMajorantGrid) {
@@ -2946,7 +2973,7 @@ kernel void process_medium_rays_queued(
                 }
 
                 // Look up local majorant for this voxel
-                float localMajorant = majorantGridData[majOffset4 + voxel.x + mRes.x * (voxel.y + mRes.y * voxel.z)];
+                float localMajorant = majorantGridData[majOffset4 + voxel.x + mRes.x * (voxel.y + mRes.y * voxel.z)] * majorantSpectralScale;
 
                 if (localMajorant <= 1e-8f) {
                     // Empty voxel — free flight, no transmittance change
@@ -2984,23 +3011,22 @@ kernel void process_medium_rays_queued(
                     }
                     density *= medium.scale;
 
-                    float3 sigma_t_local = sigma_t_base * density;
-                    float sigma_t_local_max = max(sigma_t_local.x, max(sigma_t_local.y, sigma_t_local.z));
+                    float4 sigma_t_local_spectral = sigma_t_spectral * density;
+                    float sigma_t_local_max = spectrum_max_component(sigma_t_local_spectral);
                     float p_real = sigma_t_local_max / localMajorant;
 
                     if (rand_float(&rng_local) < p_real) {
                         // Real scatter event
-                        float3 sigma_s_local = sigma_s * density;
-                        float3 sigma_a_local = sigma_a * density;
-                        float3 sigma_t_loc = sigma_a_local + sigma_s_local;
+                        float4 sigma_s_local_spectral = sigma_s_spectral * density;
+                        float4 sigma_a_local_spectral = sigma_a_spectral * density;
+                        float4 sigma_t_loc_spectral = sigma_a_local_spectral + sigma_s_local_spectral;
 
                         float3 p = pWorld;
                         float3 wo = -ray.direction;
 
-                        float3 albedo_local = select(float3(0.0f), sigma_s_local / sigma_t_loc,
-                                                     sigma_t_loc > float3(1e-10f));
-                        ray.throughput.values *= sample_rgb_spectrum_runtime(
-                            albedo_local, ray.lambda.lambda, rgb2specData);
+                        float4 albedo_local_spectral = select(float4(0.0f), sigma_s_local_spectral / sigma_t_loc_spectral,
+                                                              sigma_t_loc_spectral > float4(1e-10f));
+                        ray.throughput.values *= Tr_ratio_spectral * albedo_local_spectral;
 
                         // NEE
                         float uLight = rand_float(&rng_local);
@@ -3064,7 +3090,7 @@ kernel void process_medium_rays_queued(
                                 float p_phase = hg_p(-wo, L_dir, medium.g);
 
                                 // DDA ratio-tracking for shadow transmittance
-                                float3 shadowTr = float3(1.0f);
+                                float4 shadowTr_spectral = float4(1.0f);
                                 {
                                     float3 sOmed = (medium.worldToMedium * float4(p, 1.0f)).xyz;
                                     float3 sDmed = (medium.worldToMedium * float4(L_dir, 0.0f)).xyz;
@@ -3106,7 +3132,7 @@ kernel void process_medium_rays_queued(
                                         float sSegStart = sTmin;
                                         for (int si = 0; si < 2048; si++) {
                                             if (any(sVox < int3(0)) || any(sVox >= mRes)) break;
-                                            if (all(shadowTr < float3(1e-6f))) break;
+                                            if (all(shadowTr_spectral < float4(1e-6f))) break;
                                             float sSegEnd = min(min(sTnext.x, min(sTnext.y, sTnext.z)), sTmax);
                                             if (sSegEnd <= sSegStart) {
                                                 if (sTnext.x <= sTnext.y && sTnext.x <= sTnext.z) {
@@ -3119,7 +3145,7 @@ kernel void process_medium_rays_queued(
                                                 sSegStart = sSegEnd;
                                                 continue;
                                             }
-                                            float sLocMaj = majorantGridData[majOffset4 + sVox.x + mRes.x * (sVox.y + mRes.y * sVox.z)];
+                                            float sLocMaj = majorantGridData[majOffset4 + sVox.x + mRes.x * (sVox.y + mRes.y * sVox.z)] * majorantSpectralScale;
                                             if (sLocMaj > 1e-8f) {
                                                 float ts = sSegStart;
                                                 while (ts < sSegEnd) {
@@ -3138,8 +3164,8 @@ kernel void process_medium_rays_queued(
                                                         sd = densityTex3.sample(linearSampler, sUvw).r;
                                                     }
                                                     sd *= medium.scale;
-                                                    float3 sSigT = sigma_t_base * sd;
-                                                    shadowTr *= max(float3(0.0f), 1.0f - sSigT / sLocMaj);
+                                                    float4 sSigT_spectral = sigma_t_spectral * sd;
+                                                    shadowTr_spectral *= max(float4(0.0f), 1.0f - sSigT_spectral / sLocMaj);
                                                 }
                                             }
                                             // Advance DDA
@@ -3158,7 +3184,7 @@ kernel void process_medium_rays_queued(
                                 GPU_SampledSpectrum Ld;
                                 Ld.values = ray.throughput.values *
                                     sample_rgb_illuminant_spectrum_runtime(Li, ray.lambda.lambda, rgb2specData) *
-                                    sample_rgb_spectrum_runtime(shadowTr, ray.lambda.lambda, rgb2specData) *
+                                    shadowTr_spectral *
                                     p_phase;
 
                                 float pLightTotal = p_light * lightPMF_val;
@@ -3193,7 +3219,7 @@ kernel void process_medium_rays_queued(
                         break; // break inner loop
                     }
                     // Null collision — update ratio tracking transmittance
-                    Tr_ratio *= max(float3(0.0f), 1.0f - sigma_t_local / localMajorant);
+                    Tr_ratio_spectral *= max(float4(0.0f), 1.0f - sigma_t_local_spectral / localMajorant);
                 }
 
                 // Advance DDA to next voxel
@@ -3230,8 +3256,8 @@ kernel void process_medium_rays_queued(
                 }
                 density *= medium.scale;
 
-                float3 sigma_t_local = sigma_t_base * density;
-                float sigma_t_local_max = max(sigma_t_local.x, max(sigma_t_local.y, sigma_t_local.z));
+                float4 sigma_t_local_spectral = sigma_t_spectral * density;
+                float sigma_t_local_max = spectrum_max_component(sigma_t_local_spectral);
                 float p_real = sigma_t_local_max / majorant;
 
                 if (rand_float(&rng_local) < p_real) {
@@ -3240,13 +3266,13 @@ kernel void process_medium_rays_queued(
                     scattered = true;
                     break;
                 }
-                Tr_ratio *= max(float3(0.0f), 1.0f - sigma_t_local / majorant);
+                Tr_ratio_spectral *= max(float4(0.0f), 1.0f - sigma_t_local_spectral / majorant);
             }
         }
 
         if (!scattered) {
             atomic_fetch_add_explicit(&mediumDebugCounters[4], 1u, memory_order_relaxed);
-            ray.throughput.values *= sample_rgb_spectrum_runtime(Tr_ratio, ray.lambda.lambda, rgb2specData);
+            ray.throughput.values *= Tr_ratio_spectral;
             rays[index] = ray;
         }
         return;
@@ -3254,7 +3280,7 @@ kernel void process_medium_rays_queued(
 
     // ---- Type 0: Homogeneous delta tracking (original path) ----
     atomic_fetch_add_explicit(&mediumDebugCounters[1], 1u, memory_order_relaxed);
-    float majorant = max(sigma_t.x, max(sigma_t.y, sigma_t.z));
+    float majorant = spectrum_max_component(sigma_t_spectral);
 
     // If medium is essentially a vacuum, just stream through
     if (majorant <= 1e-8f) {
@@ -3265,18 +3291,19 @@ kernel void process_medium_rays_queued(
     float t = 0.0f;
     float3 Tr = float3(1.0f);
 
-    uint channel = min((uint)(rand_float(&rng_local) * 3.0f), 2u);
-    float sig_t_c = sigma_t[channel];
+    uint channel = min((uint)(rand_float(&rng_local) * 4.0f), 3u);
+    float sig_t_c = sigma_t_spectral[channel];
     float tInteract = (sig_t_c > 0.0f) ? -log(max(1e-8f, 1.0f - rand_float(&rng_local))) / sig_t_c : tMax + 1.0f;
 
     if (tInteract < tMax) {
         // Scatter event
         t = tInteract;
         Tr = exp(-sigma_t * t);
-        float3 pdf = (sigma_t * Tr + Tr) / 3.0f;
-        float pdf_avg = max(1e-8f, (pdf.x + pdf.y + pdf.z));
+        float4 Tr_spectral = exp(-sigma_t_spectral * t);
+        float4 pdf_spectral = (sigma_t_spectral * Tr_spectral + Tr_spectral) * 0.25f;
+        float pdf_avg = max(1e-8f, spectrum_average(pdf_spectral));
 
-        ray.throughput.values *= sample_rgb_spectrum_runtime(Tr * (sigma_s / pdf_avg), ray.lambda.lambda, rgb2specData);
+        ray.throughput.values *= Tr_spectral * (sigma_s_spectral / pdf_avg);
 
         float3 p = ray.origin + ray.direction * t;
         float3 wo = -ray.direction;
@@ -3343,7 +3370,7 @@ kernel void process_medium_rays_queued(
             if (p_light > 0.0f && any(Li > 0.0f)) {
                 float p_phase = hg_p(-wo, L_dir, medium.g);
 
-                float3 shadowTr = exp(-sigma_t * lightDist);
+                float4 shadowTr_spectral = exp(-sigma_t_spectral * lightDist);
 
                 // Match surface shader pattern: contribution = throughput * Li * phaseVal
                 // MIS weighting handled entirely by r_u/r_l in accumulator.
@@ -3351,7 +3378,7 @@ kernel void process_medium_rays_queued(
                 GPU_SampledSpectrum Ld;
                 Ld.values = ray.throughput.values *
                                   sample_rgb_illuminant_spectrum_runtime(Li, ray.lambda.lambda, rgb2specData) *
-                                  sample_rgb_spectrum_runtime(shadowTr, ray.lambda.lambda, rgb2specData) *
+                                  shadowTr_spectral *
                                    p_phase;
 
                 float pLightTotal = p_light * lightPMF_val;
@@ -3386,7 +3413,8 @@ kernel void process_medium_rays_queued(
     } else {
         // Pass-through
         Tr = exp(-sigma_t * tMax);
-        ray.throughput.values *= sample_rgb_spectrum_runtime(Tr, ray.lambda.lambda, rgb2specData);
+        float4 Tr_spectral = exp(-sigma_t_spectral * tMax);
+        ray.throughput.values *= Tr_spectral;
         rays[index] = ray;
     }
 }
@@ -3633,6 +3661,7 @@ kernel void shade_surface_mirror(
         float4 texColor = textures[mat.albedoTexIndex].sample(textureSampler, scaled_uv);
         albedo = texColor.rgb * float3(mat.texScaleR, mat.texScaleG, mat.texScaleB);
     }
+    float4 albedo_spectral = sample_rgb_spectrum_runtime(albedo, ray.lambda.lambda, rgb2specData);
 
  // Mirror
         float3 wo = -ray.direction;
@@ -3658,7 +3687,8 @@ kernel void shade_surface_mirror(
             float D = trowbridge_reitz_D(wm, mirrorAlpha, mirrorAlpha);
             float G = trowbridge_reitz_G(wo_l, wi_l, mirrorAlpha, mirrorAlpha);
             float denom = 4.0f * abs(wo_l.z) * abs(wi_l.z);
-            float3 f_bounce = (denom > 1e-6f) ? albedo * D * G / denom : float3(0.0f);
+            float bounceScalar = (denom > 1e-6f) ? D * G / denom : 0.0f;
+            float4 f_bounce_spectral = albedo_spectral * bounceScalar;
             float pdf = trowbridge_reitz_visible_wm_pdf(wo_l, wm, mirrorAlpha, mirrorAlpha) / (4.0f * max(abs(dot(wo_l, wm)), 1e-6f));
             if (pdf <= 1e-8f) { rays[index].active = false; return; }
 
@@ -3666,7 +3696,7 @@ kernel void shade_surface_mirror(
             rays[index].origin = spawn_surface_ray_origin(hit.p, geom_n, n, wi);
             rays[index].direction = wi;
             rays[index].tMax = 1e30f;
-            rays[index].throughput.values *= sample_rgb_spectrum_runtime(f_bounce, ray.lambda.lambda, rgb2specData) * bounceScale;
+            rays[index].throughput.values *= f_bounce_spectral * bounceScale;
             rays[index].lastSpecularBounce = 0; // No longer specular after regularization
             rays[index].prevRU = ray.prevRU;
             rays[index].prevRL = ray.prevRU / max(pdf, 1e-8f);
@@ -3678,7 +3708,7 @@ kernel void shade_surface_mirror(
             rays[index].origin = spawn_surface_ray_origin(hit.p, geom_n, n, wi);
             rays[index].direction = wi;
             rays[index].tMax = 1e30f;
-            rays[index].throughput.values *= sample_rgb_spectrum_runtime(albedo, ray.lambda.lambda, rgb2specData);
+            rays[index].throughput.values *= albedo_spectral;
             rays[index].lastSpecularBounce = 1;
             rays[index].prevRU = ray.prevRU;
             rays[index].prevRL = float4(0.0f);
@@ -3841,6 +3871,8 @@ kernel void shade_surface_glass(
         }
         float3 kt = albedo;
         float3 kr = max(mat.k, float3(0.0f));
+        float4 kt_spectral = sample_rgb_unbounded_spectrum_runtime(kt, ray.lambda.lambda, rgb2specData);
+        float4 kr_spectral = sample_rgb_unbounded_spectrum_runtime(kr, ray.lambda.lambda, rgb2specData);
 
         RNG rng;
         init_rng(&rng, index, sampleIndex * 3812497ULL + as_type<uint>(ray.direction.x) + as_type<uint>(ray.direction.y));
@@ -3851,6 +3883,7 @@ kernel void shade_surface_glass(
         float3 wi_l = float3(0.0f);
         float3 wi = float3(0.0f);
         float3 f_bounce = float3(0.0f);
+        float4 f_bounce_spectral = float4(0.0f);
         float pdf = 0.0f;
         bool isTransmission = false;
         float etap = 1.0f;
@@ -4003,8 +4036,9 @@ kernel void shade_surface_glass(
                 float4 r_u_shadow = max(ray.prevRU, float4(0.0f)) * bsdfPDF;
                 float4 r_l_shadow = max(ray.prevRU, float4(0.0f)) * lightPDF;
 
-                float3 fCosWeighted = f_dl * absCosTheta(wi_l_dl);
-                float3 unoccluded = spectral_direct_estimate_runtime(ray.throughput.values, ray.lambda.lambda, lambdaPDFLocal, Li, fCosWeighted, rgb2specData);
+                float4 f_dl_spectral = sample_rgb_unbounded_spectrum_runtime(f_dl, ray.lambda.lambda, rgb2specData);
+                float4 fCosSpectral = f_dl_spectral * absCosTheta(wi_l_dl);
+                float3 unoccluded = spectral_direct_estimate_spectral_f(ray.throughput.values, ray.lambda.lambda, lambdaPDFLocal, Li, fCosSpectral, rgb2specData);
                 float3 shadowOrigin;
                 float3 shadowDirection;
                 float shadowMaxDistance;
@@ -4078,14 +4112,14 @@ kernel void shade_surface_glass(
             // PBRT v4: weight = f * |cos_i| / pdf, where f = R/|cos_i| and pdf = pr/sum
             //   => weight = R / (pr/sum) = R*sum/pr.  Since pr=R: weight = sum.
             // The material color (kr/kt) is applied via spectral conversion below.
-            float3 deltaWeight;
+            float4 deltaWeightSpectral;
 
             if (uc < (pr / sum)) {
                 wi_l = float3(-wo_l.x, -wo_l.y, wo_l.z);
                 wi = normalize(wi_l.x * ss + wi_l.y * ts + wi_l.z * n);
                 pdf = pr / sum;
                 // Analytic: kr * R / pdf = kr * R * sum / pr = kr * sum (since pr = R)
-                deltaWeight = kr * float3(R * sum / pr);
+                deltaWeightSpectral = kr_spectral * (R * sum / pr);
                 lastSpecularBounce = 1u;
             } else {
                 float etaRefract = etaMaterial;
@@ -4110,13 +4144,13 @@ kernel void shade_surface_glass(
                 pdf = pt / sum;
                 // Analytic: kt * T / (eta² * pdf) = kt * T * sum / (eta² * pt)
                 // Since pt = T: deltaWeight = kt * sum / eta²
-                deltaWeight = kt * float3(T * sum / pt) / max(1e-8f, etap * etap);
+                deltaWeightSpectral = kt_spectral * (T * sum / pt) / max(1e-8f, etap * etap);
                 isTransmission = true;
                 lastSpecularBounce = 1u;
             }
 
             // Apply delta weight directly (no bounceScale needed — cos already cancelled)
-            rays[index].throughput.values *= sample_rgb_unbounded_spectrum_runtime(deltaWeight, ray.lambda.lambda, rgb2specData);
+            rays[index].throughput.values *= deltaWeightSpectral;
             if (isnan(rays[index].throughput.values.x) || isnan(rays[index].throughput.values.y) || isnan(rays[index].throughput.values.z) ||
                 isinf(rays[index].throughput.values.x) || isinf(rays[index].throughput.values.y) || isinf(rays[index].throughput.values.z)) {
                 rays[index].active = false;
@@ -4165,6 +4199,7 @@ kernel void shade_surface_glass(
                     return;
                 }
                 f_bounce = f_eval;
+                f_bounce_spectral = sample_rgb_unbounded_spectrum_runtime(f_eval, ray.lambda.lambda, rgb2specData);
                 pdf = pdf_eval;
                 lastSpecularBounce = 0u;
             } else {
@@ -4194,6 +4229,7 @@ kernel void shade_surface_glass(
                     return;
                 }
                 f_bounce = f_eval;
+                f_bounce_spectral = sample_rgb_unbounded_spectrum_runtime(f_eval, ray.lambda.lambda, rgb2specData);
                 pdf = pdf_eval;
                 isTransmission = true;
                 lastSpecularBounce = 0u;
@@ -4202,7 +4238,7 @@ kernel void shade_surface_glass(
 
         if (pdf <= 1e-8f || isnan(pdf) || isinf(pdf)) { rays[index].active = false; return; }
         float bounceScale = abs(wi_l.z) / max(pdf, 1e-8f);
-        rays[index].throughput.values *= sample_rgb_unbounded_spectrum_runtime(f_bounce, ray.lambda.lambda, rgb2specData) * bounceScale;
+        rays[index].throughput.values *= f_bounce_spectral * bounceScale;
         if (isnan(rays[index].throughput.values.x) || isnan(rays[index].throughput.values.y) || isnan(rays[index].throughput.values.z) ||
             isinf(rays[index].throughput.values.x) || isinf(rays[index].throughput.values.y) || isinf(rays[index].throughput.values.z)) {
             rays[index].active = false;
@@ -4270,6 +4306,7 @@ kernel void shade_surface_glass(
         if (!isfinite(etaMaterial) || etaMaterial <= 0.0f)
             etaMaterial = mat.eta.x;
         etaMaterial = max(1e-4f, etaMaterial);
+        float4 unit_spectral = float4(1.0f);
 
         float3 ss = (abs(n.x) > 0.1f) ? normalize(cross(n, float3(0, 1, 0))) : normalize(cross(n, float3(1, 0, 0)));
         float3 ts = cross(n, ss);
@@ -4296,13 +4333,13 @@ kernel void shade_surface_glass(
         float3 wi_l;
         float3 wi;
         // Compute delta weight analytically (f*|cos|/pdf) to avoid division by cos
-        float3 deltaWeight;
+        float4 deltaWeightSpectral;
 
         if (uc < (pr / sum)) {
             wi_l = float3(-wo_l.x, -wo_l.y, wo_l.z);
             wi = normalize(wi_l.x * ss + wi_l.y * ts + wi_l.z * n);
             // Analytic: R / (pr/sum) = R*sum/pr. Since pr=R: = sum
-            deltaWeight = float3(R * sum / pr);
+            deltaWeightSpectral = unit_spectral * (R * sum / pr);
             rays[index].lastSpecularBounce = 1u;
             rays[index].anyNonSpecularBounces = ray.anyNonSpecularBounces;
             rays[index].mediumIndex = ray.mediumIndex;
@@ -4312,20 +4349,20 @@ kernel void shade_surface_glass(
             wi = -wo;
             wi_l = float3(dot(wi, ss), dot(wi, ts), dot(wi, n));
             // Analytic: T / (pt/sum) = T*sum/pt. Since pt=T: = sum
-            deltaWeight = float3(T * sum / pt);
+            deltaWeightSpectral = unit_spectral * (T * sum / pt);
             rays[index].lastSpecularBounce = 1u;
             rays[index].anyNonSpecularBounces = ray.anyNonSpecularBounces;
             rays[index].mediumIndex = ray.mediumIndex;
             rays[index].etaScale = ray.etaScale;
         }
 
-        if (any(isnan(deltaWeight)) || any(isinf(deltaWeight))) {
+        if (any(isnan(deltaWeightSpectral)) || any(isinf(deltaWeightSpectral))) {
             rays[index].active = false;
             return;
         }
 
         // Apply delta weight directly (no bounceScale — cos already cancelled analytically)
-        rays[index].throughput.values *= sample_rgb_unbounded_spectrum_runtime(deltaWeight, ray.lambda.lambda, rgb2specData);
+        rays[index].throughput.values *= deltaWeightSpectral;
 
         rays[index].origin = spawn_surface_ray_origin(hit.p, geom_n, n, wi);
         rays[index].direction = wi;
@@ -5932,18 +5969,18 @@ kernel void shade_surface_plastic_coated(
         float3 wo_l = float3(dot(wo, ss), dot(wo, ts), dot(wo, nShade));
         // CoatedDiffuse/CoatedConductor payload:
         // sigmaA -> layer albedo, betaM -> thickness, betaN -> g.
-        float coatThickness = max(0.0f, mat.betaM);
-        float coatG = clamp(mat.betaN, -1.0f, 1.0f);
+        bool isSubsurfaceApprox = (mat.type == 10);
+        float coatThickness = isSubsurfaceApprox ? max(0.02f, mat.betaM) : max(0.0f, mat.betaM);
+        float coatG = isSubsurfaceApprox ? clamp(mat.betaN, -0.95f, 0.95f) : clamp(mat.betaN, -1.0f, 1.0f);
         float3 coatAlbedo = clamp(mat.sigmaA, float3(0.0f), float3(1.0f));
-        int coatMaxDepth = max(1, int(round(mat.hairEta)));
-        int coatNSamples = max(1, int(round(mat.alpha)));
+        int coatMaxDepth = isSubsurfaceApprox ? max(4, int(round(mat.hairEta))) : max(1, int(round(mat.hairEta)));
+        int coatNSamples = isSubsurfaceApprox ? max(2, int(round(mat.alpha))) : max(1, int(round(mat.alpha)));
         float3 diffuseReflectance = clamp(albedo, float3(0.0f), float3(1.0f));
-        // Pre-convert reflectance and coat albedo to spectral for types 7/10
-        float4 diffuseR_spectral = (mat.type == 7 || mat.type == 10)
-            ? sample_rgb_spectrum_runtime(diffuseReflectance, ray.lambda.lambda, rgb2specData) : float4(0.0f);
+        float4 diffuseR_spectral = sample_rgb_spectrum_runtime(diffuseReflectance, ray.lambda.lambda, rgb2specData);
         float4 coatAlb_spectral = (mat.type == 7 || mat.type == 10)
-            ? sample_rgb_spectrum_runtime(clamp(mat.sigmaA, float3(0.0f), float3(1.0f)), ray.lambda.lambda, rgb2specData) : float4(0.0f);
+            ? sample_rgb_spectrum_runtime(clamp(mat.sigmaA, float3(0.0f), float3(0.999f)), ray.lambda.lambda, rgb2specData) : float4(0.0f);
         float3 specularColor = (mat.type == 7 || mat.type == 8 || mat.type == 10) ? float3(1.0f) : mat.k;
+        float4 specularColor_spectral = sample_rgb_unbounded_spectrum_runtime(specularColor, ray.lambda.lambda, rgb2specData);
         // CoatedConductor (type 8) specific: conductor base params
         // albedo field stores conductor eta, k field stores conductor k,
         // emission.xy stores conductor base roughness
@@ -6084,7 +6121,7 @@ kernel void shade_surface_plastic_coated(
             }
             float3 wi = L;
             float3 wi_l = float3(dot(wi, ss), dot(wi, ts), dot(wi, nShade));
-            if (wo_l.z * wi_l.z > 0.0f) {
+            if (isSubsurfaceApprox || wo_l.z * wi_l.z > 0.0f) {
                 float coatProbDL = fresnel_dielectric(abs(wo_l.z), 1.0f, etaMaterial);
                 float branchProb = clamp(coatProbDL, 0.0f, 1.0f);
                 bool useMIS = (lights[i].type == 2 || lights[i].type == 6);
@@ -6092,10 +6129,10 @@ kernel void shade_surface_plastic_coated(
                 // Diffuse and Specular Lobes
                 float3 f_diffuse = float3(0.0f);
                 float p_diffuse = 0.0f;
-                float3 f_specular = float3(0.0f);
                 float p_spec = 0.0f;
                 
                 float4 f_diffuse_spectral = float4(0.0f);
+                float4 f_specular_spectral = float4(0.0f);
                 if (mat.type == 8) {
                     f_diffuse = layered_bxdf_f_conductor(wo_l, wi_l, coatThickness, coatAlbedo, coatG, coatMaxDepth, coatNSamples, etaMaterial, conductorEta, conductorK, condAlphax, condAlphay, alphax, alphay, &rng_dl);
                 } else if (mat.type == 7 || mat.type == 10) {
@@ -6105,7 +6142,8 @@ kernel void shade_surface_plastic_coated(
                     // Diffuse Lobe
                     float F_i = fresnel_dielectric(abs(wi_l.z), 1.0f, etaMaterial);
                     float F_o = fresnel_dielectric(abs(wo_l.z), 1.0f, etaMaterial);
-                    f_diffuse = diffuseReflectance * (1.0f - F_i) * (1.0f - F_o) * (1.0f / M_PI_F);
+                    float diffuseScale = (1.0f - F_i) * (1.0f - F_o) * (1.0f / M_PI_F);
+                    f_diffuse_spectral = diffuseR_spectral * diffuseScale;
                     p_diffuse = (1.0f - branchProb) * abs(wi_l.z) / M_PI_F;
                     
                     // Specular Lobe
@@ -6119,7 +6157,8 @@ kernel void shade_surface_plastic_coated(
                             float F_spec = fresnel_dielectric(abs(dot(wi_l, wh_l)), 1.0f, etaMaterial);
                             float D_spec = trowbridge_reitz_D(wh_l, alphax, alphay);
                             float G_spec = trowbridge_reitz_G(wo_l, wi_l, alphax, alphay);
-                            f_specular = specularColor * F_spec * D_spec * G_spec / denom;
+                            float specScale = F_spec * D_spec * G_spec / denom;
+                            f_specular_spectral = specularColor_spectral * specScale;
                             p_spec = branchProb * trowbridge_reitz_visible_wm_pdf(wo_l, wh_l, alphax, alphay) / (4.0f * max(abs(dot(wo_l, wh_l)), 1e-6f));
                         }
                     }
@@ -6144,12 +6183,16 @@ kernel void shade_surface_plastic_coated(
                 float4 r_u_shadow = max(ray.prevRU, float4(0.0f)) * bsdfPDF;
                 float4 r_l_shadow = max(ray.prevRU, float4(0.0f)) * lightPDF;
                 float3 unoccluded;
-                if (mat.type == 7 || mat.type == 10) {
-                    float4 fCosSpectral = f_diffuse_spectral * cosTheta;
+                if (mat.type == 8) {
+                    float4 f_diffuse_spectral_conductor = sample_rgb_unbounded_spectrum_runtime(f_diffuse, ray.lambda.lambda, rgb2specData);
+                    float4 fCosSpectral = f_diffuse_spectral_conductor * cosTheta;
                     unoccluded = spectral_direct_estimate_spectral_f(ray.throughput.values, ray.lambda.lambda, lambdaPDFLocal, Li, fCosSpectral, rgb2specData);
                 } else {
-                    float3 fCosWeighted = (f_diffuse + f_specular) * cosTheta;
-                    unoccluded = spectral_direct_estimate_runtime(ray.throughput.values, ray.lambda.lambda, lambdaPDFLocal, Li, fCosWeighted, rgb2specData);
+                    float4 fCosSpectral = f_diffuse_spectral * cosTheta;
+                    if (mat.type != 7 && mat.type != 10) {
+                        fCosSpectral += f_specular_spectral * cosTheta;
+                    }
+                    unoccluded = spectral_direct_estimate_spectral_f(ray.throughput.values, ray.lambda.lambda, lambdaPDFLocal, Li, fCosSpectral, rgb2specData);
                 }
 
                 float3 shadowOrigin;
@@ -6221,14 +6264,14 @@ kernel void shade_surface_plastic_coated(
                 if (p_light_emit > 0.0f && (Li_emit.x > 0.0f || Li_emit.y > 0.0f || Li_emit.z > 0.0f)) {
                     float3 wi = L_emit;
                     float3 wi_l = float3(dot(wi, ss), dot(wi, ts), dot(wi, nShade));
-                    if (wo_l.z * wi_l.z > 0.0f) {
+                    if (isSubsurfaceApprox || wo_l.z * wi_l.z > 0.0f) {
                         float coatProbDL = fresnel_dielectric(abs(wo_l.z), 1.0f, etaMaterial);
                         float branchProb = clamp(coatProbDL, 0.0f, 1.0f);
                         float p_light = p_light_emit;
                         
                         float3 f_diffuse = float3(0.0f);
-                        float3 f_specular = float3(0.0f);
                         float4 f_diffuse_spectral_emit = float4(0.0f);
+                        float4 f_specular_spectral_emit = float4(0.0f);
 
                         if (mat.type == 8) {
                             float bsdfPdf = layered_bxdf_pdf_conductor(wo_l, wi_l, coatThickness, coatAlbedo, coatG, coatMaxDepth, coatNSamples, etaMaterial, conductorEta, conductorK, condAlphax, condAlphay, alphax, alphay, &rng_dl);
@@ -6241,10 +6284,10 @@ kernel void shade_surface_plastic_coated(
                         } else {
                             float F_i = fresnel_dielectric(abs(wi_l.z), 1.0f, etaMaterial);
                             float F_o = fresnel_dielectric(abs(wo_l.z), 1.0f, etaMaterial);
-                            f_diffuse = diffuseReflectance * (1.0f - F_i) * (1.0f - F_o) * (1.0f / M_PI_F);
+                            float diffuseScale = (1.0f - F_i) * (1.0f - F_o) * (1.0f / M_PI_F);
                             float p_diffuse = (1.0f - branchProb) * abs(wi_l.z) / M_PI_F;
                             float w_diffuse = p_light / max(1e-8f, p_light + p_diffuse);
-                            f_diffuse *= w_diffuse;
+                            f_diffuse_spectral_emit = diffuseR_spectral * (diffuseScale * w_diffuse);
                             
                             float3 wh_l = wo_l + wi_l;
                             if (wh_l.x != 0.0f || wh_l.y != 0.0f || wh_l.z != 0.0f) {
@@ -6255,21 +6298,25 @@ kernel void shade_surface_plastic_coated(
                                     float F_spec = fresnel_dielectric(abs(dot(wi_l, wh_l)), 1.0f, etaMaterial);
                                     float D_spec = trowbridge_reitz_D(wh_l, alphax, alphay);
                                     float G_spec = trowbridge_reitz_G(wo_l, wi_l, alphax, alphay);
-                                    f_specular = specularColor * F_spec * D_spec * G_spec / denom;
+                                    float specScale = F_spec * D_spec * G_spec / denom;
                                     float p_spec = branchProb * trowbridge_reitz_visible_wm_pdf(wo_l, wh_l, alphax, alphay) / (4.0f * max(abs(dot(wo_l, wh_l)), 1e-6f));
                                     float w_spec = p_light / max(1e-8f, p_light + p_spec);
-                                    f_specular *= w_spec;
+                                    f_specular_spectral_emit = specularColor_spectral * (specScale * w_spec);
                                 }
                             }
                         }
                         float cosTheta = max(0.0f, dot(nShade, wi));
                         float3 unoccludedEmit;
-                        if (mat.type == 7 || mat.type == 10) {
-                            float4 fCosSpectralEmit = f_diffuse_spectral_emit * cosTheta;
+                        if (mat.type == 8) {
+                            float4 f_diffuse_spectral_emit_conductor = sample_rgb_unbounded_spectrum_runtime(f_diffuse, ray.lambda.lambda, rgb2specData);
+                            float4 fCosSpectralEmit = f_diffuse_spectral_emit_conductor * cosTheta;
                             unoccludedEmit = spectral_direct_estimate_spectral_f(ray.throughput.values, ray.lambda.lambda, lambdaPDFLocal, Li_emit, fCosSpectralEmit, rgb2specData) * invEmissiveSamples;
                         } else {
-                            float3 fCosWeightedEmit = (f_diffuse + f_specular) * cosTheta;
-                            unoccludedEmit = spectral_direct_estimate_runtime(ray.throughput.values, ray.lambda.lambda, lambdaPDFLocal, Li_emit, fCosWeightedEmit, rgb2specData) * invEmissiveSamples;
+                            float4 fCosSpectralEmit = f_diffuse_spectral_emit * cosTheta;
+                            if (mat.type != 7 && mat.type != 10) {
+                                fCosSpectralEmit += f_specular_spectral_emit * cosTheta;
+                            }
+                            unoccludedEmit = spectral_direct_estimate_spectral_f(ray.throughput.values, ray.lambda.lambda, lambdaPDFLocal, Li_emit, fCosSpectralEmit, rgb2specData) * invEmissiveSamples;
                         }
 
                         bool useQueuedShadow = (enableQueuedShadowRays != 0u);
@@ -6379,7 +6426,8 @@ kernel void shade_surface_plastic_coated(
                 
                 float denom = 4.0f * abs(wi_l.z) * abs(wo_l.z);
                 if (denom > 1e-6f) {
-                    f_bounce = specularColor * F_spec * D_spec * G_spec / denom;
+                    float specScale = F_spec * D_spec * G_spec / denom;
+                    f_bounce_spectral = specularColor_spectral * specScale;
                 }
                 pdf = branchProb * specPdf;
             } else { // Sample Diffuse Base
@@ -6398,7 +6446,8 @@ kernel void shade_surface_plastic_coated(
                 pdf = diffPdf * (1.0f - branchProb);
                 float F_i = fresnel_dielectric(abs(wi_l.z), 1.0f, etaMaterial);
                 float F_o = fresnel_dielectric(abs(wo_l.z), 1.0f, etaMaterial);
-                f_bounce = diffuseReflectance * (1.0f - F_i) * (1.0f - F_o) * (1.0f / M_PI_F);
+                float diffuseScale = (1.0f - F_i) * (1.0f - F_o) * (1.0f / M_PI_F);
+                f_bounce_spectral = diffuseR_spectral * diffuseScale;
             }
         }
         if (pdf <= 1e-8f || !isfinite(pdf)) {
@@ -6427,10 +6476,11 @@ kernel void shade_surface_plastic_coated(
         rays[index].etaScale = ray.etaScale;
 
         float bounceScale = abs(wi_l.z) / max(pdf, 1e-8f);
-        if (mat.type == 7 || mat.type == 10) {
-            rays[index].throughput.values *= f_bounce_spectral * bounceScale;
+        if (mat.type == 8) {
+            float4 f_bounce_spectral_conductor = sample_rgb_unbounded_spectrum_runtime(f_bounce, ray.lambda.lambda, rgb2specData);
+            rays[index].throughput.values *= f_bounce_spectral_conductor * bounceScale;
         } else {
-            rays[index].throughput.values *= sample_rgb_unbounded_spectrum_runtime(f_bounce, ray.lambda.lambda, rgb2specData) * bounceScale;
+            rays[index].throughput.values *= f_bounce_spectral * bounceScale;
         }
         if (isnan(rays[index].throughput.values.x) || isnan(rays[index].throughput.values.y) || isnan(rays[index].throughput.values.z) ||
             isinf(rays[index].throughput.values.x) || isinf(rays[index].throughput.values.y) || isinf(rays[index].throughput.values.z)) {
@@ -6667,8 +6717,9 @@ kernel void shade_surface_hair(
             float bsdfPDF = useMIS ? hairPDF : 0.0f;
             float4 r_u_shadow = max(ray.prevRU, float4(0.0f)) * bsdfPDF;
             float4 r_l_shadow = max(ray.prevRU, float4(0.0f)) * lightPDF;
-            float3 fCosWeighted = f_hair * abs(wi_l_dl.z);
-            float3 unoccluded = spectral_direct_estimate_runtime(ray.throughput.values, ray.lambda.lambda, ray.lambda.pdf, Li, fCosWeighted, rgb2specData);
+            float4 f_hair_spectral = sample_rgb_unbounded_spectrum_runtime(f_hair, ray.lambda.lambda, rgb2specData);
+            float4 fCosSpectral = f_hair_spectral * abs(wi_l_dl.z);
+            float3 unoccluded = spectral_direct_estimate_spectral_f(ray.throughput.values, ray.lambda.lambda, ray.lambda.pdf, Li, fCosSpectral, rgb2specData);
             float3 shadowOrigin;
             float3 shadowDirection;
             float shadowMaxDistance;
@@ -6779,7 +6830,8 @@ kernel void shade_surface_hair(
         rays[index].etaScale = ray.etaScale;
 
         float bounceScale = abs(wi_l.z) / max(1e-5f, pdf);
-        rays[index].throughput.values *= sample_rgb_unbounded_spectrum_runtime(f_bounce, ray.lambda.lambda, rgb2specData) * bounceScale;
+        float4 f_bounce_spectral = sample_rgb_unbounded_spectrum_runtime(f_bounce, ray.lambda.lambda, rgb2specData);
+        rays[index].throughput.values *= f_bounce_spectral * bounceScale;
         if (isnan(rays[index].throughput.values.x) || isnan(rays[index].throughput.values.y) || isnan(rays[index].throughput.values.z) ||
             isinf(rays[index].throughput.values.x) || isinf(rays[index].throughput.values.y) || isinf(rays[index].throughput.values.z)) {
             rays[index].active = false;
@@ -6915,6 +6967,7 @@ kernel void shade_surface_matte(
         float4 texColor = textures[mat.albedoTexIndex].sample(textureSampler, scaled_uv);
         albedo = texColor.rgb * float3(mat.texScaleR, mat.texScaleG, mat.texScaleB);
     }
+    float4 albedo_spectral = sample_rgb_spectrum_runtime(albedo, ray.lambda.lambda, rgb2specData);
     // DiffuseTransmission: sample transmittance texture into mat.k if present
     if (mat.type == 11) {
         int transTexIdx = as_type<int>(mat.roughness.x);
@@ -6925,6 +6978,9 @@ kernel void shade_surface_matte(
             mat.k = transTexColor.rgb;
         }
     }
+    float4 transmission_spectral = (mat.type == 11)
+        ? sample_rgb_spectrum_runtime(clamp(mat.k, float3(0.0f), float3(1.0f)), ray.lambda.lambda, rgb2specData)
+        : float4(0.0f);
 
  // Matte (Diffuse)
         float3 radiance = float3(0, 0, 0);
@@ -7088,13 +7144,13 @@ kernel void shade_surface_matte(
             }
             float nDotL = dot(n, L);
             float cosTheta;
-            float3 bsdfColor;
+            float4 bsdfColorSpectral;
             if (mat.type == 11) {
                 cosTheta = abs(nDotL);
-                bsdfColor = (nDotL >= 0.0f) ? albedo : mat.k;
+                bsdfColorSpectral = (nDotL >= 0.0f) ? albedo_spectral : transmission_spectral;
             } else {
                 cosTheta = max(0.0f, nDotL);
-                bsdfColor = albedo;
+                bsdfColorSpectral = albedo_spectral;
             }
             bool useMIS = (lights[i].type == 2 || lights[i].type == 6);
             float lightPDF = lightChoicePMF;
@@ -7104,8 +7160,8 @@ kernel void shade_surface_matte(
             float bsdfPDF = useMIS ? p_bsdf : 0.0f;
             float4 r_u_shadow = max(ray.prevRU, float4(0.0f)) * bsdfPDF;
             float4 r_l_shadow = max(ray.prevRU, float4(0.0f)) * lightPDF;
-            float3 fCosWeighted = bsdfColor * cosTheta * (1.0f / M_PI_F);
-            float3 unoccluded = spectral_direct_estimate_runtime(ray.throughput.values, ray.lambda.lambda, ray.lambda.pdf, Li, fCosWeighted, rgb2specData);
+            float4 fCosSpectral = bsdfColorSpectral * (cosTheta * (1.0f / M_PI_F));
+            float3 unoccluded = spectral_direct_estimate_spectral_f(ray.throughput.values, ray.lambda.lambda, ray.lambda.pdf, Li, fCosSpectral, rgb2specData);
 
             // DEBUG: capture after spectral estimate for spot light
             if (lights[i].type == 3) {
@@ -7115,7 +7171,7 @@ kernel void shade_surface_matte(
                         atomic_store_explicit(&mediumDebugCounters[12], as_type<uint>(Li.x), memory_order_relaxed);
                         atomic_store_explicit(&mediumDebugCounters[13], as_type<uint>(unoccluded.x), memory_order_relaxed);
                         atomic_store_explicit(&mediumDebugCounters[14], as_type<uint>(cosTheta), memory_order_relaxed);
-                        atomic_store_explicit(&mediumDebugCounters[15], as_type<uint>(fCosWeighted.x), memory_order_relaxed);
+                        atomic_store_explicit(&mediumDebugCounters[15], as_type<uint>(fCosSpectral.x), memory_order_relaxed);
                     }
                 }
             }
@@ -7199,8 +7255,8 @@ kernel void shade_surface_matte(
                     float cosTheta = max(0.0f, dot(n, L_emit));
                     float p_bsdf = cosTheta * (1.0f / M_PI_F);
                     float w_light = p_light_emit / max(1e-8f, p_light_emit + p_bsdf);
-                    float3 fCosWeightedEmit = albedo * cosTheta * (1.0f / M_PI_F) * w_light;
-                    float3 unoccludedEmit = spectral_direct_estimate_runtime(ray.throughput.values, ray.lambda.lambda, ray.lambda.pdf, Li_emit, fCosWeightedEmit, rgb2specData) * invEmissiveSamples;
+                    float4 fCosSpectralEmit = albedo_spectral * (cosTheta * (1.0f / M_PI_F) * w_light);
+                    float3 unoccludedEmit = spectral_direct_estimate_spectral_f(ray.throughput.values, ray.lambda.lambda, ray.lambda.pdf, Li_emit, fCosSpectralEmit, rgb2specData) * invEmissiveSamples;
 
                     bool useQueuedShadow = (enableQueuedShadowRays != 0u);
                     if (useQueuedShadow) {
@@ -7272,24 +7328,22 @@ kernel void shade_surface_matte(
         float z_diff = sqrt(max(0.0f, 1.0f - x_diff * x_diff - y_diff * y_diff));
 
         // DiffuseTransmission (type 11): probabilistically choose reflect vs transmit
-        float3 f_bounce = albedo / M_PI_F;
+        float4 f_bounce_spectral = albedo_spectral * (1.0f / M_PI_F);
         bool isTransmission = false;
         if (mat.type == 11) {
-            float3 transmittance = mat.k;
             float rE = dot(albedo, float3(0.333f));
-            float tE = dot(transmittance, float3(0.333f));
+            float tE = dot(mat.k, float3(0.333f));
             float total = rE + tE;
             if (total < 1e-7f) { rays[index].active = false; return; }
             float rndChoice = rand_float(&rng);
             isTransmission = (rndChoice < tE / total);
             if (isTransmission) {
                 z_diff = -z_diff;
-                f_bounce = transmittance / M_PI_F;
                 float prob = tE / total;
-                f_bounce /= prob;
+                f_bounce_spectral = transmission_spectral * ((1.0f / M_PI_F) / prob);
             } else {
                 float prob = rE / total;
-                f_bounce = albedo / M_PI_F / prob;
+                f_bounce_spectral = albedo_spectral * ((1.0f / M_PI_F) / prob);
             }
         }
 
@@ -7324,9 +7378,9 @@ kernel void shade_surface_matte(
         // For non-type-11 (regular matte), f/pi * |cos| / (|cos|/pi) = albedo.
         // Convert reflectance via RGBAlbedoSpectrum (not unbounded) for correct spectral shape.
         if (mat.type != 11) {
-            rays[index].throughput.values *= sample_rgb_spectrum_runtime(albedo, ray.lambda.lambda, rgb2specData);
+            rays[index].throughput.values *= albedo_spectral;
         } else {
-            rays[index].throughput.values *= sample_rgb_unbounded_spectrum_runtime(f_bounce, ray.lambda.lambda, rgb2specData) * abs(z_diff) / pdf;
+            rays[index].throughput.values *= f_bounce_spectral * (abs(z_diff) / pdf);
         }
 
         if (isnan(rays[index].throughput.values.x) || isnan(rays[index].throughput.values.y) || isnan(rays[index].throughput.values.z) ||
@@ -7404,13 +7458,14 @@ static inline float measured_safe_sqrt(float x) { return sqrt(max(0.0f, x)); }
 
 // Binary search: find largest i such that data[offset + i] <= value, within [0, size-1)
 static inline uint measured_find_interval(uint size, device const float* data, uint offset, float value) {
+    if (size <= 2) return 0;
     uint low = 0, high = size;
     while (low + 1 < high) {
         uint mid = (low + high) / 2;
         if (data[offset + mid] <= value) low = mid;
         else high = mid;
     }
-    return low;
+    return min(low, size - 2);
 }
 
 // Dim=2 parametric lookup: interpolate across phi_i and theta_i parameter slices.
@@ -7423,6 +7478,16 @@ static inline float measured_lookup2(device const float* data, uint i0, uint siz
     float v0 = data[i0] * phiW0 + data[i0 + ps] * phiW1;
     float v1 = data[i0 + ts] * phiW0 + data[i0 + ts + ps] * phiW1;
     return v0 * thetaW0 + v1 * thetaW1;
+}
+
+static inline float measured_lookup3(device const float* data, uint i0, uint size,
+                                     float phiW0, float phiW1, uint phiStride,
+                                     float thetaW0, float thetaW1, uint thetaStride,
+                                     float lambdaW0, float lambdaW1, uint lambdaStride) {
+    uint ls = lambdaStride * size;
+    float l0 = measured_lookup2(data, i0, size, phiW0, phiW1, phiStride, thetaW0, thetaW1, thetaStride);
+    float l1 = measured_lookup2(data, i0 + ls, size, phiW0, phiW1, phiStride, thetaW0, thetaW1, thetaStride);
+    return l0 * lambdaW0 + l1 * lambdaW1;
 }
 
 // Compute parameter weights and slice_offset for a given phi_o, theta_o.
@@ -7507,7 +7572,7 @@ static inline float measured_eval_dim2(device const float* data, uint dataOffset
 // Evaluate RGB (3 channels) using Dim=2 eval per channel
 static inline float3 measured_eval_rgb(device const float* data, GPU_MeasuredBRDF brdf,
                                        float2 pos, MeasuredParamWeights pw) {
-    uint xSize = brdf.lumXSize, ySize = brdf.lumYSize;
+    uint xSize = brdf.rgbXSize, ySize = brdf.rgbYSize;
     uint size = xSize * ySize;
     // RGB strides: channel is innermost (stride=1), theta next (*3), phi outermost (*3*nTheta)
     uint rgbThetaStride = brdf.thetaStride * 3;
@@ -7533,6 +7598,47 @@ static inline float3 measured_eval_rgb(device const float* data, GPU_MeasuredBRD
                      * float(xSize - 1) * float(ySize - 1);
     }
     return result;
+}
+
+static inline float measured_eval_spectrum_channel(device const float* data, GPU_MeasuredBRDF brdf,
+                                                   float2 pos, MeasuredParamWeights pw,
+                                                   float lambda) {
+    uint xSize = brdf.spectraXSize, ySize = brdf.spectraYSize;
+    uint size = xSize * ySize;
+    uint lambdaIdx = 0;
+    float lambdaW0 = 1.0f, lambdaW1 = 0.0f;
+    if (brdf.nWavelengths > 1) {
+        lambdaIdx = measured_find_interval(brdf.nWavelengths, data, brdf.wavelengthsOffset, lambda);
+        float l0 = data[brdf.wavelengthsOffset + lambdaIdx];
+        float l1 = data[brdf.wavelengthsOffset + lambdaIdx + 1];
+        lambdaW1 = clamp((lambda - l0) / max(1e-8f, l1 - l0), 0.0f, 1.0f);
+        lambdaW0 = 1.0f - lambdaW1;
+    }
+
+    uint spectralThetaStride = brdf.thetaStride * max(brdf.nWavelengths, 1u);
+    uint spectralPhiStride = brdf.phiStride * max(brdf.nWavelengths, 1u);
+    uint spectralSliceOffset = pw.sliceOffset * max(brdf.nWavelengths, 1u) + lambdaIdx;
+
+    float px = pos.x * float(xSize - 1);
+    float py = pos.y * float(ySize - 1);
+    int ix = min(int(px), int(xSize) - 2);
+    int iy = min(int(py), int(ySize) - 2);
+    if (ix < 0) ix = 0;
+    if (iy < 0) iy = 0;
+    float wx = px - float(ix);
+    float wy = py - float(iy);
+    uint base = brdf.spectraDataOffset + spectralSliceOffset * size + uint(iy) * xSize + uint(ix);
+
+    float v00 = measured_lookup3(data, base, size, pw.phiW0, pw.phiW1, spectralPhiStride,
+                                 pw.thetaW0, pw.thetaW1, spectralThetaStride, lambdaW0, lambdaW1, 1u);
+    float v10 = measured_lookup3(data, base + 1, size, pw.phiW0, pw.phiW1, spectralPhiStride,
+                                 pw.thetaW0, pw.thetaW1, spectralThetaStride, lambdaW0, lambdaW1, 1u);
+    float v01 = measured_lookup3(data, base + xSize, size, pw.phiW0, pw.phiW1, spectralPhiStride,
+                                 pw.thetaW0, pw.thetaW1, spectralThetaStride, lambdaW0, lambdaW1, 1u);
+    float v11 = measured_lookup3(data, base + xSize + 1, size, pw.phiW0, pw.phiW1, spectralPhiStride,
+                                 pw.thetaW0, pw.thetaW1, spectralThetaStride, lambdaW0, lambdaW1, 1u);
+    return ((1-wy)*((1-wx)*v00 + wx*v10) + wy*((1-wx)*v01 + wx*v11))
+           * float(xSize - 1) * float(ySize - 1);
 }
 
 // PiecewiseLinear2D Sample (Dim=2) - CDF inversion
@@ -7697,8 +7803,9 @@ static inline float3 measured_brdf_eval(float3 wo, float3 wi,
     float3 lo = wo, li = wi;
     if (lo.z < 0) { lo = -lo; li = -li; }
 
-    float3 wm = normalize(li + lo);
-    if (length_squared(li + lo) < 1e-10f) return float3(0);
+    float3 wm = li + lo;
+    if (length_squared(wm) < 1e-10f) return float3(0);
+    wm = normalize(wm);
 
     float theta_o = acos(clamp(lo.z, -1.0f, 1.0f));
     float phi_o = atan2(lo.y, lo.x);
@@ -7731,18 +7838,67 @@ static inline float3 measured_brdf_eval(float3 wo, float3 wi,
     return fr * ndf_val / denom;
 }
 
+static inline float4 measured_brdf_eval_spectral(float3 wo, float3 wi,
+                                                 GPU_MeasuredBRDF brdf,
+                                                 device const float* data,
+                                                 float4 lambda,
+                                                 device const float* rgb2specData) {
+    if (brdf.hasSpectra == 0 || brdf.nWavelengths == 0) {
+        float3 f_rgb = measured_brdf_eval(wo, wi, brdf, data);
+        return sample_rgb_unbounded_spectrum_runtime(max(f_rgb, float3(0.0f)), lambda, rgb2specData);
+    }
+
+    if (wo.z * wi.z <= 0) return float4(0);
+    float3 lo = wo, li = wi;
+    if (lo.z < 0) { lo = -lo; li = -li; }
+
+    float3 wm = li + lo;
+    if (length_squared(wm) < 1e-10f) return float4(0);
+    wm = normalize(wm);
+
+    float theta_o = acos(clamp(lo.z, -1.0f, 1.0f));
+    float phi_o = atan2(lo.y, lo.x);
+    float theta_m = acos(clamp(wm.z, -1.0f, 1.0f));
+    float phi_m = atan2(wm.y, wm.x);
+
+    float2 u_wo = float2(measured_theta2u(theta_o), measured_phi2u(phi_o));
+    float2 u_wm = float2(measured_theta2u(theta_m),
+                          measured_phi2u(brdf.isotropic ? (phi_m - phi_o) : phi_m));
+    u_wm.y = u_wm.y - floor(u_wm.y);
+
+    MeasuredParamWeights pw = measured_compute_param_weights(phi_o, theta_o, data, brdf);
+
+    PLSample2D ui = measured_invert_dim2(data, brdf.vndfDataOffset, brdf.vndfCondCDFOffset, brdf.vndfMargCDFOffset,
+                                         brdf.vndfXSize, brdf.vndfYSize, u_wm, pw,
+                                         brdf.phiStride, brdf.thetaStride);
+
+    float4 fr = max(float4(0),
+                    float4(measured_eval_spectrum_channel(data, brdf, ui.p, pw, lambda.x),
+                           measured_eval_spectrum_channel(data, brdf, ui.p, pw, lambda.y),
+                           measured_eval_spectrum_channel(data, brdf, ui.p, pw, lambda.z),
+                           measured_eval_spectrum_channel(data, brdf, ui.p, pw, lambda.w)));
+
+    float ndf_val = measured_eval0(data, brdf.ndfDataOffset, brdf.ndfXSize, brdf.ndfYSize, u_wm);
+    float sigma_val = measured_eval0(data, brdf.sigmaDataOffset, brdf.ndfXSize, brdf.ndfYSize, u_wo);
+    float denom = 4.0f * sigma_val * abs(li.z);
+    if (denom < 1e-10f) return float4(0);
+
+    return fr * (ndf_val / denom);
+}
+
 struct MeasuredBRDFSample {
     float3 wi;
     float pdf;
-    float3 f;
+    float4 f;
 };
 
 static inline MeasuredBRDFSample measured_brdf_sample(float3 wo, float2 u_rand,
-                                                      GPU_MeasuredBRDF brdf, device const float* data) {
+                                                      GPU_MeasuredBRDF brdf, device const float* data,
+                                                      float4 lambda, device const float* rgb2specData) {
     MeasuredBRDFSample result;
     result.wi = float3(0);
     result.pdf = 0;
-    result.f = float3(0);
+    result.f = float4(0);
 
     bool flip = wo.z <= 0;
     float3 lo = flip ? -wo : wo;
@@ -7779,8 +7935,17 @@ static inline MeasuredBRDFSample measured_brdf_sample(float3 wo, float2 u_rand,
     float3 li = 2.0f * dot(lo, wm) * wm - lo;
     if (li.z <= 0) return result;
 
-    // Evaluate RGB
-    float3 fr = max(float3(0), measured_eval_rgb(data, brdf, lum_s.p, pw));
+    float4 fr;
+    if (brdf.hasSpectra != 0 && brdf.nWavelengths > 0) {
+        fr = max(float4(0),
+                 float4(measured_eval_spectrum_channel(data, brdf, lum_s.p, pw, lambda.x),
+                        measured_eval_spectrum_channel(data, brdf, lum_s.p, pw, lambda.y),
+                        measured_eval_spectrum_channel(data, brdf, lum_s.p, pw, lambda.z),
+                        measured_eval_spectrum_channel(data, brdf, lum_s.p, pw, lambda.w)));
+    } else {
+        float3 fr_rgb = max(float3(0), measured_eval_rgb(data, brdf, lum_s.p, pw));
+        fr = sample_rgb_unbounded_spectrum_runtime(fr_rgb, lambda, rgb2specData);
+    }
 
     // NDF and sigma
     float2 u_wo = float2(measured_theta2u(theta_o), measured_phi2u(phi_o));
@@ -7835,6 +8000,43 @@ static inline float measured_brdf_pdf(float3 wo, float3 wi,
     float jacobian = 4.0f * dot(lo, wm) * max(2.0f * M_PI_F * M_PI_F * u_wm.x * sin_theta_m, 1e-6f);
 
     return ui.pdf * lum_eval / max(jacobian, 1e-10f);
+}
+
+static inline GPU_MeasuredBRDF load_measured_brdf_header(int brdfIdx, device const float *measuredBRDFData) {
+    GPU_MeasuredBRDF brdf;
+    device const uint* headerPtr = (device const uint*)(measuredBRDFData) + uint(brdfIdx) * (sizeof(GPU_MeasuredBRDF) / sizeof(uint));
+    brdf.ndfDataOffset = headerPtr[0];
+    brdf.sigmaDataOffset = headerPtr[1];
+    brdf.vndfDataOffset = headerPtr[2];
+    brdf.vndfCondCDFOffset = headerPtr[3];
+    brdf.vndfMargCDFOffset = headerPtr[4];
+    brdf.lumDataOffset = headerPtr[5];
+    brdf.lumCondCDFOffset = headerPtr[6];
+    brdf.lumMargCDFOffset = headerPtr[7];
+    brdf.rgbDataOffset = headerPtr[8];
+    brdf.spectraDataOffset = headerPtr[9];
+    brdf.wavelengthsOffset = headerPtr[10];
+    brdf.thetaParamsOffset = headerPtr[11];
+    brdf.phiParamsOffset = headerPtr[12];
+    brdf.ndfXSize = headerPtr[13];
+    brdf.ndfYSize = headerPtr[14];
+    brdf.vndfXSize = headerPtr[15];
+    brdf.vndfYSize = headerPtr[16];
+    brdf.lumXSize = headerPtr[17];
+    brdf.lumYSize = headerPtr[18];
+    brdf.rgbXSize = headerPtr[19];
+    brdf.rgbYSize = headerPtr[20];
+    brdf.spectraXSize = headerPtr[21];
+    brdf.spectraYSize = headerPtr[22];
+    brdf.nTheta = headerPtr[23];
+    brdf.nPhi = headerPtr[24];
+    brdf.nWavelengths = headerPtr[25];
+    brdf.hasSpectra = headerPtr[26];
+    brdf.isotropic = headerPtr[27];
+    brdf.phiStride = headerPtr[28];
+    brdf.thetaStride = headerPtr[29];
+    brdf.pad0 = headerPtr[30];
+    return brdf;
 }
 
 // ============================================================================
@@ -7896,32 +8098,7 @@ kernel void shade_surface_measured(
     // Load measured BRDF header from the packed buffer
     int brdfIdx = resolvedMat.albedoTexIndex;
     if (brdfIdx < 0) { rays[index].active = false; return; }
-    // Read GPU_MeasuredBRDF header (23 uint32s) from the start of the buffer
-    GPU_MeasuredBRDF brdf;
-    device const uint* headerPtr = (device const uint*)(measuredBRDFData) + uint(brdfIdx) * (sizeof(GPU_MeasuredBRDF) / sizeof(uint));
-    // Copy header fields
-    brdf.ndfDataOffset = headerPtr[0];
-    brdf.sigmaDataOffset = headerPtr[1];
-    brdf.vndfDataOffset = headerPtr[2];
-    brdf.vndfCondCDFOffset = headerPtr[3];
-    brdf.vndfMargCDFOffset = headerPtr[4];
-    brdf.lumDataOffset = headerPtr[5];
-    brdf.lumCondCDFOffset = headerPtr[6];
-    brdf.lumMargCDFOffset = headerPtr[7];
-    brdf.rgbDataOffset = headerPtr[8];
-    brdf.thetaParamsOffset = headerPtr[9];
-    brdf.phiParamsOffset = headerPtr[10];
-    brdf.ndfXSize = headerPtr[11];
-    brdf.ndfYSize = headerPtr[12];
-    brdf.vndfXSize = headerPtr[13];
-    brdf.vndfYSize = headerPtr[14];
-    brdf.lumXSize = headerPtr[15];
-    brdf.lumYSize = headerPtr[16];
-    brdf.nTheta = headerPtr[17];
-    brdf.nPhi = headerPtr[18];
-    brdf.isotropic = headerPtr[19];
-    brdf.phiStride = headerPtr[20];
-    brdf.thetaStride = headerPtr[21];
+    GPU_MeasuredBRDF brdf = load_measured_brdf_header(brdfIdx, measuredBRDFData);
 
     // Compute geometry (same as matte kernel)
     float3 geom_n, n;
@@ -8051,9 +8228,10 @@ kernel void shade_surface_measured(
 
         // Evaluate measured BRDF for this light direction
         float3 wi_local = float3(dot(L, ss), dot(L, ts), dot(L, n));
-        float3 f_eval = measured_brdf_eval(wo_local, wi_local, brdf, measuredBRDFData);
+        float4 f_eval_spectral = measured_brdf_eval_spectral(
+            wo_local, wi_local, brdf, measuredBRDFData, ray.lambda.lambda, rgb2specData);
         float cos_theta = max(0.0f, dot(n, L));
-        float3 fCosWeighted = f_eval * cos_theta;
+        float4 fCosSpectral = f_eval_spectral * cos_theta;
 
         bool useMIS = (light.type == 2 || light.type == 6);
         float lightPDF_val = lightChoicePMF;
@@ -8064,7 +8242,7 @@ kernel void shade_surface_measured(
         float4 r_u_shadow = max(ray.prevRU, float4(0)) * bsdf_pdf;
         float4 r_l_shadow = max(ray.prevRU, float4(0)) * lightPDF_val;
 
-        float3 unoccluded = spectral_direct_estimate_runtime(ray.throughput.values, ray.lambda.lambda, ray.lambda.pdf, Li, fCosWeighted, rgb2specData);
+        float3 unoccluded = spectral_direct_estimate_spectral_f(ray.throughput.values, ray.lambda.lambda, ray.lambda.pdf, Li, fCosSpectral, rgb2specData);
 
         float3 shadowOrigin, shadowDirection; float shadowMaxDistance;
         setup_shadow_segment(hit.p, geom_n, n, L, dist, hasLightEndpoint, lightPoint, lightNormal,
@@ -8116,8 +8294,9 @@ kernel void shade_surface_measured(
     init_rng(&rng, index, sampleIndex * 3812497ULL + as_type<uint>(ray.direction.x) + as_type<uint>(ray.direction.y));
     float2 u_bsdf = float2(rand_float(&rng), rand_float(&rng));
 
-    MeasuredBRDFSample bsdf_sample = measured_brdf_sample(wo_local, u_bsdf, brdf, measuredBRDFData);
-    if (bsdf_sample.pdf < 1e-10f || all(bsdf_sample.f <= float3(0))) {
+    MeasuredBRDFSample bsdf_sample = measured_brdf_sample(
+        wo_local, u_bsdf, brdf, measuredBRDFData, ray.lambda.lambda, rgb2specData);
+    if (bsdf_sample.pdf < 1e-10f || all(bsdf_sample.f <= float4(0))) {
         rays[index].active = false;
         return;
     }
@@ -8135,8 +8314,8 @@ kernel void shade_surface_measured(
     rays[index].prevRL = ray.prevRU / max(bsdf_sample.pdf, 1e-8f);
     rays[index].etaScale = ray.etaScale;
 
-    float3 f_over_pdf = bsdf_sample.f * abs(bsdf_sample.wi.z) / bsdf_sample.pdf;
-    rays[index].throughput.values *= sample_rgb_unbounded_spectrum_runtime(f_over_pdf, ray.lambda.lambda, rgb2specData);
+    float4 f_over_pdf = bsdf_sample.f * (abs(bsdf_sample.wi.z) / bsdf_sample.pdf);
+    rays[index].throughput.values *= f_over_pdf;
 
     if (isnan(rays[index].throughput.values.x) || isinf(rays[index].throughput.values.x)) {
         rays[index].active = false;
@@ -8180,11 +8359,8 @@ inline int3 sppm_to_grid(float3 pos, float3 gridMin, float invCellSize) {
     return int3(floor(offset * invCellSize));
 }
 
-// Simplified BSDF evaluation for SPPM photon accumulation.
-// Returns RGB reflectance * |cos(theta)| / pi for diffuse-like materials.
-// For specular materials returns 0 (photons pass through specular surfaces via tracing).
-inline float3 evaluate_bsdf_for_sppm(GPU_Material mat, float3 wo, float3 wi, float2 uv,
-                                      array<texture2d<float>, 127> textures) {
+inline float3 sppm_material_albedo_rgb(GPU_Material mat, float2 uv,
+                                       array<texture2d<float>, 123> textures) {
     constexpr sampler textureSampler(coord::normalized, filter::linear, address::repeat);
     float3 albedo = mat.albedo;
     if (mat.albedoTexIndex >= 0) {
@@ -8192,48 +8368,127 @@ inline float3 evaluate_bsdf_for_sppm(GPU_Material mat, float3 wo, float3 wi, flo
         float4 texColor = textures[mat.albedoTexIndex].sample(textureSampler, scaled_uv);
         albedo = texColor.rgb * float3(mat.texScaleR, mat.texScaleG, mat.texScaleB);
     }
+    return albedo;
+}
 
+inline float3 sppm_material_transmission_rgb(GPU_Material mat, float2 uv,
+                                             array<texture2d<float>, 123> textures) {
+    float3 transmission = clamp(mat.k, float3(0.0f), float3(1.0f));
+    if (mat.type == 11) {
+        int transTexIdx = as_type<int>(mat.roughness.x);
+        if (transTexIdx >= 0) {
+            constexpr sampler textureSampler(coord::normalized, filter::linear, address::repeat);
+            float2 scaled_uv = float2(uv.x * mat.texUScale, uv.y * mat.texVScale);
+            float4 texColor = textures[transTexIdx].sample(textureSampler, scaled_uv);
+            transmission = clamp(texColor.rgb, float3(0.0f), float3(1.0f));
+        }
+    }
+    return transmission;
+}
+
+inline float4 sppm_material_albedo_spectral(GPU_Material mat, float2 uv, float4 lambda,
+                                            device const float *rgb2specData,
+                                            array<texture2d<float>, 123> textures) {
+    return sample_rgb_spectrum_runtime(sppm_material_albedo_rgb(mat, uv, textures), lambda, rgb2specData);
+}
+
+// Simplified BSDF evaluation for SPPM photon accumulation.
+// Returns spectral reflectance f(wo, wi) on the shared SPPM wavelength packet.
+// For NEE, caller must multiply by abs(cos(theta_i)).
+// For photon density estimation, no cosine is needed: Σ(β × f) / (π r² N).
+inline float4 evaluate_bsdf_for_sppm(GPU_Material mat, float3 wo, float3 wi, float2 uv,
+                                      float4 lambda, device const float *rgb2specData,
+                                      device const float *measuredBRDFData,
+                                      thread RNG *rng,
+                                      array<texture2d<float>, 123> textures) {
+    float4 albedo = sppm_material_albedo_spectral(mat, uv, lambda, rgb2specData, textures);
     // Pure BSDF f(wo, wi) WITHOUT cosine factor.
-    // For NEE, caller must multiply by abs(cos(theta_i)).
-    // For photon density estimation, no cosine is needed: Σ(β × f) / (π r² N).
-    if (abs(wi.z) < 1e-7f) return float3(0.0f);
+    if (abs(wi.z) < 1e-7f) return float4(0.0f);
 
     switch (mat.type) {
         case 0:  // Matte
-        case 10: // Subsurface (diffuse approx)
-        case 11: // DiffuseTransmission
             return albedo * M_1_PI_F;
 
-        case 4: { // Plastic — diffuse + specular Fresnel coat
-            float F0 = (mat.eta.x - 1.0f) / (mat.eta.x + 1.0f);
-            F0 = F0 * F0;
-            float cosI = abs(wo.z);
-            float fresnel = F0 + (1.0f - F0) * pow(1.0f - cosI, 5.0f);
-            return albedo * (1.0f - fresnel) * M_1_PI_F;
+        case 10: { // Subsurface — spectral layered random-walk approximation
+            float etaMaterial = max(mat.eta.x, 1e-4f);
+            float coatThickness = max(0.02f, mat.betaM);
+            float coatG = clamp(mat.betaN, -0.95f, 0.95f);
+            int coatMaxDepth = max(4, int(round(mat.hairEta)));
+            int coatNSamples = max(2, int(round(mat.alpha)));
+            float4 transportAlb = sample_rgb_spectrum_runtime(
+                clamp(mat.sigmaA, float3(0.0f), float3(0.999f)), lambda, rgb2specData);
+            return layered_bxdf_f_spectral(
+                wo, wi, coatThickness, transportAlb, coatG, coatMaxDepth, coatNSamples,
+                etaMaterial, albedo, max(0.001f, mat.roughness.x), max(0.001f, mat.roughness.y), rng);
         }
 
-        case 7: { // CoatedDiffuse
-            float F0 = (mat.eta.x - 1.0f) / (mat.eta.x + 1.0f);
-            F0 = F0 * F0;
-            float cosI = abs(wo.z);
-            float fresnel = F0 + (1.0f - F0) * pow(1.0f - cosI, 5.0f);
-            return albedo * (1.0f - fresnel) * M_1_PI_F;
+        case 11: { // DiffuseTransmission
+            if (wo.z * wi.z >= 0.0f) {
+                return albedo * M_1_PI_F;
+            }
+            float3 transmissionRGB = sppm_material_transmission_rgb(mat, uv, textures);
+            float4 transmission = sample_rgb_spectrum_runtime(transmissionRGB, lambda, rgb2specData);
+            return transmission * M_1_PI_F;
         }
 
-        case 6: // Hair (isotropic diffuse approximation)
-            return albedo * (0.25f * M_1_PI_F);
+        case 4:
+        case 7: { // Plastic / CoatedDiffuse — diffuse base + rough dielectric coat
+            float etaMaterial = max(mat.eta.x, 1e-4f);
+            float F_i = fresnel_dielectric(abs(wi.z), 1.0f, etaMaterial);
+            float F_o = fresnel_dielectric(abs(wo.z), 1.0f, etaMaterial);
+            float diffuseScale = (1.0f - F_i) * (1.0f - F_o) * M_1_PI_F;
+            float4 diffuse = albedo * diffuseScale;
 
-        case 12: // Measured BSDF — diffuse approximation using albedo
+            float4 specular = float4(0.0f);
+            float cosWo = abs(wo.z);
+            float cosWi = abs(wi.z);
+            if (cosWo > 1e-7f && cosWi > 1e-7f) {
+                float3 wh = normalize(wo + wi);
+                if (all(isfinite(wh)) && length_squared(wh) > 0.0f) {
+                    if (wh.z < 0.0f) wh = -wh;
+                    float denom = 4.0f * cosWo * cosWi;
+                    if (denom > 1e-6f) {
+                        float F_spec = fresnel_dielectric(abs(dot(wi, wh)), 1.0f, etaMaterial);
+                        float D_spec = trowbridge_reitz_D(wh, max(0.001f, mat.roughness.x), max(0.001f, mat.roughness.y));
+                        float G_spec = trowbridge_reitz_G(wo, wi, max(0.001f, mat.roughness.x), max(0.001f, mat.roughness.y));
+                        float4 specularColor = (mat.type == 7)
+                            ? float4(1.0f)
+                            : sample_rgb_unbounded_spectrum_runtime(max(mat.k, float3(0.0f)), lambda, rgb2specData);
+                        specular = specularColor * (F_spec * D_spec * G_spec / denom);
+                    }
+                }
+            }
+
+            return diffuse + specular;
+        }
+
+        case 6: { // Hair
+            float h = clamp(-1.0f + 2.0f * uv.y, -1.0f, 1.0f);
+            float eta = mat.hairEta > 0.1f ? mat.hairEta : 1.55f;
+            float beta_m = max(0.01f, mat.betaM);
+            float beta_n = max(0.01f, mat.betaN);
+            float alpha = mat.alpha * (M_PI_F / 180.0f);
+            float3 f_hair = hair_f_eval(wo, wi, h, eta, mat.sigmaA, beta_m, beta_n, alpha);
+            return sample_rgb_unbounded_spectrum_runtime(max(f_hair, float3(0.0f)), lambda, rgb2specData);
+        }
+
+        case 12: { // Measured BSDF
+            int brdfIdx = mat.albedoTexIndex;
+            if (brdfIdx >= 0 && measuredBRDFData != nullptr) {
+                GPU_MeasuredBRDF brdf = load_measured_brdf_header(brdfIdx, measuredBRDFData);
+                return measured_brdf_eval_spectral(wo, wi, brdf, measuredBRDFData, lambda, rgb2specData);
+            }
             return albedo * M_1_PI_F;
+        }
 
         case 3: { // Conductor — rough metal GGX approximation
             float cosWo = abs(wo.z);
             float cosWi = abs(wi.z);
-            if (cosWo < 1e-7f || cosWi < 1e-7f) return float3(0.0f);
+            if (cosWo < 1e-7f || cosWi < 1e-7f) return float4(0.0f);
             float3 wh = normalize(wo + wi);
             if (wh.z < 0.0f) wh = -wh;
             float cosWoH = abs(dot(wo, wh));
-            float3 F = fresnel_conductor(cosWoH, float3(1.0f), mat.eta, mat.k);
+            float4 F = fresnel_conductor_spectral(cosWoH, mat.eta, mat.k, lambda, rgb2specData);
             float ax = max(0.001f, mat.roughness.x);
             float ay = max(0.001f, mat.roughness.y);
             float D = trowbridge_reitz_D(wh, ax, ay);
@@ -8241,25 +8496,27 @@ inline float3 evaluate_bsdf_for_sppm(GPU_Material mat, float3 wo, float3 wi, flo
             return F * D * G / (4.0f * cosWo * cosWi);
         }
 
-        case 8: { // CoatedConductor — same as conductor approximation
-            float cosWo = abs(wo.z);
-            float cosWi = abs(wi.z);
-            if (cosWo < 1e-7f || cosWi < 1e-7f) return float3(0.0f);
-            float3 wh = normalize(wo + wi);
-            if (wh.z < 0.0f) wh = -wh;
-            float cosWoH = abs(dot(wo, wh));
-            float3 F = fresnel_conductor(cosWoH, float3(1.0f), mat.eta, mat.k);
-            float ax = max(0.001f, mat.roughness.x);
-            float ay = max(0.001f, mat.roughness.y);
-            float D = trowbridge_reitz_D(wh, ax, ay);
-            float G = trowbridge_reitz_G(wo, wi, ax, ay);
-            return F * D * G / (4.0f * cosWo * cosWi);
+        case 8: { // CoatedConductor
+            float coatThickness = max(0.0f, mat.betaM);
+            float coatG = clamp(mat.betaN, -1.0f, 1.0f);
+            int coatMaxDepth = max(1, int(round(mat.hairEta)));
+            int coatNSamples = max(1, int(round(mat.alpha)));
+            float etaMaterial = max(mat.eta.x, 1e-4f);
+            float3 conductorEta = mat.albedo;
+            float3 conductorK = mat.k;
+            float condAlphax = max(0.001f, mat.emission.x);
+            float condAlphay = max(0.001f, mat.emission.y);
+            float3 f_layered = layered_bxdf_f_conductor(
+                wo, wi, coatThickness, clamp(mat.sigmaA, float3(0.0f), float3(1.0f)), coatG,
+                coatMaxDepth, coatNSamples, etaMaterial, conductorEta, conductorK,
+                condAlphax, condAlphay, max(0.001f, mat.roughness.x), max(0.001f, mat.roughness.y), rng);
+            return sample_rgb_unbounded_spectrum_runtime(max(f_layered, float3(0.0f)), lambda, rgb2specData);
         }
 
         // Specular materials: mirror (1), glass (2), thinDielectric (5)
         // photons should bounce through these, not accumulate
         default:
-            return float3(0.0f);
+            return float4(0.0f);
     }
 }
 
@@ -8293,38 +8550,83 @@ inline bool is_diffuse_material_sppm(GPU_Material mat) {
 }
 
 // Sample a BSDF direction for photon scattering.
-// Returns sampled direction in local frame, sets pdf and f (RGB BSDF*cos/pdf).
+// Returns sampled direction in local frame, sets pdf and spectral f*cos/pdf.
 // For specular materials, returns exact reflection/refraction.
 inline float3 sample_bsdf_for_photon(GPU_Material mat, float3 wo, float2 uv,
-                                      thread float3 &f_over_pdf, thread float &pdf,
+                                      float4 lambda, device const float *rgb2specData,
+                                      device const float *measuredBRDFData,
+                                      thread float4 &f_over_pdf, thread float &pdf,
                                       thread bool &isSpecular,
                                       thread RNG *rng,
-                                      array<texture2d<float>, 127> textures) {
-    constexpr sampler textureSampler(coord::normalized, filter::linear, address::repeat);
-    float3 albedo = mat.albedo;
-    if (mat.albedoTexIndex >= 0) {
-        float2 scaled_uv = float2(uv.x * mat.texUScale, uv.y * mat.texVScale);
-        float4 texColor = textures[mat.albedoTexIndex].sample(textureSampler, scaled_uv);
-        albedo = texColor.rgb * float3(mat.texScaleR, mat.texScaleG, mat.texScaleB);
-    }
+                                      array<texture2d<float>, 123> textures) {
+    float3 albedoRGB = sppm_material_albedo_rgb(mat, uv, textures);
+    float4 albedo = sample_rgb_spectrum_runtime(albedoRGB, lambda, rgb2specData);
 
     isSpecular = false;
 
     switch (mat.type) {
-        case 0:  // Matte
-        case 10: // Subsurface
-        case 11: { // DiffuseTransmission
+        case 0: { // Matte
             // Cosine-weighted hemisphere sampling
             float u1 = rand_float(rng);
             float u2 = rand_float(rng);
             float r = sqrt(u1);
             float phi = 2.0f * M_PI_F * u2;
             float3 wi = float3(r * cos(phi), r * sin(phi), sqrt(max(0.0f, 1.0f - u1)));
-            if (mat.type == 11 && rand_float(rng) < 0.5f) {
-                wi.z = -wi.z; // transmit with 50% probability
-            }
             pdf = abs(wi.z) * M_1_PI_F;
             f_over_pdf = albedo; // (albedo/pi * |cos|) / (|cos|/pi) = albedo
+            return wi;
+        }
+
+        case 10: { // Subsurface — layered random-walk approximation
+            float etaMaterial = max(mat.eta.x, 1e-4f);
+            float coatThickness = max(0.02f, mat.betaM);
+            float coatG = clamp(mat.betaN, -0.95f, 0.95f);
+            int coatMaxDepth = max(4, int(round(mat.hairEta)));
+            int coatNSamples = max(2, int(round(mat.alpha)));
+            float4 transportAlb = sample_rgb_spectrum_runtime(
+                clamp(mat.sigmaA, float3(0.0f), float3(0.999f)), lambda, rgb2specData);
+            float3 wi = float3(0.0f);
+            float4 f_eval = layered_bxdf_sample_f_spectral(
+                wo, &wi, &pdf, coatThickness, transportAlb, coatG, coatMaxDepth, coatNSamples,
+                etaMaterial, albedo, max(0.001f, mat.roughness.x), max(0.001f, mat.roughness.y), rng);
+            if (pdf <= 1e-8f || wi.z == 0.0f) {
+                pdf = 0.0f;
+                f_over_pdf = float4(0.0f);
+                return float3(0.0f, 0.0f, 1.0f);
+            }
+            isSpecular = false;
+            f_over_pdf = f_eval * (abs(wi.z) / max(pdf, 1e-8f));
+            return normalize(wi);
+        }
+
+        case 11: { // DiffuseTransmission
+            float3 transmissionRGB = sppm_material_transmission_rgb(mat, uv, textures);
+            float4 transmission = sample_rgb_spectrum_runtime(transmissionRGB, lambda, rgb2specData);
+            float reflectEnergy = max(0.0f, (albedoRGB.x + albedoRGB.y + albedoRGB.z) * (1.0f / 3.0f));
+            float transmitEnergy = max(0.0f, (transmissionRGB.x + transmissionRGB.y + transmissionRGB.z) * (1.0f / 3.0f));
+            float totalEnergy = reflectEnergy + transmitEnergy;
+            if (totalEnergy <= 1e-8f) {
+                pdf = 0.0f;
+                f_over_pdf = float4(0.0f);
+                return float3(0.0f, 0.0f, 1.0f);
+            }
+
+            float reflectProb = reflectEnergy / totalEnergy;
+            float u1 = rand_float(rng);
+            float u2 = rand_float(rng);
+            float r = sqrt(u1);
+            float phi = 2.0f * M_PI_F * u2;
+            float z = sqrt(max(0.0f, 1.0f - u1));
+            float3 wi = float3(r * cos(phi), r * sin(phi), z);
+
+            if (rand_float(rng) >= reflectProb) {
+                wi.z = -wi.z;
+                pdf = (1.0f - reflectProb) * abs(wi.z) * M_1_PI_F;
+                f_over_pdf = transmission / max(1.0f - reflectProb, 1e-8f);
+            } else {
+                pdf = reflectProb * abs(wi.z) * M_1_PI_F;
+                f_over_pdf = albedo / max(reflectProb, 1e-8f);
+            }
             return wi;
         }
 
@@ -8337,43 +8639,133 @@ inline float3 sample_bsdf_for_photon(GPU_Material mat, float3 wo, float2 uv,
         }
 
         case 2: { // Glass/Dielectric
-            isSpecular = true;
-            float etaI = 1.0f, etaT = mat.eta.x;
-            float cosI = wo.z;
-            bool entering = cosI > 0.0f;
-            if (!entering) {
-                float tmp = etaI; etaI = etaT; etaT = tmp;
-                cosI = -cosI;
-            }
-            float eta = etaI / etaT;
-            float sinT2 = eta * eta * (1.0f - cosI * cosI);
-            if (sinT2 >= 1.0f) {
-                // Total internal reflection
-                float3 wi = float3(-wo.x, -wo.y, wo.z);
-                pdf = 1.0f;
-                f_over_pdf = float3(1.0f);
-                return wi;
-            }
-            float cosT = sqrt(max(0.0f, 1.0f - sinT2));
-            float Rs = ((etaT * cosI) - (etaI * cosT)) / ((etaT * cosI) + (etaI * cosT));
-            float Rp = ((etaI * cosI) - (etaT * cosT)) / ((etaI * cosI) + (etaT * cosT));
-            float Fr = 0.5f * (Rs * Rs + Rp * Rp);
-            if (rand_float(rng) < Fr) {
-                float3 wi = float3(-wo.x, -wo.y, wo.z);
-                pdf = 1.0f;
-                f_over_pdf = float3(1.0f);
-                return wi;
-            } else {
-                float3 wi;
-                if (entering) {
-                    wi = float3(-eta * wo.x, -eta * wo.y, -cosT);
-                } else {
-                    wi = float3(-eta * wo.x, -eta * wo.y, cosT);
+            float etaMaterial = max(mat.eta.x, 1e-4f);
+            float alphax = max(0.001f, mat.roughness.x);
+            float alphay = max(0.001f, mat.roughness.y);
+            float3 kr = max(mat.k, float3(0.0f));
+            float3 kt = albedoRGB;
+            float4 krSpectral = sample_rgb_unbounded_spectrum_runtime(kr, lambda, rgb2specData);
+            float4 ktSpectral = sample_rgb_unbounded_spectrum_runtime(kt, lambda, rgb2specData);
+            bool effectivelySmooth = (etaMaterial == 1.0f) || (max(mat.roughness.x, mat.roughness.y) < 1e-3f);
+
+            if (effectivelySmooth) {
+                isSpecular = true;
+                float R = fresnel_dielectric(wo.z, 1.0f, etaMaterial);
+                float T = 1.0f - R;
+                float pr = has_spectrum_energy(kr) ? R : 0.0f;
+                float pt = has_spectrum_energy(kt) ? T : 0.0f;
+                float sum = pr + pt;
+                if (sum <= 1e-7f) {
+                    pdf = 0.0f;
+                    f_over_pdf = float4(0.0f);
+                    return float3(0.0f, 0.0f, 1.0f);
                 }
-                pdf = 1.0f;
-                f_over_pdf = float3(1.0f) / (eta * eta); // refraction correction
-                return normalize(wi);
+
+                if (rand_float(rng) < (pr / sum)) {
+                    float3 wi = float3(-wo.x, -wo.y, wo.z);
+                    pdf = pr / sum;
+                    f_over_pdf = krSpectral * (R * sum / max(pr, 1e-8f));
+                    return wi;
+                }
+
+                float etaRefract = etaMaterial;
+                float3 nRefract = float3(0.0f, 0.0f, 1.0f);
+                float cosThetaI = dot(nRefract, wo);
+                if (cosThetaI < 0.0f) {
+                    etaRefract = 1.0f / etaRefract;
+                    cosThetaI = -cosThetaI;
+                    nRefract = -nRefract;
+                }
+                float sin2ThetaI = max(0.0f, 1.0f - cosThetaI * cosThetaI);
+                float sin2ThetaT = sin2ThetaI / max(1e-8f, etaRefract * etaRefract);
+                if (sin2ThetaT >= 1.0f) {
+                    pdf = 0.0f;
+                    f_over_pdf = float4(0.0f);
+                    return float3(0.0f, 0.0f, 1.0f);
+                }
+
+                float cosThetaT = sqrt(max(0.0f, 1.0f - sin2ThetaT));
+                float3 wi = -wo / etaRefract + (cosThetaI / etaRefract - cosThetaT) * nRefract;
+                if (wi.x == 0.0f && wi.y == 0.0f && wi.z == 0.0f) {
+                    pdf = 0.0f;
+                    f_over_pdf = float4(0.0f);
+                    return float3(0.0f, 0.0f, 1.0f);
+                }
+                wi = normalize(wi);
+                pdf = pt / sum;
+                f_over_pdf = ktSpectral * (T * sum / max(pt, 1e-8f)) / max(1e-8f, etaRefract * etaRefract);
+                return wi;
             }
+
+            float uc = rand_float(rng);
+            float u1 = rand_float(rng);
+            float u2 = rand_float(rng);
+            float3 wm = sample_trowbridge_reitz_visible_normal(wo, alphax, alphay, u1, u2);
+            if (wo.z * wm.z < 0.0f) wm = -wm;
+            float R = fresnel_dielectric(dot(wo, wm), 1.0f, etaMaterial);
+            float T = 1.0f - R;
+            float pr = has_spectrum_energy(kr) ? R : 0.0f;
+            float pt = has_spectrum_energy(kt) ? T : 0.0f;
+            float sum = pr + pt;
+            if (sum <= 1e-7f) {
+                pdf = 0.0f;
+                f_over_pdf = float4(0.0f);
+                return float3(0.0f, 0.0f, 1.0f);
+            }
+
+            float3 wi;
+            if (uc < (pr / sum)) {
+                wi = -wo + 2.0f * dot(wo, wm) * wm;
+                if (wo.z * wi.z <= 0.0f) {
+                    pdf = 0.0f;
+                    f_over_pdf = float4(0.0f);
+                    return float3(0.0f, 0.0f, 1.0f);
+                }
+            } else {
+                float etaRefract = etaMaterial;
+                float3 nRefract = wm;
+                float cosThetaI = dot(nRefract, wo);
+                if (cosThetaI < 0.0f) {
+                    etaRefract = 1.0f / etaRefract;
+                    cosThetaI = -cosThetaI;
+                    nRefract = -nRefract;
+                }
+                float sin2ThetaI = max(0.0f, 1.0f - cosThetaI * cosThetaI);
+                float sin2ThetaT = sin2ThetaI / max(1e-8f, etaRefract * etaRefract);
+                if (sin2ThetaT >= 1.0f) {
+                    pdf = 0.0f;
+                    f_over_pdf = float4(0.0f);
+                    return float3(0.0f, 0.0f, 1.0f);
+                }
+
+                float cosThetaT = sqrt(max(0.0f, 1.0f - sin2ThetaT));
+                wi = -wo / etaRefract + (cosThetaI / etaRefract - cosThetaT) * nRefract;
+                if (wi.x == 0.0f && wi.y == 0.0f && wi.z == 0.0f) {
+                    pdf = 0.0f;
+                    f_over_pdf = float4(0.0f);
+                    return float3(0.0f, 0.0f, 1.0f);
+                }
+                wi = normalize(wi);
+                if (wo.z * wi.z >= 0.0f || wi.z == 0.0f) {
+                    pdf = 0.0f;
+                    f_over_pdf = float4(0.0f);
+                    return float3(0.0f, 0.0f, 1.0f);
+                }
+            }
+
+            float3 fEval = float3(0.0f);
+            if (!eval_rough_dielectric_f_pdf(
+                    wo, wi, etaMaterial, alphax, alphay, kr, kt,
+                    BXDF_REFLECTION_FLAG | BXDF_TRANSMISSION_FLAG, fEval, pdf)) {
+                pdf = 0.0f;
+                f_over_pdf = float4(0.0f);
+                return float3(0.0f, 0.0f, 1.0f);
+            }
+
+            isSpecular = false;
+            float3 fOverPdfRGB = fEval * (abs(wi.z) / max(pdf, 1e-8f));
+            f_over_pdf = sample_rgb_unbounded_spectrum_runtime(max(fOverPdfRGB, float3(0.0f)), lambda, rgb2specData);
+            return wi;
         }
 
         case 5: { // ThinDielectric
@@ -8386,12 +8778,12 @@ inline float3 sample_bsdf_for_photon(GPU_Material mat, float3 wo, float2 uv,
             if (rand_float(rng) < Fr) {
                 float3 wi = float3(-wo.x, -wo.y, wo.z);
                 pdf = 1.0f;
-                f_over_pdf = float3(1.0f);
+                f_over_pdf = float4(1.0f);
                 return wi;
             } else {
                 float3 wi = -wo; // pass through
                 pdf = 1.0f;
-                f_over_pdf = float3(1.0f);
+                f_over_pdf = float4(1.0f);
                 return wi;
             }
         }
@@ -8399,68 +8791,209 @@ inline float3 sample_bsdf_for_photon(GPU_Material mat, float3 wo, float2 uv,
         case 3: { // Metal/Conductor — specular GGX
             isSpecular = true;
             float ax = max(0.001f, mat.roughness.x);
+            float ay = max(0.001f, mat.roughness.y);
             // Sample GGX visible normal (simplified)
             float u1 = rand_float(rng);
             float u2 = rand_float(rng);
-            float phi = 2.0f * M_PI_F * u1;
-            float cosTheta = sqrt((1.0f - u2) / (1.0f + (ax * ax - 1.0f) * u2));
-            float sinTheta = sqrt(max(0.0f, 1.0f - cosTheta * cosTheta));
-            float3 wh = float3(sinTheta * cos(phi), sinTheta * sin(phi), cosTheta);
+            float3 wh = sample_trowbridge_reitz_visible_normal(wo, ax, ay, u1, u2);
             if (dot(wh, wo) < 0.0f) wh = -wh;
             float3 wi = 2.0f * dot(wo, wh) * wh - wo;
             if (wi.z <= 0.0f) {
                 pdf = 0.0f;
-                f_over_pdf = float3(0.0f);
+                f_over_pdf = float4(0.0f);
                 return float3(0.0f, 0.0f, 1.0f);
             }
-            // Fresnel conductor
             float cosWoH = abs(dot(wo, wh));
-            float3 F = fresnel_conductor(cosWoH, float3(1.0f), mat.eta, mat.k);
-            pdf = 1.0f;
-            f_over_pdf = F; // simplified
+            float4 F = fresnel_conductor_spectral(cosWoH, mat.eta, mat.k, lambda, rgb2specData);
+            float D = trowbridge_reitz_D(wh, ax, ay);
+            float G = trowbridge_reitz_G(wo, wi, ax, ay);
+            float pdfWm = trowbridge_reitz_visible_wm_pdf(wo, wh, ax, ay);
+            pdf = pdfWm / max(4.0f * abs(dot(wo, wh)), 1e-6f);
+            if (pdf <= 1e-8f || !isfinite(pdf)) {
+                pdf = 0.0f;
+                f_over_pdf = float4(0.0f);
+                return float3(0.0f, 0.0f, 1.0f);
+            }
+            float denom = 4.0f * abs(wi.z) * abs(wo.z);
+            if (denom <= 1e-8f) {
+                pdf = 0.0f;
+                f_over_pdf = float4(0.0f);
+                return float3(0.0f, 0.0f, 1.0f);
+            }
+            float4 fEval = F * D * G / denom;
+            f_over_pdf = fEval * (abs(wi.z) / pdf);
             return wi;
         }
 
-        case 8: { // CoatedConductor — treat as conductor
-            isSpecular = true;
-            float ax = max(0.001f, mat.roughness.x);
+        case 8: { // CoatedConductor
+            float coatThickness = max(0.0f, mat.betaM);
+            float coatG = clamp(mat.betaN, -1.0f, 1.0f);
+            int coatMaxDepth = max(1, int(round(mat.hairEta)));
+            int coatNSamples = max(1, int(round(mat.alpha)));
+            float etaMaterial = max(mat.eta.x, 1e-4f);
+            float3 conductorEta = mat.albedo;
+            float3 conductorK = mat.k;
+            float condAlphax = max(0.001f, mat.emission.x);
+            float condAlphay = max(0.001f, mat.emission.y);
+            float3 wi = float3(0.0f);
+            float3 f_layered = layered_bxdf_sample_f_conductor(
+                wo, &wi, &pdf, coatThickness, clamp(mat.sigmaA, float3(0.0f), float3(1.0f)), coatG,
+                coatMaxDepth, coatNSamples, etaMaterial, conductorEta, conductorK,
+                condAlphax, condAlphay, max(0.001f, mat.roughness.x), max(0.001f, mat.roughness.y), rng);
+            if (pdf <= 1e-8f || wi.z == 0.0f) {
+                f_over_pdf = float4(0.0f);
+                return float3(0.0f, 0.0f, 1.0f);
+            }
+            isSpecular = false;
+            float3 f_over_pdf_rgb = f_layered * (abs(wi.z) / pdf);
+            f_over_pdf = sample_rgb_unbounded_spectrum_runtime(max(f_over_pdf_rgb, float3(0.0f)), lambda, rgb2specData);
+            return normalize(wi);
+        }
+
+        case 4:
+        case 7: { // Plastic / CoatedDiffuse — sample diffuse base or rough dielectric coat
+            float etaMaterial = max(mat.eta.x, 1e-4f);
+            float branchProb = clamp(fresnel_dielectric(abs(wo.z), 1.0f, etaMaterial), 0.0f, 1.0f);
+            float uBranch = rand_float(rng);
+
+            if (uBranch < branchProb) {
+                isSpecular = true;
+                float u1 = rand_float(rng);
+                float u2 = rand_float(rng);
+                float3 wh = sample_trowbridge_reitz_visible_normal(
+                    wo, max(0.001f, mat.roughness.x), max(0.001f, mat.roughness.y), u1, u2);
+                if (wo.z * wh.z < 0.0f) wh = -wh;
+
+                float3 wi = -wo + 2.0f * dot(wo, wh) * wh;
+                if (wo.z * wi.z <= 0.0f) {
+                    pdf = 0.0f;
+                    f_over_pdf = float4(0.0f);
+                    return float3(0.0f, 0.0f, 1.0f);
+                }
+
+                float specPdfWm = trowbridge_reitz_visible_wm_pdf(
+                    wo, wh, max(0.001f, mat.roughness.x), max(0.001f, mat.roughness.y));
+                float specPdf = specPdfWm / (4.0f * max(abs(dot(wo, wh)), 1e-6f));
+                if (!(specPdf > 1e-8f) || !isfinite(specPdf)) {
+                    pdf = 0.0f;
+                    f_over_pdf = float4(0.0f);
+                    return float3(0.0f, 0.0f, 1.0f);
+                }
+
+                float denom = 4.0f * abs(wi.z) * abs(wo.z);
+                float4 f_eval = float4(0.0f);
+                if (denom > 1e-6f) {
+                    float F_spec = fresnel_dielectric(abs(dot(wi, wh)), 1.0f, etaMaterial);
+                    float D_spec = trowbridge_reitz_D(wh, max(0.001f, mat.roughness.x), max(0.001f, mat.roughness.y));
+                    float G_spec = trowbridge_reitz_G(wo, wi, max(0.001f, mat.roughness.x), max(0.001f, mat.roughness.y));
+                    float4 specularColor = (mat.type == 7)
+                        ? float4(1.0f)
+                        : sample_rgb_unbounded_spectrum_runtime(max(mat.k, float3(0.0f)), lambda, rgb2specData);
+                    f_eval = specularColor * (F_spec * D_spec * G_spec / denom);
+                }
+
+                pdf = branchProb * specPdf;
+                f_over_pdf = f_eval * (abs(wi.z) / max(pdf, 1e-8f));
+                return normalize(wi);
+            }
+
             float u1 = rand_float(rng);
             float u2 = rand_float(rng);
-            float phi = 2.0f * M_PI_F * u1;
-            float cosTheta = sqrt((1.0f - u2) / (1.0f + (ax * ax - 1.0f) * u2));
-            float sinTheta = sqrt(max(0.0f, 1.0f - cosTheta * cosTheta));
-            float3 wh = float3(sinTheta * cos(phi), sinTheta * sin(phi), cosTheta);
-            if (dot(wh, wo) < 0.0f) wh = -wh;
-            float3 wi = 2.0f * dot(wo, wh) * wh - wo;
-            if (wi.z <= 0.0f) {
-                pdf = 0.0f;
-                f_over_pdf = float3(0.0f);
-                return float3(0.0f, 0.0f, 1.0f);
-            }
-            float cosWoH = abs(dot(wo, wh));
-            float3 F = fresnel_conductor(cosWoH, float3(1.0f), mat.eta, mat.k);
-            pdf = 1.0f;
-            f_over_pdf = F;
+            float r = sqrt(u1);
+            float phiAngle = 2.0f * M_PI_F * u2;
+            float3 wi = float3(r * cos(phiAngle), r * sin(phiAngle), sqrt(max(0.0f, 1.0f - u1)));
+            pdf = (1.0f - branchProb) * abs(wi.z) * M_1_PI_F;
+            float F_i = fresnel_dielectric(abs(wi.z), 1.0f, etaMaterial);
+            float F_o = fresnel_dielectric(abs(wo.z), 1.0f, etaMaterial);
+            float4 f_eval = albedo * ((1.0f - F_i) * (1.0f - F_o) * M_1_PI_F);
+            f_over_pdf = f_eval * (abs(wi.z) / max(pdf, 1e-8f));
             return wi;
         }
 
-        case 4:  // Plastic
-        case 7: { // CoatedDiffuse — treat as diffuse for photon scattering
+        case 6: { // Hair
+            float h = clamp(-1.0f + 2.0f * uv.y, -1.0f, 1.0f);
+            float eta = mat.hairEta > 0.1f ? mat.hairEta : 1.55f;
+            float beta_m = max(0.01f, mat.betaM);
+            float beta_n = max(0.01f, mat.betaN);
+            float alpha = mat.alpha * (M_PI_F / 180.0f);
+
+            float sinTheta_o = clamp(wo.x, -1.0f, 1.0f);
+            float cosTheta_o = sqrt(max(0.0f, 1.0f - sqr(sinTheta_o)));
+            float phi_o = atan2(wo.z, wo.y);
+            float gamma_o = asin(h);
+
+            HairApPDF apPdf = CalcApPDF(cosTheta_o, eta, h, mat.sigmaA);
+            float rndLobe = rand_float(rng);
+            int p = 3;
+            float cdf = 0.0f;
+            for (int i = 0; i < 4; ++i) {
+                cdf += max(0.0f, apPdf.pdf[i]);
+                if (rndLobe < cdf) { p = i; break; }
+            }
+
+            float v_hair[4], s_hair;
+            float sin2kAlpha[3], cos2kAlpha[3];
+            hair_scattering_params(beta_m, beta_n, alpha, v_hair, s_hair, sin2kAlpha, cos2kAlpha);
+
+            float sinThetap_o, cosThetap_o;
+            hair_scaled_theta_o(p, sinTheta_o, cosTheta_o, sin2kAlpha, cos2kAlpha, sinThetap_o, cosThetap_o);
+
+            float uTheta = rand_float(rng);
+            float uPhi = rand_float(rng);
+            float cosTheta = 1.0f + v_hair[p] * log(max(uTheta, 1e-5f) + (1.0f - uTheta) * exp(-2.0f / max(v_hair[p], 1e-5f)));
+            cosTheta = clamp(cosTheta, -1.0f, 1.0f);
+            float sinTheta = sqrt(max(0.0f, 1.0f - sqr(cosTheta)));
+            float cosPhi = cos(2.0f * M_PI_F * uPhi);
+            float sinTheta_i = clamp(-cosTheta * sinThetap_o + sinTheta * cosPhi * cosThetap_o, -0.9999f, 0.9999f);
+            float cosTheta_i = sqrt(max(0.0f, 1.0f - sqr(sinTheta_i)));
+
+            float etap = sqrt(max(1e-5f, sqr(eta) - sqr(sinTheta_o))) / max(cosTheta_o, 1e-5f);
+            float sinGamma_t = h / max(etap, 1e-5f);
+            float gamma_t = asin(clamp(sinGamma_t, -1.0f, 1.0f));
+            float rndTrim = rand_float(rng);
+            float dphi = (p < 3)
+                ? (Phi(p, gamma_o, gamma_t) + SampleTrimmedLogistic(rndTrim, s_hair, -M_PI_F, M_PI_F))
+                : (2.0f * M_PI_F * rndTrim);
+            float phi_i = phi_o + dphi;
+
+            float3 wi = float3(sinTheta_i, cosTheta_i * cos(phi_i), cosTheta_i * sin(phi_i));
+            float3 f_hair = hair_f_eval(wo, wi, h, eta, mat.sigmaA, beta_m, beta_n, alpha);
+            float pdfHair = hair_bsdf_pdf(wo, wi, h, eta, mat.sigmaA, beta_m, beta_n, alpha);
+            pdf = max(pdfHair, 0.0f);
+            if (pdf <= 1e-8f || !(f_hair.x > 0.0f || f_hair.y > 0.0f || f_hair.z > 0.0f)) {
+                f_over_pdf = float4(0.0f);
+                return float3(0.0f, 0.0f, 1.0f);
+            }
+
+            float3 f_over_pdf_rgb = f_hair * (abs(wi.z) / pdf);
+            f_over_pdf = sample_rgb_unbounded_spectrum_runtime(max(f_over_pdf_rgb, float3(0.0f)), lambda, rgb2specData);
+            return wi;
+        }
+
+        case 12: { // Measured BRDF
+            int brdfIdx = mat.albedoTexIndex;
+            if (brdfIdx >= 0 && measuredBRDFData != nullptr) {
+                GPU_MeasuredBRDF brdf = load_measured_brdf_header(brdfIdx, measuredBRDFData);
+                float2 u_bsdf = float2(rand_float(rng), rand_float(rng));
+                MeasuredBRDFSample bsdf_sample = measured_brdf_sample(
+                    wo, u_bsdf, brdf, measuredBRDFData, lambda, rgb2specData);
+                if (bsdf_sample.pdf > 1e-8f && any(bsdf_sample.f > float4(0.0f))) {
+                    pdf = bsdf_sample.pdf;
+                    f_over_pdf = max(bsdf_sample.f * (abs(bsdf_sample.wi.z) / pdf), float4(0.0f));
+                    return bsdf_sample.wi;
+                }
+            }
             float u1 = rand_float(rng);
             float u2 = rand_float(rng);
             float r = sqrt(u1);
             float phiAngle = 2.0f * M_PI_F * u2;
             float3 wi = float3(r * cos(phiAngle), r * sin(phiAngle), sqrt(max(0.0f, 1.0f - u1)));
             pdf = abs(wi.z) * M_1_PI_F;
-            float F0 = (mat.eta.x - 1.0f) / (mat.eta.x + 1.0f);
-            F0 = F0 * F0;
-            float cosI = abs(wo.z);
-            float fresnel = F0 + (1.0f - F0) * pow(1.0f - cosI, 5.0f);
-            f_over_pdf = albedo * (1.0f - fresnel);
+            f_over_pdf = albedo;
             return wi;
         }
 
-        default: { // Hair, Measured, unknown — diffuse fallback
+        default: { // unknown — diffuse fallback
             float u1 = rand_float(rng);
             float u2 = rand_float(rng);
             float r = sqrt(u1);
@@ -8471,6 +9004,176 @@ inline float3 sample_bsdf_for_photon(GPU_Material mat, float3 wo, float2 uv,
             return wi;
         }
     }
+}
+
+inline float sample_grid_medium_density(
+    GPU_Medium medium,
+    float3 uvw,
+    texture3d<float, access::sample> densityTex0,
+    texture3d<float, access::sample> densityTex1,
+    texture3d<float, access::sample> densityTex2,
+    texture3d<float, access::sample> densityTex3
+) {
+    constexpr sampler linearSampler(coord::normalized, filter::linear, address::clamp_to_zero);
+    float density = 0.0f;
+    if (medium.densityTexIndex == 0) {
+        density = densityTex0.sample(linearSampler, uvw).r;
+    } else if (medium.densityTexIndex == 1) {
+        density = densityTex1.sample(linearSampler, uvw).r;
+    } else if (medium.densityTexIndex == 2) {
+        density = densityTex2.sample(linearSampler, uvw).r;
+    } else if (medium.densityTexIndex == 3) {
+        density = densityTex3.sample(linearSampler, uvw).r;
+    }
+    return density * medium.scale;
+}
+
+inline bool sppm_sample_grid_medium_event(
+    float3 origin,
+    float3 direction,
+    float tMax,
+    GPU_Medium medium,
+    float4 sigma_t_spectral,
+    thread RNG *rng,
+    thread float &scatterT,
+    thread float4 &Tr_ratio_spectral,
+    device const float *majorantGridData,
+    texture3d<float, access::sample> densityTex0,
+    texture3d<float, access::sample> densityTex1,
+    texture3d<float, access::sample> densityTex2,
+    texture3d<float, access::sample> densityTex3
+) {
+    Tr_ratio_spectral = float4(1.0f);
+    scatterT = tMax;
+
+    float3 sigma_t_base = max(medium.sigma_a + medium.sigma_s, float3(0.0f));
+    float sigma_t_rgb_max = max(sigma_t_base.x, max(sigma_t_base.y, sigma_t_base.z));
+    float sigma_t_packet_max = spectrum_max_component(sigma_t_spectral);
+    if (sigma_t_packet_max <= 1e-8f || sigma_t_rgb_max <= 1e-8f) {
+        return false;
+    }
+
+    float majorantSpectralScale = sigma_t_packet_max / sigma_t_rgb_max;
+    float globalMajorant = medium.maxDensity * sigma_t_packet_max;
+    if (globalMajorant <= 1e-8f) {
+        return false;
+    }
+
+    float3 oMed = (medium.worldToMedium * float4(origin, 1.0f)).xyz;
+    float3 dMed = (medium.worldToMedium * float4(direction, 0.0f)).xyz;
+
+    float tMin = 0.0f;
+    float tMaxClip = tMax;
+    for (int ax = 0; ax < 3; ax++) {
+        if (abs(dMed[ax]) > 1e-12f) {
+            float invD = 1.0f / dMed[ax];
+            float t0 = (0.0f - oMed[ax]) * invD;
+            float t1 = (1.0f - oMed[ax]) * invD;
+            if (t0 > t1) { float tmp = t0; t0 = t1; t1 = tmp; }
+            tMin = max(tMin, t0);
+            tMaxClip = min(tMaxClip, t1);
+        } else if (oMed[ax] < 0.0f || oMed[ax] > 1.0f) {
+            return false;
+        }
+    }
+    tMaxClip = min(tMaxClip, tMax);
+    if (tMin >= tMaxClip) {
+        return false;
+    }
+
+    int3 mRes = medium.majorantRes;
+    bool hasMajorantGrid = (majorantGridData != nullptr
+        && medium.majorantGridBufferOffset >= 0
+        && mRes.x > 0 && mRes.y > 0 && mRes.z > 0);
+    int majOffset4 = medium.majorantGridBufferOffset / 4;
+
+    if (hasMajorantGrid) {
+        float3 fRes = float3(mRes);
+        float3 pEntry = oMed + dMed * tMin;
+        int3 voxel = clamp(int3(pEntry * fRes), int3(0), mRes - 1);
+        int3 step = int3(sign(dMed));
+        float3 tDelta;
+        float3 tNext;
+        for (int ax = 0; ax < 3; ax++) {
+            if (abs(dMed[ax]) > 1e-12f) {
+                tDelta[ax] = abs(1.0f / (dMed[ax] * fRes[ax]));
+                float boundary = (step[ax] > 0) ? float(voxel[ax] + 1) / fRes[ax]
+                                                 : float(voxel[ax]) / fRes[ax];
+                tNext[ax] = (boundary - oMed[ax]) / dMed[ax];
+            } else {
+                tDelta[ax] = 1e30f;
+                tNext[ax] = 1e30f;
+            }
+        }
+
+        float tSegStart = tMin;
+        for (int ddaIter = 0; ddaIter < 2048; ddaIter++) {
+            if (any(voxel < int3(0)) || any(voxel >= mRes)) break;
+
+            float tSegEnd = min(min(tNext.x, min(tNext.y, tNext.z)), tMaxClip);
+            if (tSegEnd <= tSegStart) {
+                if (tNext.x <= tNext.y && tNext.x <= tNext.z) {
+                    voxel.x += step.x; tNext.x += tDelta.x;
+                } else if (tNext.y <= tNext.z) {
+                    voxel.y += step.y; tNext.y += tDelta.y;
+                } else {
+                    voxel.z += step.z; tNext.z += tDelta.z;
+                }
+                tSegStart = tSegEnd;
+                continue;
+            }
+
+            float localMajorant = majorantGridData[majOffset4 + voxel.x + mRes.x * (voxel.y + mRes.y * voxel.z)] * majorantSpectralScale;
+            if (localMajorant > 1e-8f) {
+                float t = tSegStart;
+                while (true) {
+                    t += -log(max(1e-8f, 1.0f - rand_float(rng))) / localMajorant;
+                    if (t >= tSegEnd || t >= tMax) break;
+
+                    float3 pWorld = origin + direction * t;
+                    float3 uvw = (medium.worldToMedium * float4(pWorld, 1.0f)).xyz;
+                    float density = sample_grid_medium_density(medium, uvw, densityTex0, densityTex1, densityTex2, densityTex3);
+                    float4 sigma_t_local_spectral = sigma_t_spectral * density;
+                    float sigma_t_local_max = spectrum_max_component(sigma_t_local_spectral);
+                    float p_real = sigma_t_local_max / localMajorant;
+
+                    if (rand_float(rng) < p_real) {
+                        scatterT = t;
+                        return true;
+                    }
+                    Tr_ratio_spectral *= max(float4(0.0f), 1.0f - sigma_t_local_spectral / localMajorant);
+                }
+            }
+
+            tSegStart = tSegEnd;
+            if (tNext.x <= tNext.y && tNext.x <= tNext.z) {
+                voxel.x += step.x; tNext.x += tDelta.x;
+            } else if (tNext.y <= tNext.z) {
+                voxel.y += step.y; tNext.y += tDelta.y;
+            } else {
+                voxel.z += step.z; tNext.z += tDelta.z;
+            }
+        }
+        return false;
+    }
+
+    float t = tMin;
+    while (true) {
+        t += -log(max(1e-8f, 1.0f - rand_float(rng))) / globalMajorant;
+        if (t >= tMax) break;
+        float3 pWorld = origin + direction * t;
+        float3 uvw = (medium.worldToMedium * float4(pWorld, 1.0f)).xyz;
+        float density = sample_grid_medium_density(medium, uvw, densityTex0, densityTex1, densityTex2, densityTex3);
+        float4 sigma_t_local_spectral = sigma_t_spectral * density;
+        float sigma_t_local_max = spectrum_max_component(sigma_t_local_spectral);
+        float p_real = sigma_t_local_max / globalMajorant;
+        if (rand_float(rng) < p_real) {
+            scatterT = t;
+            return true;
+        }
+        Tr_ratio_spectral *= max(float4(0.0f), 1.0f - sigma_t_local_spectral / globalMajorant);
+    }
+    return false;
 }
 
 // Kernel 1: Camera pass — trace camera rays, follow specular bounces,
@@ -8504,7 +9207,13 @@ kernel void sppm_generate_visible_points(
     device float *emissiveTriangleCDF           [[buffer(25)]],
     device GPU_Medium *media                    [[buffer(26)]],
     constant uint &mediumSlotCount              [[buffer(27)]],
-    array<texture2d<float>, 127> textures       [[texture(0)]],
+    device const float *measuredBRDFData        [[buffer(28)]],
+    device const float *majorantGridData        [[buffer(29)]],
+    array<texture2d<float>, 123> textures       [[texture(0)]],
+    texture3d<float, access::sample> densityTex0 [[texture(123)]],
+    texture3d<float, access::sample> densityTex1 [[texture(124)]],
+    texture3d<float, access::sample> densityTex2 [[texture(125)]],
+    texture3d<float, access::sample> densityTex3 [[texture(126)]],
     texture2d<float> envMap                     [[texture(127)]],
     uint2 id [[thread_position_in_grid]]
 ) {
@@ -8517,13 +9226,17 @@ kernel void sppm_generate_visible_points(
     visiblePoints[pixelIndex].phi_x = 0.0f;
     visiblePoints[pixelIndex].phi_y = 0.0f;
     visiblePoints[pixelIndex].phi_z = 0.0f;
+    visiblePoints[pixelIndex].phi_w = 0.0f;
     visiblePoints[pixelIndex].mediumIndex = -1;
+    visiblePoints[pixelIndex].pad0 = 0;
+    visiblePoints[pixelIndex].pad1 = 0;
+    visiblePoints[pixelIndex].pad2 = 0;
 
     // Only reset radius/N/tau on first iteration
     if (iterationIndex == 0) {
         visiblePoints[pixelIndex].searchRadius = initialRadius;
         visiblePoints[pixelIndex].N = 0.0f;
-        visiblePoints[pixelIndex].tau = float3(0.0f);
+        visiblePoints[pixelIndex].tau = float4(0.0f);
     }
 
     RNG rng;
@@ -8566,28 +9279,13 @@ kernel void sppm_generate_visible_points(
     float3 origin = (camera.cameraToWorld * float4(originCamera, 1.0f)).xyz;
     float3 direction = normalize((camera.cameraToWorld * float4(dirCamera, 0.0f)).xyz);
 
-    // Sample wavelengths
-    float base = rand_float(&rng);
-    GPU_SampledWavelengths wav;
-    wav.lambda = float4(
-        sample_visible_wavelength(fract(base + 0.00f)),
-        sample_visible_wavelength(fract(base + 0.25f)),
-        sample_visible_wavelength(fract(base + 0.50f)),
-        sample_visible_wavelength(fract(base + 0.75f))
-    );
-    wav.pdf = float4(
-        max(1e-8f, visible_wavelengths_pdf(wav.lambda.x)),
-        max(1e-8f, visible_wavelengths_pdf(wav.lambda.y)),
-        max(1e-8f, visible_wavelengths_pdf(wav.lambda.z)),
-        max(1e-8f, visible_wavelengths_pdf(wav.lambda.w))
-    );
+    // SPPM uses one shared wavelength packet per iteration so visible-point
+    // flux and photon flux live on the same spectral basis.
+    GPU_SampledWavelengths wav = sample_sppm_iteration_wavelengths(iterationIndex);
 
     float4 throughput = float4(1.0f);
 
     constexpr sampler alphaSampler(coord::normalized, filter::linear, address::repeat);
-
-    // RGB throughput tracks camera path attenuation for weighting direct/photon contributions
-    float3 throughputRGB = float3(1.0f);
 
     int currentMediumIndex = initialMediumIndex;
 
@@ -8649,35 +9347,53 @@ kernel void sppm_generate_visible_points(
             float3 sigma_a = max(medium.sigma_a, float3(0.0f));
             float3 sigma_s = max(medium.sigma_s, float3(0.0f));
             float3 sigma_t = sigma_a + sigma_s;
-            float sigma_t_max = max(sigma_t.x, max(sigma_t.y, sigma_t.z));
-
-            if (sigma_t_max > 1e-8f) {
-                // Sample free-flight distance
-                float tMedium = -log(max(1e-8f, 1.0f - rand_float(&rng))) / sigma_t_max;
-
-                if (tMedium < surfaceDist) {
-                    // Scatter in medium — create volumetric visible point
+            float4 sigma_s_spectral = sample_rgb_unbounded_spectrum_runtime(sigma_s, wav.lambda, rgb2specData);
+            float4 sigma_t_spectral = sample_rgb_unbounded_spectrum_runtime(sigma_t, wav.lambda, rgb2specData);
+            if (medium.type == 1) {
+                float tMedium = surfaceDist;
+                float4 Tr_ratio_spectral;
+                if (sppm_sample_grid_medium_event(
+                        origin, direction, surfaceDist, medium, sigma_t_spectral, &rng,
+                        tMedium, Tr_ratio_spectral, majorantGridData,
+                        densityTex0, densityTex1, densityTex2, densityTex3)) {
                     float3 scatterP = origin + direction * tMedium;
-
-                    // Transmittance already accounted for by delta tracking
-                    // Scatter albedo = sigma_s / sigma_t
-                    float3 albedo = sigma_s / max(sigma_t, float3(1e-8f));
-                    throughputRGB *= albedo;
+                    throughput *= Tr_ratio_spectral * (sigma_s_spectral / max(sigma_t_spectral, float4(1e-8f)));
 
                     visiblePoints[pixelIndex].position = scatterP;
-                    visiblePoints[pixelIndex].normal = -direction; // arbitrary for isotropic
-                    visiblePoints[pixelIndex].wo = float3(0.0f);  // not used for volumetric VPs
+                    visiblePoints[pixelIndex].normal = -direction;
+                    visiblePoints[pixelIndex].wo = float3(0.0f);
                     visiblePoints[pixelIndex].materialIndex = -1;
                     visiblePoints[pixelIndex].mediumIndex = currentMediumIndex;
                     visiblePoints[pixelIndex].valid = 1;
                     visiblePoints[pixelIndex].uv = float2(0.0f);
-                    visiblePoints[pixelIndex].throughput = float4(throughputRGB, 0.0f);
+                    visiblePoints[pixelIndex].throughput = throughput;
                     visiblePoints[pixelIndex].lambda = wav;
                     scatteredInMedium = true;
                 } else {
-                    // No scatter — apply transmittance to surface
-                    float3 Tr = exp(-sigma_t * surfaceDist);
-                    throughputRGB *= Tr;
+                    throughput *= Tr_ratio_spectral;
+                }
+            } else {
+                float sigma_t_max = spectrum_max_component(sigma_t_spectral);
+                if (sigma_t_max > 1e-8f) {
+                    float tMedium = -log(max(1e-8f, 1.0f - rand_float(&rng))) / sigma_t_max;
+
+                    if (tMedium < surfaceDist) {
+                        float3 scatterP = origin + direction * tMedium;
+                        throughput *= sigma_s_spectral / max(sigma_t_spectral, float4(1e-8f));
+
+                        visiblePoints[pixelIndex].position = scatterP;
+                        visiblePoints[pixelIndex].normal = -direction;
+                        visiblePoints[pixelIndex].wo = float3(0.0f);
+                        visiblePoints[pixelIndex].materialIndex = -1;
+                        visiblePoints[pixelIndex].mediumIndex = currentMediumIndex;
+                        visiblePoints[pixelIndex].valid = 1;
+                        visiblePoints[pixelIndex].uv = float2(0.0f);
+                        visiblePoints[pixelIndex].throughput = throughput;
+                        visiblePoints[pixelIndex].lambda = wav;
+                        scatteredInMedium = true;
+                    } else {
+                        throughput *= exp(-sigma_t_spectral * surfaceDist);
+                    }
                 }
             }
         }
@@ -8783,14 +9499,13 @@ kernel void sppm_generate_visible_points(
             visiblePoints[pixelIndex].valid = 1;
             visiblePoints[pixelIndex].uv = hitUV;
 
-            // Store RGB throughput weight for CPU-side photon composition and direct lighting.
-            // throughputRGB tracks the camera path attenuation in RGB (1.0 for direct hits,
-            // reduced by specular BSDF values along the path).
-            visiblePoints[pixelIndex].throughput = float4(throughputRGB, 0.0f);
+            // Store the spectral camera path throughput on the shared SPPM wavelengths.
+            visiblePoints[pixelIndex].throughput = throughput;
             visiblePoints[pixelIndex].lambda = wav;
 
-            // Direct lighting at visible point via next-event estimation
-            // Uses RGB throughout (no spectral round-trip) since BSDF and lights are RGB.
+            // Direct lighting at visible point via next-event estimation.
+            // Convert the simplified SPPM BSDF to spectral before combining with
+            // the spectral camera throughput and illuminant sample.
             if (lightCount > 0) {
                 float uLight = rand_float(&rng);
                 uint li = sample_light_index_from_pmf(lightPMF, lightCount, uLight);
@@ -8888,16 +9603,17 @@ kernel void sppm_generate_visible_points(
                         if (!occluded) {
                             // Evaluate BSDF × cos(theta)
                             float3 wi_local = float3(dot(L_dir, tangent), dot(L_dir, bitangent), dot(L_dir, hitN));
-                            float3 f = evaluate_bsdf_for_sppm(mat, wo_local, wi_local, hitUV, textures);
+                            float4 fSpectral = evaluate_bsdf_for_sppm(
+                                mat, wo_local, wi_local, hitUV, wav.lambda, rgb2specData, measuredBRDFData, &rng, textures);
                             float cosTheta_i = abs(wi_local.z);
 
                             float p_l = pChoice * p_light;
                             // Use spectral pipeline: treats Li as illuminant spectrum (compensates
                             // for /10567 normalization) and f*cos as unbounded reflectance spectrum.
                             // throughput is the spectral camera path throughput.
-                            float3 fCosWeighted = f * cosTheta_i;
-                            float3 directRGB = spectral_direct_estimate_runtime(
-                                throughput, wav.lambda, wav.pdf, Li, fCosWeighted, rgb2specData);
+                            float4 fCosWeightedSpectral = fSpectral * cosTheta_i;
+                            float3 directRGB = spectral_direct_estimate_spectral_f(
+                                throughput, wav.lambda, wav.pdf, Li, fCosWeightedSpectral, rgb2specData);
                             directRGB = clamp_max_component(directRGB, rgb2specData);
                             directRGB /= max(p_l, 1e-8f);
                             pixels[pixelIndex].color += float4(directRGB, 0.0f);
@@ -8920,10 +9636,11 @@ kernel void sppm_generate_visible_points(
             bitangent = cross(hitN, tangent);
             float3 wo_local = float3(dot(wo_world, tangent), dot(wo_world, bitangent), dot(wo_world, hitN));
 
-            float3 f_over_pdf;
+            float4 f_over_pdf;
             float pdf;
             bool isSpec;
-            float3 wi_local = sample_bsdf_for_photon(mat, wo_local, hitUV, f_over_pdf, pdf, isSpec, &rng, textures);
+            float3 wi_local = sample_bsdf_for_photon(
+                mat, wo_local, hitUV, wav.lambda, rgb2specData, measuredBRDFData, f_over_pdf, pdf, isSpec, &rng, textures);
             if (pdf < 1e-8f) break;
 
             // Transform wi back to world
@@ -8938,10 +9655,8 @@ kernel void sppm_generate_visible_points(
                 }
             }
 
-            // Update throughput (RGB → spectral approximation)
-            float4 spectralF = sample_rgb_unbounded_spectrum_runtime(f_over_pdf, wav.lambda, rgb2specData);
-            throughput *= spectralF;
-            throughputRGB *= f_over_pdf; // Track RGB attenuation for VP weighting
+            // Update spectral path throughput on the shared SPPM wavelength packet.
+            throughput *= f_over_pdf;
 
             origin = hitP + wi_world * 1e-4f;
             direction = normalize(wi_world);
@@ -9028,7 +9743,13 @@ kernel void sppm_trace_photons(
     device const float *rgb2specData             [[buffer(26)]],
     device GPU_Medium *media                     [[buffer(27)]],
     constant uint &mediumSlotCount               [[buffer(28)]],
-    array<texture2d<float>, 127> textures        [[texture(0)]],
+    device const float *measuredBRDFData         [[buffer(29)]],
+    device const float *majorantGridData         [[buffer(30)]],
+    array<texture2d<float>, 123> textures        [[texture(0)]],
+    texture3d<float, access::sample> densityTex0 [[texture(123)]],
+    texture3d<float, access::sample> densityTex1 [[texture(124)]],
+    texture3d<float, access::sample> densityTex2 [[texture(125)]],
+    texture3d<float, access::sample> densityTex3 [[texture(126)]],
     texture2d<float> envMap                      [[texture(127)]],
     uint tid [[thread_position_in_grid]]
 ) {
@@ -9167,30 +9888,17 @@ kernel void sppm_trace_photons(
     // Light values in GPU buffers are divided by ~10567 (SpectrumToPhotometric).
     // The illuminant spectrum conversion compensates for this normalization,
     // matching how the wavefront PT handles light values.
-    float base = rand_float(&rng);
-    float4 pLambda = float4(
-        sample_visible_wavelength(fract(base + 0.00f)),
-        sample_visible_wavelength(fract(base + 0.25f)),
-        sample_visible_wavelength(fract(base + 0.50f)),
-        sample_visible_wavelength(fract(base + 0.75f))
-    );
-    float4 pPDF = float4(
-        max(1e-8f, visible_wavelengths_pdf(pLambda.x)),
-        max(1e-8f, visible_wavelengths_pdf(pLambda.y)),
-        max(1e-8f, visible_wavelengths_pdf(pLambda.z)),
-        max(1e-8f, visible_wavelengths_pdf(pLambda.w))
-    );
+    GPU_SampledWavelengths photonWav = sample_sppm_iteration_wavelengths(iterationIndex);
+    float4 pLambda = photonWav.lambda;
     float4 spectralL;
     spectralL.x = sample_rgb_illuminant_spectrum_runtime(photonPower, pLambda.x, rgb2specData);
     spectralL.y = sample_rgb_illuminant_spectrum_runtime(photonPower, pLambda.y, rgb2specData);
     spectralL.z = sample_rgb_illuminant_spectrum_runtime(photonPower, pLambda.z, rgb2specData);
     spectralL.w = sample_rgb_illuminant_spectrum_runtime(photonPower, pLambda.w, rgb2specData);
-    float3 scaledPower = spectral_packet_to_rgb(spectralL, pLambda, pPDF, rgb2specData);
-
-    float3 beta = scaledPower / (lightPdf * emitPdf);
+    float4 beta = spectralL / max(lightPdf * emitPdf, 1e-8f);
     if (any(isnan(beta)) || any(isinf(beta))) return;
     // Clamp initial photon power to prevent firefly contributions
-    float maxBeta0 = max(max(beta.x, beta.y), beta.z);
+    float maxBeta0 = max(max(beta.x, beta.y), max(beta.z, beta.w));
     if (maxBeta0 > 1e6f) beta *= 1e6f / maxBeta0;
 
     constexpr sampler alphaSampler(coord::normalized, filter::linear, address::repeat);
@@ -9269,18 +9977,19 @@ kernel void sppm_trace_photons(
             float3 sigma_a = max(medium.sigma_a, float3(0.0f));
             float3 sigma_s = max(medium.sigma_s, float3(0.0f));
             float3 sigma_t = sigma_a + sigma_s;
-            float sigma_t_max = max(sigma_t.x, max(sigma_t.y, sigma_t.z));
-
-            if (sigma_t_max > 1e-8f) {
-                float tMedium = -log(max(1e-8f, 1.0f - rand_float(&rng))) / sigma_t_max;
-
-                if (tMedium < photonSurfaceDist) {
-                    // Photon scatters in medium
+            float4 sigma_s_spectral = sample_rgb_unbounded_spectrum_runtime(sigma_s, pLambda, rgb2specData);
+            float4 sigma_t_spectral = sample_rgb_unbounded_spectrum_runtime(sigma_t, pLambda, rgb2specData);
+            if (medium.type == 1) {
+                float tMedium = photonSurfaceDist;
+                float4 Tr_ratio_spectral;
+                if (sppm_sample_grid_medium_event(
+                        origin, dir, photonSurfaceDist, medium, sigma_t_spectral, &rng,
+                        tMedium, Tr_ratio_spectral, majorantGridData,
+                        densityTex0, densityTex1, densityTex2, densityTex3)) {
                     float3 scatterP = origin + dir * tMedium;
-                    float3 albedo = sigma_s / max(sigma_t, float3(1e-8f));
-                    beta *= albedo;
+                    float4 albedoSpectral = sigma_s_spectral / max(sigma_t_spectral, float4(1e-8f));
+                    beta *= Tr_ratio_spectral * albedoSpectral;
 
-                    // Deposit photon contribution to nearby visible points
                     int3 gridPos = sppm_to_grid(scatterP, gridMin, invCellSize);
                     uint cell = sppm_hash(gridPos, gridSize);
                     int nodeIdx = atomic_load_explicit((device atomic_int*)&hashGrid[cell].head, memory_order_relaxed);
@@ -9292,12 +10001,10 @@ kernel void sppm_trace_photons(
                             float dist2 = dot(diff, diff);
                             float r2 = vp.searchRadius * vp.searchRadius;
                             if (dist2 <= r2) {
-                                float3 contrib;
+                                float4 contribSpectral;
                                 if (vp.mediumIndex >= 0) {
-                                    // Volumetric VP: isotropic phase function = 1/(4pi)
-                                    contrib = beta * (1.0f / (4.0f * M_PI_F));
+                                    contribSpectral = beta * (1.0f / (4.0f * M_PI_F));
                                 } else {
-                                    // Surface VP: evaluate BSDF
                                     GPU_Material vpMat = materials[vp.materialIndex];
                                     float3 wi_world = -dir;
                                     float3 vpTangent, vpBitangent;
@@ -9312,19 +10019,20 @@ kernel void sppm_trace_photons(
                                         dot(wi_world, vpBitangent),
                                         dot(wi_world, vp.normal)
                                     );
-                                    float3 bsdfVal = evaluate_bsdf_for_sppm(vpMat, vp.wo, vpWiLocal, vp.uv, textures);
-                                    contrib = beta * bsdfVal;
+                                    float4 bsdfSpectral = evaluate_bsdf_for_sppm(
+                                        vpMat, vp.wo, vpWiLocal, vp.uv, pLambda, rgb2specData, measuredBRDFData, &rng, textures);
+                                    contribSpectral = beta * bsdfSpectral;
                                 }
-                                atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].phi_x, contrib.x);
-                                atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].phi_y, contrib.y);
-                                atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].phi_z, contrib.z);
+                                atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].phi_x, contribSpectral.x);
+                                atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].phi_y, contribSpectral.y);
+                                atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].phi_z, contribSpectral.z);
+                                atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].phi_w, contribSpectral.w);
                                 atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].M, 1.0f);
                             }
                         }
                         nodeIdx = listNodes[nodeIdx].nextNode;
                     }
 
-                    // Scatter isotropically — new random direction
                     float cosTheta = 1.0f - 2.0f * rand_float(&rng);
                     float sinTheta = sqrt(max(0.0f, 1.0f - cosTheta * cosTheta));
                     float phi = 2.0f * M_PI_F * rand_float(&rng);
@@ -9332,9 +10040,71 @@ kernel void sppm_trace_photons(
                     dir = normalize(float3(sinTheta * cos(phi), sinTheta * sin(phi), cosTheta));
                     photonScatteredInMedium = true;
                 } else {
-                    // No scatter — apply transmittance
-                    float3 Tr = exp(-sigma_t * photonSurfaceDist);
-                    beta *= Tr;
+                    beta *= Tr_ratio_spectral;
+                }
+            } else {
+                float sigma_t_max = spectrum_max_component(sigma_t_spectral);
+                if (sigma_t_max > 1e-8f) {
+                    float tMedium = -log(max(1e-8f, 1.0f - rand_float(&rng))) / sigma_t_max;
+
+                    if (tMedium < photonSurfaceDist) {
+                        float3 scatterP = origin + dir * tMedium;
+                        float4 albedoSpectral = sigma_s_spectral / max(sigma_t_spectral, float4(1e-8f));
+                        beta *= albedoSpectral;
+
+                        int3 gridPos = sppm_to_grid(scatterP, gridMin, invCellSize);
+                        uint cell = sppm_hash(gridPos, gridSize);
+                        int nodeIdx = atomic_load_explicit((device atomic_int*)&hashGrid[cell].head, memory_order_relaxed);
+                        while (nodeIdx >= 0 && nodeIdx < (int)maxNodes) {
+                            int vpIdx = listNodes[nodeIdx].vpIndex;
+                            GPU_SPPMVisiblePoint vp = visiblePoints[vpIdx];
+                            if (vp.valid != 0) {
+                                float3 diff = scatterP - vp.position;
+                                float dist2 = dot(diff, diff);
+                                float r2 = vp.searchRadius * vp.searchRadius;
+                                if (dist2 <= r2) {
+                                    float4 contribSpectral;
+                                    if (vp.mediumIndex >= 0) {
+                                        contribSpectral = beta * (1.0f / (4.0f * M_PI_F));
+                                    } else {
+                                        GPU_Material vpMat = materials[vp.materialIndex];
+                                        float3 wi_world = -dir;
+                                        float3 vpTangent, vpBitangent;
+                                        if (abs(vp.normal.x) > 0.9f) {
+                                            vpTangent = normalize(cross(float3(0, 1, 0), vp.normal));
+                                        } else {
+                                            vpTangent = normalize(cross(float3(1, 0, 0), vp.normal));
+                                        }
+                                        vpBitangent = cross(vp.normal, vpTangent);
+                                        float3 vpWiLocal = float3(
+                                            dot(wi_world, vpTangent),
+                                            dot(wi_world, vpBitangent),
+                                            dot(wi_world, vp.normal)
+                                        );
+                                        float4 bsdfSpectral = evaluate_bsdf_for_sppm(
+                                            vpMat, vp.wo, vpWiLocal, vp.uv, pLambda, rgb2specData, measuredBRDFData, &rng, textures);
+                                        contribSpectral = beta * bsdfSpectral;
+                                    }
+                                    atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].phi_x, contribSpectral.x);
+                                    atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].phi_y, contribSpectral.y);
+                                    atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].phi_z, contribSpectral.z);
+                                    atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].phi_w, contribSpectral.w);
+                                    atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].M, 1.0f);
+                                }
+                            }
+                            nodeIdx = listNodes[nodeIdx].nextNode;
+                        }
+
+                        float cosTheta = 1.0f - 2.0f * rand_float(&rng);
+                        float sinTheta = sqrt(max(0.0f, 1.0f - cosTheta * cosTheta));
+                        float phi = 2.0f * M_PI_F * rand_float(&rng);
+                        origin = scatterP;
+                        dir = normalize(float3(sinTheta * cos(phi), sinTheta * sin(phi), cosTheta));
+                        photonScatteredInMedium = true;
+                    } else {
+                        float4 TrSpectral = exp(-sigma_t_spectral * photonSurfaceDist);
+                        beta *= TrSpectral;
+                    }
                 }
             }
         }
@@ -9342,12 +10112,12 @@ kernel void sppm_trace_photons(
         if (photonScatteredInMedium) {
             // Russian roulette after medium scatter
             if (depth >= 3) {
-                float maxBeta = max(max(beta.x, beta.y), beta.z);
+                float maxBeta = max(max(beta.x, beta.y), max(beta.z, beta.w));
                 float pSurvive = clamp(maxBeta * photonEtaScale, 0.05f, 1.0f);
                 if (rand_float(&rng) > pSurvive) break;
                 beta /= pSurvive;
             }
-            if (any(isnan(beta)) || any(isinf(beta)) || max(max(beta.x, beta.y), beta.z) > 1e10f) break;
+            if (any(isnan(beta)) || any(isinf(beta)) || max(max(beta.x, beta.y), max(beta.z, beta.w)) > 1e10f) break;
             continue; // next bounce iteration
         }
 
@@ -9420,10 +10190,10 @@ kernel void sppm_trace_photons(
                     float dist2 = dot(diff, diff);
                     float r2 = vp.searchRadius * vp.searchRadius;
                     if (dist2 <= r2) {
-                        float3 contrib;
+                        float4 contribSpectral;
                         if (vp.mediumIndex >= 0) {
                             // Volumetric VP: isotropic phase function = 1/(4pi)
-                            contrib = beta * (1.0f / (4.0f * M_PI_F));
+                            contribSpectral = beta * (1.0f / (4.0f * M_PI_F));
                         } else {
                             // Evaluate BSDF at visible point for this photon direction
                             GPU_Material vpMat = materials[vp.materialIndex];
@@ -9441,14 +10211,15 @@ kernel void sppm_trace_photons(
                                 dot(wi_world, vpBitangent),
                                 dot(wi_world, vp.normal)
                             );
-                            float3 bsdfVal = evaluate_bsdf_for_sppm(vpMat, vp.wo, vpWiLocal, vp.uv, textures);
-                            contrib = beta * bsdfVal;
+                            float4 bsdfSpectral = evaluate_bsdf_for_sppm(
+                                vpMat, vp.wo, vpWiLocal, vp.uv, pLambda, rgb2specData, measuredBRDFData, &rng, textures);
+                            contribSpectral = beta * bsdfSpectral;
                         }
-
                         // Atomically accumulate phi and M
-                        atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].phi_x, contrib.x);
-                        atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].phi_y, contrib.y);
-                        atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].phi_z, contrib.z);
+                        atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].phi_x, contribSpectral.x);
+                        atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].phi_y, contribSpectral.y);
+                        atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].phi_z, contribSpectral.z);
+                        atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].phi_w, contribSpectral.w);
                         atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].M, 1.0f);
                     }
                 }
@@ -9458,10 +10229,11 @@ kernel void sppm_trace_photons(
 
         // Scatter photon — sample BSDF for new direction
         float3 wo_local = float3(dot(-dir, tangent), dot(-dir, bitangent), dot(-dir, hitN));
-        float3 f_over_pdf;
+        float4 f_over_pdf;
         float pdf;
         bool isSpec;
-        float3 wi_local = sample_bsdf_for_photon(mat, wo_local, hitUV, f_over_pdf, pdf, isSpec, &rng, textures);
+        float3 wi_local = sample_bsdf_for_photon(
+            mat, wo_local, hitUV, pLambda, rgb2specData, measuredBRDFData, f_over_pdf, pdf, isSpec, &rng, textures);
         if (pdf < 1e-8f) break;
 
         // Update photon power
@@ -9485,14 +10257,14 @@ kernel void sppm_trace_photons(
 
         // Russian roulette
         if (depth >= 3) {
-            float maxBeta = max(max(beta.x, beta.y), beta.z);
+            float maxBeta = max(max(beta.x, beta.y), max(beta.z, beta.w));
             float pSurvive = clamp(maxBeta * photonEtaScale, 0.05f, 1.0f);
             if (rand_float(&rng) > pSurvive) break;
             beta /= pSurvive;
         }
 
         // Sanity check
-        if (any(isnan(beta)) || any(isinf(beta)) || max(max(beta.x, beta.y), beta.z) > 1e10f) break;
+        if (any(isnan(beta)) || any(isinf(beta)) || max(max(beta.x, beta.y), max(beta.z, beta.w)) > 1e10f) break;
 
         // Transform wi back to world
         float3 wi_world = wi_local.x * tangent + wi_local.y * bitangent + wi_local.z * hitN;
@@ -9516,8 +10288,13 @@ kernel void sppm_update_statistics(
 
     float N = visiblePoints[tid].N;
     float r = visiblePoints[tid].searchRadius;
-    float3 tau = visiblePoints[tid].tau;
-    float3 phi = float3(visiblePoints[tid].phi_x, visiblePoints[tid].phi_y, visiblePoints[tid].phi_z);
+    float4 tau = visiblePoints[tid].tau;
+    float4 phi = float4(
+        visiblePoints[tid].phi_x,
+        visiblePoints[tid].phi_y,
+        visiblePoints[tid].phi_z,
+        visiblePoints[tid].phi_w
+    );
 
     // Progressive photon mapping radius reduction
     float newN = N + alpha * M;
@@ -9525,7 +10302,7 @@ kernel void sppm_update_statistics(
     float newR = r * sqrt(ratio);
 
     // Rescale accumulated flux
-    float3 newTau = (tau + phi) * ratio;
+    float4 newTau = (tau + phi) * ratio;
 
     visiblePoints[tid].N = newN;
     visiblePoints[tid].searchRadius = newR;
@@ -9541,6 +10318,7 @@ kernel void sppm_write_film(
     device GPU_FilmPixel *pixels                [[buffer(1)]],
     constant uint2 &resolution                  [[buffer(2)]],
     constant uint &totalPhotonsEmitted          [[buffer(3)]],
+    device const float *rgb2specData            [[buffer(4)]],
     uint2 id [[thread_position_in_grid]]
 ) {
     if (id.x >= resolution.x || id.y >= resolution.y) return;
@@ -9549,16 +10327,17 @@ kernel void sppm_write_film(
     if (visiblePoints[pixelIndex].valid == 0) return;
 
     float r = visiblePoints[pixelIndex].searchRadius;
-    float3 tau = visiblePoints[pixelIndex].tau;
+    float4 tau = visiblePoints[pixelIndex].tau;
     float4 throughput = visiblePoints[pixelIndex].throughput;
+    GPU_SampledWavelengths lambda = visiblePoints[pixelIndex].lambda;
+    bool isVolumetric = visiblePoints[pixelIndex].mediumIndex >= 0;
 
-    float area = M_PI_F * r * r;
-    float denom = area * max(float(totalPhotonsEmitted), 1.0f);
+    float kernelMeasure = isVolumetric ? ((4.0f / 3.0f) * M_PI_F * r * r * r) : (M_PI_F * r * r);
+    float denom = kernelMeasure * max(float(totalPhotonsEmitted), 1.0f);
 
-    float3 photonContrib = tau / denom;
-
-    // Modulate by camera path throughput (RGB, stored in xyz; w is unused)
-    float3 pixel = photonContrib * throughput.xyz;
+    float4 photonContrib = (tau / denom) * throughput;
+    float3 pixel = spectral_packet_to_rgb(photonContrib, lambda.lambda, lambda.pdf, rgb2specData);
+    pixel = clamp_max_component(pixel, rgb2specData);
 
     // Accumulate (not replace) — direct lighting from camera pass is already in pixels
     pixels[pixelIndex].color += float4(pixel, 0.0f);

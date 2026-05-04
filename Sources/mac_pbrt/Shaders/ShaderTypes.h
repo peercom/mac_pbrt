@@ -187,6 +187,8 @@ typedef struct {
   unsigned int lumCondCDFOffset;
   unsigned int lumMargCDFOffset;
   unsigned int rgbDataOffset;
+  unsigned int spectraDataOffset;
+  unsigned int wavelengthsOffset;
   unsigned int thetaParamsOffset;
   unsigned int phiParamsOffset;
   unsigned int ndfXSize;
@@ -195,8 +197,14 @@ typedef struct {
   unsigned int vndfYSize;
   unsigned int lumXSize;
   unsigned int lumYSize;
+  unsigned int rgbXSize;
+  unsigned int rgbYSize;
+  unsigned int spectraXSize;
+  unsigned int spectraYSize;
   unsigned int nTheta;
   unsigned int nPhi;
+  unsigned int nWavelengths;
+  unsigned int hasSpectra;
   unsigned int isotropic;
   unsigned int phiStride;
   unsigned int thetaStride;
@@ -215,12 +223,15 @@ typedef struct {
     int materialIndex;
     int valid;
     simd_float2 uv;
-    simd_float3 tau;        // accumulated flux (RGB)
-    float pad0;
-    float phi_x;            // new flux this iteration (separate floats for atomic addressability)
+    simd_float4 tau;        // accumulated spectral flux on the shared SPPM wavelength packet
+    float phi_x;            // new spectral flux this iteration (separate floats for atomic addressability)
     float phi_y;
     float phi_z;
+    float phi_w;
     int mediumIndex;       // >= 0 for volumetric VP (index into media[]), -1 for surface VP
+    int pad0;
+    int pad1;
+    int pad2;
 } GPU_SPPMVisiblePoint;
 
 typedef struct {

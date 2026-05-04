@@ -377,6 +377,8 @@ public struct GPU_MeasuredBRDF {
     public var lumCondCDFOffset: UInt32
     public var lumMargCDFOffset: UInt32
     public var rgbDataOffset: UInt32
+    public var spectraDataOffset: UInt32
+    public var wavelengthsOffset: UInt32
     public var thetaParamsOffset: UInt32
     public var phiParamsOffset: UInt32
     public var ndfXSize: UInt32
@@ -385,8 +387,14 @@ public struct GPU_MeasuredBRDF {
     public var vndfYSize: UInt32
     public var lumXSize: UInt32
     public var lumYSize: UInt32
+    public var rgbXSize: UInt32
+    public var rgbYSize: UInt32
+    public var spectraXSize: UInt32
+    public var spectraYSize: UInt32
     public var nTheta: UInt32
     public var nPhi: UInt32
+    public var nWavelengths: UInt32
+    public var hasSpectra: UInt32
     public var isotropic: UInt32
     public var phiStride: UInt32
     public var thetaStride: UInt32
@@ -396,11 +404,15 @@ public struct GPU_MeasuredBRDF {
                 vndfDataOffset: UInt32 = 0, vndfCondCDFOffset: UInt32 = 0, vndfMargCDFOffset: UInt32 = 0,
                 lumDataOffset: UInt32 = 0, lumCondCDFOffset: UInt32 = 0, lumMargCDFOffset: UInt32 = 0,
                 rgbDataOffset: UInt32 = 0,
+                spectraDataOffset: UInt32 = 0, wavelengthsOffset: UInt32 = 0,
                 thetaParamsOffset: UInt32 = 0, phiParamsOffset: UInt32 = 0,
                 ndfXSize: UInt32 = 0, ndfYSize: UInt32 = 0,
                 vndfXSize: UInt32 = 0, vndfYSize: UInt32 = 0,
                 lumXSize: UInt32 = 0, lumYSize: UInt32 = 0,
+                rgbXSize: UInt32 = 0, rgbYSize: UInt32 = 0,
+                spectraXSize: UInt32 = 0, spectraYSize: UInt32 = 0,
                 nTheta: UInt32 = 0, nPhi: UInt32 = 0,
+                nWavelengths: UInt32 = 0, hasSpectra: UInt32 = 0,
                 isotropic: UInt32 = 0, phiStride: UInt32 = 0, thetaStride: UInt32 = 0,
                 pad0: UInt32 = 0) {
         self.ndfDataOffset = ndfDataOffset
@@ -412,6 +424,8 @@ public struct GPU_MeasuredBRDF {
         self.lumCondCDFOffset = lumCondCDFOffset
         self.lumMargCDFOffset = lumMargCDFOffset
         self.rgbDataOffset = rgbDataOffset
+        self.spectraDataOffset = spectraDataOffset
+        self.wavelengthsOffset = wavelengthsOffset
         self.thetaParamsOffset = thetaParamsOffset
         self.phiParamsOffset = phiParamsOffset
         self.ndfXSize = ndfXSize
@@ -420,8 +434,14 @@ public struct GPU_MeasuredBRDF {
         self.vndfYSize = vndfYSize
         self.lumXSize = lumXSize
         self.lumYSize = lumYSize
+        self.rgbXSize = rgbXSize
+        self.rgbYSize = rgbYSize
+        self.spectraXSize = spectraXSize
+        self.spectraYSize = spectraYSize
         self.nTheta = nTheta
         self.nPhi = nPhi
+        self.nWavelengths = nWavelengths
+        self.hasSpectra = hasSpectra
         self.isotropic = isotropic
         self.phiStride = phiStride
         self.thetaStride = thetaStride
@@ -441,12 +461,15 @@ public struct GPU_SPPMVisiblePoint {
     public var materialIndex: Int32
     public var valid: Int32
     public var uv: simd_float2
-    public var tau: simd_float3
-    public var pad0: Float
+    public var tau: simd_float4
     public var phi_x: Float
     public var phi_y: Float
     public var phi_z: Float
+    public var phi_w: Float
     public var mediumIndex: Int32
+    public var pad0: Int32
+    public var pad1: Int32
+    public var pad2: Int32
 
     public init() {
         self.position = .zero
@@ -461,11 +484,14 @@ public struct GPU_SPPMVisiblePoint {
         self.valid = 0
         self.uv = .zero
         self.tau = .zero
-        self.pad0 = 0
         self.phi_x = 0
         self.phi_y = 0
         self.phi_z = 0
+        self.phi_w = 0
         self.mediumIndex = -1
+        self.pad0 = 0
+        self.pad1 = 0
+        self.pad2 = 0
     }
 }
 
@@ -486,4 +512,3 @@ public struct GPU_SPPMListNode {
         self.nextNode = -1
     }
 }
-

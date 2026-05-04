@@ -53,6 +53,25 @@ public struct MeasuredBRDFBuilder {
         let rgbNorm = normalizeEvalOnly(data: bsdf.rgb, xSize: bsdf.rgbXSize, ySize: bsdf.rgbYSize, slices: rgbSlices)
         let rgbDataOffset = appendData(rgbNorm)
 
+        // --- Spectra (Dim=3, eval only) ---
+        // Spectral measured files are evaluated at render wavelengths on GPU.
+        let hasSpectra = !bsdf.spectra.isEmpty && !bsdf.wavelengths.isEmpty
+        let spectraDataOffset: UInt32
+        let wavelengthsOffset: UInt32
+        if hasSpectra {
+            let spectraSlices = bsdf.nPhi * bsdf.nTheta * bsdf.wavelengths.count
+            let spectraNorm = normalizeEvalOnly(
+                data: bsdf.spectra,
+                xSize: bsdf.spectraXSize,
+                ySize: bsdf.spectraYSize,
+                slices: spectraSlices)
+            spectraDataOffset = appendData(spectraNorm)
+            wavelengthsOffset = appendData(bsdf.wavelengths)
+        } else {
+            spectraDataOffset = 0
+            wavelengthsOffset = 0
+        }
+
         // --- Parameter values ---
         let thetaOffset = appendData(bsdf.thetaI)
         let phiOffset = appendData(bsdf.phiI)
@@ -84,6 +103,8 @@ public struct MeasuredBRDFBuilder {
             lumCondCDFOffset: lumCondOffset,
             lumMargCDFOffset: lumMargOffset,
             rgbDataOffset: rgbDataOffset,
+            spectraDataOffset: spectraDataOffset,
+            wavelengthsOffset: wavelengthsOffset,
             thetaParamsOffset: thetaOffset,
             phiParamsOffset: phiOffset,
             ndfXSize: UInt32(bsdf.ndfXSize),
@@ -92,8 +113,14 @@ public struct MeasuredBRDFBuilder {
             vndfYSize: UInt32(bsdf.vndfYSize),
             lumXSize: UInt32(bsdf.lumXSize),
             lumYSize: UInt32(bsdf.lumYSize),
+            rgbXSize: UInt32(bsdf.rgbXSize),
+            rgbYSize: UInt32(bsdf.rgbYSize),
+            spectraXSize: UInt32(bsdf.spectraXSize),
+            spectraYSize: UInt32(bsdf.spectraYSize),
             nTheta: UInt32(bsdf.nTheta),
             nPhi: UInt32(bsdf.nPhi),
+            nWavelengths: UInt32(bsdf.wavelengths.count),
+            hasSpectra: hasSpectra ? 1 : 0,
             isotropic: bsdf.isotropic ? 1 : 0,
             phiStride: phiStride,
             thetaStride: thetaStride,

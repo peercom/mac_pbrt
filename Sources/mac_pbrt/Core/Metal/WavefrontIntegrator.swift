@@ -257,6 +257,9 @@ public class WavefrontIntegrator: Integrator {
     var mediumBuffer: MTLBuffer?
     var mediumSlotCount: UInt32 = 0
     var initialCameraMediumIndex: Int32 = -1
+    var densityTextures3D: [MTLTexture] = []
+    var dummyDensityTexture3D: MTLTexture?
+    var majorantGridBuffer: MTLBuffer?
     
     struct MaterialCacheKey: Hashable {
         let matId: ObjectIdentifier
@@ -1226,7 +1229,7 @@ public class WavefrontIntegrator: Integrator {
             return targetIndex
         }
 
-        let cacheKey = imgTex.filename + ":linear"
+        let cacheKey = imgTex.filename + ":linear:\(imgTex.channelHint.rawValue)"
         if let existingTexIdx = textureMap[cacheKey] {
             return existingTexIdx
         }
@@ -1240,6 +1243,36 @@ public class WavefrontIntegrator: Integrator {
         } else {
             let url = URL(fileURLWithPath: imgTex.filename)
             do {
+                if imgTex.channelHint == .alpha {
+                    guard let image = decodeImageRGBA(url: url) else {
+                        print("Error loading GPU alpha texture \(imgTex.filename): could not decode image")
+                        return -1
+                    }
+                    let width = image.width
+                    let height = image.height
+                    let alphaBytes = UnsafeMutablePointer<UInt8>.allocate(capacity: width * height)
+                    defer { alphaBytes.deallocate() }
+                    for y in 0..<height {
+                        for x in 0..<width {
+                            let src = y * image.bytesPerRow + x * 4
+                            let dstY = height - 1 - y
+                            alphaBytes[dstY * width + x] = image.data[src + 3]
+                        }
+                    }
+                    let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm, width: width, height: height, mipmapped: false)
+                    desc.usage = .shaderRead
+                    desc.storageMode = .shared
+                    guard let alphaTex = self.context.device.makeTexture(descriptor: desc) else { return -1 }
+                    let region = MTLRegionMake2D(0, 0, width, height)
+                    alphaTex.replace(region: region, mipmapLevel: 0, withBytes: alphaBytes, bytesPerRow: width)
+                    GlobalMetalTextureCache.shared.insert(alphaTex, forKey: cacheKey)
+                    let idx = Int32(textures.count)
+                    textures.append(alphaTex)
+                    textureMap[cacheKey] = idx
+                    MemoryTracker.shared.track("MTLTexture.alpha", bytes: width * height)
+                    print("GPU Alpha Texture loaded: \(imgTex.filename)")
+                    return idx
+                }
                 let options: [MTKTextureLoader.Option: Any] = [
                     .generateMipmaps: true,
                     .SRGB: false,
@@ -1539,7 +1572,7 @@ public class WavefrontIntegrator: Integrator {
             let mfpColor = evaluateOrDefault(sss.mfp, si: dummySI) * sss.scale
             let etaVal = evaluateFloatOrDefault(sss.eta, si: dummySI, defaultValue: 1.33)
             let transportAlbedo = computeTransportAlbedo(reflectance: reflColor, mfp: mfpColor, eta: etaVal)
-            albedoColor = simd_float3(1.0, 1.0, 1.0) // Perfect white diffuse bottom reflector
+            albedoColor = reflColor
             var ur = evaluateFloatOrDefault(sss.uRoughness, si: dummySI, defaultValue: 0.1)
             var vr = evaluateFloatOrDefault(sss.vRoughness, si: dummySI, defaultValue: 0.1)
             if sss.remapRoughness {
@@ -1549,12 +1582,16 @@ public class WavefrontIntegrator: Integrator {
             roughness = simd_float2(ur, vr)
             eta = simd_float3(etaVal, etaVal, etaVal)
             k = simd_float3(1.0, 1.0, 1.0)
+            let meanMfp = max(0.02, min(4.0, (mfpColor.x + mfpColor.y + mfpColor.z) / 3.0))
+            let meanTransportAlbedo = max(0.0, min(0.999, (transportAlbedo.x + transportAlbedo.y + transportAlbedo.z) / 3.0))
+            let scatteringDepth = Int32(max(4, min(16, Int(ceil(4.0 + meanMfp * 3.0 + meanTransportAlbedo * 4.0)))))
+            let scatteringSamples = Int32(max(2, min(8, Int(ceil(2.0 + meanMfp + meanTransportAlbedo * 3.0)))))
             gpuMaterials.append(
                 GPU_Material(
                     albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex,
                     roughness: roughness, eta: eta, k: k, emission: emission,
-                    sigmaA: transportAlbedo, betaM: 1.0, betaN: 0,
-                    hairEta: 10, alpha: 1,
+                    sigmaA: transportAlbedo, betaM: meanMfp, betaN: 0,
+                    hairEta: Float(scatteringDepth), alpha: Float(scatteringSamples),
                     bumpTexIndex: bumpTexIndex, bumpScale: bumpScale, alphaTexIndex: alphaTexIdx,
                     texUScale: texUScale, texVScale: texVScale,
                     texScaleR: texScaleRGB.x, texScaleG: texScaleRGB.y, texScaleB: texScaleRGB.z))
@@ -1635,6 +1672,10 @@ public class WavefrontIntegrator: Integrator {
             h.lumCondCDFOffset += baseOffset
             h.lumMargCDFOffset += baseOffset
             h.rgbDataOffset += baseOffset
+            if h.hasSpectra != 0 {
+                h.spectraDataOffset += baseOffset
+                h.wavelengthsOffset += baseOffset
+            }
             h.thetaParamsOffset += baseOffset
             h.phiParamsOffset += baseOffset
             headers.append(h)
@@ -1711,7 +1752,7 @@ public class WavefrontIntegrator: Integrator {
     }
 
     /// Cached instance data for a processed prototype (accel + metadata, without transform).
-    typealias PrototypeInstanceEntry = (accel: MTLAccelerationStructure, vertexOffset: UInt32, indexOffset: UInt32, indexCount: UInt32, materialIndex: Int32, insideMediumIndex: Int32, outsideMediumIndex: Int32, areaLightTwoSided: Bool)
+    typealias PrototypeInstanceEntry = (accel: MTLAccelerationStructure, transform: Transform, vertexOffset: UInt32, indexOffset: UInt32, indexCount: UInt32, materialIndex: Int32, insideMediumIndex: Int32, outsideMediumIndex: Int32, areaLightTwoSided: Bool)
 
     func collectPrimitives(primitive: Primitive,
                                    allVertices: inout [Point3f],
@@ -1751,25 +1792,24 @@ public class WavefrontIntegrator: Integrator {
             if let cachedEntries = prototypeCache[protoId] {
                 // Reuse previously processed prototype — just add new instances with this transform
                 for entry in cachedEntries {
-                    instances.append((accel: entry.accel, transform: composedTransform, vertexOffset: entry.vertexOffset, indexOffset: entry.indexOffset, indexCount: entry.indexCount, materialIndex: entry.materialIndex, insideMediumIndex: entry.insideMediumIndex, outsideMediumIndex: entry.outsideMediumIndex, areaLightTwoSided: entry.areaLightTwoSided))
+                    instances.append((accel: entry.accel, transform: composedTransform * entry.transform, vertexOffset: entry.vertexOffset, indexOffset: entry.indexOffset, indexCount: entry.indexCount, materialIndex: entry.materialIndex, insideMediumIndex: entry.insideMediumIndex, outsideMediumIndex: entry.outsideMediumIndex, areaLightTwoSided: entry.areaLightTwoSided))
                 }
             } else if allVertices.count > maxVertices {
                 // Budget exceeded — skip this prototype to prevent OOM
                 print("[Instance] SKIPPING prototype \(protoId) — vertex budget exceeded (\(allVertices.count)/\(maxVertices))")
                 prototypeCache[protoId] = []  // Cache empty so future refs are also skipped
             } else {
-                // First time seeing this prototype — process it and cache the resulting entries
-                let instancesBefore = instances.count
+                // First time seeing this prototype — process it in local prototype space and cache the resulting entries
                 let vertsBefore = allVertices.count
                 let texsBefore = textures.count
-                collectPrimitives(primitive: instance.prototype, allVertices: &allVertices, allNormals: &allNormals, allIndices: &allIndices, allUVs: &allUVs, gpuMaterials: &gpuMaterials, materialMap: &materialMap, mediumNameToSlot: mediumNameToSlot, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader, instances: &instances, instanceTransform: composedTransform, prototypeCache: &prototypeCache)
-                let instancesAfter = instances.count
+                var localInstances: [(accel: MTLAccelerationStructure, transform: Transform, vertexOffset: UInt32, indexOffset: UInt32, indexCount: UInt32, materialIndex: Int32, insideMediumIndex: Int32, outsideMediumIndex: Int32, areaLightTwoSided: Bool)] = []
+                collectPrimitives(primitive: instance.prototype, allVertices: &allVertices, allNormals: &allNormals, allIndices: &allIndices, allUVs: &allUVs, gpuMaterials: &gpuMaterials, materialMap: &materialMap, mediumNameToSlot: mediumNameToSlot, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader, instances: &localInstances, instanceTransform: Transform(), prototypeCache: &prototypeCache)
 
-                // Cache the entries that were added (store without transform — transform is per-instance)
                 var cached: [PrototypeInstanceEntry] = []
-                for i in instancesBefore..<instancesAfter {
-                    let inst = instances[i]
-                    cached.append((accel: inst.accel, vertexOffset: inst.vertexOffset, indexOffset: inst.indexOffset, indexCount: inst.indexCount, materialIndex: inst.materialIndex, insideMediumIndex: inst.insideMediumIndex, outsideMediumIndex: inst.outsideMediumIndex, areaLightTwoSided: inst.areaLightTwoSided))
+                cached.reserveCapacity(localInstances.count)
+                for inst in localInstances {
+                    cached.append((accel: inst.accel, transform: inst.transform, vertexOffset: inst.vertexOffset, indexOffset: inst.indexOffset, indexCount: inst.indexCount, materialIndex: inst.materialIndex, insideMediumIndex: inst.insideMediumIndex, outsideMediumIndex: inst.outsideMediumIndex, areaLightTwoSided: inst.areaLightTwoSided))
+                    instances.append((accel: inst.accel, transform: composedTransform * inst.transform, vertexOffset: inst.vertexOffset, indexOffset: inst.indexOffset, indexCount: inst.indexCount, materialIndex: inst.materialIndex, insideMediumIndex: inst.insideMediumIndex, outsideMediumIndex: inst.outsideMediumIndex, areaLightTwoSided: inst.areaLightTwoSided))
                 }
                 prototypeCache[protoId] = cached
                 let addedVerts = allVertices.count - vertsBefore
@@ -2098,6 +2138,8 @@ public class WavefrontIntegrator: Integrator {
         dummyDensityTexture.replace(region: MTLRegion(origin: MTLOrigin(), size: MTLSize(width: 1, height: 1, depth: 1)),
                                      mipmapLevel: 0, slice: 0, withBytes: &zero,
                                      bytesPerRow: MemoryLayout<Float>.stride, bytesPerImage: MemoryLayout<Float>.stride)
+        self.densityTextures3D = densityTextures
+        self.dummyDensityTexture3D = dummyDensityTexture
 
         var mediumSlotCount = UInt32(gpuMedia.count)
         self.initialCameraMediumIndex = -1
@@ -2860,6 +2902,7 @@ public class WavefrontIntegrator: Integrator {
         guard let majorantGridBuffer = context.device.makeBuffer(bytes: majorantUpload, length: majBufSize, options: .storageModeShared) else {
             print("[RENDER GUARD] Majorant grid buffer alloc failed!"); return
         }
+        self.majorantGridBuffer = majorantGridBuffer
         MemoryTracker.shared.track("MTLBuffer.majorantGrid", bytes: majBufSize)
         if !allMajorantData.isEmpty {
             print("[MajorantGrid] Buffer: \(allMajorantData.count) floats (\(allMajorantData.count * 4) bytes)")
