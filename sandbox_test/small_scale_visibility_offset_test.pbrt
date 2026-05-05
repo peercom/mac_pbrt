@@ -1,0 +1,24 @@
+Film "rgb" "integer xresolution" [32] "integer yresolution" [32] "string filename" ["small_scale_visibility_offset_test.png"]
+Sampler "independent" "integer pixelsamples" [1]
+Integrator "simplepath" "integer maxdepth" [1] "bool samplelights" ["true"] "bool samplebsdf" ["false"]
+Camera "perspective" "float fov" [35]
+LookAt 0 0.008 0.06  0 0.004 0  0 1 0
+
+WorldBegin
+  AttributeBegin
+    Translate 0 0.012 0
+    AreaLightSource "diffuse" "rgb L" [20 20 20]
+    Shape "trianglemesh"
+      "point3 P" [-0.006 0 0.006  0.006 0 0.006  0.006 0 -0.006  -0.006 0 -0.006]
+      "integer indices" [0 2 1  0 3 2]
+      "point2 uv" [0 0  1 0  1 1  0 1]
+  AttributeEnd
+
+  AttributeBegin
+    Material "matte" "rgb Kd" [0.65 0.65 0.65]
+    Shape "trianglemesh"
+      "point3 P" [-0.02 0 0.02  0.02 0 0.02  0.02 0 -0.02  -0.02 0 -0.02]
+      "integer indices" [0 1 2  0 2 3]
+      "point2 uv" [0 0  1 0  1 1  0 1]
+  AttributeEnd
+WorldEnd

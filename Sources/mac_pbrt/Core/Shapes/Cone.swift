@@ -28,7 +28,8 @@ public struct Cone: Shape {
     }
     
     public func area() -> Float {
-        return radius * sqrt(height * height + radius * radius) * phiMax / 2.0
+        let area = tessellatedSurfaceArea()
+        return area > 0 ? area : radius * sqrt(height * height + radius * radius) * phiMax / 2.0
     }
     
     public func intersect(ray r: Ray) -> (tHit: Float, si: SurfaceInteraction)? {
@@ -118,8 +119,14 @@ public struct Cone: Shape {
         return (tShapeHit, si)
     }
     
-    public func sample(u: (x: Float, y: Float)) -> (Interaction, Float) { return (Interaction(p: Point3f(0,0,0), n: Normal3f(0,0,0), wo: Vector3f(0,0,0), time: 0), 0) }
-    public func pdf(interaction: Interaction) -> Float { return 0 }
+    public func sample(u: (x: Float, y: Float)) -> (Interaction, Float) {
+        return sampleTessellatedSurface(u: u)
+    }
+
+    public func pdf(interaction: Interaction) -> Float {
+        let area = tessellatedSurfaceArea()
+        return area > 0 ? 1.0 / area : 0
+    }
     
     public func tesselate() -> TriangleMesh {
         let nPhi = 32

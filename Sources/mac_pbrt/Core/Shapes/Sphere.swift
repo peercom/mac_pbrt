@@ -17,9 +17,11 @@ public struct Sphere: Shape {
         self.reverseOrientation = reverseOrientation
         self.transformSwapsHandedness = objectToWorld.swapsHandedness
         self.radius = radius
-        self.zMin = zMin
-        self.zMax = zMax
-        self.phiMax = phiMax
+        let z0 = max(-radius, min(radius, min(zMin, zMax)))
+        let z1 = max(-radius, min(radius, max(zMin, zMax)))
+        self.zMin = z0
+        self.zMax = z1
+        self.phiMax = max(0, min(360, phiMax)) * .pi / 180.0
     }
 
     public func bounds() -> Bounds3f {
@@ -33,16 +35,23 @@ public struct Sphere: Shape {
     }
     
     public func sample(u: (x: Float, y: Float)) -> (Interaction, Float) {
-        let z = 1.0 - 2.0 * u.x
-        let r = sqrt(max(0, 1.0 - z * z))
-        let phi = 2.0 * Float.pi * u.y
-        let pObj = Point3f(radius * r * cos(phi), radius * r * sin(phi), radius * z)
+        let z = zMin + (zMax - zMin) * max(0.0, min(1.0, u.x))
+        let r = sqrt(max(0, radius * radius - z * z))
+        let phi = phiMax * max(0.0, min(1.0, u.y))
+        let pObj = Point3f(r * cos(phi), r * sin(phi), z)
         let nObj = Normal3f(pObj.x, pObj.y, pObj.z).normalized()
+        let theta = acos(max(-1, min(1, z / radius)))
+        let thetaMin = acos(max(-1, min(1, zMin / radius)))
+        let thetaMax = acos(max(-1, min(1, zMax / radius)))
+        let uv = (
+            u: phiMax > 0 ? phi / phiMax : 0,
+            v: thetaMax != thetaMin ? (theta - thetaMin) / (thetaMax - thetaMin) : 0
+        )
         let pWorld = objectToWorld.apply(pObj)
         var nWorld = objectToWorld.apply(nObj).normalized()
         if reverseOrientation != transformSwapsHandedness { nWorld = -nWorld }
         
-        let it = Interaction(p: pWorld, n: nWorld, wo: Vector3f(0, 0, 0), time: 0)
+        let it = Interaction(p: pWorld, n: nWorld, wo: Vector3f(0, 0, 0), time: 0, uv: uv)
         let pdfVal = 1.0 / area()
         return (it, pdfVal)
     }
@@ -73,13 +82,35 @@ public struct Sphere: Shape {
         }
 
         // Compute sphere hit position and phi
-        let pHit = ray.at(tShapeHit)
+        var pHit = ray.at(tShapeHit)
+        let refineScale = radius / Vector3f(pHit.x, pHit.y, pHit.z).length
+        pHit = Point3f(pHit.x * refineScale, pHit.y * refineScale, pHit.z * refineScale)
+        if pHit.x == 0 && pHit.y == 0 { pHit.x = 1e-5 * radius }
+        var phi = atan2(pHit.y, pHit.x)
+        if phi < 0 { phi += 2 * .pi }
+
+        if (zMin > -radius && pHit.z < zMin) ||
+            (zMax < radius && pHit.z > zMax) || phi > phiMax {
+            if tShapeHit == t1 || t1 > ray.tMax { return nil }
+            tShapeHit = t1
+            pHit = ray.at(tShapeHit)
+            let refineScale = radius / Vector3f(pHit.x, pHit.y, pHit.z).length
+            pHit = Point3f(pHit.x * refineScale, pHit.y * refineScale, pHit.z * refineScale)
+            if pHit.x == 0 && pHit.y == 0 { pHit.x = 1e-5 * radius }
+            phi = atan2(pHit.y, pHit.x)
+            if phi < 0 { phi += 2 * .pi }
+            if (zMin > -radius && pHit.z < zMin) ||
+                (zMax < radius && pHit.z > zMax) || phi > phiMax {
+                return nil
+            }
+        }
         
         // Compute (u, v) and partial derivatives
-        let phi = atan2(pHit.y, pHit.x)
         let theta = acos(max(-1, min(1, pHit.z / radius)))
-        let u = phi / phiMax
-        let v = (theta - (acos(zMax / radius))) / (acos(zMin / radius) - acos(zMax / radius))
+        let thetaMin = acos(max(-1, min(1, zMin / radius)))
+        let thetaMax = acos(max(-1, min(1, zMax / radius)))
+        let u = phiMax > 0 ? phi / phiMax : 0
+        let v = thetaMax != thetaMin ? (theta - thetaMin) / (thetaMax - thetaMin) : 0
         
         // Compute surface normal in world space
         let n = Normal3f(pHit.x, pHit.y, pHit.z).normalized()
@@ -92,7 +123,7 @@ public struct Sphere: Shape {
             wo: -r.d,
             uv: (u, v),
             dpdu: Vector3f(-phiMax * pHit.y, phiMax * pHit.x, 0),
-            dpdv: Vector3f(pHit.z * cos(phi), pHit.z * sin(phi), -radius * sin(theta)),
+            dpdv: Vector3f(pHit.z * cos(phi), pHit.z * sin(phi), -radius * sin(theta)) * (thetaMax - thetaMin),
             dndu: Normal3f(0, 0, 0),
             dndv: Normal3f(0, 0, 0),
             time: r.time
@@ -122,11 +153,13 @@ public struct Sphere: Shape {
         var uv: [(u: Float, v: Float)] = []
         
         for i in 0...nTheta {
-            let theta = Float.pi * Float(i) / Float(nTheta)
+            let thetaMin = acos(max(-1, min(1, zMin / radius)))
+            let thetaMax = acos(max(-1, min(1, zMax / radius)))
+            let theta = thetaMin + (thetaMax - thetaMin) * Float(i) / Float(nTheta)
             let cosTheta = cos(theta)
             let sinTheta = sin(theta)
             for j in 0...nPhi {
-                let phi = 2.0 * Float.pi * Float(j) / Float(nPhi)
+                let phi = phiMax * Float(j) / Float(nPhi)
                 let cosPhi = cos(phi)
                 let sinPhi = sin(phi)
                 

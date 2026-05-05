@@ -226,6 +226,15 @@ public class SceneBuilder {
         return prototype
     }
 
+    public func addObjectInstance(named name: String, instanceToWorld: Transform) -> Bool {
+        guard let prototype = instancePrototype(named: name) else {
+            return false
+        }
+        primitives.append(InstancePrimitive(prototype: prototype, instanceToWorld: instanceToWorld))
+        appendInstancedAreaLights(for: prototype, instanceToWorld: instanceToWorld)
+        return true
+    }
+
     private func paramValue(_ name: String, params: [String: Any]) -> Any? {
         let lower = name.lowercased()
         if let v = params[name] { return v }
@@ -1015,14 +1024,17 @@ public class SceneBuilder {
         switch type {
         case "sphere":
             let radius = (params["radius"] as? Float) ?? 1.0
+            let zMin = (params["zmin"] as? Float) ?? -radius
+            let zMax = (params["zmax"] as? Float) ?? radius
+            let phiMax = (params["phimax"] as? Float) ?? 360.0
             shape = Sphere(
                 objectToWorld: currentTransform,
                 worldToObject: currentTransform.inverse(),
                 reverseOrientation: state.graphicsState.reverseOrientation,
                 radius: radius,
-                zMin: -radius,
-                zMax: radius,
-                phiMax: 360
+                zMin: zMin,
+                zMax: zMax,
+                phiMax: phiMax
             )
         case "cylinder":
             let radius = (params["radius"] as? Float) ?? 1.0
@@ -1166,11 +1178,12 @@ public class SceneBuilder {
 
             var areaEmission: Spectrumf? = nil
             var areaTwoSided = false
+            var areaEmissionInfo: AreaLightEmissionInfo? = nil
             if let lightParams = state.graphicsState.currentAreaLight {
                 let area = (lightParams["power"] != nil) ? meshArea(mesh, transform: currentTransform) : Float(0)
-                let (L, ts) = areaLightEmission(params: lightParams, shapeArea: area)!
-                areaEmission = L
-                areaTwoSided = ts
+                areaEmissionInfo = areaLightEmission(params: lightParams, shapeArea: area)
+                areaEmission = areaEmissionInfo?.L
+                areaTwoSided = areaEmissionInfo?.twoSided ?? false
             }
 
             let meshPrim = MeshPrimitive(mesh: mesh,
@@ -1178,13 +1191,17 @@ public class SceneBuilder {
                                          objectToWorld: currentTransform,
                                          worldToObject: currentTransform.inverse(),
                                          areaLightEmission: areaEmission,
-                                         areaLightTwoSided: areaTwoSided)
+                                         areaLightTwoSided: areaTwoSided,
+                                         areaLightEmissionImage: areaEmissionInfo?.image,
+                                         areaLightImageScale: areaEmissionInfo?.imageScale)
             if activeInstanceName == nil {
                 appendTriangleAreaLights(for: mesh,
                                          objectToWorld: currentTransform,
                                          worldToObject: currentTransform.inverse(),
                                          emission: areaEmission,
-                                         twoSided: areaTwoSided)
+                                         twoSided: areaTwoSided,
+                                         emissionImage: areaEmissionInfo?.image,
+                                         imageScale: areaEmissionInfo?.imageScale)
             }
 
             if let activeInstance = activeInstanceName {
@@ -1255,11 +1272,12 @@ public class SceneBuilder {
                 
                 var areaEmission: Spectrumf? = nil
                 var areaTwoSided = false
+                var areaEmissionInfo: AreaLightEmissionInfo? = nil
                 if let lightParams = state.graphicsState.currentAreaLight {
                     let area = (lightParams["power"] != nil) ? meshArea(mesh, transform: currentTransform) : Float(0)
-                    let (L, ts) = areaLightEmission(params: lightParams, shapeArea: area)!
-                    areaEmission = L
-                    areaTwoSided = ts
+                    areaEmissionInfo = areaLightEmission(params: lightParams, shapeArea: area)
+                    areaEmission = areaEmissionInfo?.L
+                    areaTwoSided = areaEmissionInfo?.twoSided ?? false
                 }
 
                 let meshPrim = MeshPrimitive(mesh: mesh,
@@ -1267,13 +1285,17 @@ public class SceneBuilder {
                                              objectToWorld: currentTransform,
                                              worldToObject: currentTransform.inverse(),
                                              areaLightEmission: areaEmission,
-                                             areaLightTwoSided: areaTwoSided)
+                                             areaLightTwoSided: areaTwoSided,
+                                             areaLightEmissionImage: areaEmissionInfo?.image,
+                                             areaLightImageScale: areaEmissionInfo?.imageScale)
                 if activeInstanceName == nil {
                     appendTriangleAreaLights(for: mesh,
                                              objectToWorld: currentTransform,
                                              worldToObject: currentTransform.inverse(),
                                              emission: areaEmission,
-                                             twoSided: areaTwoSided)
+                                             twoSided: areaTwoSided,
+                                             emissionImage: areaEmissionInfo?.image,
+                                             imageScale: areaEmissionInfo?.imageScale)
                 }
                 
                 if let activeInstance = activeInstanceName {
@@ -1327,11 +1349,12 @@ public class SceneBuilder {
 
             var areaEmission: Spectrumf? = nil
             var areaTwoSided = false
+            var areaEmissionInfo: AreaLightEmissionInfo? = nil
             if let lightParams = state.graphicsState.currentAreaLight {
                 let area = (lightParams["power"] != nil) ? meshArea(mesh, transform: currentTransform) : Float(0)
-                let (L, ts) = areaLightEmission(params: lightParams, shapeArea: area)!
-                areaEmission = L
-                areaTwoSided = ts
+                areaEmissionInfo = areaLightEmission(params: lightParams, shapeArea: area)
+                areaEmission = areaEmissionInfo?.L
+                areaTwoSided = areaEmissionInfo?.twoSided ?? false
             }
             let meshPrim = MeshPrimitive(mesh: mesh,
                                          material: material,
@@ -1340,13 +1363,17 @@ public class SceneBuilder {
                                          insideMedium: state.graphicsState.currentInsideMedium,
                                          outsideMedium: state.graphicsState.currentOutsideMedium,
                                          areaLightEmission: areaEmission,
-                                         areaLightTwoSided: areaTwoSided)
+                                         areaLightTwoSided: areaTwoSided,
+                                         areaLightEmissionImage: areaEmissionInfo?.image,
+                                         areaLightImageScale: areaEmissionInfo?.imageScale)
             if activeInstanceName == nil {
                 appendTriangleAreaLights(for: mesh,
                                          objectToWorld: currentTransform,
                                          worldToObject: currentTransform.inverse(),
                                          emission: areaEmission,
-                                         twoSided: areaTwoSided)
+                                         twoSided: areaTwoSided,
+                                         emissionImage: areaEmissionInfo?.image,
+                                         imageScale: areaEmissionInfo?.imageScale)
             }
             
             if let activeInstance = activeInstanceName {
@@ -1383,11 +1410,12 @@ public class SceneBuilder {
 
             var areaEmission: Spectrumf? = nil
             var areaTwoSided = false
+            var areaEmissionInfo: AreaLightEmissionInfo? = nil
             if let lightParams = state.graphicsState.currentAreaLight {
                 let area = (lightParams["power"] != nil) ? meshArea(mesh, transform: currentTransform) : Float(0)
-                let (L, ts) = areaLightEmission(params: lightParams, shapeArea: area)!
-                areaEmission = L
-                areaTwoSided = ts
+                areaEmissionInfo = areaLightEmission(params: lightParams, shapeArea: area)
+                areaEmission = areaEmissionInfo?.L
+                areaTwoSided = areaEmissionInfo?.twoSided ?? false
             }
 
             let meshPrim = MeshPrimitive(mesh: mesh,
@@ -1395,13 +1423,17 @@ public class SceneBuilder {
                                          objectToWorld: currentTransform,
                                          worldToObject: currentTransform.inverse(),
                                          areaLightEmission: areaEmission,
-                                         areaLightTwoSided: areaTwoSided)
+                                         areaLightTwoSided: areaTwoSided,
+                                         areaLightEmissionImage: areaEmissionInfo?.image,
+                                         areaLightImageScale: areaEmissionInfo?.imageScale)
             if activeInstanceName == nil {
                 appendTriangleAreaLights(for: mesh,
                                          objectToWorld: currentTransform,
                                          worldToObject: currentTransform.inverse(),
                                          emission: areaEmission,
-                                         twoSided: areaTwoSided)
+                                         twoSided: areaTwoSided,
+                                         emissionImage: areaEmissionInfo?.image,
+                                         imageScale: areaEmissionInfo?.imageScale)
             }
 
             if let activeInstance = activeInstanceName {
@@ -1426,11 +1458,12 @@ public class SceneBuilder {
 
             var areaEmission: Spectrumf? = nil
             var areaTwoSided = false
+            var areaEmissionInfo: AreaLightEmissionInfo? = nil
             if let lightParams = state.graphicsState.currentAreaLight {
                 let area = (lightParams["power"] != nil) ? meshArea(mesh, transform: currentTransform) : Float(0)
-                let (L, ts) = areaLightEmission(params: lightParams, shapeArea: area)!
-                areaEmission = L
-                areaTwoSided = ts
+                areaEmissionInfo = areaLightEmission(params: lightParams, shapeArea: area)
+                areaEmission = areaEmissionInfo?.L
+                areaTwoSided = areaEmissionInfo?.twoSided ?? false
             }
 
             let meshPrim = MeshPrimitive(mesh: mesh,
@@ -1438,13 +1471,17 @@ public class SceneBuilder {
                                          objectToWorld: currentTransform,
                                          worldToObject: currentTransform.inverse(),
                                          areaLightEmission: areaEmission,
-                                         areaLightTwoSided: areaTwoSided)
+                                         areaLightTwoSided: areaTwoSided,
+                                         areaLightEmissionImage: areaEmissionInfo?.image,
+                                         areaLightImageScale: areaEmissionInfo?.imageScale)
             if activeInstanceName == nil {
                 appendTriangleAreaLights(for: mesh,
                                          objectToWorld: currentTransform,
                                          worldToObject: currentTransform.inverse(),
                                          emission: areaEmission,
-                                         twoSided: areaTwoSided)
+                                         twoSided: areaTwoSided,
+                                         emissionImage: areaEmissionInfo?.image,
+                                         imageScale: areaEmissionInfo?.imageScale)
             }
 
             if let activeInstance = activeInstanceName {
@@ -1467,11 +1504,17 @@ public class SceneBuilder {
             
             var areaLight: AreaLight?
             if let lightParams = state.graphicsState.currentAreaLight {
-                let (L, twoSided) = areaLightEmission(params: lightParams, shapeArea: s.area())!
-                let light = DiffuseAreaLight(Lemit: L, shape: s, twoSided: twoSided)
+                let emission = areaLightEmission(params: lightParams, shapeArea: s.area())!
+                let light = DiffuseAreaLight(Lemit: emission.L,
+                                             shape: s,
+                                             twoSided: emission.twoSided,
+                                             emissionImage: emission.image,
+                                             imageScale: emission.imageScale)
                 areaLight = light
-                if verboseParseLogging { print("DEBUG: Attached AreaLight to shape '\(type)' with normalized L=\(L)") }
-                lights.append(light)
+                if verboseParseLogging { print("DEBUG: Attached AreaLight to shape '\(type)' with normalized L=\(emission.L)") }
+                if activeInstanceName == nil {
+                    lights.append(light)
+                }
             }
             
             if verboseParseLogging { print("Finished Parsing shape: \(type)") }
@@ -1525,7 +1568,9 @@ public class SceneBuilder {
                                           objectToWorld: Transform,
                                           worldToObject: Transform,
                                           emission: Spectrumf?,
-                                          twoSided: Bool) {
+                                          twoSided: Bool,
+                                          emissionImage: DiffuseAreaLightImage? = nil,
+                                          imageScale: Spectrumf? = nil) {
         guard let emission, !emission.isBlack() else { return }
         for triangleIndex in 0..<mesh.nTriangles {
             let triangle = Triangle(objectToWorld: objectToWorld,
@@ -1533,7 +1578,55 @@ public class SceneBuilder {
                                     reverseOrientation: false,
                                     mesh: mesh,
                                     triangleIndex: triangleIndex)
-            lights.append(DiffuseAreaLight(Lemit: emission, shape: triangle, twoSided: twoSided))
+            lights.append(DiffuseAreaLight(Lemit: emission,
+                                           shape: triangle,
+                                           twoSided: twoSided,
+                                           emissionImage: emissionImage,
+                                           imageScale: imageScale))
+        }
+    }
+
+    func appendInstancedAreaLights(for primitive: Primitive, instanceToWorld: Transform) {
+        if let meshPrim = primitive as? MeshPrimitive {
+            guard let emission = meshPrim.areaLightEmission, !emission.isBlack() else { return }
+            appendTriangleAreaLights(for: meshPrim.mesh,
+                                     objectToWorld: instanceToWorld * meshPrim.objectToWorld,
+                                     worldToObject: meshPrim.worldToObject * instanceToWorld.inverse(),
+                                     emission: emission,
+                                     twoSided: meshPrim.areaLightTwoSided,
+                                     emissionImage: meshPrim.areaLightEmissionImage,
+                                     imageScale: meshPrim.areaLightImageScale)
+            return
+        }
+
+        if let geo = primitive as? GeometricPrimitive,
+           let areaLight = geo.areaLight as? DiffuseAreaLight {
+            let shape = TransformedShape(shape: areaLight.shape, transform: instanceToWorld)
+            lights.append(DiffuseAreaLight(Lemit: areaLight.Lemit,
+                                           shape: shape,
+                                           twoSided: areaLight.twoSided,
+                                           emissionImage: areaLight.emissionImage,
+                                           imageScale: areaLight.imageScale))
+            return
+        }
+
+        if let aggregate = primitive as? SimpleAggregate {
+            for child in aggregate.primitives {
+                appendInstancedAreaLights(for: child, instanceToWorld: instanceToWorld)
+            }
+            return
+        }
+
+        if let bvh = primitive as? BVHAccel {
+            for child in bvh.primitives {
+                appendInstancedAreaLights(for: child, instanceToWorld: instanceToWorld)
+            }
+            return
+        }
+
+        if let nested = primitive as? InstancePrimitive {
+            appendInstancedAreaLights(for: nested.prototype,
+                                      instanceToWorld: instanceToWorld * nested.instanceToWorld)
         }
     }
 
@@ -1719,14 +1812,23 @@ public class SceneBuilder {
         }
     }
 
+    private struct AreaLightEmissionInfo {
+        let L: Spectrumf
+        let twoSided: Bool
+        let image: DiffuseAreaLightImage?
+        let imageScale: Spectrumf?
+    }
+
     /// Compute area light emission from params, with optional power specification.
     /// pbrt-v4: L = power / (area * π) for one-sided, L = power / (area * 2π) for two-sided.
-    /// If PBRT's image emission form is used, this stores its average RGB emission;
-    /// per-UV area light texture lookup is not yet represented in the compact light payloads.
-    private func areaLightEmission(params: [String: Any], shapeArea: Float) -> (L: Spectrumf, twoSided: Bool)? {
+    /// If PBRT's image emission form is used, L stores its average RGB emission for
+    /// compact light payloads while decoded image data is retained for UV-aware CPU
+    /// sampling and GPU emissive-triangle setup.
+    private func areaLightEmission(params: [String: Any], shapeArea: Float) -> AreaLightEmissionInfo? {
         let scale = (params["scale"] as? Float) ?? 1.0
         let twoSided = (params["twosided"] as? Bool) ?? false
-        let imageAverage = averageAreaLightImageRGB(params: params)
+        let image = areaLightImage(params: params)
+        let imageAverage = image.map { averageAreaLightImageRGB(image: $0) }
         var L: Spectrumf
         var imageAverageY: Float? = nil
         if let imageAverage {
@@ -1743,14 +1845,27 @@ public class SceneBuilder {
         } else {
             L = L * lightScale(params: params, paramName: "L", scale: scale)
         }
-        return (L, twoSided)
+        let imageScale: Spectrumf?
+        if let imageAverage, image != nil {
+            let sx = abs(imageAverage.x) > 1e-8 ? L.values[0] / imageAverage.x : 0
+            let sy = abs(imageAverage.y) > 1e-8 ? L.values[1] / imageAverage.y : sx
+            let sz = abs(imageAverage.z) > 1e-8 ? L.values[2] / imageAverage.z : sx
+            imageScale = Spectrumf(values: [sx, sy, sz, 1.0])
+        } else {
+            imageScale = nil
+        }
+        return AreaLightEmissionInfo(L: L, twoSided: twoSided, image: image, imageScale: imageScale)
     }
 
-    private func averageAreaLightImageRGB(params: [String: Any]) -> simd_float3? {
+    private func areaLightImage(params: [String: Any]) -> DiffuseAreaLightImage? {
         let filename = resolveLightTextureFilename(params: params)
         guard let image = loadLightImageRGB(filename: filename), !image.pixels.isEmpty else {
             return nil
         }
+        return DiffuseAreaLightImage(width: image.width, height: image.height, pixels: image.pixels)
+    }
+
+    private func averageAreaLightImageRGB(image: DiffuseAreaLightImage) -> simd_float3 {
         let sum = image.pixels.reduce(simd_float3.zero, +)
         return sum / Float(image.pixels.count)
     }

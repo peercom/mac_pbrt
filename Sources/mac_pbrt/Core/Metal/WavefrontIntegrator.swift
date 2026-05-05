@@ -1798,8 +1798,14 @@ public class WavefrontIntegrator: Integrator {
         return result
     }
 
+    private struct AreaLightImagePayload {
+        let image: DiffuseAreaLightImage
+        let imageScale: Spectrumf
+    }
+
     /// Cached instance data for a processed prototype (accel + metadata, without transform).
-    typealias PrototypeInstanceEntry = (accel: MTLAccelerationStructure, transform: Transform, vertexOffset: UInt32, indexOffset: UInt32, indexCount: UInt32, materialIndex: Int32, insideMediumIndex: Int32, outsideMediumIndex: Int32, areaLightTwoSided: Bool)
+    private typealias PrimitiveInstanceEntry = (accel: MTLAccelerationStructure, transform: Transform, vertexOffset: UInt32, indexOffset: UInt32, indexCount: UInt32, materialIndex: Int32, insideMediumIndex: Int32, outsideMediumIndex: Int32, areaLightTwoSided: Bool, areaLightImage: AreaLightImagePayload?)
+    private typealias PrototypeInstanceEntry = PrimitiveInstanceEntry
 
     private struct CurveBatchKey {
         let materialId: ObjectIdentifier?
@@ -1826,7 +1832,7 @@ public class WavefrontIntegrator: Integrator {
                                  textures: inout [MTLTexture],
                                  textureMap: inout [String: Int32],
                                  textureLoader: MTKTextureLoader,
-                                 instances: inout [(accel: MTLAccelerationStructure, transform: Transform, vertexOffset: UInt32, indexOffset: UInt32, indexCount: UInt32, materialIndex: Int32, insideMediumIndex: Int32, outsideMediumIndex: Int32, areaLightTwoSided: Bool)],
+                                 instances: inout [PrimitiveInstanceEntry],
                                  instanceTransform: Transform) {
         guard !batch.isEmpty else { return }
 
@@ -1893,7 +1899,8 @@ public class WavefrontIntegrator: Integrator {
                           materialIndex: matIdx,
                           insideMediumIndex: insideMediumIndex,
                           outsideMediumIndex: outsideMediumIndex,
-                          areaLightTwoSided: false))
+                          areaLightTwoSided: false,
+                          areaLightImage: nil))
 
         if batch.count >= 1000 {
             print("[CurveBatch] Batched \(batch.count) curves into \(mesh.nTriangles) triangles.")
@@ -1902,7 +1909,7 @@ public class WavefrontIntegrator: Integrator {
         key = nil
     }
 
-    func collectPrimitives(primitive: Primitive,
+    private func collectPrimitives(primitive: Primitive,
                                    allVertices: inout [Point3f],
                                    allNormals: inout [Normal3f],
                                    allIndices: inout [UInt32],
@@ -1913,7 +1920,7 @@ public class WavefrontIntegrator: Integrator {
                                    textures: inout [MTLTexture],
                                    textureMap: inout [String: Int32],
                                    textureLoader: MTKTextureLoader,
-                                   instances: inout [(accel: MTLAccelerationStructure, transform: Transform, vertexOffset: UInt32, indexOffset: UInt32, indexCount: UInt32, materialIndex: Int32, insideMediumIndex: Int32, outsideMediumIndex: Int32, areaLightTwoSided: Bool)],
+                                   instances: inout [PrimitiveInstanceEntry],
                                    instanceTransform: Transform = Transform(),
                                    prototypeCache: inout [ObjectIdentifier: [PrototypeInstanceEntry]]) {
 
@@ -1982,7 +1989,7 @@ public class WavefrontIntegrator: Integrator {
             if let cachedEntries = prototypeCache[protoId] {
                 // Reuse previously processed prototype — just add new instances with this transform
                 for entry in cachedEntries {
-                    instances.append((accel: entry.accel, transform: composedTransform * entry.transform, vertexOffset: entry.vertexOffset, indexOffset: entry.indexOffset, indexCount: entry.indexCount, materialIndex: entry.materialIndex, insideMediumIndex: entry.insideMediumIndex, outsideMediumIndex: entry.outsideMediumIndex, areaLightTwoSided: entry.areaLightTwoSided))
+                    instances.append((accel: entry.accel, transform: composedTransform * entry.transform, vertexOffset: entry.vertexOffset, indexOffset: entry.indexOffset, indexCount: entry.indexCount, materialIndex: entry.materialIndex, insideMediumIndex: entry.insideMediumIndex, outsideMediumIndex: entry.outsideMediumIndex, areaLightTwoSided: entry.areaLightTwoSided, areaLightImage: entry.areaLightImage))
                 }
             } else if allVertices.count > maxVertices {
                 // Budget exceeded — skip this prototype to prevent OOM
@@ -1992,14 +1999,14 @@ public class WavefrontIntegrator: Integrator {
                 // First time seeing this prototype — process it in local prototype space and cache the resulting entries
                 let vertsBefore = allVertices.count
                 let texsBefore = textures.count
-                var localInstances: [(accel: MTLAccelerationStructure, transform: Transform, vertexOffset: UInt32, indexOffset: UInt32, indexCount: UInt32, materialIndex: Int32, insideMediumIndex: Int32, outsideMediumIndex: Int32, areaLightTwoSided: Bool)] = []
+                var localInstances: [PrimitiveInstanceEntry] = []
                 collectPrimitives(primitive: instance.prototype, allVertices: &allVertices, allNormals: &allNormals, allIndices: &allIndices, allUVs: &allUVs, gpuMaterials: &gpuMaterials, materialMap: &materialMap, mediumNameToSlot: mediumNameToSlot, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader, instances: &localInstances, instanceTransform: Transform(), prototypeCache: &prototypeCache)
 
                 var cached: [PrototypeInstanceEntry] = []
                 cached.reserveCapacity(localInstances.count)
                 for inst in localInstances {
-                    cached.append((accel: inst.accel, transform: inst.transform, vertexOffset: inst.vertexOffset, indexOffset: inst.indexOffset, indexCount: inst.indexCount, materialIndex: inst.materialIndex, insideMediumIndex: inst.insideMediumIndex, outsideMediumIndex: inst.outsideMediumIndex, areaLightTwoSided: inst.areaLightTwoSided))
-                    instances.append((accel: inst.accel, transform: composedTransform * inst.transform, vertexOffset: inst.vertexOffset, indexOffset: inst.indexOffset, indexCount: inst.indexCount, materialIndex: inst.materialIndex, insideMediumIndex: inst.insideMediumIndex, outsideMediumIndex: inst.outsideMediumIndex, areaLightTwoSided: inst.areaLightTwoSided))
+                    cached.append((accel: inst.accel, transform: inst.transform, vertexOffset: inst.vertexOffset, indexOffset: inst.indexOffset, indexCount: inst.indexCount, materialIndex: inst.materialIndex, insideMediumIndex: inst.insideMediumIndex, outsideMediumIndex: inst.outsideMediumIndex, areaLightTwoSided: inst.areaLightTwoSided, areaLightImage: inst.areaLightImage))
+                    instances.append((accel: inst.accel, transform: composedTransform * inst.transform, vertexOffset: inst.vertexOffset, indexOffset: inst.indexOffset, indexCount: inst.indexCount, materialIndex: inst.materialIndex, insideMediumIndex: inst.insideMediumIndex, outsideMediumIndex: inst.outsideMediumIndex, areaLightTwoSided: inst.areaLightTwoSided, areaLightImage: inst.areaLightImage))
                 }
                 prototypeCache[protoId] = cached
                 let addedVerts = allVertices.count - vertsBefore
@@ -2069,7 +2076,10 @@ public class WavefrontIntegrator: Integrator {
             let insideMediumIndex = mediumNameToSlot[meshPrim.insideMedium] ?? -1
             let outsideMediumIndex = mediumNameToSlot[meshPrim.outsideMedium] ?? -1
             let finalTransform = instanceTransform * meshPrim.objectToWorld
-            instances.append((accel: buildResult.accel, transform: finalTransform, vertexOffset: vOffset, indexOffset: iOffset, indexCount: UInt32(mesh.vertexIndices.count), materialIndex: matIdx, insideMediumIndex: insideMediumIndex, outsideMediumIndex: outsideMediumIndex, areaLightTwoSided: meshPrim.areaLightTwoSided))
+            let areaLightImage = meshPrim.areaLightEmissionImage.flatMap { image in
+                meshPrim.areaLightImageScale.map { AreaLightImagePayload(image: image, imageScale: $0) }
+            }
+            instances.append((accel: buildResult.accel, transform: finalTransform, vertexOffset: vOffset, indexOffset: iOffset, indexCount: UInt32(mesh.vertexIndices.count), materialIndex: matIdx, insideMediumIndex: insideMediumIndex, outsideMediumIndex: outsideMediumIndex, areaLightTwoSided: meshPrim.areaLightTwoSided, areaLightImage: areaLightImage))
         } else if let geo = primitive as? GeometricPrimitive {
             var matIdx: Int32 = -1
             if let mat = geo.material {
@@ -2146,7 +2156,7 @@ public class WavefrontIntegrator: Integrator {
                 // For analytic shapes, encode the analytic index into the Instance UserID mask.
                 // We use vertexOffset to store this since it isn't a triangle mesh.
                 let twoSidedAreaLight = geo.areaLight != nil ? (geo.areaLight as! DiffuseAreaLight).twoSided : false
-                instances.append((accel: buildResult.accel, transform: instanceTransform, vertexOffset: 0x8000_0000 | analyticIdx, indexOffset: 0, indexCount: 0, materialIndex: matIdx, insideMediumIndex: insideMediumIndex, outsideMediumIndex: outsideMediumIndex, areaLightTwoSided: twoSidedAreaLight))
+                instances.append((accel: buildResult.accel, transform: instanceTransform, vertexOffset: 0x8000_0000 | analyticIdx, indexOffset: 0, indexCount: 0, materialIndex: matIdx, insideMediumIndex: insideMediumIndex, outsideMediumIndex: outsideMediumIndex, areaLightTwoSided: twoSidedAreaLight, areaLightImage: nil))
             } else {
                 // Tessellate shape to TriangleMesh (analytic shapes when configured, plus Hyperboloid/Cone/etc.)
                 let mesh = geo.shape.tesselate()
@@ -2198,7 +2208,12 @@ public class WavefrontIntegrator: Integrator {
                 }
                 
                 let twoSidedAreaLight = geo.areaLight != nil ? (geo.areaLight as! DiffuseAreaLight).twoSided : false
-                instances.append((accel: buildResult.accel, transform: instanceTransform * geo.shape.objectToWorld, vertexOffset: vOffset, indexOffset: iOffset, indexCount: UInt32(mesh.vertexIndices.count), materialIndex: matIdx, insideMediumIndex: insideMediumIndex, outsideMediumIndex: outsideMediumIndex, areaLightTwoSided: twoSidedAreaLight))
+                let areaLightImage = (geo.areaLight as? DiffuseAreaLight).flatMap { areaLight in
+                    areaLight.emissionImage.flatMap { image in
+                        areaLight.imageScale.map { AreaLightImagePayload(image: image, imageScale: $0) }
+                    }
+                }
+                instances.append((accel: buildResult.accel, transform: instanceTransform * geo.shape.objectToWorld, vertexOffset: vOffset, indexOffset: iOffset, indexCount: UInt32(mesh.vertexIndices.count), materialIndex: matIdx, insideMediumIndex: insideMediumIndex, outsideMediumIndex: outsideMediumIndex, areaLightTwoSided: twoSidedAreaLight, areaLightImage: areaLightImage))
             }
         }
     }
@@ -2455,7 +2470,7 @@ public class WavefrontIntegrator: Integrator {
             var allUVs: [simd_float2] = []
             var gpuMaterials: [GPU_Material] = []
             var materialMap: [MaterialCacheKey: Int32] = [:]
-            var gatheredInstances: [(accel: MTLAccelerationStructure, transform: Transform, vertexOffset: UInt32, indexOffset: UInt32, indexCount: UInt32, materialIndex: Int32, insideMediumIndex: Int32, outsideMediumIndex: Int32, areaLightTwoSided: Bool)] = []
+            var gatheredInstances: [PrimitiveInstanceEntry] = []
             var gatheredTextures: [MTLTexture] = []
             var textureMap: [String: Int32] = [:]
             let textureLoader = MTKTextureLoader(device: context.device)
@@ -2523,12 +2538,12 @@ public class WavefrontIntegrator: Integrator {
                 MemoryTracker.shared.track("MTLBuffer.uvs", bytes: uvSize)
             }
 
-            // Free CPU-side normals and UVs — makeBuffer already copied the data
+            // Free CPU-side normals now. Keep UVs until emissive triangle setup so
+            // textured area-light radiance can be evaluated per sampled triangle.
             let normalsMB = Double(allNormals.count * MemoryLayout<Normal3f>.stride) / (1024 * 1024)
             let uvsMB = Double(allUVs.count * MemoryLayout<simd_float2>.stride) / (1024 * 1024)
             allNormals = []
-            allUVs = []
-            print("[Memory] Freed CPU normals (\(String(format: "%.1f", normalsMB)) MB) and UVs (\(String(format: "%.1f", uvsMB)) MB)")
+            print("[Memory] Freed CPU normals (\(String(format: "%.1f", normalsMB)) MB); retaining UVs (\(String(format: "%.1f", uvsMB)) MB) for emissive texture setup")
 
             // Create material buffer
             if gpuMaterials.isEmpty {
@@ -2587,8 +2602,8 @@ public class WavefrontIntegrator: Integrator {
             for (instIndex, inst) in gatheredInstances.enumerated() {
                 let matIdx = Int(inst.materialIndex)
                 if matIdx < 0 || matIdx >= gpuMaterials.count { continue }
-                let emission = gpuMaterials[matIdx].emission
-                if length(emission) <= 0 { continue }
+                let baseEmission = gpuMaterials[matIdx].emission
+                if length(baseEmission) <= 0 { continue }
                 // type 8 (coatedConductor) reuses emission.xy for conductor roughness — skip
                 if gpuMaterials[matIdx].type == 8 { continue }
 
@@ -2615,6 +2630,18 @@ public class WavefrontIntegrator: Integrator {
                     let e2 = p2 - p0
                     let area = 0.5 * length(cross(e1, e2))
                     if area > 1e-8 {
+                        var emission = baseEmission
+                        if let payload = inst.areaLightImage {
+                            let uv0 = allUVs.indices.contains(vOffset + i0) ? allUVs[vOffset + i0] : simd_float2.zero
+                            let uv1 = allUVs.indices.contains(vOffset + i1) ? allUVs[vOffset + i1] : simd_float2.zero
+                            let uv2 = allUVs.indices.contains(vOffset + i2) ? allUVs[vOffset + i2] : simd_float2.zero
+                            let uvC = (uv0 + uv1 + uv2) * (1.0 / 3.0)
+                            let s0 = payload.image.sample(uv: (uv0.x, uv0.y)).toSIMD3()
+                            let s1 = payload.image.sample(uv: (uv1.x, uv1.y)).toSIMD3()
+                            let s2 = payload.image.sample(uv: (uv2.x, uv2.y)).toSIMD3()
+                            let sc = payload.image.sample(uv: (uvC.x, uvC.y)).toSIMD3()
+                            emission = ((s0 + s1 + s2 + sc) * 0.25) * payload.imageScale.toSIMD3()
+                        }
                         var slot = emitterSlotForInstance[instIndex]
                         if slot < 0 {
                             slot = Int32(emissiveEmitterTotalArea.count)
@@ -2648,12 +2675,14 @@ public class WavefrontIntegrator: Integrator {
             }
             self.emissivePrimitiveCount = UInt32(emissivePrimitiveToLightIndex.count)
 
-            // Free CPU-side vertices and indices — no longer needed after emissive triangle building
+            // Free CPU-side vertices, indices, and UVs — no longer needed after emissive triangle building
             let verticesMB = Double(allVertices.count * MemoryLayout<Point3f>.stride) / (1024 * 1024)
             let indicesMB = Double(allIndices.count * MemoryLayout<UInt32>.stride) / (1024 * 1024)
+            let retainedUVsMB = Double(allUVs.count * MemoryLayout<simd_float2>.stride) / (1024 * 1024)
             allVertices = []
             allIndices = []
-            print("[Memory] Freed CPU vertices (\(String(format: "%.1f", verticesMB)) MB) and indices (\(String(format: "%.1f", indicesMB)) MB)")
+            allUVs = []
+            print("[Memory] Freed CPU vertices (\(String(format: "%.1f", verticesMB)) MB), indices (\(String(format: "%.1f", indicesMB)) MB), and UVs (\(String(format: "%.1f", retainedUVsMB)) MB)")
 
             var emissiveEmitterCosThetaO = [Float](repeating: 1.0, count: emissiveEmitterTotalArea.count)
             for i in gpuEmissiveTriangles.indices {
@@ -3540,6 +3569,10 @@ public class WavefrontIntegrator: Integrator {
                     }
                     // Bind environment map and CDF buffers for medium NEE
                     processMediumEncoder.setTexture(self.environmentMap, index: 8)
+                    if !self.textures.isEmpty {
+                        let textureCount = min(self.textures.count, 119)
+                        processMediumEncoder.setTextures(self.textures, range: 9..<(9 + textureCount))
+                    }
                     processMediumEncoder.setBuffer((self.envMapCompensatedMarginalCDF ?? self.envMapMarginalCDF) ?? lightBuffer!, offset: 0, index: 24)
                     processMediumEncoder.setBuffer((self.envMapCompensatedConditionalCDF ?? self.envMapConditionalCDF) ?? lightBuffer!, offset: 0, index: 25)
                     processMediumEncoder.setBuffer(majorantGridBuffer, offset: 0, index: 27)

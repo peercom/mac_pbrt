@@ -5,8 +5,9 @@ import simd
 // Serializes SceneBuilder state for fast loading.
 
 private let loomMagic: UInt32 = 0x4D4F4F4C // "LOOM" in little-endian
-private let loomVersion: UInt32 = 3
+private let loomVersion: UInt32 = 5
 private let nilSentinel: UInt32 = 0xFFFF_FFFF
+private let radiansToDegrees: Float = 180.0 / .pi
 
 // Section IDs
 private let sectionSettings: UInt32         = 0
@@ -78,6 +79,10 @@ public class LoomBinaryWriter {
     }
 
     public func writeVector3f(_ v: Vector3f) {
+        writeFloat(v.x); writeFloat(v.y); writeFloat(v.z)
+    }
+
+    public func writeSIMD3(_ v: simd_float3) {
         writeFloat(v.x); writeFloat(v.y); writeFloat(v.z)
     }
 
@@ -195,6 +200,10 @@ public class LoomBinaryReader {
 
     public func readVector3f() -> Vector3f {
         return Vector3f(readFloat(), readFloat(), readFloat())
+    }
+
+    public func readSIMD3() -> simd_float3 {
+        return simd_float3(readFloat(), readFloat(), readFloat())
     }
 
     public func readSIMD4x4() -> simd_float4x4 {
@@ -659,8 +668,7 @@ public class LoomWriter {
             if let g = f as? GaussianFilter {
                 w.writeUInt32(0) // gaussian
                 w.writeFloat(g.radius.x); w.writeFloat(g.radius.y)
-                // alpha not public, use 2.0 default
-                w.writeFloat(2.0)
+                w.writeFloat(g.alpha)
             } else if f is TriangleFilter {
                 w.writeUInt32(1)
                 w.writeFloat(f.radius.x); w.writeFloat(f.radius.y)
@@ -1080,6 +1088,7 @@ public class LoomWriter {
                 w.writeBool(true)
                 w.writeSpectrumf(areaLight.Lemit)
                 w.writeBool(areaLight.twoSided)
+                writeDiffuseAreaLightImage(w, image: areaLight.emissionImage, imageScale: areaLight.imageScale)
             } else {
                 w.writeBool(false)
             }
@@ -1095,6 +1104,7 @@ public class LoomWriter {
                 w.writeBool(true)
                 w.writeSpectrumf(emission)
                 w.writeBool(mesh.areaLightTwoSided)
+                writeDiffuseAreaLightImage(w, image: mesh.areaLightEmissionImage, imageScale: mesh.areaLightImageScale)
             } else {
                 w.writeBool(false)
             }
@@ -1107,6 +1117,20 @@ public class LoomWriter {
         }
     }
 
+    private func writeDiffuseAreaLightImage(_ w: LoomBinaryWriter, image: DiffuseAreaLightImage?, imageScale: Spectrumf?) {
+        guard let image, let imageScale else {
+            w.writeBool(false)
+            return
+        }
+        w.writeBool(true)
+        w.writeUInt32(UInt32(image.width))
+        w.writeUInt32(UInt32(image.height))
+        w.writeSpectrumf(imageScale)
+        for pixel in image.pixels {
+            w.writeSIMD3(pixel)
+        }
+    }
+
     // MARK: - Shapes
 
     private func writeShape(_ w: LoomBinaryWriter, _ shape: Shape) {
@@ -1116,14 +1140,14 @@ public class LoomWriter {
             w.writeBool(s.reverseOrientation)
             w.writeFloat(s.radius)
             w.writeFloat(s.zMin); w.writeFloat(s.zMax)
-            w.writeFloat(s.phiMax)
+            w.writeFloat(s.phiMax * radiansToDegrees)
         } else if let s = shape as? Cylinder {
             w.writeUInt32(1)
             w.writeTransform(s.objectToWorld)
             w.writeBool(s.reverseOrientation)
             w.writeFloat(s.radius)
             w.writeFloat(s.zMin); w.writeFloat(s.zMax)
-            w.writeFloat(s.phiMax)
+            w.writeFloat(s.phiMax * radiansToDegrees)
         } else if let s = shape as? Disk {
             w.writeUInt32(2)
             w.writeTransform(s.objectToWorld)
@@ -1131,14 +1155,14 @@ public class LoomWriter {
             w.writeFloat(s.height)
             w.writeFloat(s.radius)
             w.writeFloat(s.innerRadius)
-            w.writeFloat(s.phiMax)
+            w.writeFloat(s.phiMax * radiansToDegrees)
         } else if let s = shape as? Cone {
             w.writeUInt32(3)
             w.writeTransform(s.objectToWorld)
             w.writeBool(s.reverseOrientation)
             w.writeFloat(s.radius)
             w.writeFloat(s.height)
-            w.writeFloat(s.phiMax)
+            w.writeFloat(s.phiMax * radiansToDegrees)
         } else {
             // Unknown shape — write sphere placeholder
             w.writeUInt32(0)
@@ -1832,7 +1856,7 @@ public class LoomReader {
             let primCount = Int(r.readUInt32())
             var prims: [Primitive] = []
             for _ in 0..<primCount {
-                if let prim = readPrimitive(r, builder: builder) {
+                if let prim = readPrimitive(r, builder: builder, registerAreaLights: false) {
                     prims.append(prim)
                 }
             }
@@ -1845,13 +1869,13 @@ public class LoomReader {
     private func readPrimitives(_ r: LoomBinaryReader, builder: SceneBuilder) {
         let count = Int(r.readUInt32())
         for _ in 0..<count {
-            if let prim = readPrimitive(r, builder: builder) {
+            if let prim = readPrimitive(r, builder: builder, registerAreaLights: true) {
                 builder.primitives.append(prim)
             }
         }
     }
 
-    private func readPrimitive(_ r: LoomBinaryReader, builder: SceneBuilder) -> Primitive? {
+    private func readPrimitive(_ r: LoomBinaryReader, builder: SceneBuilder, registerAreaLights: Bool = true) -> Primitive? {
         let type = r.readUInt32()
         switch type {
         case 0: // geometric
@@ -1864,7 +1888,15 @@ public class LoomReader {
             if hasAreaLight {
                 let emission = r.readSpectrumf()
                 let twoSided = r.readBool()
-                areaLight = DiffuseAreaLight(Lemit: emission, shape: shape, twoSided: twoSided)
+                let imagePayload = readDiffuseAreaLightImage(r)
+                areaLight = DiffuseAreaLight(Lemit: emission,
+                                             shape: shape,
+                                             twoSided: twoSided,
+                                             emissionImage: imagePayload.image,
+                                             imageScale: imagePayload.imageScale)
+                if registerAreaLights, let areaLight {
+                    builder.lights.append(areaLight)
+                }
             }
             return GeometricPrimitive(shape: shape, material: getMaterial(matIdx), areaLight: areaLight, insideMedium: insideMedium, outsideMedium: outsideMedium)
         case 1: // mesh
@@ -1876,11 +1908,39 @@ public class LoomReader {
             let hasEmission = r.readBool()
             var emission: Spectrumf? = nil
             var twoSided = false
+            var emissionImage: DiffuseAreaLightImage? = nil
+            var imageScale: Spectrumf? = nil
             if hasEmission {
                 emission = r.readSpectrumf()
                 twoSided = r.readBool()
+                let imagePayload = readDiffuseAreaLightImage(r)
+                emissionImage = imagePayload.image
+                imageScale = imagePayload.imageScale
             }
-            return MeshPrimitive(mesh: mesh, material: getMaterial(matIdx), objectToWorld: objectToWorld, worldToObject: objectToWorld.inverse(), insideMedium: insideMedium, outsideMedium: outsideMedium, areaLightEmission: emission, areaLightTwoSided: twoSided)
+            if registerAreaLights, let emission, !emission.isBlack() {
+                for triangleIndex in 0..<mesh.nTriangles {
+                    let triangle = Triangle(objectToWorld: objectToWorld,
+                                            worldToObject: objectToWorld.inverse(),
+                                            reverseOrientation: false,
+                                            mesh: mesh,
+                                            triangleIndex: triangleIndex)
+                    builder.lights.append(DiffuseAreaLight(Lemit: emission,
+                                                           shape: triangle,
+                                                           twoSided: twoSided,
+                                                           emissionImage: emissionImage,
+                                                           imageScale: imageScale))
+                }
+            }
+            return MeshPrimitive(mesh: mesh,
+                                 material: getMaterial(matIdx),
+                                 objectToWorld: objectToWorld,
+                                 worldToObject: objectToWorld.inverse(),
+                                 insideMedium: insideMedium,
+                                 outsideMedium: outsideMedium,
+                                 areaLightEmission: emission,
+                                 areaLightTwoSided: twoSided,
+                                 areaLightEmissionImage: emissionImage,
+                                 areaLightImageScale: imageScale)
         case 2: // instance
             let name = r.readString()
             let instanceToWorld = r.readTransform()
@@ -1891,12 +1951,30 @@ public class LoomReader {
                 } else {
                     prototype = SimpleAggregate(primitives: prims)
                 }
+                if registerAreaLights {
+                    builder.appendInstancedAreaLights(for: prototype, instanceToWorld: instanceToWorld)
+                }
                 return InstancePrimitive(prototype: prototype, instanceToWorld: instanceToWorld)
             }
             return nil
         default:
             return nil
         }
+    }
+
+    private func readDiffuseAreaLightImage(_ r: LoomBinaryReader) -> (image: DiffuseAreaLightImage?, imageScale: Spectrumf?) {
+        guard fileVersion >= 5 else { return (nil, nil) }
+        guard r.readBool() else { return (nil, nil) }
+        let width = Int(r.readUInt32())
+        let height = Int(r.readUInt32())
+        let imageScale = r.readSpectrumf()
+        let count = max(0, width * height)
+        var pixels: [simd_float3] = []
+        pixels.reserveCapacity(count)
+        for _ in 0..<count {
+            pixels.append(r.readSIMD3())
+        }
+        return (DiffuseAreaLightImage(width: width, height: height, pixels: pixels), imageScale)
     }
 
     // MARK: - Shape Reading
@@ -1916,7 +1994,7 @@ public class LoomReader {
             let rev = r.readBool()
             let radius = r.readFloat()
             let zMin = r.readFloat(), zMax = r.readFloat()
-            let phiMax = r.readFloat()
+            let phiMax = readShapePhiMaxDegrees(r)
             return Cylinder(objectToWorld: transform, worldToObject: transform.inverse(), reverseOrientation: rev, radius: radius, zMin: zMin, zMax: zMax, phiMax: phiMax)
         case 2: // disk
             let transform = r.readTransform()
@@ -1924,18 +2002,23 @@ public class LoomReader {
             let height = r.readFloat()
             let radius = r.readFloat()
             let innerRadius = r.readFloat()
-            let phiMax = r.readFloat()
+            let phiMax = readShapePhiMaxDegrees(r)
             return Disk(objectToWorld: transform, worldToObject: transform.inverse(), reverseOrientation: rev, height: height, radius: radius, innerRadius: innerRadius, phiMax: phiMax)
         case 3: // cone
             let transform = r.readTransform()
             let rev = r.readBool()
             let radius = r.readFloat()
             let height = r.readFloat()
-            let phiMax = r.readFloat()
+            let phiMax = readShapePhiMaxDegrees(r)
             return Cone(objectToWorld: transform, worldToObject: transform.inverse(), reverseOrientation: rev, radius: radius, height: height, phiMax: phiMax)
         default:
             return Sphere(objectToWorld: Transform(), worldToObject: Transform(), reverseOrientation: false, radius: 1, zMin: -1, zMax: 1, phiMax: 360)
         }
+    }
+
+    private func readShapePhiMaxDegrees(_ r: LoomBinaryReader) -> Float {
+        let stored = r.readFloat()
+        return fileVersion < 4 ? stored * radiansToDegrees : stored
     }
 
     private func readTriangleMesh(_ r: LoomBinaryReader) -> TriangleMesh {

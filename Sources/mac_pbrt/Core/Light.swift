@@ -1,4 +1,5 @@
 import Foundation
+import simd
 
 public protocol EnvironmentLight: Light, AnyObject {
     var worldCenter: Point3f { get set }
@@ -38,23 +39,62 @@ public struct VisibilityTester {
 }
 
 extension Interaction {
+    private func offsetOrigin(for d: Vector3f) -> Point3f {
+        let nVec = n.toVector()
+        let normal = nVec.dot(d) < 0 ? -nVec : nVec
+        let sceneScale = max(max(abs(p.x), abs(p.y)), abs(p.z))
+        let offset = max(1e-5, sceneScale * 1e-6)
+        return p + normal * offset
+    }
+
     public func spawnRay(to p2: Interaction) -> Ray {
         let d = p2.p - p
-        // Offset origin aggressively to avoid self-intersection in 500+ scale scenes
-        let origin = p + n.toVector() * 0.5
-        // Reduce parameter clamp epsilon so we don't accidentally stop 0.5 units away from the light and miss it, wait...
-        // Actually, if we hit the light itself, tMax prevents that. Let's just use 0.999
-        return Ray(o: origin, d: d, tMax: 0.999, time: time)
+        return Ray(o: offsetOrigin(for: d), d: d, tMax: 0.999, time: time)
     }
     
     public func spawnRay(d: Vector3f) -> Ray {
-        let origin = p + n.toVector() * 0.5
-        return Ray(o: origin, d: d, time: time)
+        return Ray(o: offsetOrigin(for: d), d: d, time: time)
     }
 }
 
 public protocol AreaLight: Light {
     func L(it: Interaction, w: Vector3f) -> Spectrumf
+}
+
+public struct DiffuseAreaLightImage {
+    public let width: Int
+    public let height: Int
+    public let pixels: [simd_float3]
+
+    public init(width: Int, height: Int, pixels: [simd_float3]) {
+        self.width = width
+        self.height = height
+        self.pixels = pixels
+    }
+
+    public func sample(uv: (u: Float, v: Float)) -> Spectrumf {
+        guard width > 0, height > 0, pixels.count >= width * height else {
+            return Spectrumf(constant: 0)
+        }
+        let u = max(0.0, min(1.0, uv.u))
+        let v = max(0.0, min(1.0, 1.0 - uv.v))
+        let fx = u * Float(width - 1)
+        let fy = v * Float(height - 1)
+        let x0 = max(0, min(width - 1, Int(floor(fx))))
+        let y0 = max(0, min(height - 1, Int(floor(fy))))
+        let x1 = min(width - 1, x0 + 1)
+        let y1 = min(height - 1, y0 + 1)
+        let tx = fx - Float(x0)
+        let ty = fy - Float(y0)
+        let c00 = pixels[y0 * width + x0]
+        let c10 = pixels[y0 * width + x1]
+        let c01 = pixels[y1 * width + x0]
+        let c11 = pixels[y1 * width + x1]
+        let c0 = c00 * (1.0 - tx) + c10 * tx
+        let c1 = c01 * (1.0 - tx) + c11 * tx
+        let c = c0 * (1.0 - ty) + c1 * ty
+        return Spectrumf(values: [c.x, c.y, c.z, 1.0])
+    }
 }
 
 public class DiffuseAreaLight: AreaLight {
@@ -65,17 +105,24 @@ public class DiffuseAreaLight: AreaLight {
     public let shape: Shape
     private let area: Float
     public let twoSided: Bool
+    public let emissionImage: DiffuseAreaLightImage?
+    public let imageScale: Spectrumf?
     
-    public init(Lemit: Spectrumf, shape: Shape, twoSided: Bool = false) {
+    public init(Lemit: Spectrumf, shape: Shape, twoSided: Bool = false, emissionImage: DiffuseAreaLightImage? = nil, imageScale: Spectrumf? = nil) {
         self.Lemit = Lemit
         self.shape = shape
         self.twoSided = twoSided
+        self.emissionImage = emissionImage
+        self.imageScale = imageScale
         self.area = shape.area()
     }
     
     public func L(it: Interaction, w: Vector3f) -> Spectrumf {
         if !twoSided && it.n.toVector().dot(w) < 0 {
             return Spectrumf(constant: 0)
+        }
+        if let emissionImage, let imageScale {
+            return emissionImage.sample(uv: it.uv) * imageScale
         }
         return Lemit
     }
@@ -88,5 +135,12 @@ public class DiffuseAreaLight: AreaLight {
         let wi = (pShape.p - si.p).normalized()
         let vis = VisibilityTester(p0: si, p1: pShape)
         return (L(it: pShape, w: -wi), wi, pdf, vis)
+    }
+}
+
+public extension Light {
+    var isGeneratedTriangleAreaLight: Bool {
+        guard let area = self as? DiffuseAreaLight else { return false }
+        return area.shape is Triangle
     }
 }

@@ -625,10 +625,7 @@ public class PBRTParser {
             
         case "ObjectInstance":
             let name = parseString()
-            if let prototype = builder.instancePrototype(named: name) {
-                let instance = InstancePrimitive(prototype: prototype, instanceToWorld: state.graphicsState.currentTransform)
-                builder.primitives.append(instance)
-            } else {
+            if !builder.addObjectInstance(named: name, instanceToWorld: state.graphicsState.currentTransform) {
                 print("Warning: ObjectInstance '\(name)' not found.")
             }
 

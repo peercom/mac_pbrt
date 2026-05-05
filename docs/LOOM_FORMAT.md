@@ -1,8 +1,8 @@
 # Loom Binary Scene Format (.loom)
 
-**Version:** 3
+**Version:** 5
 **Byte order:** Little-endian
-**Status:** Stable (v3)
+**Status:** Stable (v5)
 
 ## Overview
 
@@ -37,7 +37,7 @@ The primary use case is caching: parse a `.pbrt` scene file once (which may invo
 | Offset | Size | Type   | Description                          |
 |--------|------|--------|--------------------------------------|
 | 0      | 4    | UInt32 | Magic number: `0x4D4F4F4C` ("LOOM") |
-| 4      | 4    | UInt32 | Version (currently `3`)              |
+| 4      | 4    | UInt32 | Version (currently `5`)              |
 | 8      | 4    | UInt32 | Flags (reserved, must be `0`)        |
 | 12     | 4    | UInt32 | Section count (N)                    |
 
@@ -490,6 +490,11 @@ Each primitive has a type discriminator:
 | hasAreaLight  | Bool      |                                |
 | Lemit         | Spectrumf | Emission (if hasAreaLight)     |
 | twoSided      | Bool      | Two-sided emission (if hasAreaLight) |
+| hasImage      | Bool      | Version 5+, if hasAreaLight    |
+| imageWidth    | UInt32    | Version 5+, if hasImage        |
+| imageHeight   | UInt32    | Version 5+, if hasImage        |
+| imageScale    | Spectrumf | Version 5+, if hasImage        |
+| imagePixels   | Float RGB | Version 5+, `width*height*3` floats |
 
 #### Type 1: Mesh Primitive
 | Field         | Type         | Description                    |
@@ -502,6 +507,11 @@ Each primitive has a type discriminator:
 | hasEmission   | Bool         |                                |
 | emission      | Spectrumf    | (if hasEmission)               |
 | twoSided      | Bool         | (if hasEmission)               |
+| hasImage      | Bool         | Version 5+, if hasEmission     |
+| imageWidth    | UInt32       | Version 5+, if hasImage        |
+| imageHeight   | UInt32       | Version 5+, if hasImage        |
+| imageScale    | Spectrumf    | Version 5+, if hasImage        |
+| imagePixels   | Float RGB    | Version 5+, `width*height*3` floats |
 
 #### Type 2: Instance Primitive
 | Field           | Type      | Description                     |
@@ -509,9 +519,16 @@ Each primitive has a type discriminator:
 | name            | String    | Instance group name (from Section 10) |
 | instanceToWorld | Transform | Per-instance transform          |
 
+When an instance prototype contains emissive geometry, readers re-register placed area-light
+sampling entries using `instanceToWorld`, matching PBRT text-scene loading behavior.
+
 ## Shape Encoding
 
 Each shape starts with a UInt32 type discriminator:
+
+In `.loom` v4 and newer, revolved-shape `phiMax` fields are stored in PBRT scene units
+(degrees). Older v3 files stored the internal radian value for cylinder/disk/cone; the reader
+converts those legacy values during load.
 
 #### Type 0: Sphere
 | Field        | Type      |
@@ -521,7 +538,7 @@ Each shape starts with a UInt32 type discriminator:
 | radius       | Float     |
 | zMin         | Float     |
 | zMax         | Float     |
-| phiMax       | Float     |
+| phiMax       | Float     | Degrees in version 4+ |
 
 #### Type 1: Cylinder
 Same layout as Sphere.
@@ -534,7 +551,7 @@ Same layout as Sphere.
 | height       | Float     |
 | radius       | Float     |
 | innerRadius  | Float     |
-| phiMax       | Float     |
+| phiMax       | Float     | Degrees in version 4+ |
 
 #### Type 3: Cone
 | Field        | Type      |
@@ -543,7 +560,7 @@ Same layout as Sphere.
 | reverseOrientation | Bool |
 | radius       | Float     |
 | height       | Float     |
-| phiMax       | Float     |
+| phiMax       | Float     | Degrees in version 4+ |
 
 ## Triangle Mesh Encoding
 

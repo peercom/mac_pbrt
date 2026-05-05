@@ -204,6 +204,7 @@ public class SPPMIntegrator: Integrator {
               let lightPMFBuf = wavefront.lightPMFBuffer,
               let emissiveTriBuf = wavefront.emissiveTriangleBuffer,
               let emissiveCDFBuf = wavefront.emissiveTriangleCDFBuffer,
+              let emissivePrimMapBuf = wavefront.emissivePrimitiveToLightIndexBuffer,
               let rgb2specBuf = wavefront.rgb2specDataBuffer else {
             print("[SPPM] Error: Required geometry buffers not built.")
             return
@@ -234,7 +235,7 @@ public class SPPMIntegrator: Integrator {
                                       (worldBounds.pMin.y + worldBounds.pMax.y) * 0.5,
                                       (worldBounds.pMin.z + worldBounds.pMax.z) * 0.5)
         let sceneRadius = max(diagonal * 0.5, 1.0)
-        var rngSeed = UInt32(truncatingIfNeeded: Int64(sppmSettings.seed))
+        let rngSeed = UInt32(truncatingIfNeeded: Int64(sppmSettings.seed))
         let renderOptionBits: UInt32 = (scene.renderOptions.disablePixelJitter ? 1 : 0)
             | (scene.renderOptions.disableWavelengthJitter ? 2 : 0)
         var sceneLaunch = SPPMSceneLaunch(bounds: simd_float4(sceneCenter.x, sceneCenter.y, sceneCenter.z, sceneRadius),
@@ -482,7 +483,7 @@ public class SPPMIntegrator: Integrator {
                     enc.setBytes(&medSlotCount, length: MemoryLayout<UInt32>.stride, index: 27)
                     enc.setBuffer(measuredBRDFBuf, offset: 0, index: 28)
                     enc.setBuffer(majorantBuf, offset: 0, index: 29)
-                    enc.setBytes(&rngSeed, length: MemoryLayout<UInt32>.stride, index: 30)
+                    enc.setBuffer(emissivePrimMapBuf, offset: 0, index: 30)
 
                     if !textureArray.isEmpty {
                         enc.setTextures(textureArray, range: 0..<min(textureArray.count, 119))
@@ -559,101 +560,103 @@ public class SPPMIntegrator: Integrator {
                     enc.endEncoding()
                 }
 
-                // === Phase 2: Build hash grid ===
-                do {
-                    let enc = cmdBuf.makeComputeCommandEncoder()!
-                    enc.setComputePipelineState(buildHashGridPipeline)
-                    enc.setBuffer(visiblePointBuffer, offset: 0, index: 0)
-                    enc.setBuffer(hashGridBuffer, offset: 0, index: 1)
-                    enc.setBytes(&nPixelsVal, length: MemoryLayout<UInt32>.stride, index: 2)
-                    enc.setBytes(&gridSizeVal, length: MemoryLayout<UInt32>.stride, index: 3)
-                    enc.setBytes(&gridMin, length: MemoryLayout<simd_float3>.stride, index: 4)
-                    enc.setBytes(&invCellSizeVal, length: MemoryLayout<Float>.stride, index: 5)
-                    enc.setBuffer(listNodePoolBuffer, offset: 0, index: 6)
-                    enc.setBuffer(nodeCounterBuffer, offset: 0, index: 7)
-                    enc.setBytes(&maxNodesVal, length: MemoryLayout<UInt32>.stride, index: 8)
+                if !bdptMode {
+                    // === Phase 2: Build hash grid ===
+                    do {
+                        let enc = cmdBuf.makeComputeCommandEncoder()!
+                        enc.setComputePipelineState(buildHashGridPipeline)
+                        enc.setBuffer(visiblePointBuffer, offset: 0, index: 0)
+                        enc.setBuffer(hashGridBuffer, offset: 0, index: 1)
+                        enc.setBytes(&nPixelsVal, length: MemoryLayout<UInt32>.stride, index: 2)
+                        enc.setBytes(&gridSizeVal, length: MemoryLayout<UInt32>.stride, index: 3)
+                        enc.setBytes(&gridMin, length: MemoryLayout<simd_float3>.stride, index: 4)
+                        enc.setBytes(&invCellSizeVal, length: MemoryLayout<Float>.stride, index: 5)
+                        enc.setBuffer(listNodePoolBuffer, offset: 0, index: 6)
+                        enc.setBuffer(nodeCounterBuffer, offset: 0, index: 7)
+                        enc.setBytes(&maxNodesVal, length: MemoryLayout<UInt32>.stride, index: 8)
 
-                    let tw = threadgroupWidth1D(for: buildHashGridPipeline)
-                    enc.dispatchThreads(MTLSize(width: nPixels, height: 1, depth: 1),
-                                        threadsPerThreadgroup: MTLSize(width: tw, height: 1, depth: 1))
-                    enc.endEncoding()
-                }
-
-                // === Phase 3: Trace photons ===
-                do {
-                    let enc = cmdBuf.makeComputeCommandEncoder()!
-                    enc.setComputePipelineState(tracePhotonsPipeline)
-                    enc.setBuffer(visiblePointBuffer, offset: 0, index: 0)
-                    enc.setBuffer(hashGridBuffer, offset: 0, index: 1)
-                    enc.setBytes(&nPixelsVal, length: MemoryLayout<UInt32>.stride, index: 2)
-                    enc.setBytes(&gridSizeVal, length: MemoryLayout<UInt32>.stride, index: 3)
-                    enc.setBytes(&gridMin, length: MemoryLayout<simd_float3>.stride, index: 4)
-                    enc.setBytes(&invCellSizeVal, length: MemoryLayout<Float>.stride, index: 5)
-                    enc.setBuffer(listNodePoolBuffer, offset: 0, index: 6)
-                    enc.setBytes(&maxNodesVal, length: MemoryLayout<UInt32>.stride, index: 7)
-                    enc.setBuffer(matBuf, offset: 0, index: 8)
-                    enc.setAccelerationStructure(accel, bufferIndex: 9)
-                    enc.setBuffer(instBuf, offset: 0, index: 10)
-                    enc.setBuffer(vBuf, offset: 0, index: 11)
-                    enc.setBuffer(iBuf, offset: 0, index: 12)
-                    enc.setBuffer(nBuf, offset: 0, index: 13)
-                    enc.setBuffer(uvBuf, offset: 0, index: 14)
-                    enc.setBuffer(lightBuf, offset: 0, index: 15)
-                    enc.setBytes(&lightCount, length: MemoryLayout<UInt32>.stride, index: 16)
-                    enc.setBuffer(lightPMFBuf, offset: 0, index: 17)
-                    enc.setBuffer(emissiveTriBuf, offset: 0, index: 18)
-                    enc.setBytes(&emissiveTriCount, length: MemoryLayout<UInt32>.stride, index: 19)
-                    enc.setBuffer(emissiveCDFBuf, offset: 0, index: 20)
-                    enc.setBytes(&iterationIndex, length: MemoryLayout<UInt32>.stride, index: 21)
-                    enc.setBytes(&maxDepthVal, length: MemoryLayout<UInt32>.stride, index: 22)
-                    enc.setBuffer(analyticBuf, offset: 0, index: 23)
-                    enc.setBytes(&analyticShapeCount, length: MemoryLayout<UInt32>.stride, index: 24)
-                    enc.setBytes(&sceneLaunch, length: MemoryLayout<SPPMSceneLaunch>.stride, index: 25)
-                    enc.setBuffer(rgb2specBuf, offset: 0, index: 26)
-
-                    // Medium data for volumetric scattering
-                    let photonMedBuf = wavefront.mediumBuffer ?? context.device.makeBuffer(length: MemoryLayout<GPU_Medium>.stride, options: .storageModeShared)!
-                    enc.setBuffer(photonMedBuf, offset: 0, index: 27)
-                    var photonMedSlotCount = wavefront.mediumSlotCount
-                    enc.setBytes(&photonMedSlotCount, length: MemoryLayout<UInt32>.stride, index: 28)
-                    enc.setBuffer(measuredBRDFBuf, offset: 0, index: 29)
-                    enc.setBuffer(majorantBuf, offset: 0, index: 30)
-
-                    if !textureArray.isEmpty {
-                        enc.setTextures(textureArray, range: 0..<min(textureArray.count, 119))
+                        let tw = threadgroupWidth1D(for: buildHashGridPipeline)
+                        enc.dispatchThreads(MTLSize(width: nPixels, height: 1, depth: 1),
+                                            threadsPerThreadgroup: MTLSize(width: tw, height: 1, depth: 1))
+                        enc.endEncoding()
                     }
-                    for i in 0..<8 {
-                        let tex = i < wavefront.densityTextures3D.count ? wavefront.densityTextures3D[i] : dummyDensityTex
-                        enc.setTexture(tex, index: 119 + i)
+
+                    // === Phase 3: Trace photons ===
+                    do {
+                        let enc = cmdBuf.makeComputeCommandEncoder()!
+                        enc.setComputePipelineState(tracePhotonsPipeline)
+                        enc.setBuffer(visiblePointBuffer, offset: 0, index: 0)
+                        enc.setBuffer(hashGridBuffer, offset: 0, index: 1)
+                        enc.setBytes(&nPixelsVal, length: MemoryLayout<UInt32>.stride, index: 2)
+                        enc.setBytes(&gridSizeVal, length: MemoryLayout<UInt32>.stride, index: 3)
+                        enc.setBytes(&gridMin, length: MemoryLayout<simd_float3>.stride, index: 4)
+                        enc.setBytes(&invCellSizeVal, length: MemoryLayout<Float>.stride, index: 5)
+                        enc.setBuffer(listNodePoolBuffer, offset: 0, index: 6)
+                        enc.setBytes(&maxNodesVal, length: MemoryLayout<UInt32>.stride, index: 7)
+                        enc.setBuffer(matBuf, offset: 0, index: 8)
+                        enc.setAccelerationStructure(accel, bufferIndex: 9)
+                        enc.setBuffer(instBuf, offset: 0, index: 10)
+                        enc.setBuffer(vBuf, offset: 0, index: 11)
+                        enc.setBuffer(iBuf, offset: 0, index: 12)
+                        enc.setBuffer(nBuf, offset: 0, index: 13)
+                        enc.setBuffer(uvBuf, offset: 0, index: 14)
+                        enc.setBuffer(lightBuf, offset: 0, index: 15)
+                        enc.setBytes(&lightCount, length: MemoryLayout<UInt32>.stride, index: 16)
+                        enc.setBuffer(lightPMFBuf, offset: 0, index: 17)
+                        enc.setBuffer(emissiveTriBuf, offset: 0, index: 18)
+                        enc.setBytes(&emissiveTriCount, length: MemoryLayout<UInt32>.stride, index: 19)
+                        enc.setBuffer(emissiveCDFBuf, offset: 0, index: 20)
+                        enc.setBytes(&iterationIndex, length: MemoryLayout<UInt32>.stride, index: 21)
+                        enc.setBytes(&maxDepthVal, length: MemoryLayout<UInt32>.stride, index: 22)
+                        enc.setBuffer(analyticBuf, offset: 0, index: 23)
+                        enc.setBytes(&analyticShapeCount, length: MemoryLayout<UInt32>.stride, index: 24)
+                        enc.setBytes(&sceneLaunch, length: MemoryLayout<SPPMSceneLaunch>.stride, index: 25)
+                        enc.setBuffer(rgb2specBuf, offset: 0, index: 26)
+
+                        // Medium data for volumetric scattering
+                        let photonMedBuf = wavefront.mediumBuffer ?? context.device.makeBuffer(length: MemoryLayout<GPU_Medium>.stride, options: .storageModeShared)!
+                        enc.setBuffer(photonMedBuf, offset: 0, index: 27)
+                        var photonMedSlotCount = wavefront.mediumSlotCount
+                        enc.setBytes(&photonMedSlotCount, length: MemoryLayout<UInt32>.stride, index: 28)
+                        enc.setBuffer(measuredBRDFBuf, offset: 0, index: 29)
+                        enc.setBuffer(majorantBuf, offset: 0, index: 30)
+
+                        if !textureArray.isEmpty {
+                            enc.setTextures(textureArray, range: 0..<min(textureArray.count, 119))
+                        }
+                        for i in 0..<8 {
+                            let tex = i < wavefront.densityTextures3D.count ? wavefront.densityTextures3D[i] : dummyDensityTex
+                            enc.setTexture(tex, index: 119 + i)
+                        }
+                        enc.setTexture(envMap, index: 127)
+
+                        if #available(macOS 13.0, iOS 16.0, *) {
+                            enc.useResources(wavefront.primitiveAccelerationStructures, usage: .read)
+                        } else {
+                            for pas in wavefront.primitiveAccelerationStructures { enc.useResource(pas, usage: .read) }
+                        }
+                        if let descBuf = wavefront.iasDescriptorBuffer { enc.useResource(descBuf, usage: .read) }
+
+                        let nPhotons = photonsPerIteration
+                        let tw = threadgroupWidth1D(for: tracePhotonsPipeline)
+                        enc.dispatchThreads(MTLSize(width: nPhotons, height: 1, depth: 1),
+                                            threadsPerThreadgroup: MTLSize(width: tw, height: 1, depth: 1))
+                        enc.endEncoding()
                     }
-                    enc.setTexture(envMap, index: 127)
 
-                    if #available(macOS 13.0, iOS 16.0, *) {
-                        enc.useResources(wavefront.primitiveAccelerationStructures, usage: .read)
-                    } else {
-                        for pas in wavefront.primitiveAccelerationStructures { enc.useResource(pas, usage: .read) }
+                    // === Phase 4: Update statistics ===
+                    do {
+                        let enc = cmdBuf.makeComputeCommandEncoder()!
+                        enc.setComputePipelineState(updateStatisticsPipeline)
+                        enc.setBuffer(visiblePointBuffer, offset: 0, index: 0)
+                        enc.setBytes(&nPixelsVal, length: MemoryLayout<UInt32>.stride, index: 1)
+                        enc.setBytes(&alphaVal, length: MemoryLayout<Float>.stride, index: 2)
+
+                        let tw = threadgroupWidth1D(for: updateStatisticsPipeline)
+                        enc.dispatchThreads(MTLSize(width: nPixels, height: 1, depth: 1),
+                                            threadsPerThreadgroup: MTLSize(width: tw, height: 1, depth: 1))
+                        enc.endEncoding()
                     }
-                    if let descBuf = wavefront.iasDescriptorBuffer { enc.useResource(descBuf, usage: .read) }
-
-                    let nPhotons = photonsPerIteration
-                    let tw = threadgroupWidth1D(for: tracePhotonsPipeline)
-                    enc.dispatchThreads(MTLSize(width: nPhotons, height: 1, depth: 1),
-                                        threadsPerThreadgroup: MTLSize(width: tw, height: 1, depth: 1))
-                    enc.endEncoding()
-                }
-
-                // === Phase 4: Update statistics ===
-                do {
-                    let enc = cmdBuf.makeComputeCommandEncoder()!
-                    enc.setComputePipelineState(updateStatisticsPipeline)
-                    enc.setBuffer(visiblePointBuffer, offset: 0, index: 0)
-                    enc.setBytes(&nPixelsVal, length: MemoryLayout<UInt32>.stride, index: 1)
-                    enc.setBytes(&alphaVal, length: MemoryLayout<Float>.stride, index: 2)
-
-                    let tw = threadgroupWidth1D(for: updateStatisticsPipeline)
-                    enc.dispatchThreads(MTLSize(width: nPixels, height: 1, depth: 1),
-                                        threadsPerThreadgroup: MTLSize(width: tw, height: 1, depth: 1))
-                    enc.endEncoding()
                 }
 
                 // Submit all phases as a single command buffer
@@ -662,7 +665,9 @@ public class SPPMIntegrator: Integrator {
                 cmdBuf.waitUntilCompleted()
                 if shouldCancel?() == true { return }
 
-                totalPhotonsEmitted += UInt32(photonsPerIteration)
+                if !bdptMode {
+                    totalPhotonsEmitted += UInt32(photonsPerIteration)
+                }
 
             }
 
@@ -683,7 +688,7 @@ public class SPPMIntegrator: Integrator {
                     let direct = directLightAccum[idx] * invIterations
                     // Photon contribution from visible point
                     var photon = simd_float3.zero
-                    if vpPtr[idx].valid != 0 {
+                    if !bdptMode && vpPtr[idx].valid != 0 {
                         let r = vpPtr[idx].searchRadius
                         let tau = vpPtr[idx].tau
                         let isVolumetric = vpPtr[idx].mediumIndex >= 0
@@ -710,7 +715,7 @@ public class SPPMIntegrator: Integrator {
                 for i in 0..<nPixels {
                     let d = directLightAccum[i] * invIterations
                     sumDirect += d
-                    if vpPtr[i].valid != 0 {
+                    if !bdptMode && vpPtr[i].valid != 0 {
                         validCount += 1
                         totalM += vpPtr[i].M
                         totalRadius += vpPtr[i].searchRadius
@@ -733,7 +738,8 @@ public class SPPMIntegrator: Integrator {
 
             let frac = Double(iteration + 1) / Double(totalIterations)
             progress?(frac)
-            print("[SPPM] Iteration \(iteration + 1)/\(totalIterations) complete. Total photons: \(totalPhotonsEmitted)")
+            let emittedLabel = bdptMode ? "BDPT photon-density pass disabled" : "Total photons: \(totalPhotonsEmitted)"
+            print("[SPPM] Iteration \(iteration + 1)/\(totalIterations) complete. \(emittedLabel)")
         }
 
         print("[SPPM] Render complete.")

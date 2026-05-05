@@ -74,6 +74,8 @@ public struct MeshPrimitive: Primitive {
     public let outsideMedium: String
     public let areaLightEmission: Spectrumf?
     public let areaLightTwoSided: Bool
+    public let areaLightEmissionImage: DiffuseAreaLightImage?
+    public let areaLightImageScale: Spectrumf?
     
     public init(mesh: TriangleMesh,
                 material: Material?,
@@ -82,7 +84,9 @@ public struct MeshPrimitive: Primitive {
                 insideMedium: String = "",
                 outsideMedium: String = "",
                 areaLightEmission: Spectrumf? = nil,
-                areaLightTwoSided: Bool = false) {
+                areaLightTwoSided: Bool = false,
+                areaLightEmissionImage: DiffuseAreaLightImage? = nil,
+                areaLightImageScale: Spectrumf? = nil) {
         self.mesh = mesh
         self.material = material
         self.objectToWorld = objectToWorld
@@ -91,6 +95,8 @@ public struct MeshPrimitive: Primitive {
         self.outsideMedium = outsideMedium
         self.areaLightEmission = areaLightEmission
         self.areaLightTwoSided = areaLightTwoSided
+        self.areaLightEmissionImage = areaLightEmissionImage
+        self.areaLightImageScale = areaLightImageScale
     }
     
     public func bounds() -> Bounds3f {
@@ -112,7 +118,11 @@ public struct MeshPrimitive: Primitive {
             if var hit = tri.intersect(ray: rayCopy) {
                 material?.computeBSDF(si: &hit.si)
                 if let areaLightEmission, !areaLightEmission.isBlack() {
-                    hit.si.areaLight = DiffuseAreaLight(Lemit: areaLightEmission, shape: tri, twoSided: areaLightTwoSided)
+                    hit.si.areaLight = DiffuseAreaLight(Lemit: areaLightEmission,
+                                                        shape: tri,
+                                                        twoSided: areaLightTwoSided,
+                                                        emissionImage: areaLightEmissionImage,
+                                                        imageScale: areaLightImageScale)
                 }
                 hit.si.insideMedium = insideMedium
                 hit.si.outsideMedium = outsideMedium
@@ -145,7 +155,11 @@ public struct InstancePrimitive: Primitive {
         guard let hit = prototype.intersect(ray: instanceRay) else {
             return nil
         }
-        
-        return (hit.tHit, instanceToWorld.apply(si: hit.si))
+
+        let worldSi = instanceToWorld.apply(si: hit.si)
+        let dp = worldSi.base.p - ray.o
+        let denom = ray.d.lengthSquared
+        let worldTHit = denom > 0 ? dp.dot(ray.d) / denom : hit.tHit
+        return (worldTHit, worldSi)
     }
 }

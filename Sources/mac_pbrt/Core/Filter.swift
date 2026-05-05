@@ -10,7 +10,7 @@ public protocol Filter {
 public class GaussianFilter: Filter {
     public let radius: simd_float2
     public let inverseRadius: simd_float2
-    private let alpha: Float
+    public let alpha: Float
     private let expX: Float
     private let expY: Float
     

@@ -30,6 +30,9 @@ public struct Paraboloid: Shape {
     }
     
     public func area() -> Float {
+        let meshArea = tessellatedSurfaceArea()
+        if meshArea > 0 { return meshArea }
+
         let radius2 = radius * radius
         let k = 4 * zMax / radius2
         return (radius2 * radius2 * phiMax / (12 * zMax * zMax)) *
@@ -123,8 +126,14 @@ public struct Paraboloid: Shape {
         return (tShapeHit, si)
     }
     
-    public func sample(u: (x: Float, y: Float)) -> (Interaction, Float) { return (Interaction(p: Point3f(0,0,0), n: Normal3f(0,0,0), wo: Vector3f(0,0,0), time: 0), 0) }
-    public func pdf(interaction: Interaction) -> Float { return 0 }
+    public func sample(u: (x: Float, y: Float)) -> (Interaction, Float) {
+        return sampleTessellatedSurface(u: u)
+    }
+
+    public func pdf(interaction: Interaction) -> Float {
+        let area = tessellatedSurfaceArea()
+        return area > 0 ? 1.0 / area : 0
+    }
     
     public func tesselate() -> TriangleMesh {
         let nPhi = 32

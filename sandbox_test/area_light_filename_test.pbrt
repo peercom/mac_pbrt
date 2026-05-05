@@ -11,12 +11,18 @@ WorldBegin
       "string filename" ["Render_area_light.png"]
       "float scale" [2]
       "float power" [10]
-    Shape "disk" "float radius" [0.75]
+    Shape "trianglemesh"
+      "point3 P" [-0.75 0 0.75  0.75 0 0.75  0.75 0 -0.75  -0.75 0 -0.75]
+      "integer indices" [0 2 1  0 3 2]
+      "point2 uv" [0 0  1 0  1 1  0 1]
   AttributeEnd
 
   AttributeBegin
     Translate 0 -0.5 0
     Material "matte" "rgb Kd" [0.55 0.55 0.55]
-    Shape "disk" "float radius" [2.5]
+    Shape "trianglemesh"
+      "point3 P" [-2.5 0 2.5  2.5 0 2.5  2.5 0 -2.5  -2.5 0 -2.5]
+      "integer indices" [0 1 2  0 2 3]
+      "point2 uv" [0 0  1 0  1 1  0 1]
   AttributeEnd
 WorldEnd

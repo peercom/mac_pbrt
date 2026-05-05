@@ -1708,7 +1708,7 @@ struct HelpBodyView: View {
 
     func parseBlocks(_ text: String) -> [Block] {
         var blocks: [Block] = []
-        var lines = text.components(separatedBy: "\n")
+        let lines = text.components(separatedBy: "\n")
         var i = 0
 
         while i < lines.count {

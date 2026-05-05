@@ -111,11 +111,20 @@ public struct Triangle: Shape {
         if mesh.n != nil && reverseOrientation != transformSwapsHandedness {
             nObj = Normal3f(-nObj.x, -nObj.y, -nObj.z)
         }
+
+        var hitUV = (u: b1, v: b2)
+        if let uvs = mesh.uv {
+            let uv0 = uvs[mesh.vertexIndices[vIndex]]
+            let uv1 = uvs[mesh.vertexIndices[vIndex + 1]]
+            let uv2 = uvs[mesh.vertexIndices[vIndex + 2]]
+            hitUV.u = b0 * uv0.u + b1 * uv1.u + b2 * uv2.u
+            hitUV.v = b0 * uv0.v + b1 * uv1.v + b2 * uv2.v
+        }
         
         let pWorld = objectToWorld.apply(pObj)
         let nWorld = objectToWorld.apply(nObj).normalized()
         
-        let it = Interaction(p: pWorld, n: nWorld, wo: Vector3f(0, 0, 0), time: 0)
+        let it = Interaction(p: pWorld, n: nWorld, wo: Vector3f(0, 0, 0), time: 0, uv: hitUV)
         let pdfVal = 1.0 / area()
         return (it, pdfVal)
     }

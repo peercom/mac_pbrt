@@ -52,12 +52,12 @@
 |---|---|---|
 | `point` | Implemented | Standard point light with PBRT `scale`/`power` handling |
 | `distant` | Implemented | Parallel rays, scene-radius disk, PBRT `scale`/`illuminance` handling |
-| `spot` | Implemented | Cone angle + falloff with PBRT `scale`/`power` handling |
-| `goniometric` | Implemented | IES-style angular distribution; accepts PBRT v4 `filename` map parameter, PBRT Y/Z light-space swap, and map-integrated `power` scaling |
-| `projection` | Implemented | Projective texture map; accepts PBRT v4 `filename`; PBRT `fov` default, Y-flip transform, and image-integrated `power` scaling; light transform round-trips through `.loom` v3 |
+| `spot` | Implemented | Cone angle + falloff with PBRT `scale`/`power` handling, including GPU volpath medium direct lighting |
+| `goniometric` | Implemented | IES-style angular distribution; accepts PBRT v4 `filename` map parameter, PBRT Y/Z light-space swap, map-integrated `power` scaling, and textured GPU volpath medium direct lighting |
+| `projection` | Implemented | Projective texture map; accepts PBRT v4 `filename`; PBRT `fov` default, Y-flip transform, image-integrated `power` scaling, and textured GPU volpath medium direct lighting; light transform round-trips through `.loom` v3 |
 | `infinite` (uniform) | Implemented | Constant environment light, including PBRT `illuminance` scaling |
 | `infinite` (image) | Implemented | HDR environment map with importance sampling, including PBRT `illuminance` scaling |
-| Area lights (diffuse) | Implemented with caveat | Emissive geometry (triangles, etc.); PBRT `filename` image emission is accepted and folded into average RGB emission for scale/power normalization, but per-UV area-light texture lookup is not yet preserved |
+| Area lights (diffuse) | Implemented with caveat | Emissive geometry (triangles, etc.); PBRT `filename` image emission is accepted, power-normalized from image luminance, and CPU sampled area lights evaluate image emission by UV. GPU wavefront/SPPM emissive-triangle sampling and direct mesh-emitter hits preserve UV-aware per-triangle texture averages; compact analytic light payloads and exact per-sample GPU texture lookup still use/fall back to average RGB emission |
 | Portal lights | Implemented with caveat | Portal quad sampling for image infinite lights; not yet guaranteed PBRT-identical in all MIS/light-sampler contexts |
 
 **Summary:** All core light types implemented. Remaining gap is full portal-light estimator parity.
@@ -68,17 +68,17 @@
 
 | PBRT v4 Shape | Status | Notes |
 |---|---|---|
-| `sphere` | Implemented | Analytic + Metal RT acceleration |
-| `cylinder` | Implemented | |
-| `disk` | Implemented | |
+| `sphere` | Implemented | Analytic + Metal RT acceleration; supports PBRT `radius`, `zmin`, `zmax`, and `phimax` clipping |
+| `cylinder` | Implemented | Analytic area sampling honors z extents and `phimax` |
+| `disk` | Implemented | Analytic area sampling honors annulus and `phimax` |
 | `trianglemesh` | Implemented | Native Metal acceleration structure |
 | `plymesh` | Implemented | PLY loader → triangle mesh; honors `ReverseOrientation` |
 | `bilinearmesh` | Implemented | Tessellated to triangles |
-| `curve` | Implemented | Bezier curves, tessellated |
+| `curve` | Implemented | Bezier curves, tessellated; area and light sampling use the tessellated surface approximation |
 | `loopsubdiv` | Implemented | Tessellated at scene build time in object space; honors `ReverseOrientation` |
 | `nurbs` | Partial | Tessellated to triangle mesh at scene build time; supports non-rational `P`, `P` + `weights`, `point3 Pw` fallback, and PBRT `point4 Pw` homogeneous control points |
 
-**Legacy compatibility shapes:** `cone`, `paraboloid`, and `hyperboloid` are supported by `SceneBuilder` and tessellated to triangles, but the local PBRT-v4 reference source does not register those names in `Shape::Create()`. They should not be counted as PBRT-v4 shape parity.
+**Legacy compatibility shapes:** `cone`, `paraboloid`, and `hyperboloid` are supported by `SceneBuilder`, tessellated to triangles, and participate in tessellated area-light sampling, but the local PBRT-v4 reference source does not register those names in `Shape::Create()`. They should not be counted as PBRT-v4 shape parity.
 
 **Summary:** All PBRT-v4 shape names in the local reference factory are represented, with NURBS as a compatibility extension. Curves, bilinear meshes, loop subdivision, and NURBS are tessellated rather than intersected with PBRT's intrinsic shape implementations.
 
@@ -122,7 +122,7 @@
 | `path` / `volpath` (CPU) | **Minimal** | `SamplerIntegrator` does direct lighting + specular bounces only; no full path tracing |
 | `ambientocclusion` | **CPU implementation** | Dedicated CPU AO integrator with PBRT-style `cossample` and `maxdistance`; returns white visibility weighted by cosine or uniform hemisphere sampling |
 | `simplepath` | **CPU implementation** | Dedicated CPU SimplePath integrator with PBRT-style `samplelights` and `samplebsdf` toggles, direct light sampling without MIS, emissive/infinite-light handling for specular or no-light-sampling paths, and uniform fallback direction sampling when BSDF sampling is disabled |
-| `bdpt` | **GPU implementation with caveat** | Requested `bdpt` now routes through `GPUBDPTIntegrator`, a Metal bidirectional path that reuses the GPU camera-visible-point and light/photon traversal stack, including volumetric visible points, medium boundary tracking, spectral light transport, GPU light-path connections, and an explicit visible-point/light-subpath connection pass with shadow rays, geometry terms, light-subpath medium sampling, HG phase connections for medium camera vertices, and spectral medium transmittance on explicit BDPT connections. The GPU light-subpath launch now covers point, distant, spot, area, and fallback infinite/other lights, with spot emission/evaluation aligned to PBRT's local +z cone convention. The CPU BDPT implementation remains in source as a reference/fallback aid. Remaining non-parity is exact PBRT endpoint `SampleLe`/`PDF_Le`, camera importance/PDF splats, exact null-collision connection PDF bookkeeping, boundary-aware shadow transmittance through arbitrary medium interfaces, and full multi-strategy BDPT MIS weighting |
+| `bdpt` | **GPU implementation with caveat** | Requested `bdpt` now routes through `GPUBDPTIntegrator`, a Metal bidirectional path with camera visible points, medium boundary tracking, spectral transport, GPU light-path connections, and an explicit visible-point/light-subpath connection pass with shadow rays, geometry terms, light-subpath medium sampling, HG phase connections for medium camera vertices, and spectral medium transmittance on explicit BDPT connections. The BDPT path no longer mixes in SPPM photon-density splats. The GPU light-subpath launch now covers point, distant, spot, area, and fallback infinite/other lights, with spot emission/evaluation aligned to PBRT's local +z cone convention; compact mesh-emitter area lights launch from their own triangle ranges rather than the scene-wide emissive-triangle CDF. The CPU BDPT implementation remains in source as a reference/fallback aid. Remaining non-parity is exact PBRT endpoint `SampleLe`/`PDF_Le`, camera importance/PDF splats, exact null-collision connection PDF bookkeeping, boundary-aware shadow transmittance through arbitrary medium interfaces, and full multi-strategy BDPT MIS weighting |
 | `mlt` | **Mapped to SPPM** | Metropolis light transport is not implemented; app maps requested `mlt` to GPU SPPM |
 | `lightpath` | **Mapped to SPPM** | Light tracing integrator is not implemented; app maps requested `lightpath` to GPU SPPM |
 | `sppm` | Implemented with caveat | GPU stochastic progressive photon mapping exists; `seed` is preserved, omitted `radius`/`photonsperiteration` now follow PBRT defaults, and distant/fallback-infinite photon launches use scene world bounds, but light/photon sampling and estimator validation are not fully PBRT-reference-equivalent |
@@ -191,7 +191,7 @@ All five PBRT v4 filters are implemented. PBRT `Filter` directives and legacy `P
 | Tone mapping | Implemented | |
 | Spectral rendering | Implemented | D65 illuminant, 4-wavelength packets, CIE XYZ sensor |
 | Film filename / diagonal | Implemented | PBRT `Film` `filename` and physical `diagonal` are parsed, stored on `PBRTScene`, preserved in `.loom`, and used when constructing runtime film output |
-| `.loom` cache compatibility | Implemented | Current writer emits v3; readers still accept v1/v2 files, including old projection-light payloads without transforms and medium payloads without emission |
+| `.loom` cache compatibility | Implemented with caveat | Current writer emits v5; readers still accept v1/v2/v3/v4 files, including old projection-light payloads without transforms, medium payloads without emission, legacy revolved-shape angle units, and older area-light payloads without image data. Cached top-level and instanced area emitters are re-registered for placed direct light sampling on readback; v5 preserves textured area-light image payloads for CPU/light-sampling paths |
 | EXR multi-channel | **Missing** | No arbitrary AOV / multi-layer EXR output |
 | Crop window | Implemented | PBRT `cropwindow` parses to normalized film bounds; CPU, wavefront GPU, and SPPM render cropped output while sampling full-raster camera coordinates |
 | `GBufferFilm` | **Missing** | No G-buffer output film |
@@ -207,10 +207,12 @@ All five PBRT v4 filters are implemented. PBRT `Filter` directives and legacy `P
 | Light BVH | Implemented with caveat | Flux + cone clustering for importance sampling; shader contextual light sampling is PBRT-inspired but not a source-identical `BVHLightSampler`/`ExhaustiveLightSampler` port |
 | Bump mapping | Implemented | Height-map finite-difference normals in all 6 shade kernels |
 | Alpha cutout | Implemented with caveat | GPU intersection, queued shadow visibility, inline shadow fallback, and GPU SPPM visible-point shadow paths discard triangle hits below alpha threshold. Inline fallback cannot evaluate alpha on analytic-shape bounding boxes because those candidates do not carry triangle UV/material payloads |
+| CPU ray spawning | Implemented | CPU shadow and continuation rays use direction-aware, scale-aware normal offsets rather than a fixed world-space offset, improving small-scene direct-light correctness |
 | Instancing | Implemented | Metal instance acceleration structures |
 | Spectral rendering | Implemented | RGB2Spec, full spectral pipeline |
 | MetalFX denoiser | Implemented | Temporal denoiser for GPU wavefront path |
 | Coordinate systems | Implemented | PBRT `CoordinateSystem` snapshots and `CoordSysTransform` restores named transforms, plus built-in `world` and `camera` transforms |
+| Object instancing | Implemented with caveat | `ObjectBegin`/`ObjectInstance` build reusable prototypes; instanced emissive geometry now registers placed area-light sampling entries, and scaled-instance intersections return world-ray distances. Remaining caveat: non-uniformly transformed analytic instance light sampling uses the renderer's tessellated wrapper approximation |
 | `Import` directive | Implemented with caveat | World-block imports resolve relative paths and merge imported scene contents. Unlike PBRT, parsing is currently synchronous and shares parser state more closely with `Include`; it avoids Include-only trailing-parameter merging |
 | `ColorSpace` directive | Implemented with caveat | Known PBRT RGB spaces (`srgb`, `dci-p3`, `rec2020`, `aces2065-1`) are accepted and scoped in graphics state; parsed `rgb`/`color` parameters are converted into the renderer's sRGB-oriented Spectrumf basis. Remaining caveat: texture metadata/color encodings still follow the existing image loader path rather than PBRT's full color encoding stack |
 | True displacement | **Missing** | No mesh tessellation from displacement maps |
@@ -265,7 +267,7 @@ Academic interest or specialized use cases. Not needed for scene compatibility.
 
 | Feature | Impact | Effort | Details |
 |---|---|---|---|
-| PBRT-exact BDPT endpoint/media parity | Low | High | GPU BDPT is now wired for requested `bdpt`, uses the Metal camera/light/medium traversal stack, and includes an explicit visible-point/light-subpath connection kernel with medium-event sampling, HG phase evaluation for medium vertices, homogeneous Beer transmittance, grid/RGB-grid ratio-tracked transmittance on explicit connections, and point/distant/spot/area/fallback-infinite light-subpath launches. Remaining work is exact endpoint importance/PDFs/splats, full `SampleLe`/`PDF_Le` coverage, exact null-collision connection PDF bookkeeping, boundary-aware transmittance through arbitrary medium interfaces, and PBRT's exact BDPT MIS strategy. |
+| PBRT-exact BDPT endpoint/media parity | Low | High | GPU BDPT is now wired for requested `bdpt`, uses the Metal camera/light/medium traversal stack, and includes an explicit visible-point/light-subpath connection kernel with medium-event sampling, HG phase evaluation for medium vertices, homogeneous Beer transmittance, grid/RGB-grid ratio-tracked transmittance on explicit connections, and point/distant/spot/area/fallback-infinite light-subpath launches. The requested-BDPT path skips SPPM photon-density accumulation so low-sample previews are no longer polluted by sparse photon splats, and compact mesh-emitter light launches now use per-emitter triangle ranges with conditional PDFs. Remaining work is exact endpoint importance/PDFs/splats, full `SampleLe`/`PDF_Le` coverage, exact null-collision connection PDF bookkeeping, boundary-aware transmittance through arbitrary medium interfaces, and PBRT's exact BDPT MIS strategy. |
 | MLT integrator | Low | Very High | Metropolis light transport — inherently sequential. |
 | SPPM parity pass | Low | High | GPU SPPM exists with PBRT `seed`, default radius/photon count, and scene-bound distant/fallback-infinite photon launch; remaining work is PBRT-equivalent light/photon sampling, remaining parameter coverage, and regression validation. |
 | ~~`pmj02bn` sampler~~ | ~~Low~~ | ~~Medium~~ | **Done with caveat.** Scene declarations now use a deterministic PMJ-style sampler instead of independent fallback; exact PBRT precomputed PMJ02BN table parity remains a caveat. |

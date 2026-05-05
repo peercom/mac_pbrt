@@ -120,8 +120,22 @@ public struct Cylinder: Shape {
         return (tShapeHit, si)
     }
     
-    public func sample(u: (x: Float, y: Float)) -> (Interaction, Float) { return (Interaction(p: Point3f(0,0,0), n: Normal3f(0,0,0), wo: Vector3f(0,0,0), time: 0), 0) }
-    public func pdf(interaction: Interaction) -> Float { return 0 }
+    public func sample(u: (x: Float, y: Float)) -> (Interaction, Float) {
+        let phi = phiMax * max(0.0, min(1.0, u.x))
+        let z = zMin + (zMax - zMin) * max(0.0, min(1.0, u.y))
+        let pObj = Point3f(radius * cos(phi), radius * sin(phi), z)
+        let nObj = Normal3f(cos(phi), sin(phi), 0).normalized()
+        let pWorld = objectToWorld.apply(pObj)
+        var nWorld = objectToWorld.apply(nObj).normalized()
+        if reverseOrientation != transformSwapsHandedness { nWorld = -nWorld }
+        let uv = (
+            u: phiMax > 0 ? phi / phiMax : 0,
+            v: zMax != zMin ? (z - zMin) / (zMax - zMin) : 0
+        )
+        return (Interaction(p: pWorld, n: nWorld, wo: Vector3f(0, 0, 0), time: 0, uv: uv), 1.0 / area())
+    }
+
+    public func pdf(interaction: Interaction) -> Float { return 1.0 / area() }
     
     public func tesselate() -> TriangleMesh {
         let nPhi = 32

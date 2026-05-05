@@ -1,0 +1,33 @@
+LookAt 0 1.2 5   0 0.8 0   0 1 0
+
+Film "rgb"
+    "string filename" ["volpath_medium_spot_light_test.exr"]
+    "integer xresolution" [64]
+    "integer yresolution" [64]
+Sampler "independent" "integer pixelsamples" [4]
+Integrator "volpath" "integer maxdepth" [3]
+Camera "perspective" "float fov" [45] "string medium" ["fog"]
+
+MakeNamedMedium "fog"
+    "string type" ["homogeneous"]
+    "rgb sigma_a" [0.01 0.01 0.01]
+    "rgb sigma_s" [2.0 2.0 2.0]
+    "float g" [0]
+
+WorldBegin
+
+LightSource "spot"
+    "rgb I" [120 90 60]
+    "point3 from" [0 2.7 1.5]
+    "point3 to" [0 0.6 0]
+    "float coneangle" [24]
+    "float conedeltaangle" [8]
+
+AttributeBegin
+    Material "matte" "rgb Kd" [0.65 0.65 0.65]
+    Shape "trianglemesh"
+        "integer indices" [0 1 2  2 3 0]
+        "point3 P" [-2 0 -2   2 0 -2   2 0 2   -2 0 2]
+AttributeEnd
+
+WorldEnd

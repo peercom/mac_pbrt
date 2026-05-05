@@ -703,6 +703,42 @@ Goal: eliminate transitional output calibration and match PBRT film/output behav
     - `pInfinite = nInfinite / (nInfinite + (nBounded>0 ? 1 : 0))`.
   - Kept bounded/infinite in-bucket selection importance-weighted via `light_context_importance(...)`.
   - Rationale: PBRT `ExhaustiveLightSampler` / `BVHLightSampler` use count-based bucket split, not importance-sum split.
+- 2026-05-05: Sphere clipping and angle-unit parity tightened.
+  - Parser (`SceneBuilder`): `Shape "sphere"` now honors PBRT `zmin`, `zmax`, and `phimax` parameters instead of always building a full sphere.
+  - CPU shape (`Sphere`): stores `phiMax` in radians like the other revolved shapes, clamps z extents to the radius, clips intersections against z/phi ranges, and samples only the active spherical patch with matching area PDF and UVs.
+  - Loom (`LoomFormat`): bumped to v4 and writes revolved-shape `phiMax` in PBRT degrees, while converting legacy v3 cylinder/disk/cone internal-radian values on read.
+- 2026-05-05: Cylinder area-light sampling parity.
+  - CPU shape (`Cylinder`): replaced zero sample/PDF stubs with uniform lateral-surface sampling across the active z interval and `phiMax` sweep, including transformed normals and UVs.
+  - Added `sandbox_test/cylinder_area_light_sample_test.pbrt` for a compact emissive-cylinder smoke scene.
+- 2026-05-05: Curve area and sampling hooks now follow tessellation.
+  - CPU shape (`Curve`): `area()`, `sample()`, `pdf()`, and `intersect()` now use the same tessellated tube/prism surface already used by the GPU build path instead of returning zero/no-hit stubs.
+  - This makes emissive PBRT curve shapes participate in area-light power normalization and direct-light sampling at the renderer's current tessellation fidelity.
+  - Curve tessellation UVs now preserve `u` along the strand while keeping `v` around the cross-section for the hair shader's `h` parameter.
+  - Added `sandbox_test/curve_area_light_sample_test.pbrt` for a compact emissive-curve smoke scene.
+- 2026-05-05: Legacy compatibility shape area sampling.
+  - Shared `Shape` helper now samples tessellated surfaces proportional to triangle area.
+  - `Cone`, `Paraboloid`, and `Hyperboloid` no longer return zero PDF/black contribution when used as diffuse area emitters; their area/PDF paths use the same tessellated approximation the renderer already builds for preview/GPU geometry.
+  - Added `sandbox_test/legacy_shape_area_light_sample_test.pbrt` to smoke all three legacy emitters together.
+- 2026-05-05: Loom area-light readback restores top-level sampleable lights.
+  - `LoomReader` now re-registers top-level geometric diffuse area lights and mesh triangle emitters into `SceneBuilder.lights` while reading primitive payloads.
+  - This keeps cached `.loom` scenes from losing CPU/direct-light sampling for top-level emissive shapes.
+- 2026-05-05: Object-instance area-light placement parity.
+  - `ObjectInstance` now registers placed direct-light sampling entries for emissive prototype geometry instead of leaving mesh emitters unlisted or analytic prototype emitters in definition space.
+  - Mesh-backed prototype emitters are expanded into triangle area lights with the instance transform; analytic/shape emitters use a transformed tessellated sampling wrapper for placed light sampling.
+  - `InstancePrimitive` and the transformed shape wrapper now convert intersection distances back to the incoming world-ray parameter, fixing scaled-instance hit ordering.
+  - `.loom` readback uses the same placed light registration for cached `InstancePrimitive`s, so serialized object-instance emitters keep their world-space sampling positions.
+- 2026-05-05: Loom v5 preserves textured diffuse area-light payloads.
+  - `MeshPrimitive` now carries the parsed diffuse area-light image and image scale alongside average emission, so instanced mesh emitters and cached meshes can reconstruct CPU per-UV emission.
+  - `.loom` v5 writes optional image dimensions, pixels, and scale after geometric and mesh area-light payloads; older `.loom` files remain readable with average-emission fallback.
+- 2026-05-05: GPU sampled mesh/tessellated area lights use UV-aware textured emission averages.
+  - `WavefrontIntegrator` now retains CPU UVs until the emissive-triangle table is built, samples retained diffuse area-light images at triangle vertex and centroid UVs, and stores that average in each `GPU_EmissiveTriangle`.
+  - Wavefront emissive-hit handling also uses that per-triangle emission when a path directly hits a mapped mesh/tessellated emitter, instead of falling back to material-average emission.
+  - SPPM visible-point generation now receives the primitive-to-emissive-triangle lookup table and uses the same per-triangle emission for camera-visible mesh/tessellated emitter hits.
+  - This improves textured emitter direct-light color/power distribution while preserving existing compact light structs; exact GPU per-sample image lookup remains a follow-up.
+- 2026-05-05: CPU ray-spawn offsets are scale-aware.
+  - `Interaction.spawnRay` no longer offsets shadow/continuation rays by a fixed 0.5 world units, which broke small PBRT scenes and could start visibility rays past nearby emitters.
+  - The CPU path now offsets along the geometric normal selected by outgoing ray direction with a small position-scaled epsilon; added `sandbox_test/small_scale_visibility_offset_test.pbrt` as a simplepath direct-light smoke scene.
+  - Added `sandbox_test/instanced_area_light_sample_test.pbrt` for a two-instance emissive triangle smoke scene.
   - Build: Debug `xcodebuild` succeeds (elevated toolchain run).
 - 2026-02-27 (rev+74): Removed non-reference epsilon floors in contextual light importance.
   - Shader (`light_context_importance`): replaced forced nonzero floors (`max(..., 1e-6)` and `max(cosLight, 1e-3)`) with zero-clamped terms.
@@ -1014,8 +1050,21 @@ Goal: eliminate transitional output calibration and match PBRT film/output behav
 - 2026-05-05: Matched PBRT v4 Gaussian filter defaults.
   - `Filter "gaussian"` now defaults to radius `1.5` in both axes and accepts PBRT v4 `sigma`, converting it to the renderer's existing exponential alpha form.
   - The older `alpha` parameter remains accepted as a compatibility alias when `sigma` is omitted.
+  - `.loom` filter serialization now writes the parsed Gaussian alpha instead of reverting cached scenes to the old `2.0` default.
   - Added `sandbox_test/filter_gaussian_sigma_test.pbrt` as a parser/import smoke scene.
 - 2026-05-05: Accepted PBRT diffuse area-light `filename` emission.
   - `AreaLightSource "diffuse"` now resolves `filename`/`mapname`, computes average RGB image emission, and uses the image luminance average when normalizing `power`.
-  - This keeps PBRT `scale`/`power` behavior aligned for textured emitters while the compact CPU/GPU area-light payload still stores average emission rather than per-UV image lookup.
+  - CPU sampled diffuse area lights now carry the decoded emission image and evaluate it by surface UV, including PBRT's v-coordinate flip. GPU emissive-triangle setup evaluates retained images at triangle UVs and stores UV-aware per-triangle average emission for direct-light sampling and direct mesh-emitter hits in wavefront/SPPM paths.
+  - Remaining GPU caveat: compact analytic area-light payloads still use average emission.
   - Added `sandbox_test/area_light_filename_test.pbrt` as an import/render smoke scene for the parameter.
+- 2026-05-05: Extended GPU volpath medium direct lighting for punctual map lights.
+  - The wavefront medium queue now binds the regular 2D texture table alongside volume-density textures.
+  - Homogeneous and grid-medium NEE now evaluate spot falloff, goniometric angular maps, and projection maps instead of treating these light types as unshaped point lights.
+- 2026-05-05: Separated requested GPU BDPT from SPPM photon-density accumulation.
+  - `SPPMIntegrator` still provides the shared camera visible-point and light-subpath infrastructure, but `bdptMode` now skips the hash-grid, photon-tracing, and progressive photon-statistics phases.
+  - Requested `Integrator "bdpt"` now averages camera direct estimates and explicit visible-point/light-subpath connections only, avoiding the sparse photon-map speckles that dominated low-iteration night scenes.
+- 2026-05-05: Matched compact mesh-emitter triangle ranges in BDPT/SPPM light launch.
+  - Shader: area-light emission launch now samples emissive triangles from the selected compact light's `[start, end)` triangle range and uses the conditional triangle PMF for the endpoint PDF, instead of sampling from the scene-wide emissive-triangle CDF after selecting a compact mesh-emitter light.
+  - UI: generated triangle-backed diffuse area lights are hidden from authored-light counts/editing so Assets/Lights reports scene-authored lights rather than internal mesh-emitter sampling entries.
+- 2026-05-05: Implemented disk shape area sampling.
+  - `Disk.sample()`/`pdf()` now return uniform area samples with correct transformed normals and UVs instead of the previous zero-pdf stub, restoring CPU direct-light sampling for disk emitters.

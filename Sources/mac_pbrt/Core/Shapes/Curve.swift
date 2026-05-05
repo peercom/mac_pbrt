@@ -6,7 +6,7 @@ public struct Curve: Shape {
     public let worldToObject: Transform
     public let reverseOrientation: Bool
     public let transformSwapsHandedness: Bool
-    
+
     public let type: String
     public let basis: String
     public let p: [Point3f]
@@ -24,7 +24,7 @@ public struct Curve: Shape {
     }
     
     public func area() -> Float {
-        return 0
+        return tessellatedArea()
     }
     
     public func bounds() -> Bounds3f {
@@ -37,10 +37,83 @@ public struct Curve: Shape {
         b.pMax = b.pMax + Vector3f(maxW, maxW, maxW)
         return b
     }
-    
-    public func intersect(ray: Ray) -> (tHit: Float, si: SurfaceInteraction)? { return nil }
-    public func sample(u: (x: Float, y: Float)) -> (Interaction, Float) { return (Interaction(p: Point3f(0,0,0), time: 0), 0) }
-    public func pdf(interaction: Interaction) -> Float { return 0 }
+
+    public func intersect(ray: Ray) -> (tHit: Float, si: SurfaceInteraction)? {
+        let mesh = tesselate()
+        var closest: (tHit: Float, si: SurfaceInteraction)? = nil
+        for i in 0..<mesh.nTriangles {
+            let tri = Triangle(objectToWorld: Transform(),
+                               worldToObject: Transform(),
+                               reverseOrientation: false,
+                               mesh: mesh,
+                               triangleIndex: i)
+            guard let hit = tri.intersect(ray: ray) else { continue }
+            if closest == nil || hit.tHit < closest!.tHit {
+                closest = hit
+            }
+        }
+        return closest
+    }
+
+    public func sample(u: (x: Float, y: Float)) -> (Interaction, Float) {
+        let mesh = tesselate()
+        var triangleAreas = [Float]()
+        triangleAreas.reserveCapacity(mesh.nTriangles)
+        var totalArea: Float = 0
+        for i in 0..<mesh.nTriangles {
+            let area = triangleArea(mesh: mesh, triangleIndex: i)
+            triangleAreas.append(area)
+            totalArea += area
+        }
+        guard totalArea > 0 else {
+            return (Interaction(p: Point3f(0, 0, 0), time: 0), 0)
+        }
+
+        var target = max(0.0, min(0.999999, u.x)) * totalArea
+        var selected = 0
+        for i in 0..<triangleAreas.count {
+            let area = triangleAreas[i]
+            if target <= area {
+                selected = i
+                break
+            }
+            target -= area
+            selected = i
+        }
+
+        let selectedArea = max(triangleAreas[selected], 1e-20)
+        let remappedU = (x: target / selectedArea, y: u.y)
+        let tri = Triangle(objectToWorld: Transform(),
+                           worldToObject: Transform(),
+                           reverseOrientation: false,
+                           mesh: mesh,
+                           triangleIndex: selected)
+        let (it, _) = tri.sample(u: remappedU)
+        return (it, 1.0 / totalArea)
+    }
+
+    public func pdf(interaction: Interaction) -> Float {
+        let area = tessellatedArea()
+        return area > 0 ? 1.0 / area : 0
+    }
+
+    private func tessellatedArea() -> Float {
+        let mesh = tesselate()
+        var total: Float = 0
+        for i in 0..<mesh.nTriangles {
+            total += triangleArea(mesh: mesh, triangleIndex: i)
+        }
+        return total
+    }
+
+    private func triangleArea(mesh: TriangleMesh, triangleIndex: Int) -> Float {
+        let i = triangleIndex * 3
+        guard i + 2 < mesh.vertexIndices.count else { return 0 }
+        let p0 = mesh.p[mesh.vertexIndices[i]]
+        let p1 = mesh.p[mesh.vertexIndices[i + 1]]
+        let p2 = mesh.p[mesh.vertexIndices[i + 2]]
+        return 0.5 * (p1 - p0).cross(p2 - p0).length
+    }
     
     // Evaluate Bezier curve
     private func evaluateBezier(p0: Point3f, p1: Point3f, p2: Point3f, p3: Point3f, t: Float) -> Point3f {
@@ -131,9 +204,9 @@ public struct Curve: Shape {
                     outP.append(surfacePt)
                     outN.append(surfaceNorm)
                     
-                    // Specific UV layout: u around the cylinder (0..1), v along the length (0..1)
-                    // The v coordinate handles the h intercept requirement for the Marschner hair bxdf!
-                    outUV.append((u: Float(j) / Float(radialSegments), v: angle / (2.0 * Float.pi)))
+                    // Keep v around the cross-section for the Marschner h parameter;
+                    // u advances along the curve for texture lookup.
+                    outUV.append((u: overall_t, v: Float(j) / Float(radialSegments)))
                 }
             }
             

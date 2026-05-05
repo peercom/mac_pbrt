@@ -2225,6 +2225,45 @@ inline void sample_emissive_triangle_for_light(thread RNG* rng,
     Li = tri.emission;
 }
 
+inline bool sample_emissive_triangle_index_for_light(device float *emissiveTriangleCDF,
+                                                     uint emissiveTriangleCount,
+                                                     uint start,
+                                                     uint end,
+                                                     float uPick,
+                                                     thread uint& selected,
+                                                     thread float& conditionalPMF) {
+    if (emissiveTriangleCount == 0u) return false;
+    if (start >= end || end > emissiveTriangleCount) {
+        start = 0u;
+        end = emissiveTriangleCount;
+    }
+
+    float cdfStart = (start > 0u) ? emissiveTriangleCDF[start - 1u] : 0.0f;
+    float cdfEnd = emissiveTriangleCDF[end - 1u];
+    if (!(cdfEnd > cdfStart)) return false;
+
+    uPick = clamp(uPick, 0.0f, 0.99999994f);
+    float target = mix(cdfStart, cdfEnd, uPick);
+    uint first = start;
+    uint len = end - start;
+    while (len > 0u) {
+        uint halfLen = len >> 1;
+        uint middle = first + halfLen;
+        if (emissiveTriangleCDF[middle] < target) {
+            first = middle + 1u;
+            len -= halfLen + 1u;
+        } else {
+            len = halfLen;
+        }
+    }
+
+    selected = min(first, end - 1u);
+    float cdfHi = emissiveTriangleCDF[selected];
+    float cdfLo = (selected > start) ? emissiveTriangleCDF[selected - 1u] : cdfStart;
+    conditionalPMF = max(1e-8f, (cdfHi - cdfLo) / max(cdfEnd - cdfStart, 1e-8f));
+    return true;
+}
+
 // PBRT v4 path regularization: roughen delta/near-delta BSDFs after first non-specular bounce.
 // TrowbridgeReitzDistribution::Regularize() from pbrt-v4/src/pbrt/util/scattering.h
 inline void regularize_distribution(thread float &alpha_x, thread float &alpha_y) {
@@ -3073,11 +3112,19 @@ kernel void handle_emissive_hits_queued(
         float4 r_u = max(ray.prevRU, float4(0.0f));
         float4 r_l = max(ray.prevRL, float4(0.0f));
         float weight = 1.0f / max(1e-8f, spectrum_average(r_u));
-        if (pathDepth != 0u && ray.lastSpecularBounce == 0 && emissiveTriangleCount > 0) {
+        float3 emissionRGB = mat.emission;
+        int emissiveIndex = -1;
+        if (emissiveTriangleCount > 0 && (inst.vertexOffset & 0x80000000) == 0) {
             uint primGlobal = (inst.indexOffset / 3u) + hit.primitiveIndex;
-            if (primGlobal >= emissivePrimitiveCount) return;
-            int emissiveIndex = emissivePrimitiveToLightIndex[primGlobal];
-            if (emissiveIndex < 0 || uint(emissiveIndex) >= emissiveTriangleCount) return;
+            if (primGlobal < emissivePrimitiveCount) {
+                emissiveIndex = emissivePrimitiveToLightIndex[primGlobal];
+                if (emissiveIndex >= 0 && uint(emissiveIndex) < emissiveTriangleCount) {
+                    emissionRGB = emissiveTriangles[emissiveIndex].emission;
+                }
+            }
+        }
+        if (pathDepth != 0u && ray.lastSpecularBounce == 0 && emissiveTriangleCount > 0) {
+            if (emissiveIndex < 0) return;
 
             GPU_EmissiveTriangle tri = emissiveTriangles[emissiveIndex];
             float3 toLight = hit.p - ray.origin;
@@ -3105,7 +3152,7 @@ kernel void handle_emissive_hits_queued(
             weight = 1.0f / denom;
         }
 
-        float4 emitLambda = sample_rgb_illuminant_spectrum_runtime(mat.emission, ray.lambda.lambda, rgb2specData);
+        float4 emitLambda = sample_rgb_illuminant_spectrum_runtime(emissionRGB, ray.lambda.lambda, rgb2specData);
         float4 contribLambda = ray.throughput.values * emitLambda * weight;
         float3 addedLight = clamp_max_component(spectral_packet_to_rgb(contribLambda, ray.lambda.lambda, ray.lambda.pdf, rgb2specData), rgb2specData);
         if (!isnan(addedLight.x) && !isinf(addedLight.x) &&
@@ -3233,6 +3280,7 @@ kernel void process_medium_rays_queued(
     device atomic_uint *activeRayCount [[buffer(22)]],
     array<texture3d<float>, 8> mediumTextures [[texture(0)]],
     texture2d<float> envMap [[texture(8)]],
+    array<texture2d<float>, 119> textures [[texture(9)]],
     device float *envMapMarginalCDF [[buffer(24)]],
     device float *envMapConditionalCDF [[buffer(25)]],
     device const float *majorantGridData [[buffer(27)]],
@@ -3482,6 +3530,64 @@ kernel void process_medium_rays_queued(
                                 } else {
                                     sample_area_light(&rng_local, p, l, L_dir, Li, lightDist, p_light, pLightOut, nLightOut);
                                 }
+                            } else if (l.type == 3) {
+                                float3 toLight = l.position - p;
+                                lightDist = length(toLight);
+                                L_dir = toLight / lightDist;
+                                float3 wLocal = normalize((l.worldToLight * float4(-L_dir, 0.0f)).xyz);
+                                float cosThetaLight = wLocal.z;
+                                float falloff = 0.0f;
+                                float cosTotalWidth = l.coneAngles.x;
+                                float cosFalloffStart = l.coneAngles.y;
+                                if (cosThetaLight >= cosFalloffStart) {
+                                    falloff = 1.0f;
+                                } else if (cosThetaLight > cosTotalWidth && cosTotalWidth != cosFalloffStart) {
+                                    float d = (cosThetaLight - cosTotalWidth) / (cosFalloffStart - cosTotalWidth);
+                                    falloff = (d * d) * (d * d);
+                                }
+                                Li = (l.color * falloff) / (lightDist * lightDist);
+                                p_light = 1.0f;
+                            } else if (l.type == 4) {
+                                float3 toLight = l.position - p;
+                                lightDist = length(toLight);
+                                L_dir = toLight / lightDist;
+                                float3 localDir = normalize((l.worldToLight * float4(-L_dir, 0.0f)).xyz);
+                                float theta = acos(clamp(localDir.z, -1.0f, 1.0f));
+                                float phi = atan2(localDir.y, localDir.x);
+                                if (phi < 0.0f) phi += 2.0f * M_PI_F;
+                                float2 uv = float2(phi * (1.0f / (2.0f * M_PI_F)), theta * (1.0f / M_PI_F));
+                                float4 texColor = float4(1.0f);
+                                if (l.texIndex >= 0 && l.texIndex < 119) {
+                                    constexpr sampler bilinearSampler(coord::normalized, address::clamp_to_edge, filter::linear);
+                                    texColor = textures[l.texIndex].sample(bilinearSampler, uv);
+                                }
+                                Li = (l.color * texColor.xyz) / (lightDist * lightDist);
+                                p_light = 1.0f;
+                            } else if (l.type == 5) {
+                                float3 toLight = l.position - p;
+                                lightDist = length(toLight);
+                                L_dir = toLight / lightDist;
+                                float3 localDir = normalize((l.worldToLight * float4(-L_dir, 0.0f)).xyz);
+                                if (localDir.z < 0.0f) {
+                                    Li = float3(0.0f);
+                                } else {
+                                    float x = localDir.x / localDir.z;
+                                    float y = localDir.y / localDir.z;
+                                    float tanHalfFov = l.coneAngles.x;
+                                    if (abs(x) > tanHalfFov || abs(y) > tanHalfFov) {
+                                        Li = float3(0.0f);
+                                    } else {
+                                        float2 uv = float2(x / (2.0f * tanHalfFov) + 0.5f,
+                                                           y / (2.0f * tanHalfFov) + 0.5f);
+                                        float4 texColor = float4(1.0f);
+                                        if (l.texIndex >= 0 && l.texIndex < 119) {
+                                            constexpr sampler bilinearSampler(coord::normalized, address::clamp_to_edge, filter::linear);
+                                            texColor = textures[l.texIndex].sample(bilinearSampler, uv);
+                                        }
+                                        Li = (l.color * texColor.xyz) / (lightDist * lightDist);
+                                    }
+                                }
+                                p_light = 1.0f;
                             } else {
                                 float3 toLight = l.position - p;
                                 lightDist = length(toLight);
@@ -3790,7 +3896,65 @@ kernel void process_medium_rays_queued(
                 } else {
                     sample_area_light(&rng_local, p, l, L_dir, Li, lightDist, p_light, pLightOut, nLightOut);
                 }
-            } else { // Spot, Gonio, Projection, etc.
+            } else if (l.type == 3) { // Spot
+                float3 toLight = l.position - p;
+                lightDist = length(toLight);
+                L_dir = toLight / lightDist;
+                float3 wLocal = normalize((l.worldToLight * float4(-L_dir, 0.0f)).xyz);
+                float cosThetaLight = wLocal.z;
+                float falloff = 0.0f;
+                float cosTotalWidth = l.coneAngles.x;
+                float cosFalloffStart = l.coneAngles.y;
+                if (cosThetaLight >= cosFalloffStart) {
+                    falloff = 1.0f;
+                } else if (cosThetaLight > cosTotalWidth && cosTotalWidth != cosFalloffStart) {
+                    float d = (cosThetaLight - cosTotalWidth) / (cosFalloffStart - cosTotalWidth);
+                    falloff = (d * d) * (d * d);
+                }
+                Li = (l.color * falloff) / (lightDist * lightDist);
+                p_light = 1.0f;
+            } else if (l.type == 4) { // Goniometric
+                float3 toLight = l.position - p;
+                lightDist = length(toLight);
+                L_dir = toLight / lightDist;
+                float3 localDir = normalize((l.worldToLight * float4(-L_dir, 0.0f)).xyz);
+                float theta = acos(clamp(localDir.z, -1.0f, 1.0f));
+                float phi = atan2(localDir.y, localDir.x);
+                if (phi < 0.0f) phi += 2.0f * M_PI_F;
+                float2 uv = float2(phi * (1.0f / (2.0f * M_PI_F)), theta * (1.0f / M_PI_F));
+                float4 texColor = float4(1.0f);
+                if (l.texIndex >= 0 && l.texIndex < 119) {
+                    constexpr sampler bilinearSampler(coord::normalized, address::clamp_to_edge, filter::linear);
+                    texColor = textures[l.texIndex].sample(bilinearSampler, uv);
+                }
+                Li = (l.color * texColor.xyz) / (lightDist * lightDist);
+                p_light = 1.0f;
+            } else if (l.type == 5) { // Projection
+                float3 toLight = l.position - p;
+                lightDist = length(toLight);
+                L_dir = toLight / lightDist;
+                float3 localDir = normalize((l.worldToLight * float4(-L_dir, 0.0f)).xyz);
+                if (localDir.z < 0.0f) {
+                    Li = float3(0.0f);
+                } else {
+                    float x = localDir.x / localDir.z;
+                    float y = localDir.y / localDir.z;
+                    float tanHalfFov = l.coneAngles.x;
+                    if (abs(x) > tanHalfFov || abs(y) > tanHalfFov) {
+                        Li = float3(0.0f);
+                    } else {
+                        float2 uv = float2(x / (2.0f * tanHalfFov) + 0.5f,
+                                           y / (2.0f * tanHalfFov) + 0.5f);
+                        float4 texColor = float4(1.0f);
+                        if (l.texIndex >= 0 && l.texIndex < 119) {
+                            constexpr sampler bilinearSampler(coord::normalized, address::clamp_to_edge, filter::linear);
+                            texColor = textures[l.texIndex].sample(bilinearSampler, uv);
+                        }
+                        Li = (l.color * texColor.xyz) / (lightDist * lightDist);
+                    }
+                }
+                p_light = 1.0f;
+            } else { // Unknown finite light: preserve the previous point-like fallback.
                 float3 toLight = l.position - p;
                 lightDist = length(toLight);
                 L_dir = toLight / lightDist;
@@ -3841,6 +4005,7 @@ kernel void process_medium_rays_queued(
         // Mark hit as handled so surface/emissive kernels skip this ray.
         rays[index] = ray;
         hits[index].distance = -1.0f;
+        atomic_fetch_add_explicit(&mediumDebugCounters[3], 1u, memory_order_relaxed);
 
     } else {
         // Pass-through
@@ -3848,6 +4013,7 @@ kernel void process_medium_rays_queued(
         float4 Tr_spectral = exp(-sigma_t_spectral * tMax);
         ray.throughput.values *= Tr_spectral;
         rays[index] = ray;
+        atomic_fetch_add_explicit(&mediumDebugCounters[4], 1u, memory_order_relaxed);
     }
 }
 
@@ -7254,6 +7420,70 @@ kernel void shade_surface_hair(
                 L = normalize(light.direction);
                 Li = light.color;
                 dist = 1e30f;
+            } else if (light.type == 3) {
+                float3 toLight = light.position - hit.p;
+                dist = length(toLight);
+                L = toLight / dist;
+                float3 wLocal = normalize((light.worldToLight * float4(-L, 0.0f)).xyz);
+                float cosThetaLight = wLocal.z;
+                float falloff = 0.0f;
+                float cosTotalWidth = light.coneAngles.x;
+                float cosFalloffStart = light.coneAngles.y;
+                if (cosThetaLight >= cosFalloffStart) {
+                    falloff = 1.0f;
+                } else if (cosThetaLight > cosTotalWidth && cosTotalWidth != cosFalloffStart) {
+                    float d = (cosThetaLight - cosTotalWidth) / (cosFalloffStart - cosTotalWidth);
+                    falloff = (d * d) * (d * d);
+                }
+                Li = (light.color * falloff) / (dist * dist);
+                lightPoint = light.position;
+                lightNormal = -L;
+                hasLightEndpoint = true;
+            } else if (light.type == 4) {
+                float3 toLight = light.position - hit.p;
+                dist = length(toLight);
+                L = toLight / dist;
+                float3 localDir = normalize((light.worldToLight * float4(-L, 0.0f)).xyz);
+                float theta = acos(clamp(localDir.z, -1.0f, 1.0f));
+                float phi = atan2(localDir.y, localDir.x);
+                if (phi < 0.0f) phi += 2.0f * M_PI_F;
+                float2 uv = float2(phi * (1.0f / (2.0f * M_PI_F)), theta * (1.0f / M_PI_F));
+                float4 texColor = float4(1.0f);
+                if (light.texIndex >= 0 && light.texIndex < 127) {
+                    constexpr sampler bilinearSampler(coord::normalized, address::clamp_to_edge, filter::linear);
+                    texColor = textures[light.texIndex].sample(bilinearSampler, uv);
+                }
+                Li = (light.color * texColor.xyz) / (dist * dist);
+                lightPoint = light.position;
+                lightNormal = -L;
+                hasLightEndpoint = true;
+            } else if (light.type == 5) {
+                float3 toLight = light.position - hit.p;
+                dist = length(toLight);
+                L = toLight / dist;
+                float3 localDir = normalize((light.worldToLight * float4(-L, 0.0f)).xyz);
+                if (localDir.z < 0.0f) {
+                    Li = float3(0.0f);
+                } else {
+                    float x = localDir.x / localDir.z;
+                    float y = localDir.y / localDir.z;
+                    float tanHalfFov = light.coneAngles.x;
+                    if (abs(x) > tanHalfFov || abs(y) > tanHalfFov) {
+                        Li = float3(0.0f);
+                    } else {
+                        float2 uv = float2(x / (2.0f * tanHalfFov) + 0.5f,
+                                           y / (2.0f * tanHalfFov) + 0.5f);
+                        float4 texColor = float4(1.0f);
+                        if (light.texIndex >= 0 && light.texIndex < 127) {
+                            constexpr sampler bilinearSampler(coord::normalized, address::clamp_to_edge, filter::linear);
+                            texColor = textures[light.texIndex].sample(bilinearSampler, uv);
+                        }
+                        Li = (light.color * texColor.xyz) / (dist * dist);
+                    }
+                }
+                lightPoint = light.position;
+                lightNormal = -L;
+                hasLightEndpoint = true;
             } else {
                 float3 toLight = light.position - hit.p;
                 dist = length(toLight);
@@ -8741,11 +8971,34 @@ kernel void shade_surface_measured(
             float phi_g = atan2(localDir.y, localDir.x); if (phi_g < 0) phi_g += 2*M_PI_F;
             float2 uv_g = float2(phi_g / (2*M_PI_F), theta_g / M_PI_F);
             float4 texColor = float4(1);
-            if (light.texIndex >= 0 && light.texIndex < 128) {
+            if (light.texIndex >= 0 && light.texIndex < 127) {
                 constexpr sampler s(coord::normalized, address::clamp_to_edge, filter::linear);
                 texColor = textures[light.texIndex].sample(s, uv_g);
             }
             Li = (light.color * texColor.xyz) / (dist * dist);
+            lightPoint = light.position; lightNormal = -L; hasLightEndpoint = true;
+        } else if (light.type == 5) {
+            float3 toLight = light.position - hit.p; dist = length(toLight); L = toLight / dist;
+            float3 localDir = normalize((light.worldToLight * float4(-L, 0)).xyz);
+            if (localDir.z < 0.0f) {
+                Li = float3(0.0f);
+            } else {
+                float x = localDir.x / localDir.z;
+                float y = localDir.y / localDir.z;
+                float tanHalfFov = light.coneAngles.x;
+                if (abs(x) > tanHalfFov || abs(y) > tanHalfFov) {
+                    Li = float3(0.0f);
+                } else {
+                    float2 uv_p = float2(x / (2.0f * tanHalfFov) + 0.5f,
+                                         y / (2.0f * tanHalfFov) + 0.5f);
+                    float4 texColor = float4(1);
+                    if (light.texIndex >= 0 && light.texIndex < 127) {
+                        constexpr sampler s(coord::normalized, address::clamp_to_edge, filter::linear);
+                        texColor = textures[light.texIndex].sample(s, uv_p);
+                    }
+                    Li = (light.color * texColor.xyz) / (dist * dist);
+                }
+            }
             lightPoint = light.position; lightNormal = -L; hasLightEndpoint = true;
         } else {
             L = normalize(light.direction); Li = light.color; dist = 1e30f;
@@ -9752,7 +10005,7 @@ kernel void sppm_generate_visible_points(
     constant uint &mediumSlotCount              [[buffer(27)]],
     device const float *measuredBRDFData        [[buffer(28)]],
     device const float *majorantGridData        [[buffer(29)]],
-    constant uint &rngSeed                      [[buffer(30)]],
+    device int *emissivePrimitiveToLightIndex   [[buffer(30)]],
     array<texture2d<float>, 119> textures       [[texture(0)]],
     array<texture3d<float>, 8> mediumTextures   [[texture(119)]],
     texture2d<float> envMap                     [[texture(127)]],
@@ -9782,8 +10035,8 @@ kernel void sppm_generate_visible_points(
 
     RNG rng;
     init_rng(&rng,
-             uint64_t(pixelIndex) ^ uint64_t(rngSeed),
-             uint64_t(iterationIndex) * 7654321ULL + uint64_t(rngSeed) * 1442695040888963407ULL);
+             uint64_t(pixelIndex) ^ uint64_t(camera.rngSeed),
+             uint64_t(iterationIndex) * 7654321ULL + uint64_t(camera.rngSeed) * 1442695040888963407ULL);
 
     // Generate camera ray
     float2 jitter = ((camera.renderOptions & GPU_RENDER_OPTION_DISABLE_PIXEL_JITTER) != 0u)
@@ -9831,7 +10084,7 @@ kernel void sppm_generate_visible_points(
 
     // SPPM uses one shared wavelength packet per iteration so visible-point
     // flux and photon flux live on the same spectral basis.
-    GPU_SampledWavelengths wav = sample_sppm_iteration_wavelengths(iterationIndex, rngSeed, camera.renderOptions);
+    GPU_SampledWavelengths wav = sample_sppm_iteration_wavelengths(iterationIndex, camera.rngSeed, camera.renderOptions);
 
     float4 throughput = float4(1.0f);
 
@@ -9991,7 +10244,7 @@ kernel void sppm_generate_visible_points(
                         float2 envUV = equal_area_sphere_to_square(localD);
                         float3 envColor = envMap.sample(envSampler, envUV).rgb * light.color;
                         // Convert spectral throughput × env RGB to output space
-                        float4 spectralEnv = sample_rgb_unbounded_spectrum_runtime(envColor, wav.lambda, rgb2specData);
+                        float4 spectralEnv = sample_rgb_illuminant_spectrum_runtime(envColor, wav.lambda, rgb2specData);
                         float4 L_spectral = throughput * spectralEnv;
                         float3 sensorRGB = spectral_packet_to_sensor_rgb(L_spectral, wav.lambda, wav.pdf, rgb2specData);
                         float3 outputRGB = sensor_rgb_to_output_rgb(sensorRGB, rgb2specData);
@@ -10083,7 +10336,17 @@ kernel void sppm_generate_visible_points(
 
         // Add emissive contribution directly
         if (length(mat.emission) > 0.0f && mat.type != 8) {
-            float4 spectralEmit = sample_rgb_unbounded_spectrum_runtime(mat.emission, wav.lambda, rgb2specData);
+            float3 emissionRGB = mat.emission;
+            if (emissiveTriangleCount > 0 &&
+                q.get_committed_intersection_type() == raytracing::intersection_type::triangle &&
+                (inst.vertexOffset & 0x80000000) == 0) {
+                uint primGlobal = (inst.indexOffset / 3u) + q.get_committed_primitive_id();
+                int emissiveIndex = emissivePrimitiveToLightIndex[primGlobal];
+                if (emissiveIndex >= 0 && uint(emissiveIndex) < emissiveTriangleCount) {
+                    emissionRGB = emissiveTriangles[emissiveIndex].emission;
+                }
+            }
+            float4 spectralEmit = sample_rgb_unbounded_spectrum_runtime(emissionRGB, wav.lambda, rgb2specData);
             float4 L_emit = throughput * spectralEmit;
             float3 sensorEmit = spectral_packet_to_sensor_rgb(L_emit, wav.lambda, wav.pdf, rgb2specData);
             float3 outputEmit = sensor_rgb_to_output_rgb(sensorEmit, rgb2specData);
@@ -10339,9 +10602,13 @@ kernel void bdpt_connect_visible_points(
         emitPdf = 1.0f / max(2.0f * M_PI_F * (1.0f - cosTotalWidth), 1e-8f);
     } else if (light.type == 6 && emissiveTriangleCount > 0) {
         float triU = rand_float(&rng);
-        uint triIdx = 0;
-        for (uint i = 0; i < emissiveTriangleCount; i++) {
-            if (triU <= emissiveTriangleCDF[i]) { triIdx = i; break; }
+        uint rangeStart = uint(max(0.0f, floor(light.position.x + 0.5f)));
+        uint rangeEnd = uint(max(0.0f, floor(light.position.y + 0.5f)));
+        uint triIdx = 0u;
+        float triPdf = 1.0f;
+        if (!sample_emissive_triangle_index_for_light(emissiveTriangleCDF, emissiveTriangleCount,
+                                                      rangeStart, rangeEnd, triU, triIdx, triPdf)) {
+            return;
         }
         GPU_EmissiveTriangle tri = emissiveTriangles[triIdx];
         currentLightMediumIndex = tri.outsideMediumIndex;
@@ -10357,7 +10624,6 @@ kernel void bdpt_connect_visible_points(
         float3 bitangent = cross(triN, tangent);
         dir = normalize(localDir.x * tangent + localDir.y * bitangent + localDir.z * triN);
         origin += triN * 1e-4f;
-        float triPdf = max(1e-8f, emissiveTriangleCDF[triIdx] - (triIdx > 0 ? emissiveTriangleCDF[triIdx - 1] : 0.0f));
         power = tri.emission;
         emitPdf = triPdf / max(tri.area * M_PI_F, 1e-8f);
     } else {
@@ -10792,11 +11058,14 @@ kernel void sppm_trace_photons(
         }
         case 6: { // Area light — sample from emissive triangles
             if (emissiveTriangleCount == 0) return;
-            // Sample a triangle from the CDF
             float triU = rand_float(&rng);
-            uint triIdx = 0;
-            for (uint i = 0; i < emissiveTriangleCount; i++) {
-                if (triU <= emissiveTriangleCDF[i]) { triIdx = i; break; }
+            uint rangeStart = uint(max(0.0f, floor(light.position.x + 0.5f)));
+            uint rangeEnd = uint(max(0.0f, floor(light.position.y + 0.5f)));
+            uint triIdx = 0u;
+            float triPdf = 1.0f;
+            if (!sample_emissive_triangle_index_for_light(emissiveTriangleCDF, emissiveTriangleCount,
+                                                          rangeStart, rangeEnd, triU, triIdx, triPdf)) {
+                return;
             }
             GPU_EmissiveTriangle tri = emissiveTriangles[triIdx];
             // Sample point on triangle
@@ -10823,7 +11092,6 @@ kernel void sppm_trace_photons(
             // AbsCosTheta = cosθ → these cancel. pdfPos = triPdf / area.
             // beta = emission / (pChoice * triPdf/area * cosθ/π) * cosθ
             //      = emission * area * π / (pChoice * triPdf)
-            float triPdf = max(1e-8f, emissiveTriangleCDF[triIdx] - (triIdx > 0 ? emissiveTriangleCDF[triIdx-1] : 0.0f));
             photonPower = tri.emission;
             emitPdf = triPdf / (tri.area * M_PI_F);
             break;

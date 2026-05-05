@@ -65,8 +65,7 @@ public struct Hyperboloid: Shape {
     }
     
     public func area() -> Float {
-        // Approximate area using integration over standard parameterization
-        return phiMax / 6.0 * (2 * rMax * rMax + p1.x * p1.x + p1.y * p1.y + p2.x * p2.x + p2.y * p2.y)
+        return tessellatedSurfaceArea()
     }
     
     public func intersect(ray r: Ray) -> (tHit: Float, si: SurfaceInteraction)? {
@@ -154,8 +153,14 @@ public struct Hyperboloid: Shape {
         return (tShapeHit, si)
     }
     
-    public func sample(u: (x: Float, y: Float)) -> (Interaction, Float) { return (Interaction(p: Point3f(0,0,0), n: Normal3f(0,0,0), wo: Vector3f(0,0,0), time: 0), 0) }
-    public func pdf(interaction: Interaction) -> Float { return 0 }
+    public func sample(u: (x: Float, y: Float)) -> (Interaction, Float) {
+        return sampleTessellatedSurface(u: u)
+    }
+
+    public func pdf(interaction: Interaction) -> Float {
+        let area = tessellatedSurfaceArea()
+        return area > 0 ? 1.0 / area : 0
+    }
     
     public func tesselate() -> TriangleMesh {
         let nPhi = 32

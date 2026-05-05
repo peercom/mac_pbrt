@@ -5,13 +5,15 @@ public struct Interaction {
     public var time: Float
     public var wo: Vector3f
     public var n: Normal3f
+    public var uv: (u: Float, v: Float)
     // medium omitted
 
-    public init(p: Point3f, n: Normal3f, wo: Vector3f, time: Float) {
+    public init(p: Point3f, n: Normal3f, wo: Vector3f, time: Float, uv: (u: Float, v: Float) = (0, 0)) {
         self.p = p
         self.time = time
         self.wo = wo
         self.n = n
+        self.uv = uv
     }
 
     public init(p: Point3f, time: Float) {
@@ -19,6 +21,7 @@ public struct Interaction {
         self.time = time
         self.wo = Vector3f(0, 0, 0)
         self.n = Normal3f(0, 0, 0)
+        self.uv = (0, 0)
     }
 }
 
@@ -40,7 +43,7 @@ public class SurfaceInteraction {
     public init(p: Point3f, n: Normal3f, wo: Vector3f, uv: (u: Float, v: Float), 
                 dpdu: Vector3f, dpdv: Vector3f, dndu: Normal3f, dndv: Normal3f, 
                 time: Float) {
-        self.base = Interaction(p: p, n: n, wo: wo, time: time)
+        self.base = Interaction(p: p, n: n, wo: wo, time: time, uv: uv)
         self.uv = uv
         self.dpdu = dpdu
         self.dpdv = dpdv

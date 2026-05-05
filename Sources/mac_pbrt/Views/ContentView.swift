@@ -467,8 +467,9 @@ struct ContentView: View {
                 )
 
                 let editableCam = EditableCameraState(from: parsed.camera)
-                let editableLights = parsed.scene.lights.enumerated().map { (idx, light) in
-                    EditableLightState(from: light, id: "lights.\(idx)")
+                let editableLights: [EditableLightState] = parsed.scene.lights.enumerated().compactMap { (idx, light) in
+                    guard !light.isGeneratedTriangleAreaLight else { return nil }
+                    return EditableLightState(from: light, id: "lights.\(idx)")
                 }
 
                 let cachedResult = CachedParseResult(
@@ -745,7 +746,10 @@ struct ContentView: View {
 
     private func applyLightsAndRefresh() {
         guard let cached = cachedParse, let states = lightStates else { return }
-        for (idx, state) in states.enumerated() {
+        for state in states {
+            guard let rawIndex = state.id.split(separator: ".").last,
+                  let idx = Int(rawIndex) else { continue }
+            guard cached.scene.lights.indices.contains(idx) else { continue }
             cached.scene.lights[idx] = state.reconstructLight()
         }
         refreshPreview()
@@ -1290,9 +1294,10 @@ private func buildSceneStats(scene: PBRTScene, sceneName: String) -> SceneStats 
     collectPrimitiveStats(primitive: scene.aggregate, into: &primitiveStats)
     let bounds = scene.worldBound()
     let size = bounds.pMax - bounds.pMin
+    let authoredLightCount = scene.lights.filter { !$0.isGeneratedTriangleAreaLight }.count
     return SceneStats(sceneName: sceneName, objectCount: primitiveStats.objectCount, meshCount: primitiveStats.meshCount,
                       instanceCount: primitiveStats.instanceCount, triangleCount: primitiveStats.triangleCount,
-                      vertexCount: primitiveStats.vertexCount, lightCount: scene.lights.count,
+                      vertexCount: primitiveStats.vertexCount, lightCount: authoredLightCount,
                       environmentLightCount: scene.infiniteLights.count, areaLightCount: primitiveStats.areaLightCount,
                       namedMediumCount: scene.namedMedia.count,
                       worldSize: (x: size.x, y: size.y, z: size.z),

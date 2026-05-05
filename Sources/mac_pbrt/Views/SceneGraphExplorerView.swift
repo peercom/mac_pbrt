@@ -262,7 +262,8 @@ func buildSceneGraphSnapshot(scene: PBRTScene, camera: Camera?, sceneName: Strin
     }
 
     children.append(buildPrimitiveNode(primitive: scene.aggregate, path: "aggregate"))
-    children.append(buildLightsNode(lights: scene.lights, path: "lights"))
+    let authoredLights = scene.lights.filter { !$0.isGeneratedTriangleAreaLight }
+    children.append(buildLightsNode(lights: authoredLights, path: "lights"))
 
     if !scene.namedMedia.isEmpty {
         children.append(buildMediaNode(namedMedia: scene.namedMedia, path: "media"))
@@ -281,7 +282,7 @@ func buildSceneGraphSnapshot(scene: PBRTScene, camera: Camera?, sceneName: Strin
         properties: [
             SceneGraphProperty(key: "Integrator", value: scene.integratorName),
             SceneGraphProperty(key: "Max Depth", value: "\(scene.maxDepth)"),
-            SceneGraphProperty(key: "Lights", value: "\(scene.lights.count)"),
+            SceneGraphProperty(key: "Lights", value: "\(authoredLights.count)"),
             SceneGraphProperty(key: "Emissive Meshes", value: "\(countEmissiveMeshes(primitive: scene.aggregate))"),
             SceneGraphProperty(key: "Infinite Lights", value: "\(scene.infiniteLights.count)"),
             SceneGraphProperty(key: "Named Media", value: "\(scene.namedMedia.count)"),

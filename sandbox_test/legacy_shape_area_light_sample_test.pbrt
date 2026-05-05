@@ -1,0 +1,32 @@
+Film "rgb" "integer xresolution" [96] "integer yresolution" [96]
+Sampler "independent" "integer pixelsamples" [1]
+Integrator "path" "integer maxdepth" [1]
+
+LookAt 0 1.4 7  0 0.35 0  0 1 0
+Camera "perspective" "float fov" [34]
+
+WorldBegin
+AttributeBegin
+    Translate -1.05 1.45 0
+    AreaLightSource "diffuse" "rgb L" [3 3 3]
+    Shape "cone" "float radius" [0.35] "float height" [0.8] "float phimax" [270]
+AttributeEnd
+
+AttributeBegin
+    Translate 0 1.15 0
+    AreaLightSource "diffuse" "rgb L" [3 3 3]
+    Shape "paraboloid" "float radius" [0.35] "float zmin" [0.08] "float zmax" [0.75] "float phimax" [270]
+AttributeEnd
+
+AttributeBegin
+    Translate 1.05 1.25 0
+    AreaLightSource "diffuse" "rgb L" [3 3 3]
+    Shape "hyperboloid" "point3 p1" [0.22 0 -0.35] "point3 p2" [0.38 0 0.35] "float phimax" [270]
+AttributeEnd
+
+Material "diffuse" "rgb reflectance" [0.55 0.55 0.55]
+Translate 0 -0.75 0
+Shape "trianglemesh"
+    "point3 P" [-2.5 0 -2  2.5 0 -2  2.5 0 2  -2.5 0 2]
+    "integer indices" [0 1 2  0 2 3]
+WorldEnd

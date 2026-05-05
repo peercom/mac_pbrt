@@ -223,7 +223,9 @@ private func replacedPrimitive(_ primitive: Primitive, canonicalMap: [ObjectIden
                 insideMedium: mesh.insideMedium,
                 outsideMedium: mesh.outsideMedium,
                 areaLightEmission: mesh.areaLightEmission,
-                areaLightTwoSided: mesh.areaLightTwoSided
+                areaLightTwoSided: mesh.areaLightTwoSided,
+                areaLightEmissionImage: mesh.areaLightEmissionImage,
+                areaLightImageScale: mesh.areaLightImageScale
             )
         }
     }

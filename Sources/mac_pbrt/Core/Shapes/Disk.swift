@@ -77,8 +77,29 @@ public struct Disk: Shape {
         return (tShapeHit, si)
     }
     
-    public func sample(u: (x: Float, y: Float)) -> (Interaction, Float) { return (Interaction(p: Point3f(0,0,0), n: Normal3f(0,0,0), wo: Vector3f(0,0,0), time: 0), 0) }
-    public func pdf(interaction: Interaction) -> Float { return 0 }
+    public func sample(u: (x: Float, y: Float)) -> (Interaction, Float) {
+        let areaValue = area()
+        guard areaValue > 0 else {
+            return (Interaction(p: Point3f(0,0,0), n: Normal3f(0,0,0), wo: Vector3f(0,0,0), time: 0), 0)
+        }
+        let inner2 = innerRadius * innerRadius
+        let radius2 = radius * radius
+        let r = sqrt(inner2 + (radius2 - inner2) * max(0.0, min(1.0, u.x)))
+        let phi = phiMax * max(0.0, min(1.0, u.y))
+        let pObj = Point3f(r * cos(phi), r * sin(phi), height)
+        let nObj = Normal3f(0, 0, 1)
+        var nWorld = objectToWorld.apply(nObj).normalized()
+        if reverseOrientation != transformSwapsHandedness { nWorld = -nWorld }
+        let denom = max(radius - innerRadius, 1e-8)
+        let uv = (u: phiMax > 0 ? phi / phiMax : 0, v: (radius - r) / denom)
+        let it = Interaction(p: objectToWorld.apply(pObj), n: nWorld, wo: Vector3f(0, 0, 0), time: 0, uv: uv)
+        return (it, 1.0 / areaValue)
+    }
+
+    public func pdf(interaction: Interaction) -> Float {
+        let areaValue = area()
+        return areaValue > 0 ? 1.0 / areaValue : 0
+    }
     
     public func tesselate() -> TriangleMesh {
         let nPhi = 32
