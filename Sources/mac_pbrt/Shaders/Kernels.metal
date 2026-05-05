@@ -1926,6 +1926,90 @@ inline void sample_infinite_light(thread RNG* rng, float3 n, GPU_Light light, te
     dist = 1e30f;
 }
 
+inline bool sample_infinite_light_emit(thread RNG* rng,
+                                       GPU_Light light,
+                                       texture2d<float> envMap,
+                                       device float *envMapMarginalCDF,
+                                       device float *envMapConditionalCDF,
+                                       float3 sceneCenter,
+                                       float sceneRadius,
+                                       thread float3& origin,
+                                       thread float3& dir,
+                                       thread float3& power,
+                                       thread float& emitPdf) {
+    float3 toEnv;
+    float dirPdf = 1.0f / (4.0f * M_PI_F);
+    constexpr sampler linearSampler(coord::normalized, filter::linear, address::clamp_to_edge);
+
+    if (light.envMapSizeIntegral.z > 0.0f && envMapMarginalCDF && envMapConditionalCDF && !is_null_texture(envMap)) {
+        int nx = (int)light.envMapSizeIntegral.x;
+        int ny = (int)light.envMapSizeIntegral.y;
+        float2 u = float2(rand_float(rng), rand_float(rng));
+        Sample2DResult sample2D = samplePiecewiseConstant2D(envMapMarginalCDF, ny, envMapConditionalCDF, nx, u);
+        float2 uv = sample2D.value;
+        float3 wLight = equal_area_square_to_sphere(uv);
+        toEnv = normalize(light_to_world_dir(light, wLight));
+        dirPdf = max(sample2D.pdf / (4.0f * M_PI_F), 1e-8f);
+        power = envMap.sample(linearSampler, uv).xyz * light.color;
+    } else {
+        float u1 = rand_float(rng);
+        float u2 = rand_float(rng);
+        float z = 1.0f - 2.0f * u1;
+        float r = sqrt(max(0.0f, 1.0f - z * z));
+        float phi = 2.0f * M_PI_F * u2;
+        toEnv = normalize(float3(r * cos(phi), r * sin(phi), z));
+        power = light.color;
+        if (!is_null_texture(envMap)) {
+            float3 localD = normalize((light.worldToLight * float4(toEnv, 0.0f)).xyz);
+            float2 uv = equal_area_sphere_to_square(localD);
+            power = envMap.sample(linearSampler, uv).xyz * light.color;
+        }
+    }
+
+    dir = normalize(-toEnv);
+    float3 tangent = abs(dir.x) > 0.9f ? normalize(cross(float3(0.0f, 1.0f, 0.0f), dir)) : normalize(cross(float3(1.0f, 0.0f, 0.0f), dir));
+    float3 bitangent = cross(dir, tangent);
+    float2 diskSample = sample_concentric_disk(float2(rand_float(rng), rand_float(rng)));
+    float launchRadius = max(sceneRadius, 1e-3f);
+    origin = sceneCenter - dir * launchRadius * 2.0f + (diskSample.x * tangent + diskSample.y * bitangent) * launchRadius;
+    emitPdf = max(dirPdf / max(M_PI_F * launchRadius * launchRadius, 1e-8f), 1e-8f);
+    return !any(isnan(power)) && !any(isinf(power)) && any(power > float3(0.0f));
+}
+
+inline bool sample_infinite_light_emit_uniform(thread RNG* rng,
+                                               GPU_Light light,
+                                               texture2d<float> envMap,
+                                               float3 sceneCenter,
+                                               float sceneRadius,
+                                               thread float3& origin,
+                                               thread float3& dir,
+                                               thread float3& power,
+                                               thread float& emitPdf) {
+    constexpr sampler linearSampler(coord::normalized, filter::linear, address::clamp_to_edge);
+    float u1 = rand_float(rng);
+    float u2 = rand_float(rng);
+    float z = 1.0f - 2.0f * u1;
+    float r = sqrt(max(0.0f, 1.0f - z * z));
+    float phi = 2.0f * M_PI_F * u2;
+    float3 toEnv = normalize(float3(r * cos(phi), r * sin(phi), z));
+
+    power = light.color;
+    if (!is_null_texture(envMap)) {
+        float3 localD = normalize((light.worldToLight * float4(toEnv, 0.0f)).xyz);
+        float2 uv = equal_area_sphere_to_square(localD);
+        power = envMap.sample(linearSampler, uv).xyz * light.color;
+    }
+
+    dir = normalize(-toEnv);
+    float3 tangent = abs(dir.x) > 0.9f ? normalize(cross(float3(0.0f, 1.0f, 0.0f), dir)) : normalize(cross(float3(1.0f, 0.0f, 0.0f), dir));
+    float3 bitangent = cross(dir, tangent);
+    float2 diskSample = sample_concentric_disk(float2(rand_float(rng), rand_float(rng)));
+    float launchRadius = max(sceneRadius, 1e-3f);
+    origin = sceneCenter - dir * launchRadius * 2.0f + (diskSample.x * tangent + diskSample.y * bitangent) * launchRadius;
+    emitPdf = (1.0f / (4.0f * M_PI_F)) / max(M_PI_F * launchRadius * launchRadius, 1e-8f);
+    return !any(isnan(power)) && !any(isinf(power)) && any(power > float3(0.0f));
+}
+
 inline void sample_area_light(thread RNG* rng,
                               float3 hitP,
                               GPU_Light light,
@@ -9292,6 +9376,58 @@ inline float4 evaluate_bsdf_for_sppm(GPU_Material mat, float3 wo, float3 wi, flo
     }
 }
 
+inline float sppm_bsdf_pdf(GPU_Material mat, float3 wo, float3 wi, float2 uv,
+                           device const float *measuredBRDFData) {
+    float absWiZ = abs(wi.z);
+    if (absWiZ <= 1e-7f) return 0.0f;
+
+    switch (mat.type) {
+        case 0:  // Matte
+        case 10: // Subsurface approximation
+        case 11: // DiffuseTransmission
+            return absWiZ * M_1_PI_F;
+
+        case 4:
+        case 7:
+            // The SPPM evaluator uses a diffuse base plus rough dielectric coat.
+            // Use the diffuse directional density as the stable one-sample MIS proxy.
+            return absWiZ * M_1_PI_F;
+
+        case 6: { // Hair
+            float h = clamp(-1.0f + 2.0f * uv.y, -1.0f, 1.0f);
+            float eta = mat.hairEta > 0.1f ? mat.hairEta : 1.55f;
+            float beta_m = max(0.01f, mat.betaM);
+            float beta_n = max(0.01f, mat.betaN);
+            float alpha = mat.alpha * (M_PI_F / 180.0f);
+            return hair_bsdf_pdf(wo, wi, h, eta, mat.sigmaA, beta_m, beta_n, alpha);
+        }
+
+        case 12: { // Measured BSDF
+            int brdfIdx = mat.albedoTexIndex;
+            if (brdfIdx >= 0 && measuredBRDFData != nullptr) {
+                GPU_MeasuredBRDF brdf = load_measured_brdf_header(brdfIdx, measuredBRDFData);
+                return measured_brdf_pdf(wo, wi, brdf, measuredBRDFData);
+            }
+            return absWiZ * M_1_PI_F;
+        }
+
+        case 3:
+        case 8: { // Rough conductor / coated conductor proxy
+            float3 wh = normalize(wo + wi);
+            if (!all(isfinite(wh)) || length_squared(wh) <= 0.0f) return 0.0f;
+            if (wh.z < 0.0f) wh = -wh;
+            float denom = 4.0f * max(abs(dot(wo, wh)), 1e-6f);
+            float ax = max(0.001f, mat.roughness.x);
+            float ay = max(0.001f, mat.roughness.y);
+            float pdf = trowbridge_reitz_visible_wm_pdf(wo, wh, ax, ay) / denom;
+            return (isfinite(pdf) && pdf > 0.0f) ? pdf : 0.0f;
+        }
+
+        default:
+            return 0.0f;
+    }
+}
+
 // Returns true if material is specular for SPPM (photons bounce, not accumulate).
 // Rough conductors are treated as diffuse-like so they receive photon contributions.
 inline bool is_specular_material(int matType) {
@@ -10013,24 +10149,31 @@ kernel void sppm_generate_visible_points(
 ) {
     if (id.x >= resolution.x || id.y >= resolution.y) return;
     uint pixelIndex = id.y * resolution.x + id.x;
+    bool bdptCameraContinuation = (maxDepth & 0x80000000u) != 0u;
+    uint effectiveMaxDepth = maxDepth & 0x7fffffffu;
+    uint pixelCount = resolution.x * resolution.y;
 
-    // Initialize visible point as invalid
-    visiblePoints[pixelIndex].valid = 0;
-    visiblePoints[pixelIndex].M = 0.0f;
-    visiblePoints[pixelIndex].phi_x = 0.0f;
-    visiblePoints[pixelIndex].phi_y = 0.0f;
-    visiblePoints[pixelIndex].phi_z = 0.0f;
-    visiblePoints[pixelIndex].phi_w = 0.0f;
-    visiblePoints[pixelIndex].mediumIndex = -1;
-    visiblePoints[pixelIndex].pad0 = 0;
-    visiblePoints[pixelIndex].pad1 = 0;
-    visiblePoints[pixelIndex].pad2 = 0;
+    uint vpSlots = bdptCameraContinuation ? max(1u, effectiveMaxDepth) : 1u;
+    for (uint slot = 0u; slot < vpSlots; ++slot) {
+        uint initIndex = pixelIndex + slot * pixelCount;
+        // Initialize visible point as invalid
+        visiblePoints[initIndex].valid = 0;
+        visiblePoints[initIndex].M = 0.0f;
+        visiblePoints[initIndex].phi_x = 0.0f;
+        visiblePoints[initIndex].phi_y = 0.0f;
+        visiblePoints[initIndex].phi_z = 0.0f;
+        visiblePoints[initIndex].phi_w = 0.0f;
+        visiblePoints[initIndex].mediumIndex = -1;
+        visiblePoints[initIndex].cameraPdfFwd = 0.0f;
+        visiblePoints[initIndex].cameraPdfRev = 0.0f;
+        visiblePoints[initIndex].cameraDepth = 0u;
 
-    // Only reset radius/N/tau on first iteration
-    if (iterationIndex == 0) {
-        visiblePoints[pixelIndex].searchRadius = initialRadius;
-        visiblePoints[pixelIndex].N = 0.0f;
-        visiblePoints[pixelIndex].tau = float4(0.0f);
+        // Only reset radius/N/tau on first iteration
+        if (iterationIndex == 0) {
+            visiblePoints[initIndex].searchRadius = initialRadius;
+            visiblePoints[initIndex].N = 0.0f;
+            visiblePoints[initIndex].tau = float4(0.0f);
+        }
     }
 
     RNG rng;
@@ -10087,11 +10230,15 @@ kernel void sppm_generate_visible_points(
     GPU_SampledWavelengths wav = sample_sppm_iteration_wavelengths(iterationIndex, camera.rngSeed, camera.renderOptions);
 
     float4 throughput = float4(1.0f);
+    float cameraPdfFwd = 0.0f;
+    float cameraPdfRev = 0.0f;
+    float pendingCameraPdfDir = 0.0f;
+    float3 previousCameraVertexP = origin;
 
     int currentMediumIndex = initialMediumIndex;
 
     // Trace camera path, following specular bounces
-    for (uint depth = 0; depth < maxDepth; depth++) {
+    for (uint depth = 0; depth < effectiveMaxDepth; depth++) {
         raytracing::ray ray;
         ray.origin = origin;
         ray.direction = direction;
@@ -10178,15 +10325,22 @@ kernel void sppm_generate_visible_points(
                     }
                     throughput *= Tr_ratio_spectral * (scatterSigmaS / max(scatterSigmaT, float4(1e-8f)));
 
-                    visiblePoints[pixelIndex].position = scatterP;
-                    visiblePoints[pixelIndex].normal = -direction;
-                    visiblePoints[pixelIndex].wo = float3(0.0f);
-                    visiblePoints[pixelIndex].materialIndex = -1;
-                    visiblePoints[pixelIndex].mediumIndex = currentMediumIndex;
-                    visiblePoints[pixelIndex].valid = 1;
-                    visiblePoints[pixelIndex].uv = float2(0.0f);
-                    visiblePoints[pixelIndex].throughput = throughput;
-                    visiblePoints[pixelIndex].lambda = wav;
+                    uint vpIndex = bdptCameraContinuation ? (pixelIndex + depth * pixelCount) : pixelIndex;
+                    visiblePoints[vpIndex].position = scatterP;
+                    visiblePoints[vpIndex].normal = -direction;
+                    visiblePoints[vpIndex].wo = float3(0.0f);
+                    visiblePoints[vpIndex].materialIndex = -1;
+                    visiblePoints[vpIndex].mediumIndex = currentMediumIndex;
+                    visiblePoints[vpIndex].valid = 1;
+                    visiblePoints[vpIndex].uv = float2(0.0f);
+                    visiblePoints[vpIndex].throughput = throughput;
+                    visiblePoints[vpIndex].lambda = wav;
+                    float distPrev2 = distance_squared(scatterP, previousCameraVertexP);
+                    cameraPdfFwd = (pendingCameraPdfDir > 0.0f) ? (pendingCameraPdfDir / max(distPrev2, 1e-8f)) : 0.0f;
+                    cameraPdfRev = 0.0f;
+                    visiblePoints[vpIndex].cameraPdfFwd = cameraPdfFwd;
+                    visiblePoints[vpIndex].cameraPdfRev = cameraPdfRev;
+                    visiblePoints[vpIndex].cameraDepth = depth + 1u;
                     scatteredInMedium = true;
                 } else {
                     throughput *= Tr_ratio_spectral;
@@ -10213,15 +10367,22 @@ kernel void sppm_generate_visible_points(
                         }
                         throughput *= sigma_s_spectral / max(sigma_t_spectral, float4(1e-8f));
 
-                        visiblePoints[pixelIndex].position = scatterP;
-                        visiblePoints[pixelIndex].normal = -direction;
-                        visiblePoints[pixelIndex].wo = float3(0.0f);
-                        visiblePoints[pixelIndex].materialIndex = -1;
-                        visiblePoints[pixelIndex].mediumIndex = currentMediumIndex;
-                        visiblePoints[pixelIndex].valid = 1;
-                        visiblePoints[pixelIndex].uv = float2(0.0f);
-                        visiblePoints[pixelIndex].throughput = throughput;
-                        visiblePoints[pixelIndex].lambda = wav;
+                        uint vpIndex = bdptCameraContinuation ? (pixelIndex + depth * pixelCount) : pixelIndex;
+                        visiblePoints[vpIndex].position = scatterP;
+                        visiblePoints[vpIndex].normal = -direction;
+                        visiblePoints[vpIndex].wo = float3(0.0f);
+                        visiblePoints[vpIndex].materialIndex = -1;
+                        visiblePoints[vpIndex].mediumIndex = currentMediumIndex;
+                        visiblePoints[vpIndex].valid = 1;
+                        visiblePoints[vpIndex].uv = float2(0.0f);
+                        visiblePoints[vpIndex].throughput = throughput;
+                        visiblePoints[vpIndex].lambda = wav;
+                        float distPrev2 = distance_squared(scatterP, previousCameraVertexP);
+                        cameraPdfFwd = (pendingCameraPdfDir > 0.0f) ? (pendingCameraPdfDir / max(distPrev2, 1e-8f)) : 0.0f;
+                        cameraPdfRev = 0.0f;
+                        visiblePoints[vpIndex].cameraPdfFwd = cameraPdfFwd;
+                        visiblePoints[vpIndex].cameraPdfRev = cameraPdfRev;
+                        visiblePoints[vpIndex].cameraDepth = depth + 1u;
                         scatteredInMedium = true;
                     } else {
                         throughput *= exp(-sigma_t_spectral * surfaceDist);
@@ -10249,7 +10410,9 @@ kernel void sppm_generate_visible_points(
                         float3 sensorRGB = spectral_packet_to_sensor_rgb(L_spectral, wav.lambda, wav.pdf, rgb2specData);
                         float3 outputRGB = sensor_rgb_to_output_rgb(sensorRGB, rgb2specData);
                         outputRGB = clamp_max_component(outputRGB, rgb2specData);
-                        pixels[pixelIndex].color += float4(outputRGB, 0.0f);
+                        if (!any(isnan(outputRGB)) && !any(isinf(outputRGB))) {
+                            pixels[pixelIndex].color += float4(outputRGB, 0.0f);
+                        }
                     }
                 }
             }
@@ -10367,24 +10530,36 @@ kernel void sppm_generate_visible_points(
             bitangent = cross(hitN, tangent);
             float3 wo_local = float3(dot(wo_world, tangent), dot(wo_world, bitangent), dot(wo_world, hitN));
 
-            visiblePoints[pixelIndex].position = hitP;
-            visiblePoints[pixelIndex].normal = hitN;
-            visiblePoints[pixelIndex].wo = wo_local;
-            visiblePoints[pixelIndex].materialIndex = resolvedMatIdx;
-            visiblePoints[pixelIndex].valid = 1;
-            visiblePoints[pixelIndex].uv = hitUV;
+            uint vpIndex = bdptCameraContinuation ? (pixelIndex + depth * pixelCount) : pixelIndex;
+            if (bdptCameraContinuation || visiblePoints[vpIndex].valid == 0) {
+                visiblePoints[vpIndex].position = hitP;
+                visiblePoints[vpIndex].normal = hitN;
+                visiblePoints[vpIndex].wo = wo_local;
+                visiblePoints[vpIndex].materialIndex = resolvedMatIdx;
+                visiblePoints[vpIndex].valid = 1;
+                visiblePoints[vpIndex].uv = hitUV;
 
-            // Store the spectral camera path throughput on the shared SPPM wavelengths.
-            visiblePoints[pixelIndex].throughput = throughput;
-            visiblePoints[pixelIndex].lambda = wav;
+                // Store the spectral camera path throughput on the shared SPPM wavelengths.
+                visiblePoints[vpIndex].throughput = throughput;
+                visiblePoints[vpIndex].lambda = wav;
+                float distPrev2 = distance_squared(hitP, previousCameraVertexP);
+                float cosAtVertex = abs(dot(hitN, -direction));
+                cameraPdfFwd = (pendingCameraPdfDir > 0.0f) ? (pendingCameraPdfDir * cosAtVertex / max(distPrev2, 1e-8f)) : 0.0f;
+                cameraPdfRev = 0.0f;
+                visiblePoints[vpIndex].cameraPdfFwd = cameraPdfFwd;
+                visiblePoints[vpIndex].cameraPdfRev = cameraPdfRev;
+                visiblePoints[vpIndex].cameraDepth = depth + 1u;
+            }
 
             // Direct lighting at visible point via next-event estimation.
             // Convert the simplified SPPM BSDF to spectral before combining with
             // the spectral camera throughput and illuminant sample.
             if (lightCount > 0) {
                 float uLight = rand_float(&rng);
-                uint li = sample_light_index_from_pmf(lightPMF, lightCount, uLight);
-                float pChoice = light_pmf_at(lightPMF, lightCount, li);
+                uint li = 0u;
+                float pChoice = 1.0f;
+                sample_light_index_contextual(lightPMF, lightCount, lights, hitP, hitN,
+                                              emissiveTriangleCount, uLight, li, pChoice);
                 GPU_Light light = lights[li];
 
                 float3 L_dir = float3(0.0f);
@@ -10463,12 +10638,47 @@ kernel void sppm_generate_visible_points(
                             float4 fCosWeightedSpectral = fSpectral * cosTheta_i;
                             float3 directRGB = spectral_direct_estimate_spectral_f(
                                 throughput, wav.lambda, wav.pdf, Li, fCosWeightedSpectral, rgb2specData);
-                            directRGB = clamp_max_component(directRGB, rgb2specData);
                             directRGB /= max(p_l, 1e-8f);
-                            pixels[pixelIndex].color += float4(directRGB, 0.0f);
+                            if (light.type == 2 || light.type == 6) {
+                                float p_bsdf = sppm_bsdf_pdf(mat, wo_local, wi_local, hitUV, measuredBRDFData);
+                                directRGB *= power_heuristic(p_l, p_bsdf);
+                            }
+                            directRGB = clamp_max_component(directRGB, rgb2specData);
+                            if (!any(isnan(directRGB)) && !any(isinf(directRGB))) {
+                                pixels[pixelIndex].color += float4(directRGB, 0.0f);
+                            }
                         }
                     }
                 }
+            }
+            if (bdptCameraContinuation && depth + 1u < effectiveMaxDepth) {
+                float4 f_over_pdf;
+                float pdf;
+                bool isSpec;
+                float3 wi_local = sample_bsdf_for_photon(
+                    mat, wo_local, hitUV, wav.lambda, rgb2specData, measuredBRDFData,
+                    f_over_pdf, pdf, isSpec, &rng, textures);
+                if (pdf < 1e-8f) break;
+
+                throughput *= f_over_pdf;
+                if (any(isnan(throughput)) || any(isinf(throughput))) break;
+
+                float3 wi_world = normalize(wi_local.x * tangent + wi_local.y * bitangent + wi_local.z * hitN);
+                pendingCameraPdfDir = isSpec ? 0.0f : pdf;
+                previousCameraVertexP = hitP;
+
+                if (mat.type == 2 || mat.type == 5) {
+                    bool transmitted = (wi_local.z * wo_local.z < 0.0f);
+                    if (transmitted) {
+                        bool entering = (wo_local.z > 0.0f);
+                        currentMediumIndex = resolve_transmitted_medium(entering, currentMediumIndex,
+                                                                        inst.insideMediumIndex, inst.outsideMediumIndex);
+                    }
+                }
+
+                origin = hitP + wi_world * 1e-4f;
+                direction = wi_world;
+                continue;
             }
             break;
         }
@@ -10494,6 +10704,8 @@ kernel void sppm_generate_visible_points(
 
             // Transform wi back to world
             float3 wi_world = wi_local.x * tangent + wi_local.y * bitangent + wi_local.z * hitN;
+            pendingCameraPdfDir = isSpec ? 0.0f : pdf;
+            previousCameraVertexP = hitP;
 
             // Update medium index at glass/interface boundaries
             if (mat.type == 2 || mat.type == 5) { // glass or thinDielectric
@@ -10542,15 +10754,21 @@ kernel void bdpt_connect_visible_points(
     constant uint &mediumSlotCount               [[buffer(23)]],
     device const float *majorantGridData         [[buffer(24)]],
     constant GPU_SceneLaunch &sceneLaunch       [[buffer(25)]],
+    device float *envMapMarginalCDF              [[buffer(26)]],
+    device float *envMapConditionalCDF           [[buffer(27)]],
     array<texture2d<float>, 119> textures        [[texture(0)]],
     array<texture3d<float>, 8> mediumTextures    [[texture(119)]],
+    texture2d<float> envMap                      [[texture(127)]],
     uint tid [[thread_position_in_grid]]
 ) {
-    if (tid >= nPixels || lightCount == 0) return;
+    uint visiblePointCount = nPixels * max(maxDepth, 1u);
+    if (tid >= visiblePointCount || lightCount == 0) return;
+    uint pixelIndex = tid % nPixels;
     GPU_SPPMVisiblePoint vp = visiblePoints[tid];
     if (vp.valid == 0) return;
     float3 sceneCenter = sceneLaunch.bounds.xyz;
     float sceneRadius = max(sceneLaunch.bounds.w, 1e-3f);
+    float minConnectionDist2 = pow(max(1e-3f, sceneRadius * 1e-5f), 2.0f);
     uint rngSeed = sceneLaunch.rngSeed;
 
     RNG rng;
@@ -10559,8 +10777,12 @@ kernel void bdpt_connect_visible_points(
              uint64_t(iterationIndex) * 1777777ULL + uint64_t(tid) + uint64_t(rngSeed) * 1442695040888963407ULL);
 
     float lightSelectU = rand_float(&rng);
-    uint selectedLight = sample_light_index_from_pmf(lightPMF, lightCount, lightSelectU);
-    float lightPdf = lightPMF ? max(lightPMF[selectedLight], 1e-8f) : (1.0f / max(float(lightCount), 1.0f));
+    uint selectedLight = 0u;
+    float lightPdf = 1.0f;
+    float3 lightContextN = (vp.mediumIndex >= 0) ? float3(0.0f) : vp.normal;
+    sample_light_index_contextual(lightPMF, lightCount, lights, vp.position, lightContextN,
+                                  emissiveTriangleCount, lightSelectU, selectedLight, lightPdf);
+    lightPdf = max(lightPdf, 1e-8f);
     GPU_Light light = lights[selectedLight];
 
     float3 origin;
@@ -10590,6 +10812,11 @@ kernel void bdpt_connect_visible_points(
         origin = sceneCenter - dir * launchRadius * 2.0f + (diskSample.x * tangent + diskSample.y * bitangent) * launchRadius;
         power = light.color;
         emitPdf = 1.0f / (M_PI_F * launchRadius * launchRadius);
+    } else if (light.type == 2) {
+        if (!sample_infinite_light_emit(&rng, light, envMap, envMapMarginalCDF, envMapConditionalCDF,
+                                        sceneCenter, sceneRadius, origin, dir, power, emitPdf)) {
+            return;
+        }
     } else if (light.type == 3) {
         origin = light.position;
         float cosTotalWidth = light.coneAngles.x;
@@ -10733,7 +10960,7 @@ kernel void bdpt_connect_visible_points(
                 float3 mediumP = origin + dir * tMedium;
                 float3 toCamera = vp.position - mediumP;
                 float dist2 = dot(toCamera, toCamera);
-                if (depth > 0 && dist2 > 1e-8f) {
+                if (depth > 0 && dist2 > minConnectionDist2) {
                     float dist = sqrt(dist2);
                     float3 wiLightWorld = toCamera / dist;
                     raytracing::ray shadowRay;
@@ -10750,10 +10977,12 @@ kernel void bdpt_connect_visible_points(
                             mediumP, wiLightWorld, dist, connectionMediumIndex, media, mediumSlotCount,
                             pLambda, rgb2specData, majorantGridData, mediumTextures, &rng);
                         float4 cameraEval = float4(0.0f);
+                        float cameraPdfDir = 0.0f;
                         float geometry = 1.0f / dist2;
                         if (cameraMedium) {
                             GPU_Medium vpMedium = media[vp.mediumIndex];
-                            cameraEval = float4(hg_p(vp.normal, -wiLightWorld, vpMedium.g));
+                            cameraPdfDir = hg_p(vp.normal, -wiLightWorld, vpMedium.g);
+                            cameraEval = float4(cameraPdfDir);
                         } else if (vp.materialIndex >= 0) {
                             float cosCamera = dot(vp.normal, -wiLightWorld);
                             if (cosCamera > 0.0f) {
@@ -10763,15 +10992,19 @@ kernel void bdpt_connect_visible_points(
                                 float3 wiCameraWorld = -wiLightWorld;
                                 float3 wiCameraLocal = float3(dot(wiCameraWorld, vpTangent), dot(wiCameraWorld, vpBitangent), dot(wiCameraWorld, vp.normal));
                                 cameraEval = evaluate_bsdf_for_sppm(vpMat, vp.wo, wiCameraLocal, vp.uv, pLambda, rgb2specData, measuredBRDFData, &rng, textures);
+                                cameraPdfDir = sppm_bsdf_pdf(vpMat, vp.wo, wiCameraLocal, vp.uv, measuredBRDFData);
                                 geometry *= cosCamera;
                             }
                         }
 
-                        float4 spectral = mediumBeta * connectionTr * lightPhase * cameraEval * geometry * vp.throughput;
+                        float cameraPdfArea = cameraPdfDir / dist2;
+                        float lightPdfArea = lightPhase / dist2;
+                        float connectionMIS = power_heuristic(lightPdfArea, cameraPdfArea);
+                        float4 spectral = mediumBeta * connectionTr * lightPhase * cameraEval * (geometry * connectionMIS) * vp.throughput;
                         float3 sensorRGB = spectral_packet_to_sensor_rgb(spectral, pLambda, wav.pdf, rgb2specData);
                         float3 outputRGB = clamp_max_component(sensor_rgb_to_output_rgb(sensorRGB, rgb2specData), rgb2specData);
                         if (!any(isnan(outputRGB)) && !any(isinf(outputRGB))) {
-                            pixels[tid].color += float4(outputRGB, 0.0f);
+                            pixels[pixelIndex].color += float4(outputRGB, 0.0f);
                         }
                     }
                 }
@@ -10820,12 +11053,12 @@ kernel void bdpt_connect_visible_points(
         }
 
         GPU_Material mat;
-        resolve_mix_material_sppm(matIdx, tid, iterationIndex + depth * 65537, hitUV, materials, textures, mat);
+        resolve_mix_material_sppm(matIdx, pixelIndex, iterationIndex + depth * 65537, hitUV, materials, textures, mat);
         bool lightVertexConnectible = is_diffuse_material_sppm(mat);
         if (lightVertexConnectible && depth > 0) {
             float3 toCamera = vp.position - hitP;
             float dist2 = dot(toCamera, toCamera);
-            if (dist2 > 1e-8f) {
+            if (dist2 > minConnectionDist2) {
                 float dist = sqrt(dist2);
                 float3 wiLightWorld = toCamera / dist;
                 float cosLight = dot(hitN, wiLightWorld);
@@ -10846,9 +11079,11 @@ kernel void bdpt_connect_visible_points(
                         float4 fLight = evaluate_bsdf_for_sppm(mat, woLightLocal, wiLightLocal, hitUV, pLambda, rgb2specData, measuredBRDFData, &rng, textures);
 
                         float4 fCamera = float4(0.0f);
+                        float cameraPdfDir = 0.0f;
                         if (cameraMedium) {
                             GPU_Medium vpMedium = media[vp.mediumIndex];
-                            fCamera = float4(hg_p(vp.normal, -wiLightWorld, vpMedium.g));
+                            cameraPdfDir = hg_p(vp.normal, -wiLightWorld, vpMedium.g);
+                            fCamera = float4(cameraPdfDir);
                         } else if (vp.materialIndex >= 0) {
                             GPU_Material vpMat = materials[vp.materialIndex];
                             float3 vpTangent = abs(vp.normal.x) > 0.9f ? normalize(cross(float3(0, 1, 0), vp.normal)) : normalize(cross(float3(1, 0, 0), vp.normal));
@@ -10856,17 +11091,22 @@ kernel void bdpt_connect_visible_points(
                             float3 wiCameraWorld = -wiLightWorld;
                             float3 wiCameraLocal = float3(dot(wiCameraWorld, vpTangent), dot(wiCameraWorld, vpBitangent), dot(wiCameraWorld, vp.normal));
                             fCamera = evaluate_bsdf_for_sppm(vpMat, vp.wo, wiCameraLocal, vp.uv, pLambda, rgb2specData, measuredBRDFData, &rng, textures);
+                            cameraPdfDir = sppm_bsdf_pdf(vpMat, vp.wo, wiCameraLocal, vp.uv, measuredBRDFData);
                         }
 
                         int connectionMediumIndex = cameraMedium ? vp.mediumIndex : currentLightMediumIndex;
                         float4 connectionTr = bdpt_connection_medium_transmittance(
                             hitP, wiLightWorld, dist, connectionMediumIndex, media, mediumSlotCount,
                             pLambda, rgb2specData, majorantGridData, mediumTextures, &rng);
-                        float4 spectral = beta * connectionTr * fLight * fCamera * (cosLight * cosCamera / dist2) * vp.throughput;
+                        float lightPdfDir = sppm_bsdf_pdf(mat, woLightLocal, wiLightLocal, hitUV, measuredBRDFData);
+                        float cameraPdfArea = cameraPdfDir * cosLight / dist2;
+                        float lightPdfArea = lightPdfDir * cosCamera / dist2;
+                        float connectionMIS = power_heuristic(lightPdfArea, cameraPdfArea);
+                        float4 spectral = beta * connectionTr * fLight * fCamera * ((cosLight * cosCamera / dist2) * connectionMIS) * vp.throughput;
                         float3 sensorRGB = spectral_packet_to_sensor_rgb(spectral, pLambda, wav.pdf, rgb2specData);
                         float3 outputRGB = clamp_max_component(sensor_rgb_to_output_rgb(sensorRGB, rgb2specData), rgb2specData);
                         if (!any(isnan(outputRGB)) && !any(isinf(outputRGB))) {
-                            pixels[tid].color += float4(outputRGB, 0.0f);
+                            pixels[pixelIndex].color += float4(outputRGB, 0.0f);
                         }
                     }
                 }
@@ -11039,6 +11279,13 @@ kernel void sppm_trace_photons(
             // beta = L / (pChoice * 1/(π*r²)) = L * π*r² / pChoice
             photonPower = light.color;
             emitPdf = 1.0f / (M_PI_F * launchRadius * launchRadius);
+            break;
+        }
+        case 2: { // Infinite/environment map light
+            if (!sample_infinite_light_emit_uniform(&rng, light, envMap,
+                                                    sceneCenter, sceneRadius, photonOrigin, photonDir, photonPower, emitPdf)) {
+                return;
+            }
             break;
         }
         case 3: { // Spot light

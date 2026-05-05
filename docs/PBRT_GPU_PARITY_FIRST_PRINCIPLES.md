@@ -990,6 +990,14 @@ Goal: eliminate transitional output calibration and match PBRT film/output behav
   - `bdpt_connect_visible_points` now launches light subpaths for point, distant, spot, area, and fallback infinite/other lights instead of returning early for non-point/non-area emitters.
   - Spot lights now use PBRT's local +z emission convention consistently in Swift light-to-world construction, GPU light packing, material direct-light queues, SPPM visible-point direct lighting, SPPM photon launch, and the BDPT connection pass.
   - Added `sandbox_test/bdpt_spot_test.pbrt`; a headless GPU BDPT smoke run at 96x96 with 2 samples produced nonzero direct and photon contributions.
+- 2026-05-05: Added image-infinite light emission to GPU BDPT light subpaths.
+  - `bdpt_connect_visible_points` now binds the environment map and its 2D importance CDFs, and launches infinite-light subpaths from sampled HDR environment directions rather than treating image infinite lights as a gray fallback.
+  - SPPM photon launch also samples environment-map radiance for infinite lights without adding extra kernel buffers, preserving Metal buffer-index limits.
+  - Added `sandbox_test/bdpt_image_infinite_test.pbrt` as a compact HDR environment BDPT smoke scene.
+- 2026-05-05: Reduced requested-BDPT direct-light variance for many-light scenes.
+  - The SPPM/BDPT visible-point direct-light pass and explicit BDPT visible-point/light-subpath connection pass now use the contextual light sampler with the visible-point position and normal, instead of sampling from the scene-global light PMF.
+  - This gives scenes with many small mesh emitters, such as pavilion night, a local light-selection distribution closer to the wavefront path and reduces rare high-weight direct and indirect connection samples.
+  - Explicit BDPT connections also reject effectively coincident light/camera vertices using a small scene-scale distance guard, avoiding singular `1/r^2` geometry fireflies before full PBRT MIS weights are implemented.
 - 2026-05-05: Replaced hardcoded SPPM/BDPT infinite-launch distance with scene bounds.
   - `SPPMIntegrator` now computes a scene launch center/radius from `scene.worldBound()` and passes it to both `sppm_trace_photons` and `bdpt_connect_visible_points`.
   - Distant and fallback-infinite SPPM photon launches and GPU BDPT light-subpath launches now originate relative to the scene bounds, removing the previous fixed 1000-unit launch assumption.
@@ -1066,5 +1074,19 @@ Goal: eliminate transitional output calibration and match PBRT film/output behav
 - 2026-05-05: Matched compact mesh-emitter triangle ranges in BDPT/SPPM light launch.
   - Shader: area-light emission launch now samples emissive triangles from the selected compact light's `[start, end)` triangle range and uses the conditional triangle PMF for the endpoint PDF, instead of sampling from the scene-wide emissive-triangle CDF after selecting a compact mesh-emitter light.
   - UI: generated triangle-backed diffuse area lights are hidden from authored-light counts/editing so Assets/Lights reports scene-authored lights rather than internal mesh-emitter sampling entries.
+- 2026-05-05: Clamped requested-BDPT visible-point NEE after light-PDF weighting.
+  - The shared SPPM/BDPT visible-point direct-light estimate now divides by the sampled light-direction PDF before applying `maxcomponentvalue`, matching the renderer's accumulation-site clamp contract and preventing rare low-PDF small-emitter samples from being amplified after clamping.
+- 2026-05-05: Added light-vs-BSDF MIS to SPPM/BDPT visible-point direct lighting.
+  - Non-delta visible-point NEE for image-infinite and area/mesh lights now applies a power heuristic between the sampled light PDF and an SPPM BSDF directional PDF proxy, matching PBRT's direct-light estimator structure more closely and reducing persistent many-small-emitter variance.
+- 2026-05-05: Added a local two-strategy MIS proxy to explicit GPU BDPT connections.
+  - Surface-surface and medium explicit light-subpath connections now compare the light-side phase/BSDF direction density against the camera-side phase/BSDF direction density, converted through the same connection geometry term, before accumulation.
+  - This is still not PBRT's full endpoint reverse-PDF rewrite, but it reduces duplicate-strategy overweighting in the explicit connection pass while preserving the path toward exact `MISWeight(...)` parity.
+- 2026-05-05: Added camera-path PDF metadata to GPU BDPT visible points.
+  - `GPU_SPPMVisiblePoint` now repurposes its old padding fields as `cameraPdfFwd`, `cameraPdfRev`, and `cameraDepth` without changing the buffer stride.
+  - The camera visible-point generation pass records conservative forward area-density metadata for visible points reached after non-delta camera-path sampling, providing the payload needed for future endpoint-aware BDPT MIS parity.
+- 2026-05-05: Continued requested GPU BDPT camera paths past the first diffuse vertex.
+  - `bdpt` mode now keeps walking the camera path after the first stored visible point and performs next-event estimation at later non-specular surface vertices, while SPPM keeps its first-visible-point stopping behavior.
+  - Requested BDPT now allocates visible-point slots for each pixel/depth and exposes later camera vertices to the explicit light-subpath connection pass, while SPPM still allocates one visible point per pixel.
+  - This restores a major source of indirect/global-illumination energy in requested BDPT renders; remaining non-parity is exact PBRT endpoint PDF rewriting and full multi-strategy MIS rather than the previous single-camera-vertex connection payload.
 - 2026-05-05: Implemented disk shape area sampling.
   - `Disk.sample()`/`pdf()` now return uniform area samples with correct transformed normals and UVs instead of the previous zero-pdf stub, restoring CPU direct-light sampling for disk emitters.

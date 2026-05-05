@@ -1,0 +1,27 @@
+LookAt 0 2.2 6  0 0 0  0 1 0
+Camera "perspective" "float fov" [38]
+Film "rgb" "integer xresolution" [96] "integer yresolution" [96] "string filename" ["bdpt_image_infinite_test.png"]
+Sampler "independent" "integer pixelsamples" [4]
+Integrator "bdpt" "integer maxdepth" [3]
+
+WorldBegin
+  LightSource "infinite" "string filename" ["sunflowers_equiarea.exr"] "float scale" [1.5]
+
+  AttributeBegin
+    Translate 0 -1 0
+    Material "matte" "rgb Kd" [0.6 0.6 0.6]
+    Shape "disk" "float radius" [5]
+  AttributeEnd
+
+  AttributeBegin
+    Translate -0.8 0 0
+    Material "matte" "rgb Kd" [0.85 0.35 0.25]
+    Shape "sphere" "float radius" [1]
+  AttributeEnd
+
+  AttributeBegin
+    Translate 1.2 -0.15 0.2
+    Material "coateddiffuse" "rgb reflectance" [0.35 0.55 0.9] "float roughness" [0.35]
+    Shape "sphere" "float radius" [0.85]
+  AttributeEnd
+WorldEnd

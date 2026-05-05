@@ -526,9 +526,9 @@ public struct GPU_SPPMVisiblePoint {
     public var phi_z: Float
     public var phi_w: Float
     public var mediumIndex: Int32
-    public var pad0: Int32
-    public var pad1: Int32
-    public var pad2: Int32
+    public var cameraPdfFwd: Float
+    public var cameraPdfRev: Float
+    public var cameraDepth: UInt32
 
     public init() {
         self.position = .zero
@@ -548,9 +548,9 @@ public struct GPU_SPPMVisiblePoint {
         self.phi_z = 0
         self.phi_w = 0
         self.mediumIndex = -1
-        self.pad0 = 0
-        self.pad1 = 0
-        self.pad2 = 0
+        self.cameraPdfFwd = 0
+        self.cameraPdfRev = 0
+        self.cameraDepth = 0
     }
 }
 

@@ -257,7 +257,9 @@ public class SPPMIntegrator: Integrator {
 
         // Allocate SPPM-specific buffers
         let vpStride = MemoryLayout<GPU_SPPMVisiblePoint>.stride
-        let vpBufferSize = nPixels * vpStride
+        let bdptVisiblePointSlots = bdptMode ? max(1, maxDepth) : 1
+        let visiblePointCount = nPixels * bdptVisiblePointSlots
+        let vpBufferSize = visiblePointCount * vpStride
         guard let visiblePointBuffer = context.device.makeBuffer(length: vpBufferSize, options: .storageModeShared) else {
             print("[SPPM] Failed to allocate visible point buffer (\(vpBufferSize) bytes)")
             return
@@ -467,7 +469,8 @@ public class SPPMIntegrator: Integrator {
                     enc.setBuffer(analyticBuf, offset: 0, index: 15)
                     enc.setBytes(&analyticShapeCount, length: MemoryLayout<UInt32>.stride, index: 16)
                     enc.setBytes(&initialMediumIndex, length: MemoryLayout<Int32>.stride, index: 17)
-                    enc.setBytes(&maxDepthVal, length: MemoryLayout<UInt32>.stride, index: 18)
+                    var generateMaxDepthVal = maxDepthVal | (bdptMode ? 0x8000_0000 : 0)
+                    enc.setBytes(&generateMaxDepthVal, length: MemoryLayout<UInt32>.stride, index: 18)
                     enc.setBuffer(rgb2specBuf, offset: 0, index: 19)
                     enc.setBuffer(envMapMargCDF, offset: 0, index: 20)
                     enc.setBuffer(envMapCondCDF, offset: 0, index: 21)
@@ -539,6 +542,8 @@ public class SPPMIntegrator: Integrator {
                     enc.setBytes(&bdptMedSlotCount, length: MemoryLayout<UInt32>.stride, index: 23)
                     enc.setBuffer(majorantBuf, offset: 0, index: 24)
                     enc.setBytes(&sceneLaunch, length: MemoryLayout<SPPMSceneLaunch>.stride, index: 25)
+                    enc.setBuffer(envMapMargCDF, offset: 0, index: 26)
+                    enc.setBuffer(envMapCondCDF, offset: 0, index: 27)
 
                     if !textureArray.isEmpty {
                         enc.setTextures(textureArray, range: 0..<min(textureArray.count, 119))
@@ -547,6 +552,7 @@ public class SPPMIntegrator: Integrator {
                         let tex = i < wavefront.densityTextures3D.count ? wavefront.densityTextures3D[i] : dummyDensityTex
                         enc.setTexture(tex, index: 119 + i)
                     }
+                    enc.setTexture(envMap, index: 127)
                     if #available(macOS 13.0, iOS 16.0, *) {
                         enc.useResources(wavefront.primitiveAccelerationStructures, usage: .read)
                     } else {
@@ -555,7 +561,7 @@ public class SPPMIntegrator: Integrator {
                     if let descBuf = wavefront.iasDescriptorBuffer { enc.useResource(descBuf, usage: .read) }
 
                     let tw = threadgroupWidth1D(for: bdptConnectVisiblePointsPipeline)
-                    enc.dispatchThreads(MTLSize(width: nPixels, height: 1, depth: 1),
+                    enc.dispatchThreads(MTLSize(width: visiblePointCount, height: 1, depth: 1),
                                         threadsPerThreadgroup: MTLSize(width: tw, height: 1, depth: 1))
                     enc.endEncoding()
                 }
@@ -712,14 +718,19 @@ public class SPPMIntegrator: Integrator {
                 var totalRadius: Float = 0
                 var maxR: Float = 0
                 var validCount = 0
-                for i in 0..<nPixels {
-                    let d = directLightAccum[i] * invIterations
-                    sumDirect += d
-                    if !bdptMode && vpPtr[i].valid != 0 {
+                let diagVisibleCount = bdptMode ? visiblePointCount : nPixels
+                for i in 0..<diagVisibleCount {
+                    if i < nPixels {
+                        let d = directLightAccum[i] * invIterations
+                        sumDirect += d
+                    }
+                    if vpPtr[i].valid != 0 {
                         validCount += 1
                         totalM += vpPtr[i].M
                         totalRadius += vpPtr[i].searchRadius
                         maxR = max(maxR, vpPtr[i].searchRadius)
+                    }
+                    if !bdptMode && vpPtr[i].valid != 0 {
                         let r = vpPtr[i].searchRadius
                         let tau = vpPtr[i].tau
                         let isVol = vpPtr[i].mediumIndex >= 0
@@ -733,7 +744,7 @@ public class SPPMIntegrator: Integrator {
                 let avgP = sumPhoton / Float(max(nPixels, 1))
                 let avgM = validCount > 0 ? totalM / Float(validCount) : 0
                 let avgR = validCount > 0 ? totalRadius / Float(validCount) : 0
-                print("[SPPM] Iter \(iteration+1): direct=\(avgD) photon=\(avgP) avgM=\(avgM) avgR=\(avgR) maxR=\(maxR) valid=\(validCount)/\(nPixels)")
+                print("[SPPM] Iter \(iteration+1): direct=\(avgD) photon=\(avgP) avgM=\(avgM) avgR=\(avgR) maxR=\(maxR) valid=\(validCount)/\(diagVisibleCount)")
             }
 
             let frac = Double(iteration + 1) / Double(totalIterations)

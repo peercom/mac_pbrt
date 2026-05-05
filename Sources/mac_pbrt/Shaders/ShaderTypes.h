@@ -253,9 +253,9 @@ typedef struct {
     float phi_z;
     float phi_w;
     int mediumIndex;       // >= 0 for volumetric VP (index into media[]), -1 for surface VP
-    int pad0;
-    int pad1;
-    int pad2;
+    float cameraPdfFwd;    // area-density proxy from previous camera-path vertex
+    float cameraPdfRev;    // reverse area-density proxy toward previous camera-path vertex
+    unsigned int cameraDepth;
 } GPU_SPPMVisiblePoint;
 
 typedef struct {
