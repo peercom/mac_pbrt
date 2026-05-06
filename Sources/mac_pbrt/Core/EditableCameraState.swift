@@ -29,11 +29,13 @@ final class EditableCameraState: @unchecked Sendable {
     let shutterClose: Float
     let fullResolution: (x: Int, y: Int)
     let mediumName: String
+    let cameraXFlipped: Bool
 
     init(from camera: Camera) {
         shutterOpen = camera.shutterOpen
         shutterClose = camera.shutterClose
         mediumName = camera.mediumName
+        cameraXFlipped = camera.cameraToWorld.swapsHandedness
 
         // Determine camera type and extract type-specific properties
         if let perspective = camera as? PerspectiveCamera {
@@ -121,7 +123,10 @@ final class EditableCameraState: @unchecked Sendable {
         let up = Vector3f(upX, upY, upZ)
 
         // lookAt returns worldToCamera; we need cameraToWorld = inverse
-        let cameraToWorld = Transform.lookAt(eye: eye, look: look, up: up).inverse()
+        var cameraToWorld = Transform.lookAt(eye: eye, look: look, up: up).inverse()
+        if cameraXFlipped {
+            cameraToWorld = cameraToWorld * Transform.scale(-1, 1, 1)
+        }
 
         let aspect = Float(fullResolution.x) / Float(fullResolution.y)
         let screenWindow: Bounds3f

@@ -1,6 +1,6 @@
 # PBRT v4 Feature Parity Status & Roadmap
 
-> **Last updated:** 2026-05-05
+> **Last updated:** 2026-05-06
 >
 > Comprehensive catalog of which PBRT v4 features mac\_pbrt implements, which are
 > stubbed or missing, and a prioritized roadmap toward full feature parity.
@@ -20,6 +20,26 @@
 9. [Film & Filters](#9-film--filters)
 10. [Other Features](#10-other-features)
 11. [Implementation Roadmap](#11-implementation-roadmap)
+
+---
+
+## Visual-Impact Summary
+
+For source-grounded image debugging, see `docs/PBRT_GPU_PARITY_FIRST_PRINCIPLES.md`. The current highest-impact PBRT-v4 parity differences, ranked by likely pixel impact, are:
+
+1. Remaining source-identical light-sampler backend work: `uniform`/`power` scene requests are honored in wavefront now, while `bvh`/`exhaustive` still share the native contextual evaluator.
+2. Integrator substitutions and native estimator differences: `lightpath` maps to GPU BDPT now, `mlt` maps to SPPM, and GPU BDPT is not PBRT-exact.
+3. Medium and subsurface queue parity.
+4. Bump/displacement and missing true geometric displacement.
+5. Ray differentials and texture-filtering footprint.
+6. Tessellated approximations for intrinsically represented PBRT shapes.
+7. Sampler table/scrambling parity.
+8. GPU data-layout/queue architecture differences.
+
+Recently improved high-impact items:
+
+1. Image infinite light domain/orientation/sampling: GPU texture upload and CDF upload now share PBRT's unflipped equal-area image domain.
+2. LDR preview versus radiometric HDR output semantics: unstored app preferences now default the LDR preview to ACES while HDR export stays linear/metric.
 
 ---
 
@@ -124,10 +144,10 @@
 | `simplepath` | **CPU implementation** | Dedicated CPU SimplePath integrator with PBRT-style `samplelights` and `samplebsdf` toggles, direct light sampling without MIS, emissive/infinite-light handling for specular or no-light-sampling paths, and uniform fallback direction sampling when BSDF sampling is disabled |
 | `bdpt` | **GPU implementation with caveat** | Requested `bdpt` now routes through `GPUBDPTIntegrator`, a Metal bidirectional path with camera visible points, medium boundary tracking, spectral transport, GPU light-path connections, and an explicit visible-point/light-subpath connection pass with shadow rays, geometry terms, light-subpath medium sampling, HG phase connections for medium camera vertices, and spectral medium transmittance on explicit BDPT connections. The BDPT path no longer mixes in SPPM photon-density splats. Visible-point direct lighting and explicit light-subpath launch now use PBRT-style global power light selection for requested BDPT, visible-point NEE clamps after sampled-light PDF weighting and applies light-vs-BSDF MIS for non-delta area/image-infinite samples, requested BDPT stores camera visible-point slots per pixel/depth so later non-specular surface and medium vertices get both NEE/connection coverage and phase-sampled camera continuation, explicit GPU connections now obey PBRT's `s + t - 2 <= maxDepth` strategy bound, requested BDPT applies PBRT-style film `maxcomponentvalue` clamping to the full per-iteration pixel sample before progressive accumulation, camera paths that hit mesh emitters apply PBRT-style emission MIS, visible points carry camera-path PDF metadata for future endpoint-aware MIS, and requested BDPT samples wavelengths per camera sample rather than inheriting SPPM's shared per-iteration wavelength packet. The GPU light-subpath launch now covers point, distant, spot, image-infinite, area, and fallback infinite/other lights, with spot emission/evaluation aligned to PBRT's local +z cone convention; image infinite lights launch from HDR environment-map importance samples, and compact mesh-emitter area lights launch from their own triangle ranges with PBRT-style area-uniform shape sampling, matching area PDFs, and PBRT-style `SampleLe()` cosine throughput rather than power-sampling triangles inside the selected emitter. The CPU BDPT implementation remains in source as a reference/fallback aid. Remaining non-parity is exact PBRT endpoint `SampleLe`/`PDF_Le`, camera importance/PDF splats, exact null-collision connection PDF bookkeeping, boundary-aware shadow transmittance through arbitrary medium interfaces, and full multi-strategy BDPT MIS weighting |
 | `mlt` | **Mapped to SPPM** | Metropolis light transport is not implemented; app maps requested `mlt` to GPU SPPM |
-| `lightpath` | **Mapped to SPPM** | Light tracing integrator is not implemented; app maps requested `lightpath` to GPU SPPM |
+| `lightpath` | **Mapped to GPU BDPT** | Light tracing integrator is not source-identical yet; app maps requested `lightpath` to GPU BDPT because it already launches light subpaths and connects them to camera vertices. Remaining gap is PBRT's exact light-tracing camera-splat estimator |
 | `sppm` | Implemented with caveat | GPU stochastic progressive photon mapping exists; `seed` is preserved, omitted `radius`/`photonsperiteration` now follow PBRT defaults, and distant/fallback-infinite photon launches use scene world bounds. Infinite-light photon launch samples environment-map radiance, but light/photon sampling and estimator validation are not fully PBRT-reference-equivalent |
 
-**Summary:** GPU wavefront path, GPU BDPT, and GPU SPPM are the primary renderers. Requested `ambientocclusion` and `simplepath` still run through dedicated CPU integrators. True PBRT-equivalent MLT/LightPath are still absent.
+**Summary:** GPU wavefront path, GPU BDPT, and GPU SPPM are the primary renderers. Requested `ambientocclusion` and `simplepath` still run through dedicated CPU integrators. True PBRT-equivalent MLT and source-identical LightPath are still absent.
 
 ---
 
@@ -204,7 +224,7 @@ All five PBRT v4 filters are implemented. PBRT `Filter` directives and legacy `P
 |---|---|---|
 | BVH (geometry) | Implemented | SAH BVH + Metal acceleration structures |
 | `Accelerator` directive | Implemented with caveat | `Accelerator "bvh"` parses without warnings. `kdtree` is accepted but mapped to the Metal acceleration-structure path at render time |
-| Light BVH | Implemented with caveat | Flux + cone clustering for importance sampling; shader contextual light sampling is PBRT-inspired but not a source-identical `BVHLightSampler`/`ExhaustiveLightSampler` port |
+| Light sampler / Light BVH | Implemented with caveat | Wavefront parses `Integrator ... "string lightsampler"` and switches direct-light/MIS PMFs between uniform, power, and contextual modes. Remaining caveat: `bvh` and `exhaustive` are PBRT-inspired contextual sampling over packed GPU light records, not source-identical `BVHLightSampler` tree traversal or `ExhaustiveLightSampler` weighted reservoir sampling |
 | Bump mapping | Implemented | Height-map finite-difference normals in all 6 shade kernels |
 | Alpha cutout | Implemented with caveat | GPU intersection, queued shadow visibility, inline shadow fallback, and GPU SPPM visible-point shadow paths discard triangle hits below alpha threshold. Inline fallback cannot evaluate alpha on analytic-shape bounding boxes because those candidates do not carry triangle UV/material payloads |
 | CPU ray spawning | Implemented | CPU shadow and continuation rays use direction-aware, scale-aware normal offsets rather than a fixed world-space offset, improving small-scene direct-light correctness |

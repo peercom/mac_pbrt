@@ -1227,8 +1227,8 @@ enum HelpContent {
                 - `seed` (integer) — Sampling seed
 
                 SPPM runs on the GPU using a 5-phase kernel loop. It is automatically \
-                selected when scenes request `mlt` or `lightpath` integrators, \
-                which are not otherwise supported.
+                selected when scenes request `mlt`, whose Metropolis mutation machinery \
+                is not otherwise supported.
                 """
             ),
             HelpTopic(
@@ -1238,13 +1238,15 @@ enum HelpContent {
 
                 - **Use Scene Default** — Respect the scene file
                 - **Path Tracer (GPU)** — Force wavefront path tracing
+                - **BDPT (GPU)** — Force the GPU bidirectional path
                 - **SimplePath (CPU)** — Force PBRT simplepath-style CPU tracing
                 - **Ambient Occlusion (CPU)** — Force PBRT ambient-occlusion-style CPU visibility
                 - **SPPM (GPU)** — Force stochastic progressive photon mapping
 
                 `bdpt` uses the GPU bidirectional path. `ambientocclusion` uses \
-                the CPU visibility integrator. `mlt` and `lightpath` are mapped to SPPM \
-                as the closest available alternative.
+                the CPU visibility integrator. `lightpath` maps to the GPU BDPT path \
+                because it already traces explicit light subpaths. `mlt` maps to SPPM \
+                as the closest available caustic-focused alternative.
                 """
             ),
         ]

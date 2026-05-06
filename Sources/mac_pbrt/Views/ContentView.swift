@@ -112,7 +112,7 @@ struct ContentView: View {
     @AppStorage("renderWidth") private var width: Int = 400
     @AppStorage("renderHeight") private var height: Int = 300
     @AppStorage("exposure") private var exposure: Double = 1.0
-    @AppStorage("useACESToneMap") private var useACESToneMap: Bool = false
+    @AppStorage("useACESToneMap") private var useACESToneMap: Bool = true
     @AppStorage("exposureMigrationV3Complete") private var exposureMigrationV3Complete: Bool = false
     @State private var denoiserEnabled = false
     @AppStorage("maxDepth") private var maxBounceDepth: Int = 5
@@ -337,6 +337,9 @@ struct ContentView: View {
     // MARK: - Lifecycle
 
     private func applyExposureMigrationIfNeeded() {
+        if UserDefaults.standard.object(forKey: "useACESToneMap") == nil {
+            useACESToneMap = true
+        }
         guard !exposureMigrationV3Complete else { return }
         exposure = 1.0
         exposureMigrationV3Complete = true
@@ -945,10 +948,18 @@ struct ContentView: View {
 
             let integratorOverride = UserDefaults.standard.string(forKey: "integratorOverride") ?? "scene"
             let sceneIntegrator = scene.integratorName.lowercased()
-            let mappedIntegrator = ["mlt", "lightpath"].contains(sceneIntegrator) ? "sppm" : sceneIntegrator
+            let mappedIntegrator: String
+            switch sceneIntegrator {
+            case "mlt":
+                mappedIntegrator = "sppm"
+            case "lightpath":
+                mappedIntegrator = "bdpt"
+            default:
+                mappedIntegrator = sceneIntegrator
+            }
             let effectiveIntegratorName = (integratorOverride == "scene") ? mappedIntegrator : integratorOverride
             if mappedIntegrator != sceneIntegrator {
-                print("Mapping integrator '\(sceneIntegrator)' -> 'sppm' (best available for caustic-heavy scenes)")
+                print("Mapping integrator '\(sceneIntegrator)' -> '\(mappedIntegrator)' (closest available estimator)")
             }
             let shouldOverrideMaxDepth = UserDefaults.standard.bool(forKey: "overrideMaxDepth")
             let maxDepthSetting = UserDefaults.standard.integer(forKey: "maxDepth")

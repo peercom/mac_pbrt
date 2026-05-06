@@ -123,17 +123,20 @@ public struct RenderOptions {
     public var disableWavelengthJitter: Bool
     public var renderCoordinateSystem: String
     public var regularizePathBSDFs: Bool
+    public var lightSamplerStrategy: String
 
     public init(seed: Int = 0,
                 disablePixelJitter: Bool = false,
                 disableWavelengthJitter: Bool = false,
                 renderCoordinateSystem: String = "camera",
-                regularizePathBSDFs: Bool = false) {
+                regularizePathBSDFs: Bool = false,
+                lightSamplerStrategy: String = "bvh") {
         self.seed = seed
         self.disablePixelJitter = disablePixelJitter
         self.disableWavelengthJitter = disableWavelengthJitter
         self.renderCoordinateSystem = renderCoordinateSystem
         self.regularizePathBSDFs = regularizePathBSDFs
+        self.lightSamplerStrategy = lightSamplerStrategy
     }
 }
 

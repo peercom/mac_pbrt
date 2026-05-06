@@ -429,32 +429,6 @@ public class SPPMIntegrator: Integrator {
 
                 guard let cmdBuf = context.commandQueue.makeCommandBuffer() else { return }
 
-                // === Per-iteration grid recomputation ===
-                // After iteration 0, recompute grid from actual VP positions and current maxRadius
-                if iteration > 0 {
-                    let vpPtr = visiblePointBuffer.contents().assumingMemoryBound(to: GPU_SPPMVisiblePoint.self)
-                    var maxR: Float = 0
-                    var boundsMin = simd_float3(repeating: Float.greatestFiniteMagnitude)
-                    var boundsMax = simd_float3(repeating: -Float.greatestFiniteMagnitude)
-                    var anyValid = false
-                    for i in 0..<nPixels {
-                        if vpPtr[i].valid != 0 {
-                            anyValid = true
-                            let p = vpPtr[i].position
-                            let r = vpPtr[i].searchRadius
-                            maxR = max(maxR, r)
-                            boundsMin = simd_min(boundsMin, p)
-                            boundsMax = simd_max(boundsMax, p)
-                        }
-                    }
-                    if anyValid && maxR > 1e-8 {
-                        // cellSize = maxRadius (matches pbrt-v4)
-                        invCellSizeVal = 1.0 / maxR
-                        // Expand bounds by maxRadius so edge VPs are fully covered
-                        gridMin = boundsMin - simd_float3(repeating: maxR)
-                    }
-                }
-
                 // Blit: clear pixel buffer, hash grid, and node counter
                 let blit = cmdBuf.makeBlitCommandEncoder()!
                 blit.fill(buffer: pixelBuffer, range: 0..<pixelBufferSize, value: 0)
@@ -582,9 +556,40 @@ public class SPPMIntegrator: Integrator {
                 }
 
                 if !bdptMode {
+                    // PBRT builds the SPPM grid from this iteration's freshly generated
+                    // visible points. Finish the camera pass before reading them back.
+                    if shouldCancel?() == true { return }
+                    cmdBuf.commit()
+                    cmdBuf.waitUntilCompleted()
+                    if shouldCancel?() == true { return }
+
+                    let vpPtr = visiblePointBuffer.contents().assumingMemoryBound(to: GPU_SPPMVisiblePoint.self)
+                    var maxR: Float = 0
+                    var boundsMin = simd_float3(repeating: Float.greatestFiniteMagnitude)
+                    var anyValid = false
+                    for i in 0..<nPixels {
+                        if vpPtr[i].valid != 0 {
+                            anyValid = true
+                            let p = vpPtr[i].position
+                            let r = vpPtr[i].searchRadius
+                            maxR = max(maxR, r)
+                            boundsMin = simd_min(boundsMin, p)
+                        }
+                    }
+                    if anyValid && maxR > 1e-8 {
+                        invCellSizeVal = 1.0 / maxR
+                        gridMin = boundsMin - simd_float3(repeating: maxR)
+                    }
+
+                    guard let photonCmdBuf = context.commandQueue.makeCommandBuffer() else { return }
+                    let photonBlit = photonCmdBuf.makeBlitCommandEncoder()!
+                    photonBlit.fill(buffer: hashGridBuffer, range: 0..<hashGridBufferSize, value: 0xFF)
+                    photonBlit.fill(buffer: nodeCounterBuffer, range: 0..<MemoryLayout<UInt32>.stride, value: 0)
+                    photonBlit.endEncoding()
+
                     // === Phase 2: Build hash grid ===
                     do {
-                        let enc = cmdBuf.makeComputeCommandEncoder()!
+                        let enc = photonCmdBuf.makeComputeCommandEncoder()!
                         enc.setComputePipelineState(buildHashGridPipeline)
                         enc.setBuffer(visiblePointBuffer, offset: 0, index: 0)
                         enc.setBuffer(hashGridBuffer, offset: 0, index: 1)
@@ -604,7 +609,7 @@ public class SPPMIntegrator: Integrator {
 
                     // === Phase 3: Trace photons ===
                     do {
-                        let enc = cmdBuf.makeComputeCommandEncoder()!
+                        let enc = photonCmdBuf.makeComputeCommandEncoder()!
                         enc.setComputePipelineState(tracePhotonsPipeline)
                         enc.setBuffer(visiblePointBuffer, offset: 0, index: 0)
                         enc.setBuffer(hashGridBuffer, offset: 0, index: 1)
@@ -667,7 +672,7 @@ public class SPPMIntegrator: Integrator {
 
                     // === Phase 4: Update statistics ===
                     do {
-                        let enc = cmdBuf.makeComputeCommandEncoder()!
+                        let enc = photonCmdBuf.makeComputeCommandEncoder()!
                         enc.setComputePipelineState(updateStatisticsPipeline)
                         enc.setBuffer(visiblePointBuffer, offset: 0, index: 0)
                         enc.setBytes(&nPixelsVal, length: MemoryLayout<UInt32>.stride, index: 1)
@@ -678,13 +683,21 @@ public class SPPMIntegrator: Integrator {
                                             threadsPerThreadgroup: MTLSize(width: tw, height: 1, depth: 1))
                         enc.endEncoding()
                     }
+
+                    if shouldCancel?() == true { return }
+                    photonCmdBuf.commit()
+                    photonCmdBuf.waitUntilCompleted()
+                    if shouldCancel?() == true { return }
                 }
 
-                // Submit all phases as a single command buffer
-                if shouldCancel?() == true { return }
-                cmdBuf.commit()
-                cmdBuf.waitUntilCompleted()
-                if shouldCancel?() == true { return }
+                if bdptMode {
+                    // BDPT has no photon-density pass, so its camera/connect phases
+                    // remain together in the first command buffer.
+                    if shouldCancel?() == true { return }
+                    cmdBuf.commit()
+                    cmdBuf.waitUntilCompleted()
+                    if shouldCancel?() == true { return }
+                }
 
                 if !bdptMode {
                     totalPhotonsEmitted += UInt32(photonsPerIteration)
@@ -713,7 +726,7 @@ public class SPPMIntegrator: Integrator {
                     let direct = directLightAccum[idx] * invIterations
                     // Photon contribution from visible point
                     var photon = simd_float3.zero
-                    if !bdptMode && vpPtr[idx].valid != 0 {
+                    if !bdptMode {
                         let r = vpPtr[idx].searchRadius
                         let tau = vpPtr[idx].tau
                         let isVolumetric = vpPtr[idx].mediumIndex >= 0
@@ -748,7 +761,7 @@ public class SPPMIntegrator: Integrator {
                         totalRadius += vpPtr[i].searchRadius
                         maxR = max(maxR, vpPtr[i].searchRadius)
                     }
-                    if !bdptMode && vpPtr[i].valid != 0 {
+                    if !bdptMode {
                         let r = vpPtr[i].searchRadius
                         let tau = vpPtr[i].tau
                         let isVol = vpPtr[i].mediumIndex >= 0

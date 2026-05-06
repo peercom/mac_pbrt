@@ -221,23 +221,11 @@ public class ImageInfiniteLight: EnvironmentLight {
         self.resolution = res
         self.distribution = PiecewiseConstant2D(data: filter, nx: Int(res.x), ny: Int(res.y))
         self.compensatedDistribution = PiecewiseConstant2D(data: compensated, nx: Int(res.x), ny: Int(res.y))
-        let width = Int(res.x)
-        let height = Int(res.y)
-        var gpuFilter = [Float](repeating: 0.0, count: filter.count)
-        var gpuCompensated = [Float](repeating: 0.0, count: compensated.count)
-        if width > 0 && height > 0 && filter.count == width * height {
-            for y in 0..<height {
-                let src = y * width
-                let dst = (height - 1 - y) * width
-                gpuFilter.replaceSubrange(dst..<(dst + width), with: filter[src..<(src + width)])
-                gpuCompensated.replaceSubrange(dst..<(dst + width), with: compensated[src..<(src + width)])
-            }
-        } else {
-            gpuFilter = filter
-            gpuCompensated = compensated
-        }
-        self.gpuDistribution = PiecewiseConstant2D(data: gpuFilter, nx: Int(res.x), ny: Int(res.y))
-        self.gpuCompensatedDistribution = PiecewiseConstant2D(data: gpuCompensated, nx: Int(res.x), ny: Int(res.y))
+        // PBRT image infinite lights use the same square equal-area image domain for
+        // direction mapping, radiance lookup, and PDF lookup. Keep the GPU CDFs in
+        // that same domain; flipping them rotates the environment vertically.
+        self.gpuDistribution = self.distribution
+        self.gpuCompensatedDistribution = self.compensatedDistribution
     }
     
     /// Set portal quad vertices (4 world-space corners). Computes normal and area.

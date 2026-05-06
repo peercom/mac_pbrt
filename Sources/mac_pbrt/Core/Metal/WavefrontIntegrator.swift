@@ -1620,7 +1620,7 @@ public class WavefrontIntegrator: Integrator {
             albedoColor = (etaM1 * etaM1 + k * k) / (etaP1 * etaP1 + k * k)
             var ur = evaluateFloatOrDefault(metal.uRoughness, si: dummySI, defaultValue: 0.1)
             var vr = evaluateFloatOrDefault(metal.vRoughness, si: dummySI, defaultValue: 0.1)
-            if metal.remapRoughness {
+            if metal.remapRoughness && (ur > 0 || vr > 0) {
                 ur = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: ur)
                 vr = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: vr)
             }
@@ -2875,7 +2875,7 @@ public class WavefrontIntegrator: Integrator {
                                     let url = URL(fileURLWithPath: imageLight.filename)
                                     let options: [MTKTextureLoader.Option: Any] = [
                                         .generateMipmaps: false,
-                                        .origin: MTKTextureLoader.Origin.bottomLeft
+                                        .origin: MTKTextureLoader.Origin.topLeft
                                     ]
                                     self.environmentMap = try textureLoader.newTexture(URL: url, options: options)
                                     print("[WavefrontIntegrator] Reloaded HDR Environment Map from file: \(imageLight.filename)")
@@ -2888,7 +2888,7 @@ public class WavefrontIntegrator: Integrator {
                                 for y in 0..<Int(res.y) {
                                     for x in 0..<Int(res.x) {
                                         let srcIndex = y * Int(res.x) + x
-                                        let dstIndex = (Int(res.y) - 1 - y) * Int(res.x) + x
+                                        let dstIndex = srcIndex
                                         let p = imageLight.imagePixels[srcIndex]
                                         let lum = max(p.x, max(p.y, p.z))
                                         if lum > maxLum { maxLum = lum }
@@ -2921,7 +2921,7 @@ public class WavefrontIntegrator: Integrator {
                                 let url = URL(fileURLWithPath: file)
                                 let options: [MTKTextureLoader.Option: Any] = [
                                     .generateMipmaps: false,
-                                    .origin: MTKTextureLoader.Origin.bottomLeft
+                                    .origin: MTKTextureLoader.Origin.topLeft
                                 ]
                                 self.environmentMap = try textureLoader.newTexture(URL: url, options: options)
                                 print("[WavefrontIntegrator] Loaded EXR Environment Map fallback: \(file)")
@@ -3480,6 +3480,7 @@ public class WavefrontIntegrator: Integrator {
                     let renderOptionBits: UInt32 = (scene.renderOptions.disablePixelJitter ? 1 : 0)
                         | (scene.renderOptions.disableWavelengthJitter ? 2 : 0)
                         | (scene.renderOptions.regularizePathBSDFs ? 4 : 0)
+                        | (Self.lightSamplerModeBits(scene.renderOptions.lightSamplerStrategy) << 3)
 
                     var gpuCamera: GPU_Camera
                     if let pc = camera as? PerspectiveCamera {
@@ -4268,6 +4269,19 @@ public class WavefrontIntegrator: Integrator {
             sensorRGB *= clampParameters.maxComponentValue / max(m, 1e-8)
         }
         return clampParameters.outputFromSensor * sensorRGB
+    }
+
+    private static func lightSamplerModeBits(_ strategy: String) -> UInt32 {
+        switch strategy.lowercased() {
+        case "uniform":
+            return 1
+        case "power":
+            return 2
+        case "bvh", "exhaustive":
+            return 0
+        default:
+            return 0
+        }
     }
 }
 

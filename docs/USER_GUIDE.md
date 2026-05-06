@@ -243,7 +243,7 @@ Open **Settings** (Cmd+,) to configure defaults across five tabs:
 
 ### Integrator
 
-- **Integrator Type** -- Path, SimplePath, SPPM, BDPT; MLT/LightPath map to SPPM
+- **Integrator Type** -- Path, SimplePath, SPPM, BDPT; LightPath maps to GPU BDPT, MLT maps to SPPM
 - **Max Bounce Depth** -- Default maximum bounces (1 to 100)
 
 Settings marked as "not supported" are parsed but fall back to supported alternatives.

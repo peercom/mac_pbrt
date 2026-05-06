@@ -37,6 +37,7 @@ public class SceneBuilder {
     public var forceDiffuse: Bool = false
     public var renderCoordinateSystem: String = "camera"
     public var regularizePathBSDFs: Bool = false
+    public var lightSamplerStrategy: String = "bvh"
     private var sppmSeedExplicit: Bool = false
     private var samplerDirectiveName: String?
     private var samplerDirectiveParams: [String: Any] = [:]
@@ -2388,6 +2389,16 @@ public class SceneBuilder {
         if let regularize = params["regularize"] as? Bool {
             self.regularizePathBSDFs = regularize
         }
+        if let strategy = params["lightsampler"] as? String {
+            let normalized = strategy.lowercased()
+            switch normalized {
+            case "uniform", "power", "bvh", "exhaustive":
+                self.lightSamplerStrategy = normalized
+            default:
+                warnUnimplemented("LightSampler '\(strategy)'")
+                self.lightSamplerStrategy = "bvh"
+            }
+        }
         if name.lowercased() == "sppm" {
             if let photons = params["photonsperiteration"] as? Int {
                 sppmSettings.photonsPerIteration = photons
@@ -2452,6 +2463,8 @@ public class SceneBuilder {
                                          seed: globalSeed)
         }
 
+        let resolvedLightSamplerStrategy = (lights.count == 1) ? "uniform" : lightSamplerStrategy
+
         return PBRTScene(aggregate: aggregate,
                          lights: lights,
                          namedMedia: namedMedia,
@@ -2470,6 +2483,7 @@ public class SceneBuilder {
                                                       disablePixelJitter: disablePixelJitter,
                                                       disableWavelengthJitter: disableWavelengthJitter,
                                                       renderCoordinateSystem: renderCoordinateSystem,
-                                                      regularizePathBSDFs: regularizePathBSDFs))
+                                                      regularizePathBSDFs: regularizePathBSDFs,
+                                                      lightSamplerStrategy: resolvedLightSamplerStrategy))
     }
 }

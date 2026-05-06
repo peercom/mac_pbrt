@@ -46,6 +46,7 @@ struct RenderingSettingsView: View {
             Picker("Integrator:", selection: $integratorOverride) {
                 Text("Use Scene Default").tag("scene")
                 Text("Path Tracer (GPU)").tag("path")
+                Text("BDPT (GPU)").tag("bdpt")
                 Text("SimplePath (CPU)").tag("simplepath")
                 Text("Ambient Occlusion (CPU)").tag("ambientocclusion")
                 Text("SPPM (GPU)").tag("sppm")
@@ -184,7 +185,7 @@ struct GeometrySettingsView: View {
 
 struct FilmSettingsView: View {
     @AppStorage("exposure") private var exposure: Double = 1.0
-    @AppStorage("useACESToneMap") private var useACESToneMap: Bool = false
+    @AppStorage("useACESToneMap") private var useACESToneMap: Bool = true
 
     var body: some View {
         Form {

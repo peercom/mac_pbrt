@@ -251,10 +251,18 @@ enum MainLoader {
                                       defaultSeed: scene.renderOptions.seed)
 
             let sceneIntegrator = scene.integratorName.lowercased()
-            let mappedIntegrator = ["mlt", "lightpath"].contains(sceneIntegrator) ? "sppm" : sceneIntegrator
+            let mappedIntegrator: String
+            switch sceneIntegrator {
+            case "mlt":
+                mappedIntegrator = "sppm"
+            case "lightpath":
+                mappedIntegrator = "bdpt"
+            default:
+                mappedIntegrator = sceneIntegrator
+            }
             let effectiveIntegratorName = mappedIntegrator
             if mappedIntegrator != sceneIntegrator {
-                print("Mapping integrator '\(sceneIntegrator)' → 'sppm' (best available for caustic-heavy scenes)")
+                print("Mapping integrator '\(sceneIntegrator)' → '\(mappedIntegrator)' (closest available estimator)")
             }
             let effectiveMaxDepth = scene.maxDepth
 

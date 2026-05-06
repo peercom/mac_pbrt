@@ -51,7 +51,7 @@ typedef struct {
   simd_uint2 fullResolution;
   simd_uint2 rasterOffset;
   unsigned int rngSeed;
-  unsigned int renderOptions; // bit 0: disable pixel jitter, bit 1: disable wavelength jitter, bit 2: regularize BSDFs
+  unsigned int renderOptions; // bit 0: disable pixel jitter, bit 1: disable wavelength jitter, bit 2: regularize BSDFs, bits 3-4: light sampler mode
   unsigned int pad1;
   unsigned int pad2;
 } GPU_Camera;

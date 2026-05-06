@@ -420,6 +420,10 @@ struct GPU_SceneLaunch {
 constant uint GPU_RENDER_OPTION_DISABLE_PIXEL_JITTER = 1u;
 constant uint GPU_RENDER_OPTION_DISABLE_WAVELENGTH_JITTER = 2u;
 constant uint GPU_RENDER_OPTION_REGULARIZE_PATH_BSDFS = 4u;
+constant uint GPU_RENDER_OPTION_LIGHT_SAMPLER_SHIFT = 3u;
+constant uint GPU_RENDER_OPTION_LIGHT_SAMPLER_MASK = 3u;
+constant uint GPU_LIGHT_SAMPLER_UNIFORM = 1u;
+constant uint GPU_LIGHT_SAMPLER_POWER = 2u;
 
 inline GPU_SampledWavelengths sample_visible_wavelength_packet(float base) {
     GPU_SampledWavelengths wav;
@@ -1646,6 +1650,62 @@ inline float light_context_pmf_at(device const float *lightPMF,
     float w = light_context_importance(p, n, lights[targetIndex], emissiveTriangleCount,
                                        light_pmf_at(lightPMF, lightCount, targetIndex));
     return max(0.0f, pBucket * (w / bucketSum));
+}
+
+inline uint light_sampler_mode_from_options(uint renderOptions) {
+    return (renderOptions >> GPU_RENDER_OPTION_LIGHT_SAMPLER_SHIFT) & GPU_RENDER_OPTION_LIGHT_SAMPLER_MASK;
+}
+
+inline void sample_light_index_for_render_options(device const float *lightPMF,
+                                                  uint lightCount,
+                                                  device const GPU_Light *lights,
+                                                  float3 p,
+                                                  float3 n,
+                                                  uint emissiveTriangleCount,
+                                                  float u,
+                                                  uint renderOptions,
+                                                  thread uint &sampledIndex,
+                                                  thread float &sampledPMF) {
+    if (lightCount == 0u) {
+        sampledIndex = 0u;
+        sampledPMF = 1.0f;
+        return;
+    }
+
+    uint mode = light_sampler_mode_from_options(renderOptions);
+    if (mode == GPU_LIGHT_SAMPLER_UNIFORM) {
+        sampledIndex = min((uint)(clamp(u, 0.0f, 0.99999994f) * float(lightCount)), lightCount - 1u);
+        sampledPMF = 1.0f / float(lightCount);
+        return;
+    }
+    if (mode == GPU_LIGHT_SAMPLER_POWER) {
+        sampledIndex = sample_light_index_from_pmf(lightPMF, lightCount, u);
+        sampledPMF = light_pmf_at(lightPMF, lightCount, sampledIndex);
+        return;
+    }
+
+    sample_light_index_contextual(lightPMF, lightCount, lights, p, n,
+                                  emissiveTriangleCount, u, sampledIndex, sampledPMF);
+}
+
+inline float light_pmf_for_render_options(device const float *lightPMF,
+                                          uint lightCount,
+                                          device const GPU_Light *lights,
+                                          float3 p,
+                                          float3 n,
+                                          uint emissiveTriangleCount,
+                                          uint targetIndex,
+                                          uint renderOptions) {
+    if (lightCount == 0u) return 1.0f;
+    uint mode = light_sampler_mode_from_options(renderOptions);
+    if (mode == GPU_LIGHT_SAMPLER_UNIFORM) {
+        return 1.0f / float(lightCount);
+    }
+    if (mode == GPU_LIGHT_SAMPLER_POWER) {
+        return light_pmf_at(lightPMF, lightCount, targetIndex);
+    }
+    return light_context_pmf_at(lightPMF, lightCount, lights, p, n,
+                                emissiveTriangleCount, targetIndex);
 }
 
 inline float4 sample_medium_texture(int texIndex,
@@ -3359,7 +3419,7 @@ kernel void handle_escaped_rays_queued(
             float p_l = infinite_light_direction_pdf(ray.direction, light, envMap, envMapMarginalCDF, envMapConditionalCDF, ray.prevSurfacePoint);
             float3 ctxN = ray.prevSurfaceNormal;
             float lightChoicePDF = (dot(ctxN, ctxN) > 1e-8f)
-                ? light_context_pmf_at(lightPMF, lightCount, lights, ray.prevSurfacePoint, normalize(ctxN), 0u, i)
+                ? light_pmf_for_render_options(lightPMF, lightCount, lights, ray.prevSurfacePoint, normalize(ctxN), 0u, i, ray.renderOptions)
                 : light_pmf_at(lightPMF, lightCount, i);
             p_l *= lightChoicePDF;
             float denom = max(1e-8f, spectrum_average(r_u + r_l * p_l));
@@ -3455,7 +3515,7 @@ kernel void handle_emissive_hits_queued(
                 uint areaLightIndex = uint(areaLightIndexInt);
                 float3 ctxN = ray.prevSurfaceNormal;
                 float lightChoicePDF = (dot(ctxN, ctxN) > 1e-8f)
-                    ? light_context_pmf_at(lightPMF, lightCount, lights, ray.prevSurfacePoint, normalize(ctxN), emissiveTriangleCount, areaLightIndex)
+                    ? light_pmf_for_render_options(lightPMF, lightCount, lights, ray.prevSurfacePoint, normalize(ctxN), emissiveTriangleCount, areaLightIndex, ray.renderOptions)
                     : light_pmf_at(lightPMF, lightCount, areaLightIndex);
                 p_l *= lightChoicePDF;
             }
@@ -3796,8 +3856,9 @@ kernel void process_medium_rays_queued(
                         float uLight = rand_float(&rng_local);
                         uint sampledLightIndex = 0;
                         float lightPMF_val = 1.0f;
-                        sample_light_index_contextual(lightPMF, lightCount, lights, p,
-                            float3(0,1,0), emissiveTriangleCount, uLight, sampledLightIndex, lightPMF_val);
+                        sample_light_index_for_render_options(lightPMF, lightCount, lights, p,
+                            float3(0,1,0), emissiveTriangleCount, uLight, ray.renderOptions,
+                            sampledLightIndex, lightPMF_val);
 
                         if (lightPMF_val > 0.0f) {
                             uint li = sampledLightIndex;
@@ -4179,7 +4240,9 @@ kernel void process_medium_rays_queued(
         float uLight = rand_float(&rng_local);
         uint sampledLightIndex = 0;
         float lightPMF_val = 1.0f;
-        sample_light_index_contextual(lightPMF, lightCount, lights, p, float3(0,1,0), emissiveTriangleCount, uLight, sampledLightIndex, lightPMF_val);
+        sample_light_index_for_render_options(lightPMF, lightCount, lights, p, float3(0,1,0),
+                                              emissiveTriangleCount, uLight, ray.renderOptions,
+                                              sampledLightIndex, lightPMF_val);
 
         if (lightPMF_val > 0.0f) {
             uint li = sampledLightIndex;
@@ -5023,8 +5086,9 @@ kernel void shade_surface_glass(
             float3 lightCtxP = spawn_surface_ray_origin(hit.p, geom_n, n, -wo);
             if (lightCount > 0u) {
                 float uLight = rand_float(&rng_dl);
-                sample_light_index_contextual(lightPMF, lightCount, lights, lightCtxP, n, emissiveTriangleCount, uLight,
-                                              sampledLightIndex, lightChoicePMF);
+                sample_light_index_for_render_options(lightPMF, lightCount, lights, lightCtxP, n,
+                                                      emissiveTriangleCount, uLight, ray.renderOptions,
+                                                      sampledLightIndex, lightChoicePMF);
             }
 
             for (uint i = 0; i < lightCount; ++i) {
@@ -5661,8 +5725,9 @@ kernel void shade_surface_metal(
         float3 lightCtxP = spawn_surface_ray_origin(hit.p, geom_n, n, wo);
         if (lightCount > 0u) {
             float uLight = rand_float(&rng_dl);
-            sample_light_index_contextual(lightPMF, lightCount, lights, lightCtxP, n, emissiveTriangleCount, uLight,
-                                          sampledLightIndex, lightChoicePMF);
+            sample_light_index_for_render_options(lightPMF, lightCount, lights, lightCtxP, n,
+                                                  emissiveTriangleCount, uLight, ray.renderOptions,
+                                                  sampledLightIndex, lightChoicePMF);
         }
         for (uint i = 0; i < lightCount; ++i) {
             if (i != sampledLightIndex) continue;
@@ -7095,8 +7160,9 @@ kernel void shade_surface_plastic_coated(
         float3 lightCtxP = spawn_surface_ray_origin(hit.p, geom_n, n, wo);
         if (lightCount > 0u) {
             float uLight = rand_float(&rng_dl);
-            sample_light_index_contextual(lightPMF, lightCount, lights, lightCtxP, nShade, emissiveTriangleCount, uLight,
-                                          sampledLightIndex, lightChoicePMF);
+            sample_light_index_for_render_options(lightPMF, lightCount, lights, lightCtxP, nShade,
+                                                  emissiveTriangleCount, uLight, ray.renderOptions,
+                                                  sampledLightIndex, lightChoicePMF);
         }
         for (uint i = 0; i < lightCount; ++i) {
             if (i != sampledLightIndex) continue;
@@ -7722,8 +7788,9 @@ kernel void shade_surface_hair(
         float3 lightCtxP = spawn_surface_ray_origin(hit.p, geom_n, n, wo);
         if (lightCount > 0u) {
             float uLight = rand_float(&rng_dl);
-            sample_light_index_contextual(lightPMF, lightCount, lights, lightCtxP, n, emissiveTriangleCount, uLight,
-                                          sampledLightIndex, lightChoicePMF);
+            sample_light_index_for_render_options(lightPMF, lightCount, lights, lightCtxP, n,
+                                                  emissiveTriangleCount, uLight, ray.renderOptions,
+                                                  sampledLightIndex, lightChoicePMF);
         }
 
         for (uint i = 0; i < lightCount; ++i) {
@@ -8125,8 +8192,9 @@ kernel void shade_surface_matte(
         float3 lightCtxP = spawn_surface_ray_origin(hit.p, geom_n, n, wo);
         if (lightCount > 0u) {
             float uLight = rand_float(&rng_dl);
-            sample_light_index_contextual(lightPMF, lightCount, lights, lightCtxP, n, emissiveTriangleCount, uLight,
-                                          sampledLightIndex, lightChoicePMF);
+            sample_light_index_for_render_options(lightPMF, lightCount, lights, lightCtxP, n,
+                                                  emissiveTriangleCount, uLight, ray.renderOptions,
+                                                  sampledLightIndex, lightChoicePMF);
             // DEBUG: count threads entering light loop with PMF > 0
             if (lightChoicePMF > 0.0f) {
                 atomic_fetch_add_explicit(&mediumDebugCounters[7], 1u, memory_order_relaxed);
@@ -9280,8 +9348,9 @@ kernel void shade_surface_measured(
     uint sampledLightIndex = 0u;
     if (lightCount > 0u) {
         float uLight = rand_float(&rng_dl);
-        sample_light_index_contextual(lightPMF, lightCount, lights, lightCtxP, n, emissiveTriangleCount, uLight,
-                                      sampledLightIndex, lightChoicePMF);
+        sample_light_index_for_render_options(lightPMF, lightCount, lights, lightCtxP, n,
+                                              emissiveTriangleCount, uLight, ray.renderOptions,
+                                              sampledLightIndex, lightChoicePMF);
     }
 
     for (uint i = 0; i < lightCount; ++i) {
@@ -9993,6 +10062,12 @@ inline float3 sample_bsdf_for_photon(GPU_Material mat, float3 wo, float2 uv,
 
         case 3: { // Metal/Conductor — specular GGX
             isSpecular = true;
+            if (max(mat.roughness.x, mat.roughness.y) < 1e-3f) {
+                float3 wi = float3(-wo.x, -wo.y, wo.z);
+                pdf = 1.0f;
+                f_over_pdf = fresnel_conductor_spectral(abs(wo.z), mat.eta, mat.k, lambda, rgb2specData);
+                return wi;
+            }
             float ax = max(0.001f, mat.roughness.x);
             float ay = max(0.001f, mat.roughness.y);
             // Sample GGX visible normal (simplified)
@@ -11102,6 +11177,139 @@ kernel void sppm_generate_visible_points(
                 continue;
             }
             break;
+        }
+
+        // PBRT SPPM continues camera paths through non-diffuse glossy vertices until
+        // they either hit a diffuse surface or reach maxDepth, where the endpoint is
+        // stored as the visible point. Keep that behavior for regular SPPM; otherwise
+        // scenes whose primary hit is rough glossy lose the path entirely.
+        if (!bdptCameraContinuation && is_connectible_material_sppm(mat) &&
+            !should_store_visible_point_sppm(mat, depth, effectiveMaxDepth) &&
+            depth + 1u < effectiveMaxDepth) {
+            float3 wo_world = -direction;
+            float3 tangent, bitangent;
+            if (abs(hitN.x) > 0.9f) {
+                tangent = normalize(cross(float3(0, 1, 0), hitN));
+            } else {
+                tangent = normalize(cross(float3(1, 0, 0), hitN));
+            }
+            bitangent = cross(hitN, tangent);
+            float3 wo_local = float3(dot(wo_world, tangent), dot(wo_world, bitangent), dot(wo_world, hitN));
+
+            // PBRT SPPM evaluates direct lighting before deciding whether the current
+            // non-specular vertex becomes a visible point. Keep glossy continuation
+            // vertices from contributing black samples to the running Ld average.
+            if (lightCount > 0) {
+                float uLight = rand_float(&rng);
+                uint li = 0u;
+                float pChoice = 1.0f;
+                sample_light_index_contextual(lightPMF, lightCount, lights, hitP, hitN,
+                                              emissiveTriangleCount, uLight, li, pChoice);
+                GPU_Light light = lights[li];
+
+                float3 L_dir = float3(0.0f);
+                float3 Li = float3(0.0f);
+                float lightDist = 1e30f;
+                float p_light = 0.0f;
+
+                if (light.type == 0) {
+                    float3 toLight = light.position - hitP;
+                    lightDist = length(toLight);
+                    L_dir = toLight / max(lightDist, 1e-8f);
+                    Li = light.color / max(lightDist * lightDist, 1e-8f);
+                    p_light = 1.0f;
+                } else if (light.type == 1) {
+                    L_dir = normalize(-light.direction);
+                    Li = light.color;
+                    lightDist = 1e20f;
+                    p_light = 1.0f;
+                } else if (light.type == 2) {
+                    sample_infinite_light(&rng, hitN, light, envMap, envMapMarginalCDF, envMapConditionalCDF,
+                                          hitP, L_dir, Li, lightDist, p_light);
+                } else if (light.type == 3) {
+                    float3 toLight = light.position - hitP;
+                    lightDist = length(toLight);
+                    L_dir = toLight / max(lightDist, 1e-8f);
+                    float3 wLocal = normalize((light.worldToLight * float4(-L_dir, 0.0f)).xyz);
+                    float cosA = wLocal.z;
+                    float falloff = 0.0f;
+                    if (cosA >= light.coneAngles.y) {
+                        falloff = 1.0f;
+                    } else if (cosA > light.coneAngles.x && light.coneAngles.x != light.coneAngles.y) {
+                        float delta = (cosA - light.coneAngles.x) / (light.coneAngles.y - light.coneAngles.x);
+                        falloff = delta * delta * delta * delta;
+                    }
+                    Li = light.color * falloff / max(lightDist * lightDist, 1e-8f);
+                    p_light = 1.0f;
+                } else if (light.type == 6) {
+                    if (emissiveTriangleCount > 0) {
+                        uint rangeStart = uint(max(0.0f, floor(light.position.x + 0.5f)));
+                        uint rangeEnd = uint(max(0.0f, floor(light.position.y + 0.5f)));
+                        float3 lightPoint, lightNormal;
+                        if (rangeStart < rangeEnd && rangeEnd <= emissiveTriangleCount) {
+                            sample_emissive_triangle_for_light(&rng, hitP, emissiveTriangles,
+                                                               emissiveTriangleCDF, emissiveTriangleCount,
+                                                               rangeStart, rangeEnd, rand_float(&rng),
+                                                               L_dir, Li, lightDist, p_light, lightPoint, lightNormal);
+                        }
+                    } else {
+                        float3 lightPoint, lightNormal;
+                        sample_area_light(&rng, hitP, light, L_dir, Li, lightDist, p_light,
+                                          lightPoint, lightNormal);
+                    }
+                }
+
+                if (p_light > 0.0f && pChoice > 0.0f && any(Li > 0.0f)) {
+                    float cosTheta = dot(hitN, L_dir);
+                    if (cosTheta > 0.0f) {
+                        raytracing::ray shadowRay;
+                        shadowRay.origin = hitP + hitN * 1e-4f;
+                        shadowRay.direction = L_dir;
+                        shadowRay.min_distance = 0.0f;
+                        shadowRay.max_distance = lightDist - 2e-4f;
+
+                        if (sppm_shadow_unoccluded_alpha_glass(shadowRay, accel, instanceData, materials, indices, uvs,
+                                                               analyticShapes, numAnalyticShapes, textures)) {
+                            float3 wi_local_light = float3(dot(L_dir, tangent), dot(L_dir, bitangent), dot(L_dir, hitN));
+                            float4 fSpectral = evaluate_bsdf_for_sppm(
+                                mat, wo_local, wi_local_light, hitUV, wav.lambda, rgb2specData, measuredBRDFData, &rng, textures);
+                            float4 fCosWeightedSpectral = fSpectral * abs(wi_local_light.z);
+                            float3 directRGB = spectral_direct_estimate_spectral_f(
+                                throughput, wav.lambda, wav.pdf, Li, fCosWeightedSpectral, rgb2specData);
+                            float p_l = pChoice * p_light;
+                            directRGB /= max(p_l, 1e-8f);
+                            if (light.type == 2 || light.type == 6) {
+                                float p_bsdf = sppm_bsdf_pdf(mat, wo_local, wi_local_light, hitUV, measuredBRDFData);
+                                directRGB *= power_heuristic(p_l, p_bsdf);
+                            }
+                            directRGB = clamp_max_component(directRGB, rgb2specData);
+                            if (!any(isnan(directRGB)) && !any(isinf(directRGB))) {
+                                pixels[pixelIndex].color += float4(directRGB, 0.0f);
+                            }
+                        }
+                    }
+                }
+            }
+
+            float4 f_over_pdf;
+            float pdf;
+            bool isSpec;
+            float3 wi_local = sample_bsdf_for_photon(
+                mat, wo_local, hitUV, wav.lambda, rgb2specData, measuredBRDFData,
+                f_over_pdf, pdf, isSpec, &rng, textures);
+            if (pdf < 1e-8f) break;
+
+            throughput *= f_over_pdf;
+            if (any(isnan(throughput)) || any(isinf(throughput))) break;
+
+            float3 wi_world = normalize(wi_local.x * tangent + wi_local.y * bitangent + wi_local.z * hitN);
+            pendingCameraPdfDir = isSpec ? 0.0f : pdf;
+            previousCameraVertexP = hitP;
+            previousCameraVertexN = hitN;
+            previousCameraVertexOnSurface = true;
+            origin = hitP + wi_world * 1e-4f;
+            direction = wi_world;
+            continue;
         }
 
         // Specular — bounce through
@@ -12328,8 +12536,6 @@ kernel void sppm_write_film(
 ) {
     if (id.x >= resolution.x || id.y >= resolution.y) return;
     uint pixelIndex = id.y * resolution.x + id.x;
-
-    if (visiblePoints[pixelIndex].valid == 0) return;
 
     float r = visiblePoints[pixelIndex].searchRadius;
     float4 tau = visiblePoints[pixelIndex].tau;
