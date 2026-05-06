@@ -43,7 +43,11 @@ public struct SphericalCamera: Camera {
             dir = Vector3f(equalAreaDir.x, equalAreaDir.z, equalAreaDir.y)
         }
         
-        var ray = Ray(o: Point3f(0, 0, 0), d: dir)
+        var ray = Ray(
+            o: Point3f(0, 0, 0),
+            d: dir,
+            time: sampleCameraTime(shutterOpen: shutterOpen, shutterClose: shutterClose, u: sample.time)
+        )
         ray = cameraToWorld.apply(ray)
         
         return (ray, 1.0)

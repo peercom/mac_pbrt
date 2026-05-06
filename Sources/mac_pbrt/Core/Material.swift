@@ -77,6 +77,61 @@ public struct LambertianReflection: BxDF {
     }
 }
 
+public struct DiffuseTransmissionBxDF: BxDF {
+    public let type: [BxDFType] = [.reflection, .transmission, .diffuse]
+    private let r: Spectrumf
+    private let t: Spectrumf
+
+    public init(r: Spectrumf, t: Spectrumf) {
+        self.r = r
+        self.t = t
+    }
+
+    private func maxComponent(_ s: Spectrumf) -> Float {
+        max(s.values[0], max(s.values[1], s.values[2]))
+    }
+
+    public func f(wo: Vector3f, wi: Vector3f) -> Spectrumf {
+        let sameHemisphere = wo.z * wi.z > 0.0
+        return (sameHemisphere ? r : t) * (1.0 / .pi)
+    }
+
+    public func sample_f(wo: Vector3f, u: (x: Float, y: Float)) -> (f: Spectrumf, wi: Vector3f, pdf: Float)? {
+        let pr = maxComponent(r)
+        let pt = maxComponent(t)
+        let total = pr + pt
+        if total <= 0.0 { return nil }
+
+        let reflectionProbability = pr / total
+        var localU = u
+        var wi: Vector3f
+        if u.x < reflectionProbability {
+            localU.x = min(max(u.x / max(reflectionProbability, 1e-8), 0.0), 0.999999)
+            wi = cosineSampleHemisphere(localU)
+            if wo.z < 0.0 { wi.z *= -1.0 }
+        } else {
+            localU.x = min(max((u.x - reflectionProbability) / max(1.0 - reflectionProbability, 1e-8), 0.0), 0.999999)
+            wi = cosineSampleHemisphere(localU)
+            if wo.z > 0.0 { wi.z *= -1.0 }
+        }
+
+        let pdf = self.pdf(wo: wo, wi: wi)
+        if pdf == 0.0 { return nil }
+        return (f(wo: wo, wi: wi), wi, pdf)
+    }
+
+    public func pdf(wo: Vector3f, wi: Vector3f) -> Float {
+        let pr = maxComponent(r)
+        let pt = maxComponent(t)
+        let total = pr + pt
+        if total <= 0.0 { return 0.0 }
+
+        let sameHemisphere = wo.z * wi.z > 0.0
+        let probability = sameHemisphere ? pr / total : pt / total
+        return probability * abs(wi.z) * (1.0 / .pi)
+    }
+}
+
 public struct OrenNayar: BxDF {
     public let type: [BxDFType] = [.reflection, .diffuse]
     private let r: Spectrumf
@@ -262,8 +317,10 @@ public class DiffuseTransmissionMaterial: Material {
 
     public func computeBSDF(si: inout SurfaceInteraction) {
         let bsdf = BSDF(si: si)
-        let r = reflectance.evaluate(si: si)
-        bsdf.add(LambertianReflection(r: r))
+        let s = scale.evaluate(si: si)
+        let r = reflectance.evaluate(si: si) * s
+        let t = transmittance.evaluate(si: si) * s
+        bsdf.add(DiffuseTransmissionBxDF(r: r, t: t))
         si.bsdf = bsdf
     }
 }

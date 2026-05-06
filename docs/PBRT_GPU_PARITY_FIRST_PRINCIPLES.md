@@ -144,6 +144,7 @@ Largest remaining image-impact gaps are now:
   - Light sampling integrates with scene light sampler PMFs and light PDFs.
 - Current Swift/Metal behavior:
   - Emissive triangle CDF now uses `area * average(emissionRGB)` (closer to PBRT power semantics).
+  - Requested GPU BDPT bypasses that power CDF after a compact mesh-emitter light has been selected: `SampleLi` and `SampleLe` style mesh-emitter sampling now choose triangle positions by area over the selected emitter's triangle range, matching PBRT `DiffuseAreaLight` shape sampling more closely.
   - Remaining difference: triangle CDF is still an ad-hoc host distribution rather than a direct PBRT LightSampler-integrated per-query strategy.
   - Evidence: `Sources/mac_pbrt/Core/Metal/WavefrontIntegrator.swift`.
 - Impact:
@@ -994,9 +995,9 @@ Goal: eliminate transitional output calibration and match PBRT film/output behav
   - `bdpt_connect_visible_points` now binds the environment map and its 2D importance CDFs, and launches infinite-light subpaths from sampled HDR environment directions rather than treating image infinite lights as a gray fallback.
   - SPPM photon launch also samples environment-map radiance for infinite lights without adding extra kernel buffers, preserving Metal buffer-index limits.
   - Added `sandbox_test/bdpt_image_infinite_test.pbrt` as a compact HDR environment BDPT smoke scene.
-- 2026-05-05: Reduced requested-BDPT direct-light variance for many-light scenes.
-  - The SPPM/BDPT visible-point direct-light pass and explicit BDPT visible-point/light-subpath connection pass now use the contextual light sampler with the visible-point position and normal, instead of sampling from the scene-global light PMF.
-  - This gives scenes with many small mesh emitters, such as pavilion night, a local light-selection distribution closer to the wavefront path and reduces rare high-weight direct and indirect connection samples.
+- 2026-05-05: Reduced SPPM direct-light variance for many-light scenes.
+  - The SPPM visible-point direct-light pass uses the contextual light sampler with the visible-point position and normal, instead of sampling from the scene-global light PMF.
+  - Requested BDPT briefly used this same contextual path for variance, but has since been restored to PBRT's non-contextual `PowerLightSampler` contract for BDPT correctness.
   - Explicit BDPT connections also reject effectively coincident light/camera vertices using a small scene-scale distance guard, avoiding singular `1/r^2` geometry fireflies before full PBRT MIS weights are implemented.
 - 2026-05-05: Replaced hardcoded SPPM/BDPT infinite-launch distance with scene bounds.
   - `SPPMIntegrator` now computes a scene launch center/radius from `scene.worldBound()` and passes it to both `sppm_trace_photons` and `bdpt_connect_visible_points`.
@@ -1083,10 +1084,43 @@ Goal: eliminate transitional output calibration and match PBRT film/output behav
   - This is still not PBRT's full endpoint reverse-PDF rewrite, but it reduces duplicate-strategy overweighting in the explicit connection pass while preserving the path toward exact `MISWeight(...)` parity.
 - 2026-05-05: Added camera-path PDF metadata to GPU BDPT visible points.
   - `GPU_SPPMVisiblePoint` now repurposes its old padding fields as `cameraPdfFwd`, `cameraPdfRev`, and `cameraDepth` without changing the buffer stride.
-  - The camera visible-point generation pass records conservative forward area-density metadata for visible points reached after non-delta camera-path sampling, providing the payload needed for future endpoint-aware BDPT MIS parity.
+  - The camera visible-point generation pass records conservative forward area-density metadata for visible points reached after non-delta camera-path sampling, and now updates the previous camera visible point's reverse area-density after a subsequent BSDF/phase sample, mirroring PBRT `RandomWalk()`'s `prev.pdfRev` update.
+  - Explicit GPU BDPT connections use the first available camera-chain `pdfRev/pdfFwd` ratio as an additional balance-style MIS factor. This is still a compact approximation rather than PBRT's full `MISWeight()`, but it moves the high-variance connection weights toward the reference estimator instead of relying on non-reference sample-count or clamp changes.
+- 2026-05-05: Added sampled-light endpoint reverse density to requested-BDPT visible-point direct lighting.
+  - For the `s=1` light-sampling strategy, PBRT's `MISWeight()` temporarily rewrites the current camera vertex `pdfRev` from the sampled light endpoint before walking camera-chain ratios.
+  - The GPU visible-point direct-light estimate now computes that same endpoint reverse area density for image-infinite and diffuse area/mesh lights, then applies the first camera-chain balance factor using the stored `cameraPdfFwd`.
+  - This targets many-small-emitter fireflies while keeping the estimator aligned with PBRT's BDPT strategy accounting rather than increasing samples or adding non-reference clamps.
+- 2026-05-05: Added PBRT-style MIS for requested-BDPT camera paths that hit mesh emitters.
+  - PBRT path/BDPT estimators do not add non-specular area-light hits unweighted; they compare the BSDF path PDF against the probability of sampling that light point via light sampling.
+  - The GPU camera visible-point pass now applies the same power-heuristic structure for triangle-backed diffuse area-light hits after non-specular camera-path samples, using the global PBRT-style light PMF and the emitter triangle's conditional sampling density.
+  - This directly targets warm fireflies from rare BSDF paths landing on small bright mesh emitters while preserving reference estimator behavior.
+- 2026-05-05: Restored requested-BDPT light selection to PBRT's non-contextual power sampler contract.
+  - PBRT's `BDPTIntegrator` owns a `PowerLightSampler`; both `GenerateLightSubpath()` and the `s=1` sampled-light strategy use non-contextual light selection.
+  - Requested GPU BDPT now uses the global light PMF for visible-point sampled lighting, mesh-emitter hit MIS, and explicit light-subpath launch. SPPM still keeps the contextual sampler where it is part of that renderer's variance strategy.
+  - This removes a non-reference light-selection distribution from BDPT, reducing the chance that fireflies are caused by mismatched sampled-light PDFs and MIS weights.
 - 2026-05-05: Continued requested GPU BDPT camera paths past the first diffuse vertex.
   - `bdpt` mode now keeps walking the camera path after the first stored visible point and performs next-event estimation at later non-specular surface vertices, while SPPM keeps its first-visible-point stopping behavior.
   - Requested BDPT now allocates visible-point slots for each pixel/depth and exposes later camera vertices to the explicit light-subpath connection pass, while SPPM still allocates one visible point per pixel.
   - This restores a major source of indirect/global-illumination energy in requested BDPT renders; remaining non-parity is exact PBRT endpoint PDF rewriting and full multi-strategy MIS rather than the previous single-camera-vertex connection payload.
+- 2026-05-05: Continued requested GPU BDPT camera paths through medium scattering events.
+  - Homogeneous and grid/RGB-grid camera-side medium scatters now store their visible point and, in requested-BDPT mode, continue the camera path by sampling the Henyey-Greenstein phase function instead of terminating immediately.
+  - This brings camera-side volumetric BDPT traversal closer to the light-subpath side and reduces missing multi-scatter/indirect volume transport in scenes where medium vertices dominate the reference image.
 - 2026-05-05: Implemented disk shape area sampling.
   - `Disk.sample()`/`pdf()` now return uniform area samples with correct transformed normals and UVs instead of the previous zero-pdf stub, restoring CPU direct-light sampling for disk emitters.
+- 2026-05-05: Aligned requested-BDPT mesh-emitter triangle sampling with PBRT diffuse-area shape sampling.
+  - PBRT `DiffuseAreaLight::SampleLi()` and `SampleLe()` sample positions from the underlying shape area distribution after the light itself has been selected; they do not power-sample triangles inside one area light.
+  - Requested GPU BDPT now samples triangle-backed diffuse area lights uniformly by area within the selected compact emitter for visible-point NEE and light-subpath launch, and mesh-emitter hit MIS uses the same `1 / emitterArea` area PDF.
+  - SPPM and non-BDPT wavefront paths keep the existing power-weighted emissive-triangle CDF where that renderer's native variance strategy still depends on it.
+- 2026-05-05: Restored requested-BDPT wavelength sampling to PBRT's per-camera-sample contract.
+  - PBRT wavefront and CPU BDPT sample wavelengths once per camera sample using `Film::SampleWavelengths(sampler.Get1D())`, with `0.5` only when wavelength jitter is disabled.
+  - Requested GPU BDPT now samples its wavelength packet per pixel/sample before camera jitter, while SPPM keeps the shared per-iteration packet needed to keep visible-point and photon flux on the same spectral basis.
+  - This removes a non-reference whole-frame wavelength packet source that could make BDPT previews cycle through warm/cool tints and amplify colored fireflies.
+- 2026-05-05: Enforced PBRT's BDPT path-depth bound in explicit GPU connections.
+  - PBRT only evaluates connection strategies where `s + t - 2 <= maxDepth`; in the GPU path this corresponds to light-edge count plus camera-edge count.
+  - `bdpt_connect_visible_points` now rejects over-depth light/camera vertex pairs and includes the first light-side surface or medium vertex (`s=2`) when it is within the same bound, instead of skipping it while admitting longer paths that the reference estimator never samples.
+- 2026-05-05: Matched PBRT light-subpath throughput for diffuse mesh emitters.
+  - PBRT initializes a light subpath with `L * AbsCosTheta(ray.d) / (pLight * pdfDir)` after `SampleLe()`.
+  - Requested GPU BDPT mesh-emitter launch now multiplies the initial spectral light-path beta by the sampled emission cosine before dividing by the area and cosine-hemisphere PDFs, removing the previous `1 / cosTheta` overweighting of grazing area-light launches.
+- 2026-05-05: Restored PBRT film-level sample clamping for requested GPU BDPT.
+  - PBRT's RGB film applies `maxcomponentvalue` to the full sample/splat contribution before film accumulation, after all BDPT strategies for that sample have been summed.
+  - The GPU BDPT path now clamps each per-iteration pixel total before adding it to the progressive accumulator, so many individually clamped sub-strategies can no longer stack into a single over-bright sample in many-emitter scenes.

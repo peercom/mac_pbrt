@@ -26,6 +26,29 @@ public struct CameraSample {
     }
 }
 
+@inline(__always)
+func sampleCameraTime(shutterOpen: Float, shutterClose: Float, u: Float) -> Float {
+    shutterOpen + (shutterClose - shutterOpen) * u
+}
+
+@inline(__always)
+func sampleUniformDiskConcentric(_ u: Point3f) -> (x: Float, y: Float) {
+    let uOffsetX = 2.0 * u.x - 1.0
+    let uOffsetY = 2.0 * u.y - 1.0
+    if uOffsetX == 0.0 && uOffsetY == 0.0 { return (0.0, 0.0) }
+
+    let r: Float
+    let theta: Float
+    if abs(uOffsetX) > abs(uOffsetY) {
+        r = uOffsetX
+        theta = (.pi / 4.0) * (uOffsetY / uOffsetX)
+    } else {
+        r = uOffsetY
+        theta = (.pi / 2.0) - (.pi / 4.0) * (uOffsetX / uOffsetY)
+    }
+    return (r * cos(theta), r * sin(theta))
+}
+
 public protocol ProjectiveCamera: Camera {
     var cameraToScreen: Transform { get }
     var rasterToScreen: Transform { get }

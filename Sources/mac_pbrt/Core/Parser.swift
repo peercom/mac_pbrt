@@ -464,6 +464,10 @@ public class PBRTParser {
             if let maxComponent = params["maxcomponentvalue"] as? Float, maxComponent > 0 {
                 state.filmSensorSettings.maxComponentValue = maxComponent
             }
+            if let pixelBounds = params["pixelbounds"] as? [Int], pixelBounds.count == 4 {
+                state.filmCropWindow = FilmCropWindow(pixelBounds: pixelBounds,
+                                                      fullResolution: state.filmResolution)
+            }
             if let crop = params["cropwindow"] as? [Float], crop.count >= 4 {
                 state.filmCropWindow = FilmCropWindow(xMin: crop[0], xMax: crop[1],
                                                       yMin: crop[2], yMax: crop[3])
@@ -494,9 +498,9 @@ public class PBRTParser {
         case "AttributeEnd":
             state.attributeEnd()
         case "TransformBegin":
-            state.transformBegin()
+            state.attributeBegin()
         case "TransformEnd":
-            state.transformEnd()
+            state.attributeEnd()
         case "Translate":
             state.translate(dx: parseFloat(), dy: parseFloat(), dz: parseFloat())
         case "Scale":
@@ -505,16 +509,19 @@ public class PBRTParser {
             state.rotate(angle: parseFloat(), ax: parseFloat(), ay: parseFloat(), az: parseFloat())
         case "LightSource":
             let type = parseString()
-            let params = parseParamList()
+            let params = state.graphicsState.params(parseParamList(),
+                                                    with: state.graphicsState.lightAttributes)
             builder.addLightSource(type: type, params: params)
         case "AreaLightSource":
             let type = parseString()
-            var params = parseParamList()
+            var params = state.graphicsState.params(parseParamList(),
+                                                    with: state.graphicsState.lightAttributes)
             params["type"] = type
             state.graphicsState.currentAreaLight = params
         case "Material":
             let type = parseString()
-            let params = parseParamList()
+            let params = state.graphicsState.params(parseParamList(),
+                                                    with: state.graphicsState.materialAttributes)
             state.graphicsState.currentMaterial = type
             let mat = builder.makeMaterial(type: type, params: params)
             builder.namedMaterials[type] = mat
@@ -522,17 +529,20 @@ public class PBRTParser {
             let name = parseString()
             let type = parseString()
             let texClass = parseString()
-            let params = parseParamList()
+            let params = state.graphicsState.params(parseParamList(),
+                                                    with: state.graphicsState.textureAttributes)
             builder.addTexture(name: name, type: type, texClass: texClass, params: params)
         case "Shape":
             let type = parseString()
-            let params = parseParamList()
+            let params = state.graphicsState.params(parseParamList(),
+                                                    with: state.graphicsState.shapeAttributes)
             builder.addShape(type: type, params: params)
 
         // Named Materials
         case "MakeNamedMaterial":
             let name = parseString()
-            let params = parseParamList()
+            let params = state.graphicsState.params(parseParamList(),
+                                                    with: state.graphicsState.materialAttributes)
             let matType = (params["type"] as? String) ?? "matte"
             print("[MakeNamedMaterial] '\(name)' type='\(matType)'")
             let mat = builder.makeMaterial(type: matType, params: params)
@@ -618,10 +628,12 @@ public class PBRTParser {
         // Object Instancing
         case "ObjectBegin":
             let name = parseString()
-            builder.activeInstanceName = name
+            state.attributeBegin()
+            builder.beginObjectDefinition(named: name)
             
         case "ObjectEnd":
-            builder.activeInstanceName = nil
+            builder.endObjectDefinition()
+            state.attributeEnd()
             
         case "ObjectInstance":
             let name = parseString()
@@ -631,7 +643,7 @@ public class PBRTParser {
 
         case "Sampler":
             var name = ""
-            if let next = lexer.peekToken(), case .string = next {
+            if isNextStringLike() {
                 name = parseString()
             }
             let params = parseParamList()
@@ -639,7 +651,7 @@ public class PBRTParser {
             
         case "Filter", "PixelFilter":
             var name = ""
-            if let next = lexer.peekToken(), case .string = next {
+            if isNextStringLike() {
                 name = parseString()
             }
             let params = parseParamList()
@@ -647,22 +659,26 @@ public class PBRTParser {
             
         case "MakeNamedMedium":
             var name = ""
-            if let next = lexer.peekToken(), case .string = next {
+            if isNextStringLike() {
                 name = parseString()
             }
-            let params = parseParamList()
+            let params = state.graphicsState.params(parseParamList(),
+                                                    with: state.graphicsState.mediumAttributes)
             builder.makeNamedMedium(name: name, params: params)
             
         case "MediumInterface":
             var inside = ""
             var outside = ""
-            if let next = lexer.peekToken(), case .string = next { inside = parseString() }
-            if let next = lexer.peekToken(), case .string = next { outside = parseString() }
+            if isNextStringLike() { inside = parseString() }
+            if isNextStringLike() { outside = parseString() }
+            if outside.isEmpty {
+                outside = inside
+            }
             builder.makeMediumInterface(inside: inside, outside: outside)
             
         case "Accelerator":
             var name = ""
-            if let next = lexer.peekToken(), case .string = next {
+            if isNextStringLike() {
                 name = parseString()
             }
             let params = parseParamList()
@@ -670,7 +686,7 @@ public class PBRTParser {
             
         case "Integrator":
             var name = ""
-            if let next = lexer.peekToken(), case .string = next {
+            if isNextStringLike() {
                 name = parseString()
             }
             let params = parseParamList()
@@ -678,14 +694,21 @@ public class PBRTParser {
             
         case "ColorSpace":
             var name = ""
-            if let next = lexer.peekToken(), case .string = next {
+            if isNextStringLike() {
                 name = parseString()
             }
             builder.setColorSpace(name)
 
+        case "Attribute":
+            var target = ""
+            if isNextStringLike() {
+                target = parseString()
+            }
+            state.graphicsState.addAttributes(target: target, params: parseParamList())
+
         case "ActiveTransform":
             var name = ""
-            if let next = lexer.peekToken(), case .string = next {
+            if isNextStringLike() {
                 name = parseString()
             }
             state.setActiveTransform(name)
@@ -699,7 +722,7 @@ public class PBRTParser {
             
         case "CoordinateSystem":
             var name = ""
-            if let next = lexer.peekToken(), case .string = next {
+            if isNextStringLike() {
                 name = parseString()
             }
             if !name.isEmpty {
@@ -708,7 +731,7 @@ public class PBRTParser {
 
         case "CoordSysTransform":
             var name = ""
-            if let next = lexer.peekToken(), case .string = next {
+            if isNextStringLike() {
                 name = parseString()
             }
             if name == "world" {
@@ -731,7 +754,7 @@ public class PBRTParser {
             break
 
         default:
-            if let next = lexer.peekToken(), case .string = next {
+            if isNextStringLike() {
                 _ = parseString()
                 _ = parseParamList()
             }
@@ -749,10 +772,25 @@ public class PBRTParser {
     }
     
     private func parseString() -> String {
-        guard let token = lexer.nextToken(), case let .string(str) = token else {
+        guard let token = lexer.nextToken() else {
             return ""
         }
-        return str
+        switch token {
+        case .string(let str), .unquotedString(let str):
+            return str
+        default:
+            return ""
+        }
+    }
+
+    private func isNextStringLike() -> Bool {
+        guard let token = lexer.peekToken() else { return false }
+        switch token {
+        case .string, .unquotedString:
+            return true
+        default:
+            return false
+        }
     }
 
     private func parseOptionValue() -> String {

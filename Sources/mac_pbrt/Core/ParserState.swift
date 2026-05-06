@@ -18,6 +18,11 @@ public class GraphicsState {
     public var currentOutsideMedium: String
     public var reverseOrientation: Bool
     public var colorSpaceName: String
+    public var shapeAttributes: [String: Any]
+    public var lightAttributes: [String: Any]
+    public var materialAttributes: [String: Any]
+    public var mediumAttributes: [String: Any]
+    public var textureAttributes: [String: Any]
     
     public init() {
         let identity = Transform()
@@ -31,6 +36,11 @@ public class GraphicsState {
         self.currentOutsideMedium = ""
         self.reverseOrientation = false
         self.colorSpaceName = "srgb"
+        self.shapeAttributes = [:]
+        self.lightAttributes = [:]
+        self.materialAttributes = [:]
+        self.mediumAttributes = [:]
+        self.textureAttributes = [:]
     }
     
     public init(copy: GraphicsState) {
@@ -44,6 +54,35 @@ public class GraphicsState {
         self.currentOutsideMedium = copy.currentOutsideMedium
         self.reverseOrientation = copy.reverseOrientation
         self.colorSpaceName = copy.colorSpaceName
+        self.shapeAttributes = copy.shapeAttributes
+        self.lightAttributes = copy.lightAttributes
+        self.materialAttributes = copy.materialAttributes
+        self.mediumAttributes = copy.mediumAttributes
+        self.textureAttributes = copy.textureAttributes
+    }
+
+    public func addAttributes(target: String, params: [String: Any]) {
+        switch target.lowercased() {
+        case "shape":
+            shapeAttributes.merge(params) { _, new in new }
+        case "light":
+            lightAttributes.merge(params) { _, new in new }
+        case "material":
+            materialAttributes.merge(params) { _, new in new }
+        case "medium":
+            mediumAttributes.merge(params) { _, new in new }
+        case "texture":
+            textureAttributes.merge(params) { _, new in new }
+        default:
+            print("Warning: Unknown Attribute target '\(target)'")
+        }
+    }
+
+    public func params(_ params: [String: Any], with attributes: [String: Any]) -> [String: Any] {
+        guard !attributes.isEmpty else { return params }
+        var merged = attributes
+        merged.merge(params) { _, directiveValue in directiveValue }
+        return merged
     }
 }
 
@@ -65,7 +104,7 @@ public class ParserState {
     public var focalDistance: Float = 1e6  // essentially infinity = pinhole default
     public var screenWindow: Bounds3f?
     public var frameAspectRatio: Float?
-    public var filmResolution: (x: Int, y: Int) = (400, 300)
+    public var filmResolution: (x: Int, y: Int) = (1280, 720)
     public var filmSettings: FilmSettings = FilmSettings()
     public var filmSensorSettings: FilmSensorSettings = FilmSensorSettings()
     public var filmCropWindow: FilmCropWindow = .full
@@ -115,7 +154,7 @@ public class ParserState {
             graphicsState.currentTransform = graphicsState.startTransform
         case "endtime", "end":
             graphicsState.activeTransformBits = GraphicsState.ActiveTransformBits.end
-            graphicsState.currentTransform = graphicsState.startTransform
+            graphicsState.currentTransform = graphicsState.endTransform
         case "all":
             graphicsState.activeTransformBits = GraphicsState.ActiveTransformBits.all
             graphicsState.currentTransform = graphicsState.startTransform
@@ -135,6 +174,9 @@ public class ParserState {
         }
         if graphicsState.activeTransformBits & GraphicsState.ActiveTransformBits.end != 0 {
             graphicsState.endTransform = t
+            if graphicsState.activeTransformBits & GraphicsState.ActiveTransformBits.start == 0 {
+                graphicsState.currentTransform = t
+            }
         }
     }
     
@@ -145,6 +187,9 @@ public class ParserState {
         }
         if graphicsState.activeTransformBits & GraphicsState.ActiveTransformBits.end != 0 {
             graphicsState.endTransform = graphicsState.endTransform * t
+            if graphicsState.activeTransformBits & GraphicsState.ActiveTransformBits.start == 0 {
+                graphicsState.currentTransform = graphicsState.endTransform
+            }
         }
     }
     

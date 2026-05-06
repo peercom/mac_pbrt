@@ -234,9 +234,8 @@ enum MainLoader {
             }
             let res = scene.filmCropWindow.croppedResolution(fullResolution: fullCameraRes)
             
-            // Hardcoding 16 samples for UI test CLI default match
-            let fallbackSamples = UserDefaults.standard.integer(forKey: "pixelSamples") > 0 ? UserDefaults.standard.integer(forKey: "pixelSamples") : 16
-            let samplesPerPixel = samplesOverride ?? fallbackSamples
+            let sceneSamples = scene.sampler?.samplesPerPixel ?? 16
+            let samplesPerPixel = samplesOverride ?? sceneSamples
             
             let film = Film(resolution: res,
                             diagonal: scene.filmSettings.diagonal,
@@ -245,38 +244,19 @@ enum MainLoader {
                             outputColorSpaceName: scene.filmSensorSettings.outputColorSpaceName,
                             sampleBoundsMin: scene.filmCropWindow.sampleBoundsMin(fullResolution: fullCameraRes))
 
-            // Sampler override from settings
-            let samplerOverrideSetting = UserDefaults.standard.string(forKey: "samplerOverride") ?? "scene"
-            let sampler: Sampler
-            if samplesOverride != nil {
-                sampler = IndependentSampler(samplesPerPixel: samplesOverride!)
-            } else if samplerOverrideSetting == "halton" {
-                sampler = HaltonSampler(samplesPerPixel: samplesPerPixel,
-                                        fullResolution: simd_int2(Int32(fullCameraRes.x), Int32(fullCameraRes.y)))
-            } else if samplerOverrideSetting == "sobol" {
-                sampler = SobolSampler(samplesPerPixel: samplesPerPixel, fullResolution: fullCameraRes)
-            } else if samplerOverrideSetting == "pmj02bn" {
-                sampler = PMJ02BNSampler(samplesPerPixel: samplesPerPixel)
-            } else if samplerOverrideSetting == "stratified" {
-                let side = max(1, Int((Float(samplesPerPixel).squareRoot()).rounded(.down)))
-                sampler = StratifiedSampler(xSamples: side, ySamples: max(1, samplesPerPixel / side))
-            } else if samplerOverrideSetting == "independent" {
-                sampler = IndependentSampler(samplesPerPixel: samplesPerPixel)
-            } else {
-                sampler = scene.sampler ?? IndependentSampler(samplesPerPixel: samplesPerPixel)
-            }
+            let sampler = samplerLike(scene.sampler,
+                                      samplesPerPixel: samplesPerPixel,
+                                      fullResolution: fullCameraRes,
+                                      preserveStratifiedShape: samplesOverride == nil,
+                                      defaultSeed: scene.renderOptions.seed)
 
-            // Integrator + max depth overrides from settings
-            let integratorOverrideSetting = UserDefaults.standard.string(forKey: "integratorOverride") ?? "scene"
             let sceneIntegrator = scene.integratorName.lowercased()
             let mappedIntegrator = ["mlt", "lightpath"].contains(sceneIntegrator) ? "sppm" : sceneIntegrator
-            let effectiveIntegratorName = (integratorOverrideSetting == "scene") ? mappedIntegrator : integratorOverrideSetting
+            let effectiveIntegratorName = mappedIntegrator
             if mappedIntegrator != sceneIntegrator {
                 print("Mapping integrator '\(sceneIntegrator)' → 'sppm' (best available for caustic-heavy scenes)")
             }
-            let shouldOverrideMaxDepth = UserDefaults.standard.bool(forKey: "overrideMaxDepth")
-            let maxDepthFromSettings = UserDefaults.standard.integer(forKey: "maxDepth")
-            let effectiveMaxDepth = shouldOverrideMaxDepth ? max(maxDepthFromSettings, 1) : scene.maxDepth
+            let effectiveMaxDepth = scene.maxDepth
 
             let integrator: Integrator
             do {

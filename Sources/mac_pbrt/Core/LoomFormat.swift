@@ -608,6 +608,17 @@ public class LoomWriter {
         w.writeString(state.filmSettings.typeName)
         w.writeString(state.filmSettings.filename)
         w.writeFloat(state.filmSettings.diagonal)
+        w.writeUInt32(UInt32(truncatingIfNeeded: builder.globalSeed))
+        w.writeBool(builder.disablePixelJitter)
+        w.writeBool(builder.disableTextureFiltering)
+        w.writeBool(builder.disableImageTextures)
+        w.writeBool(builder.disableWavelengthJitter)
+        w.writeString(builder.renderCoordinateSystem)
+        w.writeBool(builder.regularizePathBSDFs)
+        w.writeFloat(state.filmCropWindow.xMin)
+        w.writeFloat(state.filmCropWindow.xMax)
+        w.writeFloat(state.filmCropWindow.yMin)
+        w.writeFloat(state.filmCropWindow.yMax)
         return w.data
     }
 
@@ -642,15 +653,30 @@ public class LoomWriter {
             } else if sampler is SobolSampler {
                 w.writeUInt32(2) // sobol
                 w.writeUInt32(UInt32(sampler.samplesPerPixel))
-            } else if sampler is PaddedSobolSampler {
+            } else if let sampler = sampler as? PaddedSobolSampler {
                 w.writeUInt32(3) // paddedsobol
                 w.writeUInt32(UInt32(sampler.samplesPerPixel))
-            } else if sampler is ZSobolSampler {
+                w.writeString(sampler.randomization.rawValue)
+                w.writeUInt32(sampler.seed)
+            } else if let sampler = sampler as? ZSobolSampler {
                 w.writeUInt32(4) // zsobol
                 w.writeUInt32(UInt32(sampler.samplesPerPixel))
-            } else if sampler is PMJ02BNSampler {
+                w.writeString(sampler.randomization.rawValue)
+                w.writeUInt32(sampler.seed)
+            } else if let sampler = sampler as? PMJ02BNSampler {
                 w.writeUInt32(5) // pmj02bn
                 w.writeUInt32(UInt32(sampler.samplesPerPixel))
+                w.writeUInt32(sampler.seed)
+            } else if let sampler = sampler as? StratifiedSampler {
+                w.writeUInt32(6) // stratified
+                w.writeUInt32(UInt32(sampler.samplesPerPixel))
+                w.writeUInt32(UInt32(sampler.xSamples))
+                w.writeUInt32(UInt32(sampler.ySamples))
+                w.writeBool(sampler.jitter)
+            } else if let sampler = sampler as? IndependentSampler {
+                w.writeUInt32(0) // independent
+                w.writeUInt32(UInt32(sampler.samplesPerPixel))
+                w.writeUInt32(sampler.seed)
             } else {
                 w.writeUInt32(0) // independent
                 w.writeUInt32(UInt32(sampler.samplesPerPixel))
@@ -1375,6 +1401,33 @@ public class LoomReader {
             state.filmSettings.filename = r.readString()
             state.filmSettings.diagonal = r.readFloat()
         }
+        if r.remaining >= 4 {
+            builder.globalSeed = Int(r.readUInt32())
+        }
+        if r.remaining >= 1 {
+            builder.disablePixelJitter = r.readBool()
+        }
+        if r.remaining >= 1 {
+            builder.disableTextureFiltering = r.readBool()
+        }
+        if r.remaining >= 1 {
+            builder.disableImageTextures = r.readBool()
+        }
+        if r.remaining >= 1 {
+            builder.disableWavelengthJitter = r.readBool()
+        }
+        if r.remaining >= 4 {
+            builder.renderCoordinateSystem = r.readString()
+        }
+        if r.remaining >= 1 {
+            builder.regularizePathBSDFs = r.readBool()
+        }
+        if r.remaining >= 16 {
+            state.filmCropWindow = FilmCropWindow(xMin: r.readFloat(),
+                                                  xMax: r.readFloat(),
+                                                  yMin: r.readFloat(),
+                                                  yMax: r.readFloat())
+        }
     }
 
     private func readCamera(_ r: LoomBinaryReader, state: ParserState) {
@@ -1407,10 +1460,25 @@ public class LoomReader {
         switch type {
         case 1: builder.sampler = HaltonSampler(samplesPerPixel: spp, fullResolution: simd_int2(1, 1))
         case 2: builder.sampler = SobolSampler(samplesPerPixel: spp, fullResolution: (1, 1))
-        case 3: builder.sampler = PaddedSobolSampler(samplesPerPixel: spp)
-        case 4: builder.sampler = ZSobolSampler(samplesPerPixel: spp, fullResolution: (1, 1))
-        case 5: builder.sampler = PMJ02BNSampler(samplesPerPixel: spp)
-        default: builder.sampler = IndependentSampler(samplesPerPixel: spp)
+        case 3:
+            let randomization = r.remaining >= 4 ? SobolRandomization(sceneValue: r.readString()) : .fastOwen
+            let seed = r.remaining >= 4 ? Int(r.readUInt32()) : 0
+            builder.sampler = PaddedSobolSampler(samplesPerPixel: spp, randomization: randomization, seed: seed)
+        case 4:
+            let randomization = r.remaining >= 4 ? SobolRandomization(sceneValue: r.readString()) : .fastOwen
+            let seed = r.remaining >= 4 ? Int(r.readUInt32()) : 0
+            builder.sampler = ZSobolSampler(samplesPerPixel: spp, fullResolution: (1, 1), randomization: randomization, seed: seed)
+        case 5:
+            let seed = r.remaining >= 4 ? Int(r.readUInt32()) : 0
+            builder.sampler = PMJ02BNSampler(samplesPerPixel: spp, seed: seed)
+        case 6:
+            let xSamples = r.remaining >= 4 ? Int(r.readUInt32()) : max(1, Int(Float(spp).squareRoot()))
+            let ySamples = r.remaining >= 4 ? Int(r.readUInt32()) : max(1, spp / max(1, xSamples))
+            let jitter = r.remaining >= 1 ? r.readBool() : true
+            builder.sampler = StratifiedSampler(xSamples: xSamples, ySamples: ySamples, jitter: jitter)
+        default:
+            let seed = r.remaining >= 4 ? Int(r.readUInt32()) : 0
+            builder.sampler = IndependentSampler(samplesPerPixel: spp, seed: seed)
         }
     }
 

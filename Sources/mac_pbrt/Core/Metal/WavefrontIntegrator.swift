@@ -164,6 +164,17 @@ public class DeallocationTracker {
 }
 
 public class WavefrontIntegrator: Integrator {
+    private static let rgb2specScaleCount = 64
+    private static let rgb2specCoeffCount = 3 * 64 * 64 * 64 * 3
+    private static let sensorParamBase = rgb2specScaleCount + rgb2specCoeffCount
+    private static let sensorMaxComponentOffset = 14
+
+    private struct FilmClampParameters {
+        var maxComponentValue: Float
+        var outputFromSensor: simd_float3x3
+        var sensorFromOutput: simd_float3x3
+    }
+
     public enum SetupError: LocalizedError {
         case metalContext(MetalContext.Error)
         case missingRGB2SpecBuffers
@@ -3348,6 +3359,8 @@ public class WavefrontIntegrator: Integrator {
         }
 
         print("[RENDER] Starting \(totalSamples) samples, \(res.x)x\(res.y), maxBounces=\(maxDepth)")
+        var rawPixelAccum = [simd_float3](repeating: .zero, count: nPixels)
+        var filmPixelAccum = [simd_float3](repeating: .zero, count: nPixels)
         for s in 0..<totalSamples {
             if shouldCancel?() == true { print("[RENDER] Cancelled at sample \(s)"); return }
             autoreleasepool {
@@ -3367,6 +3380,7 @@ public class WavefrontIntegrator: Integrator {
                     let cameraSeed = UInt32(truncatingIfNeeded: Int64(scene.renderOptions.seed))
                     let renderOptionBits: UInt32 = (scene.renderOptions.disablePixelJitter ? 1 : 0)
                         | (scene.renderOptions.disableWavelengthJitter ? 2 : 0)
+                        | (scene.renderOptions.regularizePathBSDFs ? 4 : 0)
 
                     var gpuCamera: GPU_Camera
                     if let pc = camera as? PerspectiveCamera {
@@ -4002,9 +4016,17 @@ public class WavefrontIntegrator: Integrator {
                     denoiseCmd.commit()
                     denoiseCmd.waitUntilCompleted()
 
-                    readBackToFilm(pixelBuffer: denoisedBuf, res: res, currentSamples: s + 1)
+                    readBackToFilm(pixelBuffer: denoisedBuf,
+                                   res: res,
+                                   currentSamples: s + 1,
+                                   rawPixelAccum: &rawPixelAccum,
+                                   filmPixelAccum: &filmPixelAccum)
                 } else {
-                    readBackToFilm(pixelBuffer: pixelBuffer, res: res, currentSamples: s + 1)
+                    readBackToFilm(pixelBuffer: pixelBuffer,
+                                   res: res,
+                                   currentSamples: s + 1,
+                                   rawPixelAccum: &rawPixelAccum,
+                                   filmPixelAccum: &filmPixelAccum)
                 }
                 
                 progress?(Double(s + 1) / Double(totalSamples))
@@ -4039,10 +4061,15 @@ public class WavefrontIntegrator: Integrator {
         returnToPool(shadowOverflowCountBuffer, options: .storageModeShared)
     }
     
-    private func readBackToFilm(pixelBuffer: MTLBuffer, res: (x: Int, y: Int), currentSamples: Int) {
+    private func readBackToFilm(pixelBuffer: MTLBuffer,
+                                res: (x: Int, y: Int),
+                                currentSamples: Int,
+                                rawPixelAccum: inout [simd_float3],
+                                filmPixelAccum: inout [simd_float3]) {
         let pixelPtr = pixelBuffer.contents().assumingMemoryBound(to: GPU_FilmPixel.self)
         let totalSamplesFloat = Float(currentSamples)
         let invW = totalSamplesFloat > 0.0 ? (1.0 / totalSamplesFloat) : 1.0
+        let clampParameters = filmClampParameters()
         
         var globalRadianceSum: Float = 0.0
         var maxBrightness: Float = 0.0
@@ -4054,17 +4081,21 @@ public class WavefrontIntegrator: Integrator {
             for x in 0..<res.x {
                 let idx = y * res.x + x
                 let gpuPixel = pixelPtr[idx]
+                let rawAccum = simd_float3(gpuPixel.color.x, gpuPixel.color.y, gpuPixel.color.z)
+                let sampleContribution = rawAccum - rawPixelAccum[idx]
+                rawPixelAccum[idx] = rawAccum
+                filmPixelAccum[idx] += clampMaxComponent(sampleContribution, clampParameters: clampParameters)
                 
                 let sumColor = Spectrumf(values: [
-                    gpuPixel.color.x,
-                    gpuPixel.color.y,
-                    gpuPixel.color.z,
+                    filmPixelAccum[idx].x,
+                    filmPixelAccum[idx].y,
+                    filmPixelAccum[idx].z,
                     1.0
                 ])
                 let avgColor = Spectrumf(values: [
-                    gpuPixel.color.x * invW,
-                    gpuPixel.color.y * invW,
-                    gpuPixel.color.z * invW,
+                    filmPixelAccum[idx].x * invW,
+                    filmPixelAccum[idx].y * invW,
+                    filmPixelAccum[idx].z * invW,
                     1.0
                 ])
                 
@@ -4090,10 +4121,54 @@ public class WavefrontIntegrator: Integrator {
         let cx = res.x / 2, cy = res.y / 2
         let centerIdx = cy * res.x + cx
         let cpx = pixelPtr[centerIdx]
-        print("[DIAG] Sample \(currentSamples): center[\(cx),\(cy)] accumulated=(\(cpx.color.x), \(cpx.color.y), \(cpx.color.z), w=\(cpx.color.w)) avg=(\(cpx.color.x/Float(currentSamples)), \(cpx.color.y/Float(currentSamples)), \(cpx.color.z/Float(currentSamples)))")
+        let centerFilm = filmPixelAccum[centerIdx]
+        print("[DIAG] Sample \(currentSamples): center[\(cx),\(cy)] raw=(\(cpx.color.x), \(cpx.color.y), \(cpx.color.z), w=\(cpx.color.w)) filmAccum=(\(centerFilm.x), \(centerFilm.y), \(centerFilm.z)) avg=(\(centerFilm.x/Float(currentSamples)), \(centerFilm.y/Float(currentSamples)), \(centerFilm.z/Float(currentSamples)))")
         if currentSamples % 1 == 0 {
             print("GLOBAL INSTRUMENTATION [Sample \(currentSamples)]: Average Screen Brightness = \(finalAvg) | PEAK BRIGHTNESS = \(maxBrightness) | Pixels(Hot/Mid/Dark) = \(hotPixels)/\(midPixels)/\(darkPixels)")
         }
+    }
+
+    private func filmClampParameters() -> FilmClampParameters {
+        let fallback = simd_float3x3(rows: [
+            simd_float3(3.2406, -1.5372, -0.4986),
+            simd_float3(-0.9689, 1.8758, 0.0415),
+            simd_float3(0.0557, -0.2040, 1.0570)
+        ])
+        guard let rgb2specDataBuffer else {
+            return FilmClampParameters(maxComponentValue: 0.0,
+                                       outputFromSensor: fallback,
+                                       sensorFromOutput: fallback.inverse)
+        }
+        let index = Self.sensorParamBase + Self.sensorMaxComponentOffset
+        guard rgb2specDataBuffer.length >= (index + 1) * MemoryLayout<Float>.stride else {
+            return FilmClampParameters(maxComponentValue: 0.0,
+                                       outputFromSensor: fallback,
+                                       sensorFromOutput: fallback.inverse)
+        }
+        let ptr = rgb2specDataBuffer.contents().assumingMemoryBound(to: Float.self)
+        let matrix: simd_float3x3
+        if rgb2specDataBuffer.length >= (Self.sensorParamBase + 10) * MemoryLayout<Float>.stride {
+            matrix = simd_float3x3(rows: [
+                simd_float3(ptr[Self.sensorParamBase + 1], ptr[Self.sensorParamBase + 2], ptr[Self.sensorParamBase + 3]),
+                simd_float3(ptr[Self.sensorParamBase + 4], ptr[Self.sensorParamBase + 5], ptr[Self.sensorParamBase + 6]),
+                simd_float3(ptr[Self.sensorParamBase + 7], ptr[Self.sensorParamBase + 8], ptr[Self.sensorParamBase + 9])
+            ])
+        } else {
+            matrix = fallback
+        }
+        return FilmClampParameters(maxComponentValue: ptr[index],
+                                   outputFromSensor: matrix,
+                                   sensorFromOutput: matrix.inverse)
+    }
+
+    private func clampMaxComponent(_ rgbIn: simd_float3, clampParameters: FilmClampParameters) -> simd_float3 {
+        guard clampParameters.maxComponentValue > 0.0 else { return rgbIn }
+        var sensorRGB = clampParameters.sensorFromOutput * rgbIn
+        let m = max(sensorRGB.x, max(sensorRGB.y, sensorRGB.z))
+        if m > clampParameters.maxComponentValue {
+            sensorRGB *= clampParameters.maxComponentValue / max(m, 1e-8)
+        }
+        return clampParameters.outputFromSensor * sensorRGB
     }
 }
 

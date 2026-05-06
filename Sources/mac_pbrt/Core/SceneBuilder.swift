@@ -23,7 +23,7 @@ public class SceneBuilder {
     public var baseURL: URL?
     public var sampler: Sampler?
     public var pixelFilter: Filter?
-    public var integratorName: String = "path"
+    public var integratorName: String = "volpath"
     public var maxDepth: Int = 5
     public var sppmSettings: SPPMSettings = SPPMSettings()
     public var simplePathSettings: SimplePathSettings = SimplePathSettings()
@@ -36,7 +36,10 @@ public class SceneBuilder {
     public var disableWavelengthJitter: Bool = false
     public var forceDiffuse: Bool = false
     public var renderCoordinateSystem: String = "camera"
+    public var regularizePathBSDFs: Bool = false
     private var sppmSeedExplicit: Bool = false
+    private var samplerDirectiveName: String?
+    private var samplerDirectiveParams: [String: Any] = [:]
     
     public init(state: ParserState) {
         self.state = state
@@ -209,6 +212,102 @@ public class SceneBuilder {
         return nil
     }
 
+    private func shapeAlphaTexture(from params: [String: Any]) -> Texture<Float>? {
+        guard let alphaValue = paramValue("alpha", params: params) else {
+            return nil
+        }
+        if let alpha = alphaValue as? Float, alpha >= 1.0 {
+            return nil
+        }
+        return getFloatTexture(name: "alpha", params: params, defaultVal: 1.0)
+    }
+
+    private func combinedAlphaTexture(_ base: Texture<Float>?, _ shape: Texture<Float>?) -> Texture<Float>? {
+        guard let shape else { return base }
+        guard let base else { return shape }
+        return ScaleTexture<Float>(tex: base, scale: shape, multiply: { $0 * $1 })
+    }
+
+    private func cloneMaterial(_ material: Material, alphaTexture: Texture<Float>?) -> Material {
+        let clone: Material
+        if let m = material as? MatteMaterial {
+            clone = MatteMaterial(kd: m.kd, sigma: m.sigma)
+        } else if let m = material as? MirrorMaterial {
+            clone = MirrorMaterial(kr: m.kr)
+        } else if let m = material as? PlasticMaterial {
+            clone = PlasticMaterial(kd: m.kd, ks: m.ks, roughness: m.roughness)
+        } else if let m = material as? SubsurfaceMaterial {
+            clone = SubsurfaceMaterial(reflectance: m.reflectance, mfp: m.mfp, eta: m.eta,
+                                       uRoughness: m.uRoughness, vRoughness: m.vRoughness,
+                                       remapRoughness: m.remapRoughness, scale: m.scale)
+        } else if let m = material as? DiffuseTransmissionMaterial {
+            clone = DiffuseTransmissionMaterial(reflectance: m.reflectance,
+                                                transmittance: m.transmittance,
+                                                scale: m.scale)
+        } else if let m = material as? MeasuredMaterial {
+            clone = MeasuredMaterial(filename: m.filename, brdfData: m.brdfData)
+        } else if let m = material as? MixMaterial {
+            clone = MixMaterial(m1: m.m1, m2: m.m2, amount: m.amount)
+        } else if let m = material as? MetalMaterial {
+            clone = MetalMaterial(eta: m.eta, k: m.k, uRoughness: m.uRoughness,
+                                  vRoughness: m.vRoughness, remapRoughness: m.remapRoughness)
+        } else if let m = material as? GlassMaterial {
+            clone = GlassMaterial(kr: m.kr, kt: m.kt, uRoughness: m.uRoughness,
+                                  vRoughness: m.vRoughness, index: m.index,
+                                  etaSpectrum: m.etaSpectrum, remapRoughness: m.remapRoughness)
+        } else if let m = material as? ThinDielectricMaterial {
+            clone = ThinDielectricMaterial(index: m.index)
+        } else if let m = material as? CoatedDiffuseMaterial {
+            clone = CoatedDiffuseMaterial(reflectance: m.reflectance,
+                                          uRoughness: m.uRoughness,
+                                          vRoughness: m.vRoughness,
+                                          thickness: m.thickness,
+                                          eta: m.eta,
+                                          albedo: m.albedo,
+                                          g: m.g,
+                                          maxDepth: m.maxDepth,
+                                          nSamples: m.nSamples,
+                                          remapRoughness: m.remapRoughness)
+        } else if let m = material as? CoatedConductorMaterial {
+            clone = CoatedConductorMaterial(conductorEta: m.conductorEta,
+                                            conductorK: m.conductorK,
+                                            conductorURoughness: m.conductorURoughness,
+                                            conductorVRoughness: m.conductorVRoughness,
+                                            interfaceURoughness: m.interfaceURoughness,
+                                            interfaceVRoughness: m.interfaceVRoughness,
+                                            thickness: m.thickness,
+                                            interfaceEta: m.interfaceEta,
+                                            albedo: m.albedo,
+                                            g: m.g,
+                                            maxDepth: m.maxDepth,
+                                            nSamples: m.nSamples,
+                                            remapRoughness: m.remapRoughness)
+        } else if let m = material as? HairMaterial {
+            clone = HairMaterial(sigmaA: m.sigmaA, color: m.color,
+                                 eumelanin: m.eumelanin, pheomelanin: m.pheomelanin,
+                                 eta: m.eta, betaM: m.betaM, betaN: m.betaN, alpha: m.alpha)
+        } else {
+            clone = material
+        }
+        clone.displacement = material.displacement
+        clone.alphaTexture = alphaTexture
+        MaterialNormalMapStore.set(MaterialNormalMapStore.texture(for: material), for: clone)
+        return clone
+    }
+
+    private func currentMaterialForShape(params: [String: Any]) -> Material {
+        let matName = state.graphicsState.currentMaterial
+        let material: Material = {
+            if let m = namedMaterials[matName] { return m }
+            print("[WARNING] Named material '\(matName)' not found in namedMaterials (have \(namedMaterials.count) materials), using fallback")
+            return makeMaterial(type: matName, params: [:])
+        }()
+        guard let shapeAlpha = shapeAlphaTexture(from: params) else {
+            return material
+        }
+        return cloneMaterial(material, alphaTexture: combinedAlphaTexture(material.alphaTexture, shapeAlpha))
+    }
+
     public func instancePrototype(named name: String) -> Primitive? {
         if let cached = cachedInstancePrototypes[name] {
             return cached
@@ -235,6 +334,19 @@ public class SceneBuilder {
         return true
     }
 
+    public func beginObjectDefinition(named name: String) {
+        if activeInstanceName != nil {
+            warnUnimplemented("nested ObjectBegin '\(name)'")
+        }
+        activeInstanceName = name
+        instancedPrimitives[name] = []
+        cachedInstancePrototypes.removeValue(forKey: name)
+    }
+
+    public func endObjectDefinition() {
+        activeInstanceName = nil
+    }
+
     private func paramValue(_ name: String, params: [String: Any]) -> Any? {
         let lower = name.lowercased()
         if let v = params[name] { return v }
@@ -242,6 +354,17 @@ public class SceneBuilder {
         if let v = params["\(name)_ref"] { return v }
         if let v = params["\(lower)_ref"] { return v }
         return nil
+    }
+
+    private func conductorKFromReflectanceTexture(_ reflectance: Texture<Spectrumf>) -> Texture<Spectrumf> {
+        TransformTexture(tex: reflectance) { r in
+            var kValues = [Float](repeating: 1.0, count: 4)
+            for i in 0..<3 {
+                let rr = min(max(r.values[i], 0.0), 0.9999)
+                kValues[i] = 2.0 * sqrt(rr) / sqrt(max(1.0e-8, 1.0 - rr))
+            }
+            return Spectrumf(values: kValues)
+        }
     }
     
     // MARK: - API Mapping Actions
@@ -449,8 +572,20 @@ public class SceneBuilder {
         print("Set MediumInterface: inside '\(inside)', outside '\(outside)'")
     }
     
-    public func makeMaterial(type: String, params: [String: Any]) -> Material {
-        print("makeMaterial called for type: '\(type)'")
+    public func makeMaterial(type rawType: String, params: [String: Any]) -> Material {
+        let requestedType = rawType.lowercased()
+        let type: String
+        switch requestedType {
+        case "metal":
+            type = "conductor"
+        case "substrate":
+            type = "coateddiffuse"
+        case "translucent":
+            type = "diffusetransmission"
+        default:
+            type = requestedType
+        }
+        print("makeMaterial called for type: '\(rawType)'")
         var material: Material
         if type == "mirror" {
             let kr = getSpectrumTexture(name: "Kr", params: params, defaultVal: Spectrumf(constant: 1))
@@ -483,8 +618,13 @@ public class SceneBuilder {
             let remap = (params["remaproughness"] as? Bool) ?? true
             material = GlassMaterial(kr: kr, kt: kt, uRoughness: uRoughness, vRoughness: vRoughness, index: index, etaSpectrum: etaSpectrum, remapRoughness: remap)
         } else if type == "diffusetransmission" {
-            let reflectance = getSpectrumTexture(name: "reflectance", params: params, defaultVal: Spectrumf(constant: 0.5))
-            let transmittance = getSpectrumTexture(name: "transmittance", params: params, defaultVal: Spectrumf(constant: 0.5))
+            let reflectance = getSpectrumTexture(name: "reflectance", params: params, defaultVal: Spectrumf(constant: 0.25))
+            let transmittance: Texture<Spectrumf>
+            if requestedType == "translucent" && paramValue("transmittance", params: params) == nil && paramValue("Kd", params: params) != nil {
+                transmittance = getSpectrumTexture(name: "Kd", params: params, defaultVal: Spectrumf(constant: 0.25))
+            } else {
+                transmittance = getSpectrumTexture(name: "transmittance", params: params, defaultVal: Spectrumf(constant: 0.25))
+            }
             let scale = getFloatTexture(name: "scale", params: params, defaultVal: 1.0)
             material = DiffuseTransmissionMaterial(reflectance: reflectance, transmittance: transmittance, scale: scale)
         } else if type == "diffuse" || type == "matte" {
@@ -519,8 +659,17 @@ public class SceneBuilder {
         } else if type == "conductor" {
             let defaultCuEta = Spectrumf.getNamedSpectrum("metal-Cu-eta") ?? Spectrumf(values: [0.15, 0.15, 0.15, 1.0])
             let defaultCuK = Spectrumf.getNamedSpectrum("metal-Cu-k") ?? Spectrumf(values: [3.0, 3.0, 3.0, 1.0])
-            let eta = getSpectrumTexture(name: "eta", params: params, defaultVal: defaultCuEta)
-            let k = getSpectrumTexture(name: "k", params: params, defaultVal: defaultCuK)
+            let hasEtaOrK = paramValue("eta", params: params) != nil || paramValue("k", params: params) != nil
+            let eta: Texture<Spectrumf>
+            let k: Texture<Spectrumf>
+            if paramValue("reflectance", params: params) != nil && !hasEtaOrK {
+                let reflectance = getSpectrumTexture(name: "reflectance", params: params, defaultVal: Spectrumf(constant: 0.0))
+                eta = ConstantTexture(value: Spectrumf(constant: 1.0))
+                k = conductorKFromReflectanceTexture(reflectance)
+            } else {
+                eta = getSpectrumTexture(name: "eta", params: params, defaultVal: defaultCuEta)
+                k = getSpectrumTexture(name: "k", params: params, defaultVal: defaultCuK)
+            }
             var uRoughness = getFloatTexture(name: "uroughness", params: params, defaultVal: 0.0)
             var vRoughness = getFloatTexture(name: "vroughness", params: params, defaultVal: 0.0)
             // Fall back to "roughness" when "uroughness"/"vroughness" aren't specified
@@ -545,16 +694,26 @@ public class SceneBuilder {
             let defaultCuEta = Spectrumf.getNamedSpectrum("metal-Cu-eta") ?? Spectrumf(values: [0.15, 0.15, 0.15, 1.0])
             let defaultCuK = Spectrumf.getNamedSpectrum("metal-Cu-k") ?? Spectrumf(values: [3.0, 3.0, 3.0, 1.0])
             var cEta: Texture<Spectrumf>
-            if paramValue("conductor.eta", params: params) != nil {
-                cEta = getSpectrumTexture(name: "conductor.eta", params: params, defaultVal: defaultCuEta)
-            } else {
-                cEta = getSpectrumTexture(name: "eta", params: params, defaultVal: defaultCuEta)
-            }
             var cK: Texture<Spectrumf>
-            if paramValue("conductor.k", params: params) != nil {
-                cK = getSpectrumTexture(name: "conductor.k", params: params, defaultVal: defaultCuK)
+            let hasConductorEtaOrK = paramValue("conductor.eta", params: params) != nil
+                || paramValue("conductor.k", params: params) != nil
+                || paramValue("eta", params: params) != nil
+                || paramValue("k", params: params) != nil
+            if paramValue("reflectance", params: params) != nil && !hasConductorEtaOrK {
+                let reflectance = getSpectrumTexture(name: "reflectance", params: params, defaultVal: Spectrumf(constant: 0.0))
+                cEta = ConstantTexture(value: Spectrumf(constant: 1.0))
+                cK = conductorKFromReflectanceTexture(reflectance)
             } else {
-                cK = getSpectrumTexture(name: "k", params: params, defaultVal: defaultCuK)
+                if paramValue("conductor.eta", params: params) != nil {
+                    cEta = getSpectrumTexture(name: "conductor.eta", params: params, defaultVal: defaultCuEta)
+                } else {
+                    cEta = getSpectrumTexture(name: "eta", params: params, defaultVal: defaultCuEta)
+                }
+                if paramValue("conductor.k", params: params) != nil {
+                    cK = getSpectrumTexture(name: "conductor.k", params: params, defaultVal: defaultCuK)
+                } else {
+                    cK = getSpectrumTexture(name: "k", params: params, defaultVal: defaultCuK)
+                }
             }
 
             // Conductor base roughness
@@ -604,7 +763,10 @@ public class SceneBuilder {
                 albedo: ccAlbedo, g: ccG,
                 maxDepth: maxDepth, nSamples: nSamples, remapRoughness: remap)
         } else if type == "coateddiffuse" {
-            let reflectance = getSpectrumTexture(name: "reflectance", params: params, defaultVal: Spectrumf(constant: 0.5))
+            var reflectance = getSpectrumTexture(name: "reflectance", params: params, defaultVal: Spectrumf(constant: 0.5))
+            if paramValue("reflectance", params: params) == nil && paramValue("Kd", params: params) != nil {
+                reflectance = getSpectrumTexture(name: "Kd", params: params, defaultVal: Spectrumf(constant: 0.5))
+            }
 
             // pbrt-v4: uroughness defaults to roughness, vroughness defaults to roughness, roughness defaults to 0.5
             // pbrt-v4: uroughness defaults to roughness, vroughness defaults to roughness, roughness defaults to 0
@@ -1165,16 +1327,7 @@ public class SceneBuilder {
                 reverseOrientation: state.graphicsState.reverseOrientation
             )
             
-            let matName = state.graphicsState.currentMaterial
-            let material: Material = {
-                if let m = namedMaterials[matName] { return m }
-                print("[WARNING] Named material '\(matName)' not found in namedMaterials (have \(namedMaterials.count) materials), using fallback")
-                return makeMaterial(type: matName, params: [:])
-            }()
-            if let alphaTexName = paramValue("alpha", params: params) as? String,
-               let alphaTex = namedFloatTextures[alphaTexName] {
-                material.alphaTexture = alphaTex
-            }
+            let material = currentMaterialForShape(params: params)
 
             var areaEmission: Spectrumf? = nil
             var areaTwoSided = false
@@ -1263,12 +1416,7 @@ public class SceneBuilder {
                     reverseOrientation: state.graphicsState.reverseOrientation
                 )
                 
-                let matName = state.graphicsState.currentMaterial
-                let material: Material = {
-                if let m = namedMaterials[matName] { return m }
-                print("[WARNING] Named material '\(matName)' not found in namedMaterials (have \(namedMaterials.count) materials), using fallback")
-                return makeMaterial(type: matName, params: [:])
-            }()
+                let material = currentMaterialForShape(params: params)
                 
                 var areaEmission: Spectrumf? = nil
                 var areaTwoSided = false
@@ -1334,18 +1482,8 @@ public class SceneBuilder {
                 return
             }
             
-            let matName = state.graphicsState.currentMaterial
-            let material: Material = {
-                if let m = namedMaterials[matName] { return m }
-                print("[WARNING] Named material '\(matName)' not found in namedMaterials (have \(namedMaterials.count) materials), using fallback")
-                return makeMaterial(type: matName, params: [:])
-            }()
-            // Attach alpha texture from shape params to material
-            if let alphaTexName = paramValue("alpha", params: params) as? String,
-               let alphaTex = namedFloatTextures[alphaTexName] {
-                material.alphaTexture = alphaTex
-            }
-            if verboseParseLogging { print("Binding PLYMesh to material: \(matName) -> \(material), alpha=\(material.alphaTexture != nil)") }
+            let material = currentMaterialForShape(params: params)
+            if verboseParseLogging { print("Binding PLYMesh to material: \(state.graphicsState.currentMaterial) -> \(material), alpha=\(material.alphaTexture != nil)") }
 
             var areaEmission: Spectrumf? = nil
             var areaTwoSided = false
@@ -1401,12 +1539,7 @@ public class SceneBuilder {
                 reverseOrientation: state.graphicsState.reverseOrientation
             )
 
-            let matName = state.graphicsState.currentMaterial
-            let material: Material = {
-                if let m = namedMaterials[matName] { return m }
-                print("[WARNING] Named material '\(matName)' not found in namedMaterials (have \(namedMaterials.count) materials), using fallback")
-                return makeMaterial(type: matName, params: [:])
-            }()
+            let material = currentMaterialForShape(params: params)
 
             var areaEmission: Spectrumf? = nil
             var areaTwoSided = false
@@ -1449,12 +1582,7 @@ public class SceneBuilder {
                 return
             }
 
-            let matName = state.graphicsState.currentMaterial
-            let material: Material = {
-                if let m = namedMaterials[matName] { return m }
-                print("[WARNING] Named material '\(matName)' not found in namedMaterials (have \(namedMaterials.count) materials), using fallback")
-                return makeMaterial(type: matName, params: [:])
-            }()
+            let material = currentMaterialForShape(params: params)
 
             var areaEmission: Spectrumf? = nil
             var areaTwoSided = false
@@ -1495,12 +1623,7 @@ public class SceneBuilder {
         }
         
         if let s = shape {
-            let matName = state.graphicsState.currentMaterial
-            let material: Material = {
-                if let m = namedMaterials[matName] { return m }
-                print("[WARNING] Named material '\(matName)' not found in namedMaterials (have \(namedMaterials.count) materials), using fallback")
-                return makeMaterial(type: matName, params: [:])
-            }()
+            let material = currentMaterialForShape(params: params)
             
             var areaLight: AreaLight?
             if let lightParams = state.graphicsState.currentAreaLight {
@@ -1835,7 +1958,7 @@ public class SceneBuilder {
             L = Spectrumf(values: [imageAverage.x, imageAverage.y, imageAverage.z, 1.0])
             imageAverageY = imageAverage.x * 0.2126 + imageAverage.y * 0.7152 + imageAverage.z * 0.0722
         } else {
-            L = (params["L"] as? Spectrumf) ?? Spectrumf(constant: 400.0)
+            L = (params["L"] as? Spectrumf) ?? Spectrumf(constant: 1.0)
         }
         if let power = params["power"] as? Float, shapeArea > 0 {
             let baseDivisor = twoSided ? (shapeArea * 2.0 * .pi) : (shapeArea * .pi)
@@ -2125,43 +2248,74 @@ public class SceneBuilder {
     }
     
     public func makeSampler(name: String, params: [String: Any]) {
+        samplerDirectiveName = name
+        samplerDirectiveParams = params
+        self.sampler = makeSamplerInstance(name: name,
+                                           params: params,
+                                           fullResolution: state.filmResolution,
+                                           announce: true)
+    }
+
+    private func makeSamplerInstance(name: String,
+                                     params: [String: Any],
+                                     fullResolution: (x: Int, y: Int),
+                                     announce: Bool) -> Sampler {
+        let lowerName = name.lowercased()
         let pixelsamples = (params["pixelsamples"] as? Int) ?? 16
-        if name == "halton" {
-            // Usually pbrt has full resolution, we can fall back to 1920x1080 if not known yet.
-            // The Integrator or SceneBuilder might want to update this later if Film is parsed after Sampler.
-            let fullRes = simd_int2(1920, 1080)
-            self.sampler = HaltonSampler(samplesPerPixel: pixelsamples, fullResolution: fullRes)
-            print("Configured HaltonSampler with \(pixelsamples) samples per pixel.")
-        } else if name == "sobol" {
-            self.sampler = SobolSampler(samplesPerPixel: pixelsamples, fullResolution: (1920, 1080))
-            print("Configured SobolSampler with \(pixelsamples) samples per pixel.")
-        } else if name == "paddedsobol" {
+        if lowerName == "halton" {
+            let fullRes = simd_int2(Int32(fullResolution.x), Int32(fullResolution.y))
+            if announce {
+                print("Configured HaltonSampler with \(pixelsamples) samples per pixel.")
+            }
+            return HaltonSampler(samplesPerPixel: pixelsamples, fullResolution: fullRes)
+        } else if lowerName == "sobol" {
+            if announce {
+                print("Configured SobolSampler with \(pixelsamples) samples per pixel.")
+            }
+            return SobolSampler(samplesPerPixel: pixelsamples, fullResolution: fullResolution)
+        } else if lowerName == "paddedsobol" {
             let randomization = SobolRandomization(sceneValue: params["randomization"] as? String)
             let seed = (params["seed"] as? Int) ?? globalSeed
-            self.sampler = PaddedSobolSampler(samplesPerPixel: pixelsamples, randomization: randomization, seed: seed)
-            print("Configured PaddedSobolSampler with \(pixelsamples) samples per pixel.")
-        } else if name == "zsobol" {
+            if announce {
+                print("Configured PaddedSobolSampler with \(pixelsamples) samples per pixel.")
+            }
+            return PaddedSobolSampler(samplesPerPixel: pixelsamples, randomization: randomization, seed: seed)
+        } else if lowerName == "zsobol" {
             let randomization = SobolRandomization(sceneValue: params["randomization"] as? String)
             let seed = (params["seed"] as? Int) ?? globalSeed
-            self.sampler = ZSobolSampler(samplesPerPixel: pixelsamples, fullResolution: (1920, 1080), randomization: randomization, seed: seed)
-            print("Configured ZSobolSampler with \(pixelsamples) samples per pixel.")
-        } else if name == "pmj02bn" {
+            if announce {
+                print("Configured ZSobolSampler with \(pixelsamples) samples per pixel.")
+            }
+            return ZSobolSampler(samplesPerPixel: pixelsamples,
+                                 fullResolution: fullResolution,
+                                 randomization: randomization,
+                                 seed: seed)
+        } else if lowerName == "pmj02bn" {
             let seed = (params["seed"] as? Int) ?? globalSeed
-            self.sampler = PMJ02BNSampler(samplesPerPixel: pixelsamples, seed: seed)
-            print("Configured PMJ02BNSampler with \(pixelsamples) samples per pixel.")
-        } else if name == "stratified" {
+            if announce {
+                print("Configured PMJ02BNSampler with \(pixelsamples) samples per pixel.")
+            }
+            return PMJ02BNSampler(samplesPerPixel: pixelsamples, seed: seed)
+        } else if lowerName == "stratified" {
             let defaultSide = max(1, Int((Float(pixelsamples).squareRoot()).rounded(.down)))
             let xSamples = (params["xsamples"] as? Int) ?? defaultSide
             let ySamples = (params["ysamples"] as? Int) ?? max(1, pixelsamples / defaultSide)
             let jitter = (params["jitter"] as? Bool) ?? !disablePixelJitter
-            self.sampler = StratifiedSampler(xSamples: xSamples, ySamples: ySamples, jitter: jitter)
-            print("Configured StratifiedSampler with \(max(1, xSamples))x\(max(1, ySamples)) samples per pixel.")
-        } else if name == "independent" {
-            self.sampler = IndependentSampler(samplesPerPixel: pixelsamples)
-            print("Configured IndependentSampler with \(pixelsamples) samples per pixel.")
+            if announce {
+                print("Configured StratifiedSampler with \(max(1, xSamples))x\(max(1, ySamples)) samples per pixel.")
+            }
+            return StratifiedSampler(xSamples: xSamples, ySamples: ySamples, jitter: jitter)
+        } else if lowerName == "independent" {
+            let seed = (params["seed"] as? Int) ?? globalSeed
+            if announce {
+                print("Configured IndependentSampler with \(pixelsamples) samples per pixel.")
+            }
+            return IndependentSampler(samplesPerPixel: pixelsamples, seed: seed)
         } else {
-            warnUnimplemented("Sampler '\(name)'")
-            self.sampler = IndependentSampler(samplesPerPixel: pixelsamples)
+            if announce {
+                warnUnimplemented("Sampler '\(name)'")
+            }
+            return IndependentSampler(samplesPerPixel: pixelsamples, seed: globalSeed)
         }
     }
     
@@ -2210,6 +2364,9 @@ public class SceneBuilder {
         if let depth = params["maxdepth"] as? Int {
             self.maxDepth = depth
         }
+        if let regularize = params["regularize"] as? Bool {
+            self.regularizePathBSDFs = regularize
+        }
         if name.lowercased() == "sppm" {
             if let photons = params["photonsperiteration"] as? Int {
                 sppmSettings.photonsPerIteration = photons
@@ -2244,16 +2401,6 @@ public class SceneBuilder {
                 aoSettings.maxDistance = maxDistance
             }
             print("Configured Ambient Occlusion Integrator: cosSample=\(aoSettings.cosSample), maxDistance=\(aoSettings.maxDistance)")
-        } else {
-            // Non-path-tracing integrators (bdpt, mlt) specify lower maxDepth
-            // values suited to their algorithms. Our GPU path tracer needs more bounces,
-            // especially for enclosed interiors where light must scatter many times.
-            let nonPTIntegrators = ["bdpt", "mlt", "lightpath"]
-            if nonPTIntegrators.contains(name.lowercased()) && self.maxDepth < 8 {
-                let original = self.maxDepth
-                self.maxDepth = 8
-                print("Overriding maxDepth \(original) → \(self.maxDepth) for path tracing (scene uses '\(name)')")
-            }
         }
         print("Configured Integrator '\(name)' with max depth \(self.maxDepth).")
     }
@@ -2270,16 +2417,26 @@ public class SceneBuilder {
             print("Material dedup: \(dedup.totalMaterialCount) → \(dedup.uniqueMaterialCount) unique")
         }
 
-        let sceneSampler = sampler ?? ZSobolSampler(samplesPerPixel: 16,
-                                                    fullResolution: state.filmResolution,
-                                                    seed: globalSeed)
+        let sceneSampler: Sampler
+        if let samplerDirectiveName {
+            sceneSampler = makeSamplerInstance(name: samplerDirectiveName,
+                                               params: samplerDirectiveParams,
+                                               fullResolution: state.filmResolution,
+                                               announce: false)
+        } else if let sampler {
+            sceneSampler = sampler
+        } else {
+            sceneSampler = ZSobolSampler(samplesPerPixel: 16,
+                                         fullResolution: state.filmResolution,
+                                         seed: globalSeed)
+        }
 
         return PBRTScene(aggregate: aggregate,
                          lights: lights,
                          namedMedia: namedMedia,
                          namedMaterials: dedup.namedMaterials,
                          sampler: sceneSampler,
-                         pixelFilter: pixelFilter,
+                         pixelFilter: pixelFilter ?? GaussianFilter(radius: simd_float2(1.5, 1.5), alpha: 2.0),
                          integratorName: integratorName,
                          maxDepth: maxDepth,
                          filmSettings: state.filmSettings,
@@ -2291,6 +2448,7 @@ public class SceneBuilder {
                          renderOptions: RenderOptions(seed: globalSeed,
                                                       disablePixelJitter: disablePixelJitter,
                                                       disableWavelengthJitter: disableWavelengthJitter,
-                                                      renderCoordinateSystem: renderCoordinateSystem))
+                                                      renderCoordinateSystem: renderCoordinateSystem,
+                                                      regularizePathBSDFs: regularizePathBSDFs))
     }
 }

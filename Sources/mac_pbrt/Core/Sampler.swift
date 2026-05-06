@@ -1,4 +1,5 @@
 import Foundation
+import simd
 
 public protocol Sampler {
     var samplesPerPixel: Int { get }
@@ -14,18 +15,23 @@ public extension Sampler {
 
 public class IndependentSampler: Sampler {
     public let samplesPerPixel: Int
-    private var rng = SystemRandomNumberGenerator()
+    public let seed: UInt32
+    private var state: UInt64
 
-    public init(samplesPerPixel: Int) {
-        self.samplesPerPixel = samplesPerPixel
+    public init(samplesPerPixel: Int, seed: Int = 0) {
+        self.samplesPerPixel = max(1, samplesPerPixel)
+        self.seed = UInt32(truncatingIfNeeded: seed)
+        self.state = mixBits(UInt64(UInt32(truncatingIfNeeded: seed)) ^ 0x9e3779b97f4a7c15)
     }
 
     public func startPixel(p: (x: Int, y: Int)) {
-        // No state needed for independent sampler
+        state = mixBits(UInt64(seed) ^ (UInt64(max(0, p.x)) << 32) ^ UInt64(max(0, p.y)))
     }
 
     public func get1D() -> Float {
-        Float.random(in: 0..<1, using: &rng)
+        state = state &* 6364136223846793005 &+ 1442695040888963407
+        let bits = UInt32(truncatingIfNeeded: state >> 32)
+        return min(Float(bits) / 4_294_967_296.0, 0.99999994)
     }
 
     public func get2D() -> (x: Float, y: Float) {
@@ -35,9 +41,9 @@ public class IndependentSampler: Sampler {
 
 public class StratifiedSampler: Sampler {
     public let samplesPerPixel: Int
-    private let xSamples: Int
-    private let ySamples: Int
-    private let jitter: Bool
+    public let xSamples: Int
+    public let ySamples: Int
+    public let jitter: Bool
     private var rng = SystemRandomNumberGenerator()
     private var currentSample = 0
     private var dimension = 0
@@ -123,8 +129,8 @@ public class SobolSampler: Sampler {
 
 public class PaddedSobolSampler: Sampler {
     public let samplesPerPixel: Int
-    private let seed: UInt32
-    private let randomization: SobolRandomization
+    public let seed: UInt32
+    public let randomization: SobolRandomization
     private var pixel: (x: Int, y: Int) = (0, 0)
     private var currentSample = 0
     private var dimension = 0
@@ -166,8 +172,8 @@ public class PaddedSobolSampler: Sampler {
 
 public class ZSobolSampler: Sampler {
     public let samplesPerPixel: Int
-    private let seed: UInt32
-    private let randomization: SobolRandomization
+    public let seed: UInt32
+    public let randomization: SobolRandomization
     private var mortonIndex: UInt64 = 0
     private var dimension = 0
 
@@ -208,7 +214,7 @@ public class ZSobolSampler: Sampler {
 
 public class PMJ02BNSampler: Sampler {
     public let samplesPerPixel: Int
-    private let seed: UInt32
+    public let seed: UInt32
     private var pixel: (x: Int, y: Int) = (0, 0)
     private var currentSample = 0
     private var dimension = 2
@@ -267,6 +273,50 @@ public enum SobolRandomization: String {
             self = .fastOwen
         }
     }
+}
+
+public func samplerLike(_ prototype: Sampler?,
+                        samplesPerPixel: Int,
+                        fullResolution: (x: Int, y: Int),
+                        preserveStratifiedShape: Bool = false,
+                        defaultSeed: Int = 0) -> Sampler {
+    let spp = max(1, samplesPerPixel)
+    if prototype is HaltonSampler {
+        return HaltonSampler(samplesPerPixel: spp,
+                             fullResolution: simd_int2(Int32(fullResolution.x), Int32(fullResolution.y)))
+    }
+    if prototype is SobolSampler {
+        return SobolSampler(samplesPerPixel: spp, fullResolution: fullResolution)
+    }
+    if let padded = prototype as? PaddedSobolSampler {
+        return PaddedSobolSampler(samplesPerPixel: spp,
+                                  randomization: padded.randomization,
+                                  seed: Int(padded.seed))
+    }
+    if let zsobol = prototype as? ZSobolSampler {
+        return ZSobolSampler(samplesPerPixel: spp,
+                             fullResolution: fullResolution,
+                             randomization: zsobol.randomization,
+                             seed: Int(zsobol.seed))
+    }
+    if let pmj = prototype as? PMJ02BNSampler {
+        return PMJ02BNSampler(samplesPerPixel: spp, seed: Int(pmj.seed))
+    }
+    if let stratified = prototype as? StratifiedSampler {
+        if preserveStratifiedShape && stratified.samplesPerPixel == spp {
+            return StratifiedSampler(xSamples: stratified.xSamples,
+                                     ySamples: stratified.ySamples,
+                                     jitter: stratified.jitter)
+        }
+        let side = max(1, Int((Float(spp).squareRoot()).rounded(.down)))
+        return StratifiedSampler(xSamples: side,
+                                 ySamples: max(1, spp / side),
+                                 jitter: stratified.jitter)
+    }
+    if let independent = prototype as? IndependentSampler {
+        return IndependentSampler(samplesPerPixel: spp, seed: Int(independent.seed))
+    }
+    return ZSobolSampler(samplesPerPixel: spp, fullResolution: fullResolution, seed: defaultSeed)
 }
 
 private struct SobolDirectionSeed {

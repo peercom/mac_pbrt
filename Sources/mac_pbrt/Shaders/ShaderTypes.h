@@ -27,6 +27,7 @@ typedef struct {
   simd_float4 prevRL;
   float etaScale;
   GPU_SampledWavelengths lambda;
+  unsigned int renderOptions;
 } GPU_Ray;
 
 typedef struct {
@@ -50,7 +51,7 @@ typedef struct {
   simd_uint2 fullResolution;
   simd_uint2 rasterOffset;
   unsigned int rngSeed;
-  unsigned int renderOptions; // bit 0: disable pixel jitter, bit 1: disable wavelength jitter
+  unsigned int renderOptions; // bit 0: disable pixel jitter, bit 1: disable wavelength jitter, bit 2: regularize BSDFs
   unsigned int pad1;
   unsigned int pad2;
 } GPU_Camera;

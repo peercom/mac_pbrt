@@ -82,6 +82,21 @@ public class MixTexture<T>: Texture<T> {
     }
 }
 
+public class TransformTexture<T>: Texture<T> {
+    public let tex: Texture<T>
+    private let transform: (T) -> T
+
+    public init(tex: Texture<T>, transform: @escaping (T) -> T) {
+        self.tex = tex
+        self.transform = transform
+        super.init()
+    }
+
+    public override func evaluate(si: SurfaceInteraction) -> T {
+        transform(tex.evaluate(si: si))
+    }
+}
+
 public class DirectionMixTexture<T>: Texture<T> {
     public let tex1: Texture<T>
     public let tex2: Texture<T>

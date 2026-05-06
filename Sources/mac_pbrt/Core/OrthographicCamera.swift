@@ -69,8 +69,20 @@ public struct OrthographicCamera: ProjectiveCamera {
         let pFilm = sample.pFilm
         let pCamera = rasterToCamera.apply(pFilm)
         
-        // Orthographic rays originate at pCamera and go along +z
-        var ray = Ray(o: pCamera, d: Vector3f(0, 0, 1))
+        var ray = Ray(
+            o: pCamera,
+            d: Vector3f(0, 0, 1),
+            time: sampleCameraTime(shutterOpen: shutterOpen, shutterClose: shutterClose, u: sample.time)
+        )
+
+        if lensRadius > 0 {
+            let pLens = sampleUniformDiskConcentric(sample.pLens)
+            let lensOrigin = Point3f(lensRadius * pLens.x, lensRadius * pLens.y, 0)
+            let ft = focalDistance / ray.d.z
+            let pFocus = ray.at(ft)
+            ray.o = lensOrigin
+            ray.d = (pFocus - lensOrigin).normalized()
+        }
         
         // Transform ray to world space
         ray = cameraToWorld.apply(ray)

@@ -527,6 +527,64 @@ final class TextureTests: XCTestCase {
         XCTAssertEqual(film.getPixel(x: 0, y: 0).values[0], 1, accuracy: 1e-5)
     }
 
+    func testFilmCropWindowUsesReferenceCeilBounds() {
+        let scene = """
+        Film "rgb" "integer xresolution" [100] "integer yresolution" [80]
+            "float cropwindow" [0.331 0.752 0.126 0.876]
+        WorldBegin
+        """
+        let parser = PBRTParser(lexer: PBRTLexer(string: scene))
+        guard let parsed = parser.parse() else {
+            XCTFail("Expected parsed scene")
+            return
+        }
+
+        let bounds = parsed.scene.filmCropWindow.pixelBounds(fullResolution: (100, 80))
+        XCTAssertEqual(bounds.minX, 34)
+        XCTAssertEqual(bounds.maxX, 76)
+        XCTAssertEqual(bounds.minY, 11)
+        XCTAssertEqual(bounds.maxY, 71)
+    }
+
+    func testFilmPixelBoundsAreParsedAndCropWindowOverridesThem() {
+        let scene = """
+        Film "rgb" "integer xresolution" [100] "integer yresolution" [80]
+            "integer pixelbounds" [10 60 20 70]
+            "float cropwindow" [0.25 0.75 0.5 1.0]
+        WorldBegin
+        """
+        let parser = PBRTParser(lexer: PBRTLexer(string: scene))
+        guard let parsed = parser.parse() else {
+            XCTFail("Expected parsed scene")
+            return
+        }
+
+        let crop = parsed.scene.filmCropWindow
+        XCTAssertEqual(crop.sampleBoundsMin(fullResolution: (100, 80)).x, 25)
+        XCTAssertEqual(crop.sampleBoundsMin(fullResolution: (100, 80)).y, 40)
+        XCTAssertEqual(crop.croppedResolution(fullResolution: (100, 80)).x, 50)
+        XCTAssertEqual(crop.croppedResolution(fullResolution: (100, 80)).y, 40)
+    }
+
+    func testFilmPixelBoundsMapToCroppedStorage() {
+        let scene = """
+        Film "rgb" "integer xresolution" [100] "integer yresolution" [80]
+            "integer pixelbounds" [10 60 20 70]
+        WorldBegin
+        """
+        let parser = PBRTParser(lexer: PBRTLexer(string: scene))
+        guard let parsed = parser.parse() else {
+            XCTFail("Expected parsed scene")
+            return
+        }
+
+        let crop = parsed.scene.filmCropWindow
+        XCTAssertEqual(crop.sampleBoundsMin(fullResolution: (100, 80)).x, 10)
+        XCTAssertEqual(crop.sampleBoundsMin(fullResolution: (100, 80)).y, 20)
+        XCTAssertEqual(crop.croppedResolution(fullResolution: (100, 80)).x, 50)
+        XCTAssertEqual(crop.croppedResolution(fullResolution: (100, 80)).y, 50)
+    }
+
     func testFilmFilenameAndDiagonalAreParsed() {
         let scene = """
         Film "rgb" "string filename" ["beauty.exr"] "float diagonal" [70]
@@ -541,6 +599,20 @@ final class TextureTests: XCTestCase {
         XCTAssertEqual(parsed.scene.filmSettings.typeName, "rgb")
         XCTAssertEqual(parsed.scene.filmSettings.filename, "beauty.exr")
         XCTAssertEqual(parsed.scene.filmSettings.diagonal, 70, accuracy: 1e-5)
+    }
+
+    func testFilmFilenameDefaultsToReferenceEXRName() {
+        let scene = """
+        Film "rgb"
+        WorldBegin
+        """
+        let parser = PBRTParser(lexer: PBRTLexer(string: scene))
+        guard let parsed = parser.parse() else {
+            XCTFail("Expected parsed scene")
+            return
+        }
+
+        XCTAssertEqual(parsed.scene.filmSettings.filename, "pbrt.exr")
     }
 
     func testNamedCoordinateSystemRestoresTransformForShapes() {
@@ -566,6 +638,105 @@ final class TextureTests: XCTestCase {
         XCTAssertEqual(bounds.pMax.x, 4, accuracy: 1e-5)
         XCTAssertEqual(bounds.pMax.y, 5, accuracy: 1e-5)
         XCTAssertEqual(bounds.pMax.z, 6, accuracy: 1e-5)
+    }
+
+    func testObjectDefinitionRestoresGraphicsStateLikeReference() {
+        let scene = """
+        WorldBegin
+        ObjectBegin "prototype"
+            Translate 10 0 0
+            ReverseOrientation
+            Shape "sphere" "float radius" [1]
+        ObjectEnd
+        Shape "sphere" "float radius" [1]
+        WorldEnd
+        """
+        let parser = PBRTParser(lexer: PBRTLexer(string: scene))
+        guard let parsed = parser.parse() else {
+            XCTFail("Expected scene to parse")
+            return
+        }
+
+        let bounds = parsed.scene.worldBound()
+        XCTAssertEqual(bounds.pMin.x, -1, accuracy: 1e-5)
+        XCTAssertEqual(bounds.pMax.x, 1, accuracy: 1e-5)
+    }
+
+    func testShapeAttributeAppliesAndDirectiveParametersOverrideIt() {
+        let scene = """
+        WorldBegin
+        Attribute "shape" "float radius" [2]
+        Shape "sphere"
+        Translate 10 0 0
+        Shape "sphere" "float radius" [1]
+        WorldEnd
+        """
+        let parser = PBRTParser(lexer: PBRTLexer(string: scene))
+        guard let parsed = parser.parse() else {
+            XCTFail("Expected scene to parse")
+            return
+        }
+
+        let bounds = parsed.scene.worldBound()
+        XCTAssertEqual(bounds.pMin.x, -2, accuracy: 1e-5)
+        XCTAssertEqual(bounds.pMax.x, 11, accuracy: 1e-5)
+    }
+
+    func testTransformBeginRestoresFullGraphicsStateLikeReferenceV4() {
+        let scene = """
+        WorldBegin
+        TransformBegin
+            AreaLightSource "diffuse" "rgb L" [1 1 1]
+        TransformEnd
+        Shape "sphere" "float radius" [1]
+        WorldEnd
+        """
+        let parser = PBRTParser(lexer: PBRTLexer(string: scene))
+        guard let parsed = parser.parse() else {
+            XCTFail("Expected scene to parse")
+            return
+        }
+
+        XCTAssertEqual(parsed.scene.lights.count, 0)
+    }
+
+    func testSingleNameMediumInterfaceSetsInsideAndOutside() {
+        let scene = """
+        WorldBegin
+        MediumInterface "fog"
+        Shape "sphere" "float radius" [1]
+        WorldEnd
+        """
+        let parser = PBRTParser(lexer: PBRTLexer(string: scene))
+        guard let parsed = parser.parse(),
+              let aggregate = parsed.scene.aggregate as? SimpleAggregate,
+              let primitive = aggregate.primitives.first as? GeometricPrimitive else {
+            XCTFail("Expected scene with one geometric primitive")
+            return
+        }
+
+        XCTAssertEqual(primitive.insideMedium, "fog")
+        XCTAssertEqual(primitive.outsideMedium, "fog")
+    }
+
+    func testUnquotedActiveTransformArgumentsAreAccepted() {
+        let scene = """
+        WorldBegin
+        ActiveTransform EndTime
+        Translate 4 0 0
+        ActiveTransform StartTime
+        Shape "sphere" "float radius" [1]
+        WorldEnd
+        """
+        let parser = PBRTParser(lexer: PBRTLexer(string: scene))
+        guard let parsed = parser.parse() else {
+            XCTFail("Expected scene to parse")
+            return
+        }
+
+        let bounds = parsed.scene.worldBound()
+        XCTAssertEqual(bounds.pMin.x, -1, accuracy: 1e-5)
+        XCTAssertEqual(bounds.pMax.x, 1, accuracy: 1e-5)
     }
 
     func testSimplePathIntegratorSettingsAreParsed() {
@@ -627,5 +798,138 @@ final class TextureTests: XCTestCase {
         }
 
         XCTAssertNotNil(MaterialNormalMapStore.texture(for: material))
+    }
+
+    func testDiffuseTransmissionDefaultsMatchReference() {
+        let builder = SceneBuilder(state: ParserState())
+        guard let material = builder.makeMaterial(type: "diffusetransmission", params: [:]) as? DiffuseTransmissionMaterial else {
+            XCTFail("Expected diffusetransmission material")
+            return
+        }
+
+        let si = makeSurfaceInteraction(u: 0, v: 0)
+        let r = material.reflectance.evaluate(si: si)
+        let t = material.transmittance.evaluate(si: si)
+
+        XCTAssertEqual(r.values[0], 0.25, accuracy: 1e-6)
+        XCTAssertEqual(r.values[1], 0.25, accuracy: 1e-6)
+        XCTAssertEqual(r.values[2], 0.25, accuracy: 1e-6)
+        XCTAssertEqual(t.values[0], 0.25, accuracy: 1e-6)
+        XCTAssertEqual(t.values[1], 0.25, accuracy: 1e-6)
+        XCTAssertEqual(t.values[2], 0.25, accuracy: 1e-6)
+    }
+
+    func testDiffuseTransmissionBxDFTransmitsAcrossSurface() {
+        let material = DiffuseTransmissionMaterial(
+            reflectance: ConstantTexture(value: Spectrumf(constant: 0.2)),
+            transmittance: ConstantTexture(value: Spectrumf(constant: 0.6)),
+            scale: ConstantTexture(value: Float(0.5))
+        )
+        var si = makeSurfaceInteraction(u: 0, v: 0)
+        material.computeBSDF(si: &si)
+
+        guard let bsdf = si.bsdf else {
+            XCTFail("Expected BSDF")
+            return
+        }
+
+        let reflected = bsdf.f(woW: Vector3f(0, 0, 1), wiW: Vector3f(0, 0, 1))
+        let transmitted = bsdf.f(woW: Vector3f(0, 0, 1), wiW: Vector3f(0, 0, -1))
+
+        XCTAssertEqual(reflected.values[0], 0.1 / Float.pi, accuracy: 1e-6)
+        XCTAssertEqual(transmitted.values[0], 0.3 / Float.pi, accuracy: 1e-6)
+    }
+
+    func testConductorReflectanceMapsToReferenceEtaK() {
+        let builder = SceneBuilder(state: ParserState())
+        guard let material = builder.makeMaterial(
+            type: "conductor",
+            params: ["reflectance": Spectrumf(constant: 0.25)]
+        ) as? MetalMaterial else {
+            XCTFail("Expected conductor material")
+            return
+        }
+
+        let si = makeSurfaceInteraction(u: 0, v: 0)
+        let eta = material.eta.evaluate(si: si)
+        let k = material.k.evaluate(si: si)
+        let expectedK: Float = 2.0 * sqrt(0.25) / sqrt(0.75)
+
+        XCTAssertEqual(eta.values[0], 1.0, accuracy: 1e-6)
+        XCTAssertEqual(eta.values[1], 1.0, accuracy: 1e-6)
+        XCTAssertEqual(eta.values[2], 1.0, accuracy: 1e-6)
+        XCTAssertEqual(k.values[0], expectedK, accuracy: 1e-6)
+        XCTAssertEqual(k.values[1], expectedK, accuracy: 1e-6)
+        XCTAssertEqual(k.values[2], expectedK, accuracy: 1e-6)
+    }
+
+    func testCoatedConductorReflectanceMapsToReferenceEtaK() {
+        let builder = SceneBuilder(state: ParserState())
+        guard let material = builder.makeMaterial(
+            type: "coatedconductor",
+            params: ["reflectance": Spectrumf(constant: 0.25)]
+        ) as? CoatedConductorMaterial else {
+            XCTFail("Expected coatedconductor material")
+            return
+        }
+
+        let si = makeSurfaceInteraction(u: 0, v: 0)
+        let eta = material.conductorEta.evaluate(si: si)
+        let k = material.conductorK.evaluate(si: si)
+        let expectedK: Float = 2.0 * sqrt(0.25) / sqrt(0.75)
+
+        XCTAssertEqual(eta.values[0], 1.0, accuracy: 1e-6)
+        XCTAssertEqual(eta.values[1], 1.0, accuracy: 1e-6)
+        XCTAssertEqual(eta.values[2], 1.0, accuracy: 1e-6)
+        XCTAssertEqual(k.values[0], expectedK, accuracy: 1e-6)
+        XCTAssertEqual(k.values[1], expectedK, accuracy: 1e-6)
+        XCTAssertEqual(k.values[2], expectedK, accuracy: 1e-6)
+    }
+
+    func testLegacyMetalMaterialAliasesToReferenceConductor() {
+        let builder = SceneBuilder(state: ParserState())
+        guard let material = builder.makeMaterial(
+            type: "metal",
+            params: ["reflectance": Spectrumf(constant: 0.25)]
+        ) as? MetalMaterial else {
+            XCTFail("Expected legacy metal to parse as conductor")
+            return
+        }
+
+        let k = material.k.evaluate(si: makeSurfaceInteraction(u: 0, v: 0))
+        let expectedK: Float = 2.0 * sqrt(0.25) / sqrt(0.75)
+        XCTAssertEqual(k.values[0], expectedK, accuracy: 1e-6)
+    }
+
+    func testLegacySubstrateUsesKdAsCoatedDiffuseReflectance() {
+        let builder = SceneBuilder(state: ParserState())
+        guard let material = builder.makeMaterial(
+            type: "substrate",
+            params: ["Kd": Spectrumf(values: [0.1, 0.2, 0.3, 1.0])]
+        ) as? CoatedDiffuseMaterial else {
+            XCTFail("Expected legacy substrate to parse as coateddiffuse")
+            return
+        }
+
+        let r = material.reflectance.evaluate(si: makeSurfaceInteraction(u: 0, v: 0))
+        XCTAssertEqual(r.values[0], 0.1, accuracy: 1e-6)
+        XCTAssertEqual(r.values[1], 0.2, accuracy: 1e-6)
+        XCTAssertEqual(r.values[2], 0.3, accuracy: 1e-6)
+    }
+
+    func testLegacyTranslucentUsesKdAsDiffuseTransmittance() {
+        let builder = SceneBuilder(state: ParserState())
+        guard let material = builder.makeMaterial(
+            type: "translucent",
+            params: ["Kd": Spectrumf(values: [0.2, 0.4, 0.6, 1.0])]
+        ) as? DiffuseTransmissionMaterial else {
+            XCTFail("Expected legacy translucent to parse as diffusetransmission")
+            return
+        }
+
+        let t = material.transmittance.evaluate(si: makeSurfaceInteraction(u: 0, v: 0))
+        XCTAssertEqual(t.values[0], 0.2, accuracy: 1e-6)
+        XCTAssertEqual(t.values[1], 0.4, accuracy: 1e-6)
+        XCTAssertEqual(t.values[2], 0.6, accuracy: 1e-6)
     }
 }

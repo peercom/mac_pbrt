@@ -933,26 +933,12 @@ struct ContentView: View {
                 let side = max(1, Int((Float(samplesPerPixel).squareRoot()).rounded(.down)))
                 sampler = StratifiedSampler(xSamples: side, ySamples: max(1, samplesPerPixel / side))
             } else if samplerOverride == "independent" {
-                sampler = IndependentSampler(samplesPerPixel: samplesPerPixel)
-            } else if let sceneSampler = scene.sampler {
-                if sceneSampler is HaltonSampler {
-                    sampler = HaltonSampler(samplesPerPixel: samplesPerPixel,
-                                            fullResolution: simd_int2(Int32(fullCameraRes.x), Int32(fullCameraRes.y)))
-                } else if sceneSampler is SobolSampler {
-                    sampler = SobolSampler(samplesPerPixel: samplesPerPixel, fullResolution: fullCameraRes)
-                } else if sceneSampler is PaddedSobolSampler {
-                    sampler = PaddedSobolSampler(samplesPerPixel: samplesPerPixel)
-                } else if sceneSampler is ZSobolSampler {
-                    sampler = ZSobolSampler(samplesPerPixel: samplesPerPixel, fullResolution: fullCameraRes)
-                } else if sceneSampler is PMJ02BNSampler {
-                    sampler = PMJ02BNSampler(samplesPerPixel: samplesPerPixel)
-                } else if sceneSampler is StratifiedSampler {
-                    sampler = sceneSampler
-                } else {
-                    sampler = IndependentSampler(samplesPerPixel: samplesPerPixel)
-                }
+                sampler = IndependentSampler(samplesPerPixel: samplesPerPixel, seed: scene.renderOptions.seed)
             } else {
-                sampler = IndependentSampler(samplesPerPixel: samplesPerPixel)
+                sampler = samplerLike(scene.sampler,
+                                      samplesPerPixel: samplesPerPixel,
+                                      fullResolution: fullCameraRes,
+                                      defaultSeed: scene.renderOptions.seed)
             }
 
             await MainActor.run { self.currentFilm = film }

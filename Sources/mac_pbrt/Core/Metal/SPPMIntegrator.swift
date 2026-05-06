@@ -161,17 +161,31 @@ public class SPPMIntegrator: Integrator {
             matrix = Self.defaultRGBFromXYZ
         }
 
-        var rgb = matrix * sensorRGB
+        return Self.clampMaxComponent(matrix * sensorRGB, rgb2specData: rgb2specData)
+    }
+
+    private static func clampMaxComponent(_ rgbIn: simd_float3, rgb2specData: [Float]) -> simd_float3 {
+        let matrix: simd_float3x3
+        if rgb2specData.count > Self.sensorParamBase + 9 {
+            matrix = simd_float3x3(rows: [
+                simd_float3(rgb2specData[Self.sensorParamBase + 1], rgb2specData[Self.sensorParamBase + 2], rgb2specData[Self.sensorParamBase + 3]),
+                simd_float3(rgb2specData[Self.sensorParamBase + 4], rgb2specData[Self.sensorParamBase + 5], rgb2specData[Self.sensorParamBase + 6]),
+                simd_float3(rgb2specData[Self.sensorParamBase + 7], rgb2specData[Self.sensorParamBase + 8], rgb2specData[Self.sensorParamBase + 9])
+            ])
+        } else {
+            matrix = Self.defaultRGBFromXYZ
+        }
+        var sensorRGB = matrix.inverse * rgbIn
         if rgb2specData.count > Self.sensorParamBase + Self.sensorMaxComponentOffset {
             let maxComponent = rgb2specData[Self.sensorParamBase + Self.sensorMaxComponentOffset]
             if maxComponent > 0 {
-                let m = max(rgb.x, max(rgb.y, rgb.z))
+                let m = max(sensorRGB.x, max(sensorRGB.y, sensorRGB.z))
                 if m > maxComponent {
-                    rgb *= maxComponent / max(m, 1e-8)
+                    sensorRGB *= maxComponent / max(m, 1e-8)
                 }
             }
         }
-        return rgb
+        return matrix * sensorRGB
     }
 
     public func render(scene: PBRTScene, progress: ((Double) -> Void)?, shouldCancel: (() -> Bool)? = nil) {
@@ -238,6 +252,7 @@ public class SPPMIntegrator: Integrator {
         let rngSeed = UInt32(truncatingIfNeeded: Int64(sppmSettings.seed))
         let renderOptionBits: UInt32 = (scene.renderOptions.disablePixelJitter ? 1 : 0)
             | (scene.renderOptions.disableWavelengthJitter ? 2 : 0)
+            | (scene.renderOptions.regularizePathBSDFs ? 4 : 0)
         var sceneLaunch = SPPMSceneLaunch(bounds: simd_float4(sceneCenter.x, sceneCenter.y, sceneCenter.z, sceneRadius),
                                           rngSeed: rngSeed,
                                           renderOptions: renderOptionBits)
@@ -681,7 +696,11 @@ public class SPPMIntegrator: Integrator {
             let pixelPtr = pixelBuffer.contents().assumingMemoryBound(to: GPU_FilmPixel.self)
             for i in 0..<nPixels {
                 let px = pixelPtr[i]
-                directLightAccum[i] += simd_float3(px.color.x, px.color.y, px.color.z)
+                var iterationRGB = simd_float3(px.color.x, px.color.y, px.color.z)
+                if bdptMode {
+                    iterationRGB = Self.clampMaxComponent(iterationRGB, rgb2specData: rgb2specData)
+                }
+                directLightAccum[i] += iterationRGB
             }
 
             // Write combined result (averaged direct + photon) to film

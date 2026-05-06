@@ -27,7 +27,7 @@ public struct FilmSettings {
     public var diagonal: Float
 
     public init(typeName: String = "rgb",
-                filename: String = "output.png",
+                filename: String = "pbrt.exr",
                 diagonal: Float = 35.0) {
         self.typeName = typeName.lowercased()
         self.filename = filename
@@ -48,13 +48,26 @@ public struct FilmCropWindow: Equatable {
         self.yMax = max(0.0, min(1.0, max(yMin, yMax)))
     }
 
+    public init(pixelBounds: [Int], fullResolution: (x: Int, y: Int)) {
+        let width = max(1, fullResolution.x)
+        let height = max(1, fullResolution.y)
+        let x0 = max(0, min(width, min(pixelBounds[0], pixelBounds[1])))
+        let x1 = max(0, min(width, max(pixelBounds[0], pixelBounds[1])))
+        let y0 = max(0, min(height, min(pixelBounds[2], pixelBounds[3])))
+        let y1 = max(0, min(height, max(pixelBounds[2], pixelBounds[3])))
+        self.init(xMin: Float(x0) / Float(width),
+                  xMax: Float(x1) / Float(width),
+                  yMin: Float(y0) / Float(height),
+                  yMax: Float(y1) / Float(height))
+    }
+
     public static let full = FilmCropWindow()
 
     public func pixelBounds(fullResolution: (x: Int, y: Int)) -> (minX: Int, minY: Int, maxX: Int, maxY: Int) {
         let width = max(1, fullResolution.x)
         let height = max(1, fullResolution.y)
-        let minX = max(0, min(width - 1, Int(floor(xMin * Float(width)))))
-        let minY = max(0, min(height - 1, Int(floor(yMin * Float(height)))))
+        let minX = max(0, min(width - 1, Int(ceil(xMin * Float(width)))))
+        let minY = max(0, min(height - 1, Int(ceil(yMin * Float(height)))))
         let maxX = max(minX + 1, min(width, Int(ceil(xMax * Float(width)))))
         let maxY = max(minY + 1, min(height, Int(ceil(yMax * Float(height)))))
         return (minX, minY, maxX, maxY)
@@ -109,15 +122,18 @@ public struct RenderOptions {
     public var disablePixelJitter: Bool
     public var disableWavelengthJitter: Bool
     public var renderCoordinateSystem: String
+    public var regularizePathBSDFs: Bool
 
     public init(seed: Int = 0,
                 disablePixelJitter: Bool = false,
                 disableWavelengthJitter: Bool = false,
-                renderCoordinateSystem: String = "camera") {
+                renderCoordinateSystem: String = "camera",
+                regularizePathBSDFs: Bool = false) {
         self.seed = seed
         self.disablePixelJitter = disablePixelJitter
         self.disableWavelengthJitter = disableWavelengthJitter
         self.renderCoordinateSystem = renderCoordinateSystem
+        self.regularizePathBSDFs = regularizePathBSDFs
     }
 }
 
@@ -146,7 +162,7 @@ public class PBRTScene {
                 namedMaterials: [String: Material] = [:],
                 sampler: Sampler? = nil,
                 pixelFilter: Filter? = nil,
-                integratorName: String = "path",
+                integratorName: String = "volpath",
                 maxDepth: Int = 5,
                 filmSettings: FilmSettings = FilmSettings(),
                 filmSensorSettings: FilmSensorSettings = FilmSensorSettings(),
