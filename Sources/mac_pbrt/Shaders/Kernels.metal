@@ -4422,8 +4422,11 @@ inline float3 bump_normal(int bumpTexIndex, float bumpScale, int wrapMode, float
         dpdv = (-duv12.x * dp02 + duv02.x * dp12) * invDet;
     }
 
-    float3 bumped = normalize(n + dhdu * normalize(cross(n, dpdv)) - dhdv * normalize(cross(n, dpdu)));
-    // Ensure bumped normal is on same side as geometric normal
+    float3 bumpedDpdu = dpdu + dhdu * n;
+    float3 bumpedDpdv = dpdv + dhdv * n;
+    float3 bumped = normalize(cross(bumpedDpdu, bumpedDpdv));
+    if (length(bumped) < 0.1f || isnan(bumped.x)) return n;
+    // Ensure bumped normal is on same side as the original shading normal.
     if (dot(bumped, n) < 0.0f) bumped = -bumped;
     return bumped;
 }
@@ -4541,7 +4544,10 @@ inline float3 bump_normal_sppm(int bumpTexIndex, float bumpScale, int wrapMode, 
         dpdv = (-duv12.x * dp02 + duv02.x * dp12) * invDet;
     }
 
-    float3 bumped = normalize(n + dhdu * normalize(cross(n, dpdv)) - dhdv * normalize(cross(n, dpdu)));
+    float3 bumpedDpdu = dpdu + dhdu * n;
+    float3 bumpedDpdv = dpdv + dhdv * n;
+    float3 bumped = normalize(cross(bumpedDpdu, bumpedDpdv));
+    if (length(bumped) < 0.1f || isnan(bumped.x)) return n;
     if (dot(bumped, n) < 0.0f) bumped = -bumped;
     return bumped;
 }

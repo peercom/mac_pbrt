@@ -2859,14 +2859,18 @@ public class WavefrontIntegrator: Integrator {
                                 var maxLum: Float = 0.0
                                 let pixelCount = Int(res.x) * Int(res.y)
                                 var float16Data = [UInt16](repeating: 0, count: pixelCount * 4)
-                                for i in 0..<pixelCount {
-                                    let p = imageLight.imagePixels[i]
-                                    let lum = max(p.x, max(p.y, p.z))
-                                    if lum > maxLum { maxLum = lum }
-                                    float16Data[i * 4 + 0] = floatToFloat16(p.x)
-                                    float16Data[i * 4 + 1] = floatToFloat16(p.y)
-                                    float16Data[i * 4 + 2] = floatToFloat16(p.z)
-                                    float16Data[i * 4 + 3] = floatToFloat16(p.w)
+                                for y in 0..<Int(res.y) {
+                                    for x in 0..<Int(res.x) {
+                                        let srcIndex = y * Int(res.x) + x
+                                        let dstIndex = (Int(res.y) - 1 - y) * Int(res.x) + x
+                                        let p = imageLight.imagePixels[srcIndex]
+                                        let lum = max(p.x, max(p.y, p.z))
+                                        if lum > maxLum { maxLum = lum }
+                                        float16Data[dstIndex * 4 + 0] = floatToFloat16(p.x)
+                                        float16Data[dstIndex * 4 + 1] = floatToFloat16(p.y)
+                                        float16Data[dstIndex * 4 + 2] = floatToFloat16(p.z)
+                                        float16Data[dstIndex * 4 + 3] = floatToFloat16(p.w)
+                                    }
                                 }
                                 let bytesPerRow = Int(res.x) * 4 * MemoryLayout<UInt16>.stride
                                 float16Data.withUnsafeBytes { rawBuffer in
