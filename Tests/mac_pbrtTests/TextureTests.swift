@@ -37,6 +37,33 @@ final class TextureTests: XCTestCase {
         XCTAssertEqual(texture.evaluate(si: makeSurfaceInteraction(u: 0.5, v: 0.5)), 15, accuracy: 1e-6)
     }
 
+    func testSceneBuilderImageMapMappingKeepsReferenceScaleAndOffset() {
+        let builder = SceneBuilder(state: ParserState())
+        builder.addTexture(
+            name: "offsetImage",
+            type: "spectrum",
+            texClass: "imagemap",
+            params: [
+                "filename": "not-loaded.png",
+                "uscale": Float(2.5),
+                "vscale": Float(0.25),
+                "udelta": Float(-0.75),
+                "vdelta": Float(0.125)
+            ]
+        )
+
+        guard let texture = builder.namedSpectrumTextures["offsetImage"] as? ImageTexture<Spectrumf>,
+              let mapping = texture.mapping as? UVMapping2D else {
+            XCTFail("Expected image texture with UV mapping")
+            return
+        }
+
+        XCTAssertEqual(mapping.su, 2.5, accuracy: 1e-6)
+        XCTAssertEqual(mapping.sv, 0.25, accuracy: 1e-6)
+        XCTAssertEqual(mapping.du, -0.75, accuracy: 1e-6)
+        XCTAssertEqual(mapping.dv, 0.125, accuracy: 1e-6)
+    }
+
     func testSceneBuilderRegistersFloatBilerpTexture() {
         let builder = SceneBuilder(state: ParserState())
         builder.addTexture(

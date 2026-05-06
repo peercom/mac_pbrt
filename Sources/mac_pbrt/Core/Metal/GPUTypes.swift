@@ -341,6 +341,19 @@ public struct GPU_Material {
     public var normalTexIndex: Int32 = -1
     public var texUScale: Float = 1.0
     public var texVScale: Float = 1.0
+    public var texUOffset: Float = 0.0
+    public var texVOffset: Float = 0.0
+    public var bumpTexTransform: simd_float4 = simd_float4(1, 1, 0, 0)
+    public var alphaTexTransform: simd_float4 = simd_float4(1, 1, 0, 0)
+    public var normalTexTransform: simd_float4 = simd_float4(1, 1, 0, 0)
+    public var transmittanceTexTransform: simd_float4 = simd_float4(1, 1, 0, 0)
+    public var texMappingType: Int32 = 0
+    public var texMappingPad0: Int32 = 0
+    public var texMappingPad1: Int32 = 0
+    public var texMappingPad2: Int32 = 0
+    public var textureFromRender: simd_float4x4 = matrix_identity_float4x4
+    public var planarS: simd_float4 = simd_float4(1, 0, 0, 0)
+    public var planarT: simd_float4 = simd_float4(0, 1, 0, 0)
     public var texScaleR: Float = 1.0
     public var texScaleG: Float = 1.0
     public var texScaleB: Float = 1.0
@@ -349,11 +362,9 @@ public struct GPU_Material {
     public var alphaWrapMode: Int32 = 0
     public var normalWrapMode: Int32 = 0
     public var transmittanceWrapMode: Int32 = 0
-    public var padding0: Int32 = 0
-    public var padding1: Int32 = 0
     public var padding2: Int32 = 0
 
-    public init(albedo: simd_float3, type: Int32, albedoTexIndex: Int32 = -1, roughness: simd_float2 = .zero, eta: simd_float3 = .zero, k: simd_float3 = .zero, emission: simd_float3 = .zero, sigmaA: simd_float3 = .zero, betaM: Float = 0.0, betaN: Float = 0.0, hairEta: Float = 0.0, alpha: Float = 0.0, bumpTexIndex: Int32 = -1, bumpScale: Float = 1.0, alphaTexIndex: Int32 = -1, normalTexIndex: Int32 = -1, texUScale: Float = 1.0, texVScale: Float = 1.0, texScaleR: Float = 1.0, texScaleG: Float = 1.0, texScaleB: Float = 1.0, albedoWrapMode: Int32 = 0, bumpWrapMode: Int32 = 0, alphaWrapMode: Int32 = 0, normalWrapMode: Int32 = 0, transmittanceWrapMode: Int32 = 0) {
+    public init(albedo: simd_float3, type: Int32, albedoTexIndex: Int32 = -1, roughness: simd_float2 = .zero, eta: simd_float3 = .zero, k: simd_float3 = .zero, emission: simd_float3 = .zero, sigmaA: simd_float3 = .zero, betaM: Float = 0.0, betaN: Float = 0.0, hairEta: Float = 0.0, alpha: Float = 0.0, bumpTexIndex: Int32 = -1, bumpScale: Float = 1.0, alphaTexIndex: Int32 = -1, normalTexIndex: Int32 = -1, texUScale: Float = 1.0, texVScale: Float = 1.0, texUOffset: Float = 0.0, texVOffset: Float = 0.0, bumpTexTransform: simd_float4 = simd_float4(1, 1, 0, 0), alphaTexTransform: simd_float4 = simd_float4(1, 1, 0, 0), normalTexTransform: simd_float4 = simd_float4(1, 1, 0, 0), transmittanceTexTransform: simd_float4 = simd_float4(1, 1, 0, 0), texMappingType: Int32 = 0, textureFromRender: simd_float4x4 = matrix_identity_float4x4, planarS: simd_float4 = simd_float4(1, 0, 0, 0), planarT: simd_float4 = simd_float4(0, 1, 0, 0), texScaleR: Float = 1.0, texScaleG: Float = 1.0, texScaleB: Float = 1.0, albedoWrapMode: Int32 = 0, bumpWrapMode: Int32 = 0, alphaWrapMode: Int32 = 0, normalWrapMode: Int32 = 0, transmittanceWrapMode: Int32 = 0) {
         self.albedo = albedo
         self.type = type
         self.albedoTexIndex = albedoTexIndex
@@ -372,6 +383,19 @@ public struct GPU_Material {
         self.normalTexIndex = normalTexIndex
         self.texUScale = texUScale
         self.texVScale = texVScale
+        self.texUOffset = texUOffset
+        self.texVOffset = texVOffset
+        self.bumpTexTransform = bumpTexTransform
+        self.alphaTexTransform = alphaTexTransform
+        self.normalTexTransform = normalTexTransform
+        self.transmittanceTexTransform = transmittanceTexTransform
+        self.texMappingType = texMappingType
+        self.texMappingPad0 = 0
+        self.texMappingPad1 = 0
+        self.texMappingPad2 = 0
+        self.textureFromRender = textureFromRender
+        self.planarS = planarS
+        self.planarT = planarT
         self.texScaleR = texScaleR
         self.texScaleG = texScaleG
         self.texScaleB = texScaleB
@@ -380,8 +404,6 @@ public struct GPU_Material {
         self.alphaWrapMode = alphaWrapMode
         self.normalWrapMode = normalWrapMode
         self.transmittanceWrapMode = transmittanceWrapMode
-        self.padding0 = 0
-        self.padding1 = 0
         self.padding2 = 0
     }
 }

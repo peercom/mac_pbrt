@@ -6,7 +6,7 @@ using namespace metal;
 
 // Verify struct sizes match between Metal and Swift
 static_assert(sizeof(GPU_Intersection) == 64, "GPU_Intersection size mismatch");
-static_assert(sizeof(GPU_Material) == 192, "GPU_Material size mismatch");
+static_assert(sizeof(GPU_Material) == 368, "GPU_Material size mismatch");
 
 inline float4 sample_texture_wrap(texture2d<float> tex, float2 uv, int wrapMode) {
     constexpr sampler repeatSampler(coord::normalized, filter::linear, address::repeat);
@@ -35,12 +35,57 @@ inline float4 sample_texture_wrap(texture2d<float> tex, float2 uv, int wrapMode)
     return tex.sample(repeatSampler, uv);
 }
 
+inline float3 sample_environment_map_nearest(texture2d<float> envMap, float2 uv) {
+    constexpr sampler envSampler(coord::normalized, filter::nearest, address::clamp_to_edge);
+    return envMap.sample(envSampler, uv).xyz;
+}
+
+inline float2 spherical_texture_uv(float3 p) {
+    float len2 = dot(p, p);
+    if (len2 <= 1e-20f) return float2(0.0f);
+    float3 v = normalize(p);
+    float theta = acos(clamp(v.z, -1.0f, 1.0f));
+    float phi = atan2(v.y, v.x);
+    if (phi < 0.0f) phi += 2.0f * M_PI_F;
+    return float2(theta / M_PI_F, phi / (2.0f * M_PI_F));
+}
+
+inline float2 cylindrical_texture_uv(float3 p) {
+    float s = (M_PI_F + atan2(p.y, p.x)) / (2.0f * M_PI_F);
+    return float2(s, p.z);
+}
+
+inline float2 material_texture_uv(GPU_Material mat, float2 uv, float3 pRender) {
+    if (mat.texMappingType == 1) {
+        float3 pTex = (mat.textureFromRender * float4(pRender, 1.0f)).xyz;
+        return spherical_texture_uv(pTex);
+    }
+    if (mat.texMappingType == 2) {
+        float3 pTex = (mat.textureFromRender * float4(pRender, 1.0f)).xyz;
+        return cylindrical_texture_uv(pTex);
+    }
+    if (mat.texMappingType == 3) {
+        float3 pTex = (mat.textureFromRender * float4(pRender, 1.0f)).xyz;
+        return float2(dot(pTex, mat.planarS.xyz) + mat.planarS.w,
+                      dot(pTex, mat.planarT.xyz) + mat.planarT.w);
+    }
+    return uv * float2(mat.texUScale, mat.texVScale) + float2(mat.texUOffset, mat.texVOffset);
+}
+
+inline float2 material_texture_uv(GPU_Material mat, float2 uv) {
+    return uv * float2(mat.texUScale, mat.texVScale) + float2(mat.texUOffset, mat.texVOffset);
+}
+
+inline float2 texture_uv_transform(float2 uv, float4 transform) {
+    return uv * transform.xy + transform.zw;
+}
+
 inline float mix_material_amount(GPU_Material mat, float2 uv,
                                  array<texture2d<float>, 127> textures) {
     float amount = mat.roughness.x;
     int amountTexIndex = as_type<int>(mat.sigmaA.x);
     if (amountTexIndex >= 0) {
-        float2 scaledUV = float2(uv.x * mat.texUScale, uv.y * mat.texVScale);
+        float2 scaledUV = material_texture_uv(mat, uv);
         amount = sample_texture_wrap(textures[amountTexIndex], scaledUV, mat.albedoWrapMode).r * mat.texScaleR;
     }
     return clamp(amount, 0.0f, 1.0f);
@@ -51,7 +96,7 @@ inline float mix_material_amount_sppm(GPU_Material mat, float2 uv,
     float amount = mat.roughness.x;
     int amountTexIndex = as_type<int>(mat.sigmaA.x);
     if (amountTexIndex >= 0 && amountTexIndex < 119) {
-        float2 scaledUV = float2(uv.x * mat.texUScale, uv.y * mat.texVScale);
+        float2 scaledUV = material_texture_uv(mat, uv);
         amount = sample_texture_wrap(textures[amountTexIndex], scaledUV, mat.albedoWrapMode).r * mat.texScaleR;
     }
     return clamp(amount, 0.0f, 1.0f);
@@ -1837,8 +1882,6 @@ inline void sample_infinite_light(thread RNG* rng, float3 n, GPU_Light light, te
     if (light.envMapSizeIntegral.z > 0.0f && envMapMarginalCDF && envMapConditionalCDF) {
         int nx = (int)light.envMapSizeIntegral.x;
         int ny = (int)light.envMapSizeIntegral.y;
-        constexpr sampler linearSampler(coord::normalized, filter::linear, address::clamp_to_edge);
-
         if (light.hasPortal && light.portalArea > 0.0f) {
             // One-sample MIS: 50/50 portal vs env map CDF
             float selectU = rand_float(rng);
@@ -1851,8 +1894,7 @@ inline void sample_infinite_light(thread RNG* rng, float3 n, GPU_Light light, te
                 // Env map lookup
                 float3 wl = normalize((light.worldToLight * float4(dir, 0.0f)).xyz);
                 float2 uv = equal_area_sphere_to_square(wl);
-                float4 texel = envMap.sample(linearSampler, uv);
-                Li = texel.xyz * light.color;
+                Li = sample_environment_map_nearest(envMap, uv) * light.color;
 
                 // Portal solid-angle PDF
                 float portalPdf = portal_direction_pdf(hitP, dir, light);
@@ -1876,8 +1918,7 @@ inline void sample_infinite_light(thread RNG* rng, float3 n, GPU_Light light, te
                 float2 uv = sample2D.value;
                 float3 wLight = equal_area_square_to_sphere(uv);
                 L = normalize(light_to_world_dir(light, wLight));
-                float4 texel = envMap.sample(linearSampler, uv);
-                Li = texel.xyz * light.color;
+                Li = sample_environment_map_nearest(envMap, uv) * light.color;
 
                 float envPdf = sample2D.pdf / (4.0f * M_PI_F);
                 float portalPdf = portal_direction_pdf(hitP, L, light);
@@ -1902,8 +1943,7 @@ inline void sample_infinite_light(thread RNG* rng, float3 n, GPU_Light light, te
                 return;
             }
 
-            float4 texel = envMap.sample(linearSampler, uv);
-            Li = texel.xyz * light.color;
+            Li = sample_environment_map_nearest(envMap, uv) * light.color;
         }
     } else {
         // Fallback uniform sphere sampling for infinite lights.
@@ -1920,9 +1960,7 @@ inline void sample_infinite_light(thread RNG* rng, float3 n, GPU_Light light, te
         if (!is_null_texture(envMap)) {
             float3 d = (light.worldToLight * float4(L, 0.0f)).xyz;
             float2 uv = equal_area_sphere_to_square(d);
-            constexpr sampler linearSampler(coord::normalized, filter::linear, address::clamp_to_edge);
-            float4 texel = envMap.sample(linearSampler, uv);
-            Li = texel.xyz * light.color;
+            Li = sample_environment_map_nearest(envMap, uv) * light.color;
         }
     }
     dist = 1e30f;
@@ -1941,8 +1979,6 @@ inline bool sample_infinite_light_emit(thread RNG* rng,
                                        thread float& emitPdf) {
     float3 toEnv;
     float dirPdf = 1.0f / (4.0f * M_PI_F);
-    constexpr sampler linearSampler(coord::normalized, filter::linear, address::clamp_to_edge);
-
     if (light.envMapSizeIntegral.z > 0.0f && envMapMarginalCDF && envMapConditionalCDF && !is_null_texture(envMap)) {
         int nx = (int)light.envMapSizeIntegral.x;
         int ny = (int)light.envMapSizeIntegral.y;
@@ -1952,7 +1988,7 @@ inline bool sample_infinite_light_emit(thread RNG* rng,
         float3 wLight = equal_area_square_to_sphere(uv);
         toEnv = normalize(light_to_world_dir(light, wLight));
         dirPdf = max(sample2D.pdf / (4.0f * M_PI_F), 1e-8f);
-        power = envMap.sample(linearSampler, uv).xyz * light.color;
+        power = sample_environment_map_nearest(envMap, uv) * light.color;
     } else {
         float u1 = rand_float(rng);
         float u2 = rand_float(rng);
@@ -1964,7 +2000,7 @@ inline bool sample_infinite_light_emit(thread RNG* rng,
         if (!is_null_texture(envMap)) {
             float3 localD = normalize((light.worldToLight * float4(toEnv, 0.0f)).xyz);
             float2 uv = equal_area_sphere_to_square(localD);
-            power = envMap.sample(linearSampler, uv).xyz * light.color;
+            power = sample_environment_map_nearest(envMap, uv) * light.color;
         }
     }
 
@@ -1987,7 +2023,6 @@ inline bool sample_infinite_light_emit_uniform(thread RNG* rng,
                                                thread float3& dir,
                                                thread float3& power,
                                                thread float& emitPdf) {
-    constexpr sampler linearSampler(coord::normalized, filter::linear, address::clamp_to_edge);
     float u1 = rand_float(rng);
     float u2 = rand_float(rng);
     float z = 1.0f - 2.0f * u1;
@@ -1999,7 +2034,7 @@ inline bool sample_infinite_light_emit_uniform(thread RNG* rng,
     if (!is_null_texture(envMap)) {
         float3 localD = normalize((light.worldToLight * float4(toEnv, 0.0f)).xyz);
         float2 uv = equal_area_sphere_to_square(localD);
-        power = envMap.sample(linearSampler, uv).xyz * light.color;
+        power = sample_environment_map_nearest(envMap, uv) * light.color;
     }
 
     dir = normalize(-toEnv);
@@ -2826,7 +2861,7 @@ inline bool shadow_ray_unoccluded_alpha(
                     float2 uv2 = uvs[inst.vertexOffset + i2];
                     float b_w = 1.0f - bary.x - bary.y;
                     float2 hitUV = b_w * uv0 + bary.x * uv1 + bary.y * uv2;
-                    float alphaVal = sample_texture_wrap(textures[mat.alphaTexIndex], hitUV, mat.alphaWrapMode).x;
+                    float alphaVal = sample_texture_wrap(textures[mat.alphaTexIndex], texture_uv_transform(hitUV, mat.alphaTexTransform), mat.alphaWrapMode).x;
                     if (alphaVal < 0.5f) continue;
                 }
             }
@@ -2882,7 +2917,7 @@ inline bool sppm_shadow_unoccluded_alpha_glass(
                         float2 uv2 = uvs[inst.vertexOffset + i2];
                         float b_w = 1.0f - bary.x - bary.y;
                         float2 hitUV = b_w * uv0 + bary.x * uv1 + bary.y * uv2;
-                        float alphaVal = sample_texture_wrap(textures[mat.alphaTexIndex], hitUV, mat.alphaWrapMode).x;
+                        float alphaVal = sample_texture_wrap(textures[mat.alphaTexIndex], texture_uv_transform(hitUV, mat.alphaTexTransform), mat.alphaWrapMode).x;
                         if (alphaVal < 0.5f) continue;
                     }
                 }
@@ -3030,7 +3065,7 @@ kernel void intersect_rays(
                     float2 uv2 = uvs[inst.vertexOffset + i2];
                     float b_w = 1.0f - bary.x - bary.y;
                     float2 hitUV = b_w * uv0 + bary.x * uv1 + bary.y * uv2;
-                    float alphaVal = sample_texture_wrap(textures[mat.alphaTexIndex], hitUV, mat.alphaWrapMode).x;
+                    float alphaVal = sample_texture_wrap(textures[mat.alphaTexIndex], texture_uv_transform(hitUV, mat.alphaTexTransform), mat.alphaWrapMode).x;
                     if (alphaVal < 0.5f) {
                         continue; // Skip this intersection — transparent pixel
                     }
@@ -3144,7 +3179,7 @@ kernel void intersect_rays_queued(
                     float2 uv2 = uvs[inst.vertexOffset + i2];
                     float b_w = 1.0f - bary.x - bary.y;
                     float2 hitUV = b_w * uv0 + bary.x * uv1 + bary.y * uv2;
-                    float alphaVal = sample_texture_wrap(textures[mat.alphaTexIndex], hitUV, mat.alphaWrapMode).x;
+                    float alphaVal = sample_texture_wrap(textures[mat.alphaTexIndex], texture_uv_transform(hitUV, mat.alphaTexTransform), mat.alphaWrapMode).x;
                     if (alphaVal < 0.5f) {
                         continue;
                     }
@@ -3217,7 +3252,6 @@ kernel void handle_escaped_rays_queued(
 
     float4 missRadianceLambda = float4(0.0f);
     bool hasInfinite = false;
-    constexpr sampler linearSampler(coord::normalized, filter::linear, address::clamp_to_edge);
     float4 r_u = max(ray.prevRU, float4(0.0f));
     float4 r_l = max(ray.prevRL, float4(0.0f));
 
@@ -3230,8 +3264,7 @@ kernel void handle_escaped_rays_queued(
         if (!is_null_texture(envMap)) {
             float3 d = (light.worldToLight * float4(ray.direction, 0.0f)).xyz;
             float2 uv = equal_area_sphere_to_square(d);
-            float4 texel = envMap.sample(linearSampler, uv);
-            Le = texel.xyz * light.color;
+            Le = sample_environment_map_nearest(envMap, uv) * light.color;
         } else {
             Le = light.color;
         }
@@ -4284,7 +4317,7 @@ kernel void trace_shadow_rays_queued(
                     float2 uv2 = uvs[inst.vertexOffset + i2];
                     float b_w = 1.0f - bary.x - bary.y;
                     float2 hitUV = b_w * uv0 + bary.x * uv1 + bary.y * uv2;
-                    float alphaVal = sample_texture_wrap(textures[mat.alphaTexIndex], hitUV, mat.alphaWrapMode).x;
+                    float alphaVal = sample_texture_wrap(textures[mat.alphaTexIndex], texture_uv_transform(hitUV, mat.alphaTexTransform), mat.alphaWrapMode).x;
                     if (alphaVal < 0.5f) {
                         continue;
                     }
@@ -4345,7 +4378,7 @@ kernel void accumulate_shadow_contributions_queued(
 }
 
 // Bump mapping: perturb shading normal using height-map finite differences
-inline float3 bump_normal(int bumpTexIndex, float bumpScale, int wrapMode,
+inline float3 bump_normal(int bumpTexIndex, float bumpScale, int wrapMode, float4 texTransform,
                           float2 hit_uv,
                           float3 p0, float3 p1, float3 p2,
                           float2 uv0, float2 uv1, float2 uv2,
@@ -4354,9 +4387,10 @@ inline float3 bump_normal(int bumpTexIndex, float bumpScale, int wrapMode,
     float du = 0.0005f;
     float dv = 0.0005f;
 
-    float h0 = sample_texture_wrap(textures[bumpTexIndex], hit_uv, wrapMode).r * bumpScale;
-    float hu = sample_texture_wrap(textures[bumpTexIndex], hit_uv + float2(du, 0.0f), wrapMode).r * bumpScale;
-    float hv = sample_texture_wrap(textures[bumpTexIndex], hit_uv + float2(0.0f, dv), wrapMode).r * bumpScale;
+    float2 uv0Mapped = texture_uv_transform(hit_uv, texTransform);
+    float h0 = sample_texture_wrap(textures[bumpTexIndex], uv0Mapped, wrapMode).r * bumpScale;
+    float hu = sample_texture_wrap(textures[bumpTexIndex], texture_uv_transform(hit_uv + float2(du, 0.0f), texTransform), wrapMode).r * bumpScale;
+    float hv = sample_texture_wrap(textures[bumpTexIndex], texture_uv_transform(hit_uv + float2(0.0f, dv), texTransform), wrapMode).r * bumpScale;
 
     float dhdu = (hu - h0) / du;
     float dhdv = (hv - h0) / dv;
@@ -4431,13 +4465,14 @@ inline void tangent_frame_from_triangle(float2 uv0, float2 uv1, float2 uv2,
 
 inline float3 normal_map_normal(int normalTexIndex,
                                 int wrapMode,
+                                float4 texTransform,
                                 float2 hit_uv,
                                 float3 p0, float3 p1, float3 p2,
                                 float2 uv0, float2 uv1, float2 uv2,
                                 float3 n,
                                 float3 geom_n,
                                 array<texture2d<float>, 127> textures) {
-    float3 encoded = sample_texture_wrap(textures[normalTexIndex], hit_uv, wrapMode).rgb;
+    float3 encoded = sample_texture_wrap(textures[normalTexIndex], texture_uv_transform(hit_uv, texTransform), wrapMode).rgb;
     float3 local = encoded * 2.0f - 1.0f;
     if (length(local) < 1e-5f || isnan(local.x)) return n;
     local = normalize(local);
@@ -4458,15 +4493,15 @@ inline float3 material_shading_normal(GPU_Material mat,
                                       float3 geom_n,
                                       array<texture2d<float>, 127> textures) {
     if (mat.normalTexIndex >= 0) {
-        n = normal_map_normal(mat.normalTexIndex, mat.normalWrapMode, hit_uv, p0, p1, p2, uv0, uv1, uv2, n, geom_n, textures);
+        n = normal_map_normal(mat.normalTexIndex, mat.normalWrapMode, mat.normalTexTransform, hit_uv, p0, p1, p2, uv0, uv1, uv2, n, geom_n, textures);
     }
     if (mat.bumpTexIndex >= 0) {
-        n = bump_normal(mat.bumpTexIndex, mat.bumpScale, mat.bumpWrapMode, hit_uv, p0, p1, p2, uv0, uv1, uv2, n, textures);
+        n = bump_normal(mat.bumpTexIndex, mat.bumpScale, mat.bumpWrapMode, mat.bumpTexTransform, hit_uv, p0, p1, p2, uv0, uv1, uv2, n, textures);
     }
     return n;
 }
 
-inline float3 bump_normal_sppm(int bumpTexIndex, float bumpScale, int wrapMode,
+inline float3 bump_normal_sppm(int bumpTexIndex, float bumpScale, int wrapMode, float4 texTransform,
                                float2 hit_uv,
                                float3 p0, float3 p1, float3 p2,
                                float2 uv0, float2 uv1, float2 uv2,
@@ -4475,9 +4510,9 @@ inline float3 bump_normal_sppm(int bumpTexIndex, float bumpScale, int wrapMode,
     float du = 0.0005f;
     float dv = 0.0005f;
 
-    float h0 = sample_texture_wrap(textures[bumpTexIndex], hit_uv, wrapMode).r * bumpScale;
-    float hu = sample_texture_wrap(textures[bumpTexIndex], hit_uv + float2(du, 0.0f), wrapMode).r * bumpScale;
-    float hv = sample_texture_wrap(textures[bumpTexIndex], hit_uv + float2(0.0f, dv), wrapMode).r * bumpScale;
+    float h0 = sample_texture_wrap(textures[bumpTexIndex], texture_uv_transform(hit_uv, texTransform), wrapMode).r * bumpScale;
+    float hu = sample_texture_wrap(textures[bumpTexIndex], texture_uv_transform(hit_uv + float2(du, 0.0f), texTransform), wrapMode).r * bumpScale;
+    float hv = sample_texture_wrap(textures[bumpTexIndex], texture_uv_transform(hit_uv + float2(0.0f, dv), texTransform), wrapMode).r * bumpScale;
 
     float dhdu = (hu - h0) / du;
     float dhdv = (hv - h0) / dv;
@@ -4513,13 +4548,14 @@ inline float3 bump_normal_sppm(int bumpTexIndex, float bumpScale, int wrapMode,
 
 inline float3 normal_map_normal_sppm(int normalTexIndex,
                                      int wrapMode,
+                                     float4 texTransform,
                                      float2 hit_uv,
                                      float3 p0, float3 p1, float3 p2,
                                      float2 uv0, float2 uv1, float2 uv2,
                                      float3 n,
                                      float3 geom_n,
                                      array<texture2d<float>, 119> textures) {
-    float3 encoded = sample_texture_wrap(textures[normalTexIndex], hit_uv, wrapMode).rgb;
+    float3 encoded = sample_texture_wrap(textures[normalTexIndex], texture_uv_transform(hit_uv, texTransform), wrapMode).rgb;
     float3 local = encoded * 2.0f - 1.0f;
     if (length(local) < 1e-5f || isnan(local.x)) return n;
     local = normalize(local);
@@ -4540,10 +4576,10 @@ inline float3 material_shading_normal_sppm(GPU_Material mat,
                                            float3 geom_n,
                                            array<texture2d<float>, 119> textures) {
     if (mat.normalTexIndex >= 0) {
-        n = normal_map_normal_sppm(mat.normalTexIndex, mat.normalWrapMode, hit_uv, p0, p1, p2, uv0, uv1, uv2, n, geom_n, textures);
+        n = normal_map_normal_sppm(mat.normalTexIndex, mat.normalWrapMode, mat.normalTexTransform, hit_uv, p0, p1, p2, uv0, uv1, uv2, n, geom_n, textures);
     }
     if (mat.bumpTexIndex >= 0) {
-        n = bump_normal_sppm(mat.bumpTexIndex, mat.bumpScale, mat.bumpWrapMode, hit_uv, p0, p1, p2, uv0, uv1, uv2, n, textures);
+        n = bump_normal_sppm(mat.bumpTexIndex, mat.bumpScale, mat.bumpWrapMode, mat.bumpTexTransform, hit_uv, p0, p1, p2, uv0, uv1, uv2, n, textures);
     }
     return n;
 }
@@ -4658,7 +4694,7 @@ kernel void shade_surface_mirror(
 
     float3 albedo = mat.albedo;
     if (mat.albedoTexIndex >= 0) {
-        float2 scaled_uv = hit_uv * float2(mat.texUScale, mat.texVScale);
+        float2 scaled_uv = material_texture_uv(mat, hit_uv, hit.p);
         float4 texColor = sample_texture_wrap(textures[mat.albedoTexIndex], scaled_uv, mat.albedoWrapMode);
         albedo = texColor.rgb * float3(mat.texScaleR, mat.texScaleG, mat.texScaleB);
     }
@@ -4834,7 +4870,7 @@ kernel void shade_surface_glass(
 
     float3 albedo = mat.albedo;
     if (mat.albedoTexIndex >= 0) {
-        float2 scaled_uv = hit_uv * float2(mat.texUScale, mat.texVScale);
+        float2 scaled_uv = material_texture_uv(mat, hit_uv, hit.p);
         float4 texColor = sample_texture_wrap(textures[mat.albedoTexIndex], scaled_uv, mat.albedoWrapMode);
         albedo = texColor.rgb * float3(mat.texScaleR, mat.texScaleG, mat.texScaleB);
     }
@@ -5482,7 +5518,7 @@ kernel void shade_surface_metal(
     
     float3 albedo = mat.albedo;
     if (mat.albedoTexIndex >= 0) {
-        float2 scaled_uv = hit_uv * float2(mat.texUScale, mat.texVScale);
+        float2 scaled_uv = material_texture_uv(mat, hit_uv, hit.p);
         float4 texColor = sample_texture_wrap(textures[mat.albedoTexIndex], scaled_uv, mat.albedoWrapMode);
         albedo = texColor.rgb * float3(mat.texScaleR, mat.texScaleG, mat.texScaleB);
     }
@@ -6903,7 +6939,7 @@ kernel void shade_surface_plastic_coated(
     
     float3 albedo = mat.albedo;
     if (mat.albedoTexIndex >= 0) {
-        float2 scaled_uv = hit_uv * float2(mat.texUScale, mat.texVScale);
+        float2 scaled_uv = material_texture_uv(mat, hit_uv, hit.p);
         float4 texColor = sample_texture_wrap(textures[mat.albedoTexIndex], scaled_uv, mat.albedoWrapMode);
         albedo = texColor.rgb * float3(mat.texScaleR, mat.texScaleG, mat.texScaleB);
     }
@@ -7555,7 +7591,7 @@ kernel void shade_surface_hair(
 
     float3 albedo = mat.albedo;
     if (mat.albedoTexIndex >= 0) {
-        float2 scaled_uv = hit_uv * float2(mat.texUScale, mat.texVScale);
+        float2 scaled_uv = material_texture_uv(mat, hit_uv, hit.p);
         float4 texColor = sample_texture_wrap(textures[mat.albedoTexIndex], scaled_uv, mat.albedoWrapMode);
         albedo = texColor.rgb * float3(mat.texScaleR, mat.texScaleG, mat.texScaleB);
     }
@@ -7965,7 +8001,7 @@ kernel void shade_surface_matte(
 
     float3 albedo = mat.albedo;
     if (mat.albedoTexIndex >= 0) {
-        float2 scaled_uv = hit_uv * float2(mat.texUScale, mat.texVScale);
+        float2 scaled_uv = material_texture_uv(mat, hit_uv, hit.p);
         float4 texColor = sample_texture_wrap(textures[mat.albedoTexIndex], scaled_uv, mat.albedoWrapMode);
         albedo = texColor.rgb * float3(mat.texScaleR, mat.texScaleG, mat.texScaleB);
     }
@@ -7974,7 +8010,7 @@ kernel void shade_surface_matte(
     if (mat.type == 11) {
         int transTexIdx = as_type<int>(mat.roughness.x);
         if (transTexIdx >= 0) {
-            float2 trans_uv = hit_uv * float2(mat.texUScale, mat.texVScale);
+            float2 trans_uv = texture_uv_transform(hit_uv, mat.transmittanceTexTransform);
             float4 transTexColor = sample_texture_wrap(textures[transTexIdx], trans_uv, mat.transmittanceWrapMode);
             mat.k = transTexColor.rgb;
         }
@@ -9377,7 +9413,7 @@ inline float3 sppm_material_albedo_rgb(GPU_Material mat, float2 uv,
                                        array<texture2d<float>, 119> textures) {
     float3 albedo = mat.albedo;
     if (mat.albedoTexIndex >= 0) {
-        float2 scaled_uv = float2(uv.x * mat.texUScale, uv.y * mat.texVScale);
+        float2 scaled_uv = material_texture_uv(mat, uv);
         float4 texColor = sample_texture_wrap(textures[mat.albedoTexIndex], scaled_uv, mat.albedoWrapMode);
         albedo = texColor.rgb * float3(mat.texScaleR, mat.texScaleG, mat.texScaleB);
     }
@@ -9390,7 +9426,7 @@ inline float3 sppm_material_transmission_rgb(GPU_Material mat, float2 uv,
     if (mat.type == 11) {
         int transTexIdx = as_type<int>(mat.roughness.x);
         if (transTexIdx >= 0) {
-            float2 scaled_uv = float2(uv.x * mat.texUScale, uv.y * mat.texVScale);
+            float2 scaled_uv = texture_uv_transform(uv, mat.transmittanceTexTransform);
             float4 texColor = sample_texture_wrap(textures[transTexIdx], scaled_uv, mat.transmittanceWrapMode);
             transmission = clamp(texColor.rgb, float3(0.0f), float3(1.0f));
         }
@@ -10441,7 +10477,7 @@ kernel void sppm_generate_visible_points(
                         float2 uv2 = uvs[inst.vertexOffset + i2];
                         float b_w = 1.0f - bary.x - bary.y;
                         float2 hitUV = b_w * uv0 + bary.x * uv1 + bary.y * uv2;
-                        float alphaVal = sample_texture_wrap(textures[mat.alphaTexIndex], hitUV, mat.alphaWrapMode).x;
+                        float alphaVal = sample_texture_wrap(textures[mat.alphaTexIndex], texture_uv_transform(hitUV, mat.alphaTexTransform), mat.alphaWrapMode).x;
                         if (alphaVal < 0.5f) continue;
                     }
                 }
@@ -10612,11 +10648,10 @@ kernel void sppm_generate_visible_points(
                 for (uint li = 0; li < lightCount; li++) {
                     GPU_Light light = lights[li];
                     if (light.type == 2) { // Infinite/environment light
-                        constexpr sampler envSampler(coord::normalized, filter::linear, address::repeat);
                         float3 d = direction;
                         float3 localD = (light.worldToLight * float4(d, 0.0f)).xyz;
                         float2 envUV = equal_area_sphere_to_square(localD);
-                        float3 envColor = envMap.sample(envSampler, envUV).rgb * light.color;
+                        float3 envColor = sample_environment_map_nearest(envMap, envUV) * light.color;
                         // Convert spectral throughput × env RGB to output space
                         float4 spectralEnv = sample_rgb_illuminant_spectrum_runtime(envColor, wav.lambda, rgb2specData);
                         float4 L_spectral = throughput * spectralEnv;
@@ -11198,7 +11233,7 @@ kernel void bdpt_connect_visible_points(
                         float2 uv2 = uvs[inst.vertexOffset + i2];
                         float b_w = 1.0f - bary.x - bary.y;
                         float2 hitUV = b_w * uv0 + bary.x * uv1 + bary.y * uv2;
-                        float alphaVal = sample_texture_wrap(textures[mat.alphaTexIndex], hitUV, mat.alphaWrapMode).x;
+                        float alphaVal = sample_texture_wrap(textures[mat.alphaTexIndex], texture_uv_transform(hitUV, mat.alphaTexTransform), mat.alphaWrapMode).x;
                         if (alphaVal < 0.5f) continue;
                     }
                 }
@@ -11744,7 +11779,7 @@ kernel void sppm_trace_photons(
                         float2 uv2 = uvs[inst.vertexOffset + i2];
                         float b_w = 1.0f - bary.x - bary.y;
                         float2 hitUV = b_w * uv0 + bary.x * uv1 + bary.y * uv2;
-                        float alphaVal = sample_texture_wrap(textures[mat.alphaTexIndex], hitUV, mat.alphaWrapMode).x;
+                        float alphaVal = sample_texture_wrap(textures[mat.alphaTexIndex], texture_uv_transform(hitUV, mat.alphaTexTransform), mat.alphaWrapMode).x;
                         if (alphaVal < 0.5f) continue;
                     }
                 }

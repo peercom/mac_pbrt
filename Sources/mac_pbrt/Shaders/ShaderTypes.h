@@ -121,6 +121,19 @@ typedef struct {
   int normalTexIndex; // -1 if unused, tangent-space normal map texture
   float texUScale;   // UV scale for albedo texture (default 1.0)
   float texVScale;   // UV scale for albedo texture (default 1.0)
+  float texUOffset;  // UV offset from PBRT udelta/vdelta
+  float texVOffset;
+  simd_float4 bumpTexTransform; // xy: scale, zw: offset
+  simd_float4 alphaTexTransform;
+  simd_float4 normalTexTransform;
+  simd_float4 transmittanceTexTransform;
+  int texMappingType; // 0 uv, 1 spherical, 2 cylindrical, 3 planar
+  int texMappingPad0;
+  int texMappingPad1;
+  int texMappingPad2;
+  simd_float4x4 textureFromRender;
+  simd_float4 planarS; // xyz axis, w offset
+  simd_float4 planarT;
   float texScaleR;   // RGB multiplier from ScaleTexture wrapper (default 1.0)
   float texScaleG;
   float texScaleB;
@@ -129,8 +142,6 @@ typedef struct {
   int alphaWrapMode;
   int normalWrapMode;
   int transmittanceWrapMode;
-  int padding0;
-  int padding1;
   int padding2;
 } GPU_Material;
 

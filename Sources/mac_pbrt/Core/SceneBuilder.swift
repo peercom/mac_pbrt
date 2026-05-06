@@ -136,6 +136,31 @@ public class SceneBuilder {
         }
     }
 
+    private func textureMapping2D(from params: [String: Any]) -> TextureMapping2D {
+        let mapping = (params["mapping"] as? String)?.lowercased() ?? "uv"
+        switch mapping {
+        case "uv":
+            let uscale = (params["uscale"] as? Float) ?? 1.0
+            let vscale = (params["vscale"] as? Float) ?? 1.0
+            let udelta = (params["udelta"] as? Float) ?? 0.0
+            let vdelta = (params["vdelta"] as? Float) ?? 0.0
+            return UVMapping2D(su: uscale, sv: vscale, du: udelta, dv: vdelta)
+        case "spherical":
+            return SphericalMapping2D(textureFromRender: state.graphicsState.currentTransform.inverse())
+        case "cylindrical":
+            return CylindricalMapping2D(textureFromRender: state.graphicsState.currentTransform.inverse())
+        case "planar":
+            let v1 = (params["v1"] as? Vector3f) ?? Vector3f(1, 0, 0)
+            let v2 = (params["v2"] as? Vector3f) ?? Vector3f(0, 1, 0)
+            let udelta = (params["udelta"] as? Float) ?? 0.0
+            let vdelta = (params["vdelta"] as? Float) ?? 0.0
+            return PlanarMapping2D(textureFromRender: state.graphicsState.currentTransform.inverse(), vs: v1, vt: v2, ds: udelta, dt: vdelta)
+        default:
+            print("Warning: Unknown 2D texture mapping '\(mapping)'; using uv")
+            return UVMapping2D()
+        }
+    }
+
     private func inferredAlphaTexture(from tex: Texture<Spectrumf>) -> Texture<Float>? {
         if let imageTex = tex as? ImageTexture<Spectrumf> {
             guard imageHasMeaningfulAlpha(at: imageTex.filename) else {
@@ -1016,9 +1041,7 @@ public class SceneBuilder {
     }
     
     private func makeSpectrumTexture(texClass: String, params: [String: Any]) -> Texture<Spectrumf> {
-        let uscale = (params["uscale"] as? Float) ?? 1.0
-        let vscale = (params["vscale"] as? Float) ?? 1.0
-        let mapping = UVMapping2D(su: uscale, sv: vscale)
+        let mapping = textureMapping2D(from: params)
         let wrapMode = imageWrapMode(from: params)
         if texClass == "imagemap" {
             if let filename = params["filename"] as? String {
@@ -1096,9 +1119,7 @@ public class SceneBuilder {
     }
     
     private func makeFloatTexture(texClass: String, params: [String: Any]) -> Texture<Float> {
-        let uscale = (params["uscale"] as? Float) ?? 1.0
-        let vscale = (params["vscale"] as? Float) ?? 1.0
-        let mapping = UVMapping2D(su: uscale, sv: vscale)
+        let mapping = textureMapping2D(from: params)
         let wrapMode = imageWrapMode(from: params)
         if texClass == "imagemap" {
             if let filename = params["filename"] as? String {

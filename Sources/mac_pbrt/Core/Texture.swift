@@ -23,6 +23,68 @@ public class UVMapping2D: TextureMapping2D {
     }
 }
 
+public class SphericalMapping2D: TextureMapping2D {
+    public let textureFromRender: Transform
+
+    public init(textureFromRender: Transform) {
+        self.textureFromRender = textureFromRender
+    }
+
+    public func map(si: SurfaceInteraction) -> (s: Float, t: Float, dsdx: Float, dsdy: Float, dtdx: Float, dtdy: Float) {
+        let pt = textureFromRender.apply(si.base.p)
+        let v = (pt - Point3f(0, 0, 0)).normalized()
+        let theta = acos(max(-1.0, min(1.0, v.z)))
+        var phi = atan2(v.y, v.x)
+        if phi < 0 { phi += 2.0 * Pi }
+        return (theta * InvPi, phi * Inv2Pi, 0, 0, 0, 0)
+    }
+}
+
+public class CylindricalMapping2D: TextureMapping2D {
+    public let textureFromRender: Transform
+
+    public init(textureFromRender: Transform) {
+        self.textureFromRender = textureFromRender
+    }
+
+    public func map(si: SurfaceInteraction) -> (s: Float, t: Float, dsdx: Float, dsdy: Float, dtdx: Float, dtdy: Float) {
+        let pt = textureFromRender.apply(si.base.p)
+        let s = (Pi + atan2(pt.y, pt.x)) * Inv2Pi
+        return (s, pt.z, 0, 0, 0, 0)
+    }
+}
+
+public class PlanarMapping2D: TextureMapping2D {
+    public let textureFromRender: Transform
+    public let vs: Vector3f
+    public let vt: Vector3f
+    public let ds: Float
+    public let dt: Float
+
+    public init(textureFromRender: Transform, vs: Vector3f = Vector3f(1, 0, 0), vt: Vector3f = Vector3f(0, 1, 0), ds: Float = 0, dt: Float = 0) {
+        self.textureFromRender = textureFromRender
+        self.vs = vs
+        self.vt = vt
+        self.ds = ds
+        self.dt = dt
+    }
+
+    public func map(si: SurfaceInteraction) -> (s: Float, t: Float, dsdx: Float, dsdy: Float, dtdx: Float, dtdy: Float) {
+        let pt = textureFromRender.apply(si.base.p)
+        let vec = Vector3f(pt.x, pt.y, pt.z)
+        let dpdu = textureFromRender.apply(si.dpdu)
+        let dpdv = textureFromRender.apply(si.dpdv)
+        return (
+            ds + vec.dot(vs),
+            dt + vec.dot(vt),
+            vs.dot(dpdu),
+            vs.dot(dpdv),
+            vt.dot(dpdu),
+            vt.dot(dpdv)
+        )
+    }
+}
+
 open class Texture<T> {
     public init() {}
     open func evaluate(si: SurfaceInteraction) -> T {

@@ -976,8 +976,41 @@ public class WavefrontIntegrator: Integrator {
         var index: Int32
         var uScale: Float = 1.0
         var vScale: Float = 1.0
+        var uOffset: Float = 0.0
+        var vOffset: Float = 0.0
         var rgbScale: simd_float3 = simd_float3(1, 1, 1)
         var wrapMode: Int32 = 0
+        var mappingType: Int32 = 0
+        var textureFromRender = matrix_identity_float4x4
+        var planarS = simd_float4(1, 0, 0, 0)
+        var planarT = simd_float4(0, 1, 0, 0)
+    }
+
+    private func gpuTextureTransform(_ info: GPUTextureResult) -> simd_float4 {
+        simd_float4(info.uScale, info.vScale, info.uOffset, info.vOffset)
+    }
+
+    private func applyGPUMapping(_ mapping: TextureMapping2D, to result: inout GPUTextureResult, textureDescription: String) {
+        if let uvMap = mapping as? UVMapping2D {
+            result.mappingType = 0
+            result.uScale = uvMap.su
+            result.vScale = uvMap.sv
+            result.uOffset = uvMap.du
+            result.vOffset = uvMap.dv
+        } else if let spherical = mapping as? SphericalMapping2D {
+            result.mappingType = 1
+            result.textureFromRender = spherical.textureFromRender.m.toSIMD4x4()
+        } else if let cylindrical = mapping as? CylindricalMapping2D {
+            result.mappingType = 2
+            result.textureFromRender = cylindrical.textureFromRender.m.toSIMD4x4()
+        } else if let planar = mapping as? PlanarMapping2D {
+            result.mappingType = 3
+            result.textureFromRender = planar.textureFromRender.m.toSIMD4x4()
+            result.planarS = simd_float4(planar.vs.x, planar.vs.y, planar.vs.z, planar.ds)
+            result.planarT = simd_float4(planar.vt.x, planar.vt.y, planar.vt.z, planar.dt)
+        } else {
+            print("  [GPU TEX] Unsupported 2D mapping \(type(of: mapping)) for \(textureDescription); using raw UVs")
+        }
     }
 
     private func gpuWrapMode<T>(for tex: Texture<T>) -> Int32 {
@@ -1011,9 +1044,8 @@ public class WavefrontIntegrator: Integrator {
         } else if let scaleTex = tex as? ScaleTexture<Spectrumf>, let img = scaleTex.tex as? ImageTexture<Spectrumf> {
             imgTex = img
         }
-        if let img = imgTex, let uvMap = img.mapping as? UVMapping2D {
-            result.uScale = uvMap.su
-            result.vScale = uvMap.sv
+        if let img = imgTex {
+            applyGPUMapping(img.mapping, to: &result, textureDescription: img.filename)
         }
         result.wrapMode = gpuWrapMode(for: tex)
 
@@ -1025,8 +1057,8 @@ public class WavefrontIntegrator: Integrator {
         }
 
         // Debug: log non-default scales
-        if result.uScale != 1.0 || result.vScale != 1.0 {
-            print("  [GPU TEX] UV scale: (\(result.uScale), \(result.vScale)) for tex type \(type(of: tex))")
+        if result.mappingType != 0 || result.uScale != 1.0 || result.vScale != 1.0 || result.uOffset != 0.0 || result.vOffset != 0.0 {
+            print("  [GPU TEX] mapping=\(result.mappingType) UV transform: scale=(\(result.uScale), \(result.vScale)) offset=(\(result.uOffset), \(result.vOffset)) for tex type \(type(of: tex))")
         }
         if result.rgbScale != simd_float3(1, 1, 1) {
             print("  [GPU TEX] RGB scale: \(result.rgbScale) for tex type \(type(of: tex))")
@@ -1045,9 +1077,8 @@ public class WavefrontIntegrator: Integrator {
         } else if let scaleTex = tex as? ScaleTexture<Float>, let img = scaleTex.tex as? ImageTexture<Float> {
             imgTex = img
         }
-        if let img = imgTex, let uvMap = img.mapping as? UVMapping2D {
-            result.uScale = uvMap.su
-            result.vScale = uvMap.sv
+        if let img = imgTex {
+            applyGPUMapping(img.mapping, to: &result, textureDescription: img.filename)
         }
         result.wrapMode = gpuWrapMode(for: tex)
 
@@ -1378,7 +1409,17 @@ public class WavefrontIntegrator: Integrator {
         var bumpScale: Float = 1.0
         var texUScale: Float = 1.0
         var texVScale: Float = 1.0
+        var texUOffset: Float = 0.0
+        var texVOffset: Float = 0.0
         var texScaleRGB = simd_float3(1, 1, 1)
+        var bumpTexTransform = simd_float4(1, 1, 0, 0)
+        var alphaTexTransform = simd_float4(1, 1, 0, 0)
+        var normalTexTransform = simd_float4(1, 1, 0, 0)
+        var transmittanceTexTransform = simd_float4(1, 1, 0, 0)
+        var texMappingType: Int32 = 0
+        var textureFromRender = matrix_identity_float4x4
+        var planarS = simd_float4(1, 0, 0, 0)
+        var planarT = simd_float4(0, 1, 0, 0)
         var albedoWrapMode: Int32 = 0
         var bumpWrapMode: Int32 = 0
         var alphaWrapMode: Int32 = 0
@@ -1388,6 +1429,7 @@ public class WavefrontIntegrator: Integrator {
         if let dispTex = mat.displacement {
             let bumpTexInfo = loadGPUFloatTextureWithInfo(tex: dispTex, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
             bumpTexIndex = bumpTexInfo.index
+            bumpTexTransform = gpuTextureTransform(bumpTexInfo)
             bumpWrapMode = bumpTexInfo.wrapMode
             // Extract scale from ScaleTexture<Float> wrapper (e.g. floor-bump scale=-0.05)
             if let scaleTex = dispTex as? ScaleTexture<Float> {
@@ -1399,11 +1441,13 @@ public class WavefrontIntegrator: Integrator {
         if let alphaTex = mat.alphaTexture {
             let alphaTexInfo = loadGPUFloatTextureWithInfo(tex: alphaTex, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
             alphaTexIdx = alphaTexInfo.index
+            alphaTexTransform = gpuTextureTransform(alphaTexInfo)
             alphaWrapMode = alphaTexInfo.wrapMode
         }
         if let normalTex = MaterialNormalMapStore.texture(for: mat) {
             let normalTexInfo = loadGPUTextureWithInfo(tex: normalTex, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
             normalTexIndex = normalTexInfo.index
+            normalTexTransform = gpuTextureTransform(normalTexInfo)
             normalWrapMode = normalTexInfo.wrapMode
             print("  [GPU] Normal map texture index: \(normalTexIndex)")
         }
@@ -1427,6 +1471,14 @@ public class WavefrontIntegrator: Integrator {
                 normalTexIndex: normalTexIndex,
                 texUScale: amountTexInfo.uScale,
                 texVScale: amountTexInfo.vScale,
+                texUOffset: amountTexInfo.uOffset,
+                texVOffset: amountTexInfo.vOffset,
+                bumpTexTransform: bumpTexTransform,
+                alphaTexTransform: alphaTexTransform,
+                normalTexTransform: normalTexTransform,
+                 transmittanceTexTransform: transmittanceTexTransform,
+                    texMappingType: texMappingType, textureFromRender: textureFromRender,
+                    planarS: planarS, planarT: planarT,
                 texScaleR: amountTexInfo.rgbScale.x,
                 albedoWrapMode: amountTexInfo.wrapMode,
                 bumpWrapMode: bumpWrapMode,
@@ -1440,12 +1492,12 @@ public class WavefrontIntegrator: Integrator {
             type = 0
             albedoColor = evaluateOrDefault(matte.kd, si: dummySI)
             let texInfo = loadGPUTextureWithInfo(tex: matte.kd, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
-            albedoTexIndex = texInfo.index; texUScale = texInfo.uScale; texVScale = texInfo.vScale; texScaleRGB = texInfo.rgbScale; albedoWrapMode = texInfo.wrapMode
+            albedoTexIndex = texInfo.index; texUScale = texInfo.uScale; texVScale = texInfo.vScale; texUOffset = texInfo.uOffset; texVOffset = texInfo.vOffset; texScaleRGB = texInfo.rgbScale; albedoWrapMode = texInfo.wrapMode; texMappingType = texInfo.mappingType; textureFromRender = texInfo.textureFromRender; planarS = texInfo.planarS; planarT = texInfo.planarT
         } else if let plastic = mat as? PlasticMaterial {
             type = 4
             albedoColor = evaluateOrDefault(plastic.kd, si: dummySI)
             let texInfo = loadGPUTextureWithInfo(tex: plastic.kd, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
-            albedoTexIndex = texInfo.index; texUScale = texInfo.uScale; texVScale = texInfo.vScale; texScaleRGB = texInfo.rgbScale; albedoWrapMode = texInfo.wrapMode
+            albedoTexIndex = texInfo.index; texUScale = texInfo.uScale; texVScale = texInfo.vScale; texUOffset = texInfo.uOffset; texVOffset = texInfo.vOffset; texScaleRGB = texInfo.rgbScale; albedoWrapMode = texInfo.wrapMode; texMappingType = texInfo.mappingType; textureFromRender = texInfo.textureFromRender; planarS = texInfo.planarS; planarT = texInfo.planarT
             var r = evaluateFloatOrDefault(plastic.roughness, si: dummySI, defaultValue: 0.1)
             r = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: r)
             roughness = simd_float2(r, r)
@@ -1454,7 +1506,7 @@ public class WavefrontIntegrator: Integrator {
             type = 7
             albedoColor = evaluateOrDefault(coatedDiffuse.reflectance, si: dummySI)
             let texInfo = loadGPUTextureWithInfo(tex: coatedDiffuse.reflectance, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
-            albedoTexIndex = texInfo.index; texUScale = texInfo.uScale; texVScale = texInfo.vScale; texScaleRGB = texInfo.rgbScale; albedoWrapMode = texInfo.wrapMode
+            albedoTexIndex = texInfo.index; texUScale = texInfo.uScale; texVScale = texInfo.vScale; texUOffset = texInfo.uOffset; texVOffset = texInfo.vOffset; texScaleRGB = texInfo.rgbScale; albedoWrapMode = texInfo.wrapMode; texMappingType = texInfo.mappingType; textureFromRender = texInfo.textureFromRender; planarS = texInfo.planarS; planarT = texInfo.planarT
             var ur = evaluateFloatOrDefault(coatedDiffuse.uRoughness, si: dummySI, defaultValue: 0.1)
             var vr = evaluateFloatOrDefault(coatedDiffuse.vRoughness, si: dummySI, defaultValue: 0.1)
             if coatedDiffuse.remapRoughness {
@@ -1477,7 +1529,11 @@ public class WavefrontIntegrator: Integrator {
                     sigmaA: coatAlb, betaM: coatThickness, betaN: coatG,
                     hairEta: coatMaxDepth, alpha: coatSamples,
                     bumpTexIndex: bumpTexIndex, bumpScale: bumpScale, alphaTexIndex: alphaTexIdx, normalTexIndex: normalTexIndex,
-                    texUScale: texUScale, texVScale: texVScale,
+                    texUScale: texUScale, texVScale: texVScale, texUOffset: texUOffset, texVOffset: texVOffset,
+                    bumpTexTransform: bumpTexTransform, alphaTexTransform: alphaTexTransform,
+                    normalTexTransform: normalTexTransform,  transmittanceTexTransform: transmittanceTexTransform,
+                    texMappingType: texMappingType, textureFromRender: textureFromRender,
+                    planarS: planarS, planarT: planarT,
                     texScaleR: texScaleRGB.x, texScaleG: texScaleRGB.y, texScaleB: texScaleRGB.z,
                     albedoWrapMode: albedoWrapMode, bumpWrapMode: bumpWrapMode,
                     alphaWrapMode: alphaWrapMode, normalWrapMode: normalWrapMode))
@@ -1516,7 +1572,11 @@ public class WavefrontIntegrator: Integrator {
                     sigmaA: ccAlb, betaM: ccThick, betaN: ccG,
                     hairEta: ccMD, alpha: ccNS,
                     bumpTexIndex: bumpTexIndex, bumpScale: bumpScale, alphaTexIndex: alphaTexIdx, normalTexIndex: normalTexIndex,
-                    texUScale: texUScale, texVScale: texVScale,
+                    texUScale: texUScale, texVScale: texVScale, texUOffset: texUOffset, texVOffset: texVOffset,
+                    bumpTexTransform: bumpTexTransform, alphaTexTransform: alphaTexTransform,
+                    normalTexTransform: normalTexTransform,  transmittanceTexTransform: transmittanceTexTransform,
+                    texMappingType: texMappingType, textureFromRender: textureFromRender,
+                    planarS: planarS, planarT: planarT,
                     texScaleR: texScaleRGB.x, texScaleG: texScaleRGB.y, texScaleB: texScaleRGB.z,
                     albedoWrapMode: albedoWrapMode, bumpWrapMode: bumpWrapMode,
                     alphaWrapMode: alphaWrapMode, normalWrapMode: normalWrapMode))
@@ -1528,7 +1588,7 @@ public class WavefrontIntegrator: Integrator {
             type = 2
             albedoColor = evaluateOrDefault(glass.kt, si: dummySI)
             let glassTexInfo = loadGPUTextureWithInfo(tex: glass.kt, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
-            albedoTexIndex = glassTexInfo.index; texUScale = glassTexInfo.uScale; texVScale = glassTexInfo.vScale; texScaleRGB = glassTexInfo.rgbScale; albedoWrapMode = glassTexInfo.wrapMode
+            albedoTexIndex = glassTexInfo.index; texUScale = glassTexInfo.uScale; texVScale = glassTexInfo.vScale; texUOffset = glassTexInfo.uOffset; texVOffset = glassTexInfo.vOffset; texScaleRGB = glassTexInfo.rgbScale; albedoWrapMode = glassTexInfo.wrapMode; texMappingType = glassTexInfo.mappingType; textureFromRender = glassTexInfo.textureFromRender; planarS = glassTexInfo.planarS; planarT = glassTexInfo.planarT
             k = evaluateOrDefault(glass.kr, si: dummySI)
             var ur = evaluateFloatOrDefault(glass.uRoughness, si: dummySI, defaultValue: 0.0)
             var vr = evaluateFloatOrDefault(glass.vRoughness, si: dummySI, defaultValue: 0.0)
@@ -1617,13 +1677,13 @@ public class WavefrontIntegrator: Integrator {
             let bn = max(Float(0.01), min(Float(1.0), evaluateFloatOrDefault(hair.betaN, si: dummySI, defaultValue: 0.3)))
             let a = evaluateFloatOrDefault(hair.alpha, si: dummySI, defaultValue: 2.0)
             let e = evaluateFloatOrDefault(hair.eta, si: dummySI, defaultValue: 1.55)
-            gpuMaterials.append(GPU_Material(albedo: simd_float3(0,0,0), type: type, albedoTexIndex: -1, roughness: .zero, eta: .zero, k: .zero, emission: emission, sigmaA: sigA, betaM: bm, betaN: bn, hairEta: e, alpha: a, bumpTexIndex: bumpTexIndex, bumpScale: bumpScale, alphaTexIndex: alphaTexIdx, normalTexIndex: normalTexIndex, bumpWrapMode: bumpWrapMode, alphaWrapMode: alphaWrapMode, normalWrapMode: normalWrapMode))
+            gpuMaterials.append(GPU_Material(albedo: simd_float3(0,0,0), type: type, albedoTexIndex: -1, roughness: .zero, eta: .zero, k: .zero, emission: emission, sigmaA: sigA, betaM: bm, betaN: bn, hairEta: e, alpha: a, bumpTexIndex: bumpTexIndex, bumpScale: bumpScale, alphaTexIndex: alphaTexIdx, normalTexIndex: normalTexIndex, bumpTexTransform: bumpTexTransform, alphaTexTransform: alphaTexTransform, normalTexTransform: normalTexTransform, transmittanceTexTransform: transmittanceTexTransform, bumpWrapMode: bumpWrapMode, alphaWrapMode: alphaWrapMode, normalWrapMode: normalWrapMode))
             appendedMaterial = true
         } else if let sss = mat as? SubsurfaceMaterial {
             type = 10
             let reflColor = evaluateOrDefault(sss.reflectance, si: dummySI)
             let sssTexInfo = loadGPUTextureWithInfo(tex: sss.reflectance, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
-            albedoTexIndex = sssTexInfo.index; texUScale = sssTexInfo.uScale; texVScale = sssTexInfo.vScale; texScaleRGB = sssTexInfo.rgbScale; albedoWrapMode = sssTexInfo.wrapMode
+            albedoTexIndex = sssTexInfo.index; texUScale = sssTexInfo.uScale; texVScale = sssTexInfo.vScale; texUOffset = sssTexInfo.uOffset; texVOffset = sssTexInfo.vOffset; texScaleRGB = sssTexInfo.rgbScale; albedoWrapMode = sssTexInfo.wrapMode; texMappingType = sssTexInfo.mappingType; textureFromRender = sssTexInfo.textureFromRender; planarS = sssTexInfo.planarS; planarT = sssTexInfo.planarT
             let mfpColor = evaluateOrDefault(sss.mfp, si: dummySI) * sss.scale
             let etaVal = evaluateFloatOrDefault(sss.eta, si: dummySI, defaultValue: 1.33)
             let transportAlbedo = computeTransportAlbedo(reflectance: reflColor, mfp: mfpColor, eta: etaVal)
@@ -1648,7 +1708,11 @@ public class WavefrontIntegrator: Integrator {
                     sigmaA: transportAlbedo, betaM: meanMfp, betaN: 0,
                     hairEta: Float(scatteringDepth), alpha: Float(scatteringSamples),
                     bumpTexIndex: bumpTexIndex, bumpScale: bumpScale, alphaTexIndex: alphaTexIdx, normalTexIndex: normalTexIndex,
-                    texUScale: texUScale, texVScale: texVScale,
+                    texUScale: texUScale, texVScale: texVScale, texUOffset: texUOffset, texVOffset: texVOffset,
+                    bumpTexTransform: bumpTexTransform, alphaTexTransform: alphaTexTransform,
+                    normalTexTransform: normalTexTransform,  transmittanceTexTransform: transmittanceTexTransform,
+                    texMappingType: texMappingType, textureFromRender: textureFromRender,
+                    planarS: planarS, planarT: planarT,
                     texScaleR: texScaleRGB.x, texScaleG: texScaleRGB.y, texScaleB: texScaleRGB.z,
                     albedoWrapMode: albedoWrapMode, bumpWrapMode: bumpWrapMode,
                     alphaWrapMode: alphaWrapMode, normalWrapMode: normalWrapMode))
@@ -1658,10 +1722,11 @@ public class WavefrontIntegrator: Integrator {
             let scaleVal = evaluateFloatOrDefault(dt.scale, si: dummySI, defaultValue: 1.0)
             albedoColor = evaluateOrDefault(dt.reflectance, si: dummySI) * scaleVal
             let dtTexInfo = loadGPUTextureWithInfo(tex: dt.reflectance, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
-            albedoTexIndex = dtTexInfo.index; texUScale = dtTexInfo.uScale; texVScale = dtTexInfo.vScale; texScaleRGB = dtTexInfo.rgbScale; albedoWrapMode = dtTexInfo.wrapMode
+            albedoTexIndex = dtTexInfo.index; texUScale = dtTexInfo.uScale; texVScale = dtTexInfo.vScale; texUOffset = dtTexInfo.uOffset; texVOffset = dtTexInfo.vOffset; texScaleRGB = dtTexInfo.rgbScale; albedoWrapMode = dtTexInfo.wrapMode; texMappingType = dtTexInfo.mappingType; textureFromRender = dtTexInfo.textureFromRender; planarS = dtTexInfo.planarS; planarT = dtTexInfo.planarT
             k = evaluateOrDefault(dt.transmittance, si: dummySI) * scaleVal
             let transTexInfo = loadGPUTextureWithInfo(tex: dt.transmittance, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
             roughness = simd_float2(Float(bitPattern: UInt32(bitPattern: transTexInfo.index)), 0)
+            transmittanceTexTransform = gpuTextureTransform(transTexInfo)
             transmittanceWrapMode = transTexInfo.wrapMode
         } else if let measured = mat as? MeasuredMaterial {
             type = 12
@@ -1670,16 +1735,16 @@ public class WavefrontIntegrator: Integrator {
             albedoTexIndex = Int32(brdfIdx)
             albedoColor = simd_float3(0.5, 0.5, 0.5) // placeholder
         } else {
-            gpuMaterials.append(GPU_Material(albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex, roughness: roughness, eta: eta, k: k, emission: emission, sigmaA: sigmaA, bumpTexIndex: bumpTexIndex, bumpScale: bumpScale, alphaTexIndex: alphaTexIdx, normalTexIndex: normalTexIndex, texUScale: texUScale, texVScale: texVScale, texScaleR: texScaleRGB.x, texScaleG: texScaleRGB.y, texScaleB: texScaleRGB.z, albedoWrapMode: albedoWrapMode, bumpWrapMode: bumpWrapMode, alphaWrapMode: alphaWrapMode, normalWrapMode: normalWrapMode, transmittanceWrapMode: transmittanceWrapMode))
+            gpuMaterials.append(GPU_Material(albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex, roughness: roughness, eta: eta, k: k, emission: emission, sigmaA: sigmaA, bumpTexIndex: bumpTexIndex, bumpScale: bumpScale, alphaTexIndex: alphaTexIdx, normalTexIndex: normalTexIndex, texUScale: texUScale, texVScale: texVScale, texUOffset: texUOffset, texVOffset: texVOffset, bumpTexTransform: bumpTexTransform, alphaTexTransform: alphaTexTransform, normalTexTransform: normalTexTransform, transmittanceTexTransform: transmittanceTexTransform, texMappingType: texMappingType, textureFromRender: textureFromRender, planarS: planarS, planarT: planarT, texScaleR: texScaleRGB.x, texScaleG: texScaleRGB.y, texScaleB: texScaleRGB.z, albedoWrapMode: albedoWrapMode, bumpWrapMode: bumpWrapMode, alphaWrapMode: alphaWrapMode, normalWrapMode: normalWrapMode, transmittanceWrapMode: transmittanceWrapMode))
             appendedMaterial = true
         }
 
         if !appendedMaterial {
-            gpuMaterials.append(GPU_Material(albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex, roughness: roughness, eta: eta, k: k, emission: emission, sigmaA: sigmaA, bumpTexIndex: bumpTexIndex, bumpScale: bumpScale, alphaTexIndex: alphaTexIdx, normalTexIndex: normalTexIndex, texUScale: texUScale, texVScale: texVScale, texScaleR: texScaleRGB.x, texScaleG: texScaleRGB.y, texScaleB: texScaleRGB.z, albedoWrapMode: albedoWrapMode, bumpWrapMode: bumpWrapMode, alphaWrapMode: alphaWrapMode, normalWrapMode: normalWrapMode, transmittanceWrapMode: transmittanceWrapMode))
+            gpuMaterials.append(GPU_Material(albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex, roughness: roughness, eta: eta, k: k, emission: emission, sigmaA: sigmaA, bumpTexIndex: bumpTexIndex, bumpScale: bumpScale, alphaTexIndex: alphaTexIdx, normalTexIndex: normalTexIndex, texUScale: texUScale, texVScale: texVScale, texUOffset: texUOffset, texVOffset: texVOffset, bumpTexTransform: bumpTexTransform, alphaTexTransform: alphaTexTransform, normalTexTransform: normalTexTransform, transmittanceTexTransform: transmittanceTexTransform, texMappingType: texMappingType, textureFromRender: textureFromRender, planarS: planarS, planarT: planarT, texScaleR: texScaleRGB.x, texScaleG: texScaleRGB.y, texScaleB: texScaleRGB.z, albedoWrapMode: albedoWrapMode, bumpWrapMode: bumpWrapMode, alphaWrapMode: alphaWrapMode, normalWrapMode: normalWrapMode, transmittanceWrapMode: transmittanceWrapMode))
         }
         // Debug: log non-default material texture params
-        if bumpScale != 1.0 || texUScale != 1.0 || texVScale != 1.0 || texScaleRGB != simd_float3(1, 1, 1) {
-            print("  [GPU MAT] mat[\(matIdx)] type=\(type) bumpScale=\(bumpScale) uvScale=(\(texUScale),\(texVScale)) texScale=\(texScaleRGB)")
+        if bumpScale != 1.0 || texUScale != 1.0 || texVScale != 1.0 || texUOffset != 0.0 || texVOffset != 0.0 || texScaleRGB != simd_float3(1, 1, 1) {
+            print("  [GPU MAT] mat[\(matIdx)] type=\(type) bumpScale=\(bumpScale) uvTransform=(\(texUScale),\(texVScale),\(texUOffset),\(texVOffset)) texScale=\(texScaleRGB)")
         }
         return matIdx
     }
