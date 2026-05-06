@@ -1898,6 +1898,48 @@ public class WavefrontIntegrator: Integrator {
         }
     }
 
+    private func transformScaleForCurveWidth(_ transform: Transform) -> Float {
+        let sx = transform.apply(Vector3f(1, 0, 0)).length
+        let sy = transform.apply(Vector3f(0, 1, 0)).length
+        let sz = transform.apply(Vector3f(0, 0, 1)).length
+        return max(sx, max(sy, sz))
+    }
+
+    private func makeCurveAnalyticShape(_ curve: Curve, instanceTransform: Transform) -> (shape: GPU_AnalyticShape, bounds: Bounds3f) {
+        let curveToWorld = instanceTransform * curve.objectToWorld
+        let p0 = curveToWorld.apply(curve.p[0])
+        let p1 = curveToWorld.apply(curve.p[1])
+        let p2 = curveToWorld.apply(curve.p[2])
+        let p3 = curveToWorld.apply(curve.p[3])
+        let widthScale = transformScaleForCurveWidth(curveToWorld)
+        let width0 = (curve.width.first ?? 0.05) * widthScale
+        let width1 = (curve.width.count > 1 ? curve.width.last! : (curve.width.first ?? 0.05)) * widthScale
+        let maxWidth = max(width0, width1)
+
+        var bounds = Bounds3f(p0)
+        bounds = bounds.union(p1).union(p2).union(p3)
+        let pad = Vector3f(maxWidth, maxWidth, maxWidth)
+        bounds.pMin = bounds.pMin - pad
+        bounds.pMax = bounds.pMax + pad
+
+        let controlPoints = simd_float4x3(columns: (
+            p0.toSIMD3(),
+            p1.toSIMD3(),
+            p2.toSIMD3(),
+            p3.toSIMD3()
+        ))
+
+        return (GPU_AnalyticShape(radius: width0,
+                                  zMin: width1,
+                                  zMax: 0,
+                                  phiMax: 0,
+                                  objectToWorld: controlPoints,
+                                  worldToObject: matrix_identity_float4x4.toSIMD4x3(),
+                                  type: 3,
+                                  reverseOrientation: curve.reverseOrientation != curve.transformSwapsHandedness),
+                bounds)
+    }
+
     private func flushCurveBatch(_ batch: inout [GeometricPrimitive],
                                  key: inout CurveBatchKey?,
                                  allVertices: inout [Point3f],
@@ -1914,53 +1956,23 @@ public class WavefrontIntegrator: Integrator {
                                  instanceTransform: Transform) {
         guard !batch.isEmpty else { return }
 
-        var batchVertices: [Point3f] = []
-        var batchNormals: [Normal3f] = []
-        var batchUVs: [(u: Float, v: Float)] = []
-        var batchIndices: [Int] = []
-        batchVertices.reserveCapacity(batch.count * 36)
-        batchNormals.reserveCapacity(batch.count * 36)
-        batchUVs.reserveCapacity(batch.count * 36)
-        batchIndices.reserveCapacity(batch.count * 96)
-
+        let analyticBase = UInt32(gpuAnalyticShapes.count)
+        var bounds: [Bounds3f] = []
+        bounds.reserveCapacity(batch.count)
         for geo in batch {
-            let mesh = geo.shape.tesselate()
-            let localOffset = batchVertices.count
-            batchVertices.append(contentsOf: mesh.p)
-            if let normals = mesh.n {
-                batchNormals.append(contentsOf: normals)
-            } else {
-                batchNormals.append(contentsOf: [Normal3f](repeating: Normal3f(0, 1, 0), count: mesh.p.count))
-            }
-            if let uvs = mesh.uv {
-                batchUVs.append(contentsOf: uvs)
-            } else {
-                batchUVs.append(contentsOf: [(u: Float, v: Float)](repeating: (0, 0), count: mesh.p.count))
-            }
-            batchIndices.append(contentsOf: mesh.vertexIndices.map { $0 + localOffset })
+            guard let curve = geo.shape as? Curve else { continue }
+            let curveData = makeCurveAnalyticShape(curve, instanceTransform: instanceTransform)
+            gpuAnalyticShapes.append(curveData.shape)
+            bounds.append(curveData.bounds)
         }
 
-        let mesh = TriangleMesh(nTriangles: batchIndices.count / 3,
-                                nVertices: batchVertices.count,
-                                vertexIndices: batchIndices,
-                                p: batchVertices,
-                                n: batchNormals,
-                                uv: batchUVs,
-                                reverseOrientation: false)
-        guard let buildResult = asBuilder.buildPrimitiveAccelerationStructure(mesh: mesh) else {
+        guard let buildResult = asBuilder.buildBoundingBoxAccelerationStructure(bounds: bounds) else {
             batch.removeAll(keepingCapacity: true)
             key = nil
             return
         }
 
-        primitiveGeometryBuffers.append((vBuf: buildResult.vBuf, iBuf: buildResult.iBuf))
-
-        let vOffset = UInt32(allVertices.count)
-        let iOffset = UInt32(allIndices.count)
-        allVertices.append(contentsOf: mesh.p)
-        allNormals.append(contentsOf: batchNormals)
-        allIndices.append(contentsOf: mesh.vertexIndices.map { UInt32($0) })
-        allUVs.append(contentsOf: batchUVs.map { simd_float2($0.u, $0.v) })
+        primitiveGeometryBuffers.append((vBuf: buildResult.boundsBuf, iBuf: buildResult.boundsBuf))
 
         var matIdx: Int32 = -1
         if let mat = batch.first?.material {
@@ -1970,10 +1982,10 @@ public class WavefrontIntegrator: Integrator {
         let insideMediumIndex = mediumNameToSlot[batch.first?.insideMedium ?? ""] ?? -1
         let outsideMediumIndex = mediumNameToSlot[batch.first?.outsideMedium ?? ""] ?? -1
         instances.append((accel: buildResult.accel,
-                          transform: instanceTransform,
-                          vertexOffset: vOffset,
-                          indexOffset: iOffset,
-                          indexCount: UInt32(mesh.vertexIndices.count),
+                          transform: Transform(),
+                          vertexOffset: 0x8000_0000 | analyticBase,
+                          indexOffset: 0,
+                          indexCount: 0,
                           materialIndex: matIdx,
                           insideMediumIndex: insideMediumIndex,
                           outsideMediumIndex: outsideMediumIndex,
@@ -1981,7 +1993,8 @@ public class WavefrontIntegrator: Integrator {
                           areaLightImage: nil))
 
         if batch.count >= 1000 {
-            print("[CurveBatch] Batched \(batch.count) curves into \(mesh.nTriangles) triangles.")
+            let curveBytes = batch.count * MemoryLayout<GPU_AnalyticShape>.stride
+            print("[CurveBatch] Batched \(batch.count) native curves (~\(String(format: "%.2f", Double(curveBytes) / 1_048_576.0)) MB metadata).")
         }
         batch.removeAll(keepingCapacity: true)
         key = nil
@@ -2556,6 +2569,7 @@ public class WavefrontIntegrator: Integrator {
             print("[Texture] Optimization: max size=\(maxTexStr)")
 
             var prototypeCache: [ObjectIdentifier: [PrototypeInstanceEntry]] = [:]
+            gpuAnalyticShapes.removeAll(keepingCapacity: true)
             collectPrimitives(primitive: scene.aggregate, allVertices: &allVertices, allNormals: &allNormals, allIndices: &allIndices, allUVs: &allUVs, gpuMaterials: &gpuMaterials, materialMap: &materialMap, mediumNameToSlot: mediumNameToSlot, textures: &gatheredTextures, textureMap: &textureMap, textureLoader: textureLoader, instances: &gatheredInstances, prototypeCache: &prototypeCache)
             
             let vMB = Double(allVertices.count * MemoryLayout<Point3f>.stride) / 1_048_576.0
@@ -2851,13 +2865,25 @@ public class WavefrontIntegrator: Integrator {
                             print("[WavefrontIntegrator] Reusing cached HDR Environment Map texture.")
                         } else {
                             let res = imageLight.resolution
+                            let pixelCount = Int(res.x) * Int(res.y)
                             let texDesc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: Int(res.x), height: Int(res.y), mipmapped: false)
                             texDesc.usage = [.shaderRead]
                             texDesc.storageMode = .managed
 
-                            if let tex = context.device.makeTexture(descriptor: texDesc) {
+                            if imageLight.imagePixels.count < pixelCount {
+                                do {
+                                    let url = URL(fileURLWithPath: imageLight.filename)
+                                    let options: [MTKTextureLoader.Option: Any] = [
+                                        .generateMipmaps: false,
+                                        .origin: MTKTextureLoader.Origin.bottomLeft
+                                    ]
+                                    self.environmentMap = try textureLoader.newTexture(URL: url, options: options)
+                                    print("[WavefrontIntegrator] Reloaded HDR Environment Map from file: \(imageLight.filename)")
+                                } catch {
+                                    print("[WavefrontIntegrator] Warning: Failed to reload HDR Environment Map \(imageLight.filename): \(error)")
+                                }
+                            } else if let tex = context.device.makeTexture(descriptor: texDesc) {
                                 var maxLum: Float = 0.0
-                                let pixelCount = Int(res.x) * Int(res.y)
                                 var float16Data = [UInt16](repeating: 0, count: pixelCount * 4)
                                 for y in 0..<Int(res.y) {
                                     for x in 0..<Int(res.x) {
@@ -2927,14 +2953,14 @@ public class WavefrontIntegrator: Integrator {
                     if let imageLight = envLight as? ImageInfiniteLight {
                         lightL = imageLight.L.toSIMD3()
                         
-                        let dist = imageLight.distribution
+                        let dist = imageLight.gpuDistribution
                         let marginalBytes = dist.pMarginal.cdf.count * MemoryLayout<Float>.stride
                         self.envMapMarginalCDF = context.device.makeBuffer(bytes: dist.pMarginal.cdf, length: marginalBytes, options: .storageModeManaged)
 
                         let condBytes = dist.flatConditionalCDF.count * MemoryLayout<Float>.stride
                         self.envMapConditionalCDF = context.device.makeBuffer(bytes: dist.flatConditionalCDF, length: condBytes, options: .storageModeManaged)
 
-                        let compDist = imageLight.compensatedDistribution
+                        let compDist = imageLight.gpuCompensatedDistribution
                         let compMarginalBytes = compDist.pMarginal.cdf.count * MemoryLayout<Float>.stride
                         self.envMapCompensatedMarginalCDF = context.device.makeBuffer(bytes: compDist.pMarginal.cdf, length: compMarginalBytes, options: .storageModeManaged)
 

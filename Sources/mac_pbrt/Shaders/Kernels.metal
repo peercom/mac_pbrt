@@ -2113,7 +2113,8 @@ inline void sample_area_light(thread RNG* rng,
     }
     
     L = toLight / dist;
-    float cosThetaLight = max(0.0f, dot(nLight, -L));
+    float rawCosThetaLight = dot(nLight, -L);
+    float cosThetaLight = light.twoSided ? abs(rawCosThetaLight) : max(0.0f, rawCosThetaLight);
     
     // Uniform area sampling: pA = 1/area, convert through geometry term.
     if (cosThetaLight > 0.0f) {
@@ -2669,6 +2670,7 @@ inline bool solve_quadratic(float A, float B, float C, thread float& t0, thread 
 
 inline bool analytic_intersection_eval(raytracing::ray ray,
                                        uint userID,
+                                       uint primitiveID,
                                        device GPU_InstanceData* instanceData,
                                        device GPU_AnalyticShape* analyticShapes,
                                        uint numAnalyticShapes,
@@ -2681,7 +2683,7 @@ inline bool analytic_intersection_eval(raytracing::ray ray,
     uint vOffset = inst.vertexOffset;
     if ((vOffset & 0x80000000) == 0) return false; // Not an analytic shape
     
-    uint shapeIndex = vOffset & 0x7FFFFFFF;
+    uint shapeIndex = (vOffset & 0x7FFFFFFF) + primitiveID;
     if (shapeIndex >= numAnalyticShapes) return false;
     
     device GPU_AnalyticShape& shape = analyticShapes[shapeIndex];
@@ -2816,13 +2818,95 @@ inline bool analytic_intersection_eval(raytracing::ray ray,
         float R = sqrt(dist2);
         float v = (radius - R) / (radius - innerRadius);
         uv = float2(u, v);
+    } else if (shape.type == 3) {
+        // --- CUBIC CURVE ---
+        // Native curve records store world-space Bezier control points in
+        // objectToWorld[0..3], with width0/width1 in radius/zMin.
+        float3 cp0 = shape.objectToWorld[0];
+        float3 cp1 = shape.objectToWorld[1];
+        float3 cp2 = shape.objectToWorld[2];
+        float3 cp3 = shape.objectToWorld[3];
+        float width0 = max(shape.radius, 1e-8f);
+        float width1 = max(shape.zMin, 1e-8f);
+
+        float bestT = maxDistance;
+        float bestU = 0.0f;
+        float3 bestCenter = float3(0.0f);
+        float3 bestTangent = float3(0.0f, 1.0f, 0.0f);
+        constexpr int curveSegments = 12;
+
+        float3 prevP = cp0;
+        for (int i = 0; i < curveSegments; ++i) {
+            float u0 = float(i) / float(curveSegments);
+            float u1 = float(i + 1) / float(curveSegments);
+            float omt = 1.0f - u1;
+            float3 nextP = omt * omt * omt * cp0 +
+                           3.0f * omt * omt * u1 * cp1 +
+                           3.0f * omt * u1 * u1 * cp2 +
+                           u1 * u1 * u1 * cp3;
+            float3 seg = nextP - prevP;
+            float segLen2 = dot(seg, seg);
+            if (segLen2 <= 1e-14f) {
+                prevP = nextP;
+                continue;
+            }
+
+            float3 d1 = ray.direction;
+            float3 r0 = ray.origin - prevP;
+            float a = max(dot(d1, d1), 1e-8f);
+            float b = dot(d1, seg);
+            float c = dot(d1, r0);
+            float e = segLen2;
+            float f = dot(seg, r0);
+            float denom = a * e - b * b;
+            float segU = 0.0f;
+            if (abs(denom) > 1e-10f) {
+                segU = clamp((a * f - b * c) / denom, 0.0f, 1.0f);
+            }
+
+            float3 center = prevP + seg * segU;
+            float tRay = dot(center - ray.origin, d1) / a;
+            if (tRay > minDistance && tRay < bestT) {
+                float curveU = mix(u0, u1, segU);
+                float radius = 0.5f * mix(width0, width1, curveU);
+                float3 pRay = ray.origin + d1 * tRay;
+                float3 delta = pRay - center;
+                if (dot(delta, delta) <= radius * radius) {
+                    bestT = tRay;
+                    bestU = curveU;
+                    bestCenter = center;
+                    bestTangent = normalize(seg);
+                }
+            }
+            prevP = nextP;
+        }
+
+        if (bestT >= maxDistance) return false;
+        tHit = bestT;
+        float3 pHitWorld = ray.origin + ray.direction * bestT;
+        float3 radial = pHitWorld - bestCenter;
+        if (dot(radial, radial) <= 1e-14f) {
+            float3 helper = abs(bestTangent.y) < 0.99f ? float3(0.0f, 1.0f, 0.0f) : float3(1.0f, 0.0f, 0.0f);
+            radial = normalize(cross(bestTangent, helper));
+        } else {
+            radial = normalize(radial);
+        }
+        float3 helper = abs(bestTangent.y) < 0.99f ? float3(0.0f, 1.0f, 0.0f) : float3(1.0f, 0.0f, 0.0f);
+        float3 refNormal = normalize(cross(bestTangent, helper));
+        float h = clamp(dot(radial, refNormal), -1.0f, 1.0f);
+        localN = radial;
+        uv = float2(bestU, 0.5f * (h + 1.0f));
     }
     
     if (tHit > minDistance && tHit < maxDistance) {
         tHitOut = tHit;
         uvOut = uv;
-        float3x3 w2o3x3 = float3x3(shape.worldToObject[0].xyz, shape.worldToObject[1].xyz, shape.worldToObject[2].xyz);
-        localNOut = normalize(transpose(w2o3x3) * localN);
+        if (shape.type == 3) {
+            localNOut = normalize(localN);
+        } else {
+            float3x3 w2o3x3 = float3x3(shape.worldToObject[0].xyz, shape.worldToObject[1].xyz, shape.worldToObject[2].xyz);
+            localNOut = normalize(transpose(w2o3x3) * localN);
+        }
         if (shape.reverseOrientation) localNOut = -localNOut;
         return true;
     }
@@ -2926,7 +3010,7 @@ inline bool sppm_shadow_unoccluded_alpha_glass(
                 float tHit;
                 float2 uv;
                 float3 localN;
-                if (analytic_intersection_eval(shadowRay, q.get_candidate_instance_id(), instanceData, analyticShapes, numAnalyticShapes,
+                if (analytic_intersection_eval(shadowRay, q.get_candidate_instance_id(), q.get_candidate_primitive_id(), instanceData, analyticShapes, numAnalyticShapes,
                                                q.get_ray_min_distance(), q.get_committed_distance(), tHit, uv, localN)) {
                     q.commit_bounding_box_intersection(tHit);
                 }
@@ -3078,7 +3162,7 @@ kernel void intersect_rays(
             float tHit;
             float2 uv;
             float3 localN;
-            if (analytic_intersection_eval(ray, q.get_candidate_instance_id(), instanceData, analyticShapes, numAnalyticShapes, minD, maxD, tHit, uv, localN)) {
+            if (analytic_intersection_eval(ray, q.get_candidate_instance_id(), q.get_candidate_primitive_id(), instanceData, analyticShapes, numAnalyticShapes, minD, maxD, tHit, uv, localN)) {
                 bestAnalyticT = tHit;
                 bestAnalyticUV = uv;
                 bestAnalyticN = localN;
@@ -3192,7 +3276,7 @@ kernel void intersect_rays_queued(
             float tHit;
             float2 uv;
             float3 localN;
-            if (analytic_intersection_eval(ray, q.get_candidate_instance_id(), instanceData, analyticShapes, numAnalyticShapes, minD, maxD, tHit, uv, localN)) {
+            if (analytic_intersection_eval(ray, q.get_candidate_instance_id(), q.get_candidate_primitive_id(), instanceData, analyticShapes, numAnalyticShapes, minD, maxD, tHit, uv, localN)) {
                 bestAnalyticT = tHit;
                 bestAnalyticUV = uv;
                 bestAnalyticN = localN;
@@ -4332,7 +4416,7 @@ kernel void trace_shadow_rays_queued(
             float tHit;
             float2 uv;
             float3 localN;
-            if (analytic_intersection_eval(shadowRay, q.get_candidate_instance_id(), instanceData, analyticShapes, numAnalyticShapes, minD, maxD, tHit, uv, localN)) {
+            if (analytic_intersection_eval(shadowRay, q.get_candidate_instance_id(), q.get_candidate_primitive_id(), instanceData, analyticShapes, numAnalyticShapes, minD, maxD, tHit, uv, localN)) {
                 blocked = true;
                 break;
             }
@@ -9654,11 +9738,18 @@ inline bool is_diffuse_material(int matType) {
 inline bool is_diffuse_material_sppm(GPU_Material mat) {
     if (mat.type == 0 || mat.type == 4 || mat.type == 6 || mat.type == 7
         || mat.type == 10 || mat.type == 11 || mat.type == 12) return true;
-    // Rough conductors/coated conductors are diffuse-like for SPPM
-    if (mat.type == 3 || mat.type == 8) {
-        return max(mat.roughness.x, mat.roughness.y) >= 0.01f;
-    }
     return false;
+}
+
+inline bool is_connectible_material_sppm(GPU_Material mat) {
+    return !is_specular_material_sppm(mat);
+}
+
+inline bool should_store_visible_point_sppm(GPU_Material mat, uint depth, uint effectiveMaxDepth) {
+    // PBRT SPPM stores visible points at diffuse vertices, or at a glossy/non-specular
+    // endpoint only when the camera path reaches maxDepth.
+    return is_diffuse_material_sppm(mat) ||
+           (is_connectible_material_sppm(mat) && depth + 1u >= effectiveMaxDepth);
 }
 
 // Sample a BSDF direction for photon scattering.
@@ -10492,7 +10583,7 @@ kernel void sppm_generate_visible_points(
                 float tHit;
                 float2 uv;
                 float3 localN;
-                if (analytic_intersection_eval(ray, q.get_candidate_instance_id(), instanceData, analyticShapes, numAnalyticShapes, ray.min_distance, q.get_committed_distance(), tHit, uv, localN)) {
+                if (analytic_intersection_eval(ray, q.get_candidate_instance_id(), q.get_candidate_primitive_id(), instanceData, analyticShapes, numAnalyticShapes, ray.min_distance, q.get_committed_distance(), tHit, uv, localN)) {
                     bestAnalyticUV = uv;
                     bestAnalyticN = localN;
                     q.commit_bounding_box_intersection(tHit);
@@ -10801,7 +10892,7 @@ kernel void sppm_generate_visible_points(
         }
 
         // Check if diffuse-like — store visible point
-        if (is_diffuse_material_sppm(mat)) {
+        if (should_store_visible_point_sppm(mat, depth, effectiveMaxDepth)) {
             // Build local frame
             float3 wo_world = -direction;
             float3 tangent, bitangent;
@@ -11248,7 +11339,7 @@ kernel void bdpt_connect_visible_points(
                 float tHit;
                 float2 uv;
                 float3 localN;
-                if (analytic_intersection_eval(ray, q.get_candidate_instance_id(), instanceData, analyticShapes, numAnalyticShapes, ray.min_distance, q.get_committed_distance(), tHit, uv, localN)) {
+                if (analytic_intersection_eval(ray, q.get_candidate_instance_id(), q.get_candidate_primitive_id(), instanceData, analyticShapes, numAnalyticShapes, ray.min_distance, q.get_committed_distance(), tHit, uv, localN)) {
                     bestAnalyticUV = uv;
                     bestAnalyticN = localN;
                     q.commit_bounding_box_intersection(tHit);
@@ -11410,7 +11501,7 @@ kernel void bdpt_connect_visible_points(
 
         GPU_Material mat;
         resolve_mix_material_sppm(matIdx, pixelIndex, iterationIndex + depth * 65537, hitUV, materials, textures, mat);
-        bool lightVertexConnectible = is_diffuse_material_sppm(mat);
+        bool lightVertexConnectible = is_connectible_material_sppm(mat);
         uint lightEdges = depth + 1u;
         bool withinBDPTDepth = (lightEdges + cameraEdges <= maxDepth);
         if (lightVertexConnectible && withinBDPTDepth) {
@@ -11686,10 +11777,25 @@ kernel void sppm_trace_photons(
             photonOrigin = b0 * tri.p0 + b1 * tri.p1 + (1.0f - b0 - b1) * tri.p2;
             // Normal
             float3 triN = normalize(cross(tri.p1 - tri.p0, tri.p2 - tri.p0));
+            // PBRT DiffuseAreaLight::SampleLe samples both hemispheres for two-sided
+            // emitters and halves pdfDir. Mirror that here so SPPM photon power is not
+            // biased to the geometric front side.
+            bool twoSided = (tri.twoSidedFlag > 0.5f) || light.twoSided;
+            float sideSign = 1.0f;
+            float uDir = u3;
+            if (twoSided) {
+                if (uDir < 0.5f) {
+                    uDir = min(uDir * 2.0f, 0.99999994f);
+                } else {
+                    uDir = min((uDir - 0.5f) * 2.0f, 0.99999994f);
+                    sideSign = -1.0f;
+                }
+            }
             // Cosine-weighted hemisphere direction
-            float r = sqrt(u3);
+            float r = sqrt(uDir);
             float phiAngle = 2.0f * M_PI_F * u4;
-            float3 localDir = float3(r * cos(phiAngle), r * sin(phiAngle), sqrt(max(0.0f, 1.0f - u3)));
+            float3 localDir = float3(r * cos(phiAngle), r * sin(phiAngle),
+                                      sideSign * sqrt(max(0.0f, 1.0f - uDir)));
             float3 tangent, bitangent;
             if (abs(triN.x) > 0.9f) {
                 tangent = normalize(cross(float3(0, 1, 0), triN));
@@ -11698,13 +11804,13 @@ kernel void sppm_trace_photons(
             }
             bitangent = cross(triN, tangent);
             photonDir = localDir.x * tangent + localDir.y * bitangent + localDir.z * triN;
-            photonOrigin += triN * 1e-4f;
+            photonOrigin += triN * sideSign * 1e-4f;
             // Le = emission (raw radiance). Cosine-weighted sampling: pdfDir = cosθ/π,
             // AbsCosTheta = cosθ → these cancel. pdfPos = triPdf / area.
             // beta = emission / (pChoice * triPdf/area * cosθ/π) * cosθ
             //      = emission * area * π / (pChoice * triPdf)
             photonPower = tri.emission;
-            emitPdf = triPdf / (tri.area * M_PI_F);
+            emitPdf = triPdf / (tri.area * M_PI_F * (twoSided ? 2.0f : 1.0f));
             break;
         }
         default: {
@@ -11794,7 +11900,7 @@ kernel void sppm_trace_photons(
                 float tHit;
                 float2 uv;
                 float3 localN;
-                if (analytic_intersection_eval(ray, q.get_candidate_instance_id(), instanceData, analyticShapes, numAnalyticShapes, ray.min_distance, q.get_committed_distance(), tHit, uv, localN)) {
+                if (analytic_intersection_eval(ray, q.get_candidate_instance_id(), q.get_candidate_primitive_id(), instanceData, analyticShapes, numAnalyticShapes, ray.min_distance, q.get_committed_distance(), tHit, uv, localN)) {
                     bestAnalyticUV = uv;
                     bestAnalyticN = localN;
                     q.commit_bounding_box_intersection(tHit);
@@ -12067,7 +12173,7 @@ kernel void sppm_trace_photons(
         // At non-specular surfaces, contribute to nearby visible points
         // Skip depth 0 (direct lighting) — handled by camera pass NEE to avoid double-counting
         // Single cell lookup — VPs already inserted into all relevant cells by build kernel
-        if (depth > 0 && is_diffuse_material_sppm(mat)) {
+        if (depth > 0) {
             int3 gridPos = sppm_to_grid(hitP, gridMin, invCellSize);
             uint cell = sppm_hash(gridPos, gridSize);
             int nodeIdx = atomic_load_explicit((device atomic_int*)&hashGrid[cell].head, memory_order_relaxed);
@@ -12130,6 +12236,8 @@ kernel void sppm_trace_photons(
             mat, wo_local, hitUV, pLambda, rgb2specData, measuredBRDFData, f_over_pdf, pdf, isSpec, &rng, textures);
         if (pdf < 1e-8f) break;
 
+        float4 betaBeforeScatter = beta;
+
         // Update photon power
         beta *= f_over_pdf;
 
@@ -12149,12 +12257,15 @@ kernel void sppm_trace_photons(
             }
         }
 
-        // Russian roulette
-        if (depth >= 3) {
-            float maxBeta = max(max(beta.x, beta.y), max(beta.z, beta.w));
-            float pSurvive = clamp(maxBeta * photonEtaScale, 0.05f, 1.0f);
-            if (rand_float(&rng) > pSurvive) break;
-            beta /= pSurvive;
+        // Match PBRT SPPM photon roulette: compare the new throughput to the
+        // previous one and only rescale when the sampled BSDF reduced it.
+        float oldMaxBeta = max(max(betaBeforeScatter.x, betaBeforeScatter.y),
+                               max(betaBeforeScatter.z, betaBeforeScatter.w));
+        float newMaxBeta = max(max(beta.x, beta.y), max(beta.z, beta.w));
+        if (oldMaxBeta > 1e-8f) {
+            float qTerminate = max(0.0f, 1.0f - newMaxBeta / oldMaxBeta);
+            if (rand_float(&rng) < qTerminate) break;
+            beta /= max(1.0f - qTerminate, 1e-8f);
         }
 
         // Sanity check

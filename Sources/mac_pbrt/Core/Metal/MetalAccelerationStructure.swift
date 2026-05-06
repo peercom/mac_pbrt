@@ -54,18 +54,25 @@ public class MetalAccelerationStructureBuilder {
     }
 
     public func buildAnalyticAccelerationStructure(bounds: Bounds3f) -> (accel: MTLAccelerationStructure, boundsBuf: MTLBuffer)? {
+        buildBoundingBoxAccelerationStructure(bounds: [bounds])
+    }
+
+    public func buildBoundingBoxAccelerationStructure(bounds: [Bounds3f]) -> (accel: MTLAccelerationStructure, boundsBuf: MTLBuffer)? {
+        guard !bounds.isEmpty else { return nil }
+
         // 1. Create Bounding Box Buffer
-        let boundsArray = [
-            MTLAxisAlignedBoundingBox(min: MTLPackedFloat3Make(bounds.pMin.x, bounds.pMin.y, bounds.pMin.z),
-                                      max: MTLPackedFloat3Make(bounds.pMax.x, bounds.pMax.y, bounds.pMax.z))
-        ]
+        let boundsArray = bounds.map { b in
+            MTLAxisAlignedBoundingBox(min: MTLPackedFloat3Make(b.pMin.x, b.pMin.y, b.pMin.z),
+                                      max: MTLPackedFloat3Make(b.pMax.x, b.pMax.y, b.pMax.z))
+        }
         
-        let boundsBuffer = device.makeBuffer(bytes: boundsArray, length: MemoryLayout<MTLAxisAlignedBoundingBox>.stride, options: .storageModeShared)!
+        let boundsBuffer = device.makeBuffer(bytes: boundsArray, length: boundsArray.count * MemoryLayout<MTLAxisAlignedBoundingBox>.stride, options: .storageModeShared)!
         
         // 2. Setup Bounding Box Descriptor
         let geometryDescriptor = MTLAccelerationStructureBoundingBoxGeometryDescriptor()
         geometryDescriptor.boundingBoxBuffer = boundsBuffer
-        geometryDescriptor.boundingBoxCount = 1
+        geometryDescriptor.boundingBoxStride = MemoryLayout<MTLAxisAlignedBoundingBox>.stride
+        geometryDescriptor.boundingBoxCount = boundsArray.count
         
         // 3. Setup AS Descriptor
         let accelDescriptor = MTLPrimitiveAccelerationStructureDescriptor()

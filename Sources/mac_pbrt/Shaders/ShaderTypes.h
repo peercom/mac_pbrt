@@ -165,7 +165,7 @@ typedef struct {
   float phiMax;
   simd_float4x3 objectToWorld;
   simd_float4x3 worldToObject;
-  int type; // 0 = Sphere, 1 = Cylinder, 2 = Disk
+  int type; // 0 = Sphere, 1 = Cylinder, 2 = Disk, 3 = Cubic curve
   int reverseOrientation;
   int pad0;
   int pad1;
