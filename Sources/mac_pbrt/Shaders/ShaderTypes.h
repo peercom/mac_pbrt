@@ -259,8 +259,8 @@ typedef struct {
     int materialIndex;
     int valid;
     simd_float2 uv;
-    simd_float4 tau;        // accumulated spectral flux on the shared SPPM wavelength packet
-    float phi_x;            // new spectral flux this iteration (separate floats for atomic addressability)
+    simd_float4 tau;        // accumulated output RGB photon flux; w is unused
+    float phi_x;            // new output RGB photon flux this iteration (separate floats for atomic addressability)
     float phi_y;
     float phi_z;
     float phi_w;

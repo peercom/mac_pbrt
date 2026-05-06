@@ -1476,9 +1476,11 @@ public class WavefrontIntegrator: Integrator {
                 bumpTexTransform: bumpTexTransform,
                 alphaTexTransform: alphaTexTransform,
                 normalTexTransform: normalTexTransform,
-                 transmittanceTexTransform: transmittanceTexTransform,
-                    texMappingType: texMappingType, textureFromRender: textureFromRender,
-                    planarS: planarS, planarT: planarT,
+                transmittanceTexTransform: transmittanceTexTransform,
+                texMappingType: 0,
+                textureFromRender: matrix_identity_float4x4,
+                planarS: simd_float4(1, 0, 0, 0),
+                planarT: simd_float4(0, 1, 0, 0),
                 texScaleR: amountTexInfo.rgbScale.x,
                 albedoWrapMode: amountTexInfo.wrapMode,
                 bumpWrapMode: bumpWrapMode,
@@ -2808,7 +2810,8 @@ public class WavefrontIntegrator: Integrator {
                 var cumulative: Float = 0
                 for tri in gpuEmissiveTriangles {
                     let avgEmission = max(0, (tri.emission.x + tri.emission.y + tri.emission.z) / 3.0)
-                    let power = max(0, tri.area) * avgEmission
+                    let sideFactor: Float = tri.twoSidedFlag > 0.5 ? 2.0 : 1.0
+                    let power = sideFactor * max(0, tri.area) * avgEmission
                     cumulative += max(1e-8, power)
                     cdf.append(cumulative)
                 }
@@ -3148,9 +3151,10 @@ public class WavefrontIntegrator: Integrator {
                         w = solidAngleApprox * avg
                         l.cosTheta_o = cosTheta
                         l.cosTheta_e = cosTheta
-                    case 6: // DiffuseAreaLight::Phi ~ pi * area * Le
+                    case 6: // DiffuseAreaLight::Phi ~ pi * (twoSided ? 2 : 1) * area * Le
                         let area = max(1e-6, l.coneAngles.x)
-                        w = pi * area * avg
+                        let sideFactor: Float = l.twoSided ? 2.0 : 1.0
+                        w = sideFactor * pi * area * avg
                         l.cosTheta_o = 0.0
                         l.cosTheta_e = 0.0
                     default:

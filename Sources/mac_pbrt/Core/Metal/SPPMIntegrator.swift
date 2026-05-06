@@ -720,8 +720,7 @@ public class SPPMIntegrator: Integrator {
                         // Surface VP: disk area = pi*r^2. Volumetric VP: sphere volume = (4/3)*pi*r^3
                         let kernelSize = isVolumetric ? (4.0 / 3.0) * Float.pi * r * r * r : Float.pi * r * r
                         let denom = kernelSize * max(Float(totalPhotonsEmitted), 1.0)
-                        let spectral = (tau / denom) * vpPtr[idx].throughput
-                        photon = spectralPacketToOutputRGB(spectral, wavelengths: vpPtr[idx].lambda, rgb2specData: rgb2specData)
+                        photon = simd_float3(tau.x, tau.y, tau.z) / denom
                     }
                     let combined = direct + photon
                     let L = Spectrumf(values: [combined.x, combined.y, combined.z, 1.0])
@@ -755,8 +754,7 @@ public class SPPMIntegrator: Integrator {
                         let isVol = vpPtr[i].mediumIndex >= 0
                         let ks = isVol ? (4.0 / 3.0) * Float.pi * r * r * r : Float.pi * r * r
                         let denom = ks * max(Float(totalPhotonsEmitted), 1.0)
-                        let spectral = (tau / denom) * vpPtr[i].throughput
-                        sumPhoton += spectralPacketToOutputRGB(spectral, wavelengths: vpPtr[i].lambda, rgb2specData: rgb2specData)
+                        sumPhoton += simd_float3(tau.x, tau.y, tau.z) / denom
                     }
                 }
                 let avgD = sumDirect / Float(max(nPixels, 1))

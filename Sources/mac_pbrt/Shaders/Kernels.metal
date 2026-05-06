@@ -11853,10 +11853,17 @@ kernel void sppm_trace_photons(
                                         vpMat, vp.wo, vpWiLocal, vp.uv, pLambda, rgb2specData, measuredBRDFData, &rng, textures);
                                     contribSpectral = beta * bsdfSpectral;
                                 }
-                                atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].phi_x, contribSpectral.x);
-                                atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].phi_y, contribSpectral.y);
-                                atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].phi_z, contribSpectral.z);
-                                atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].phi_w, contribSpectral.w);
+                                // PBRT SPPM stores Phi_i/tau as output RGB, not spectral lanes.
+                                // Convert this pass's spectral photon contribution immediately so
+                                // accumulated flux is never reinterpreted with a later wavelength packet.
+                                float3 phiRGB = spectral_packet_to_rgb(vp.throughput * contribSpectral,
+                                                                       vp.lambda.lambda, vp.lambda.pdf,
+                                                                       rgb2specData);
+                                phiRGB = clamp_max_component(phiRGB, rgb2specData);
+                                atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].phi_x, phiRGB.x);
+                                atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].phi_y, phiRGB.y);
+                                atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].phi_z, phiRGB.z);
+                                atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].phi_w, 0.0f);
                                 atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].M, 1.0f);
                             }
                         }
@@ -11922,10 +11929,16 @@ kernel void sppm_trace_photons(
                                             vpMat, vp.wo, vpWiLocal, vp.uv, pLambda, rgb2specData, measuredBRDFData, &rng, textures);
                                         contribSpectral = beta * bsdfSpectral;
                                     }
-                                    atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].phi_x, contribSpectral.x);
-                                    atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].phi_y, contribSpectral.y);
-                                    atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].phi_z, contribSpectral.z);
-                                    atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].phi_w, contribSpectral.w);
+                                    // Match PBRT SPPM: film.ToOutputRGB(pixel.vp.beta * Phi, lambda)
+                                    // feeds RGB Phi_i, and RGB tau persists across passes.
+                                    float3 phiRGB = spectral_packet_to_rgb(vp.throughput * contribSpectral,
+                                                                           vp.lambda.lambda, vp.lambda.pdf,
+                                                                           rgb2specData);
+                                    phiRGB = clamp_max_component(phiRGB, rgb2specData);
+                                    atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].phi_x, phiRGB.x);
+                                    atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].phi_y, phiRGB.y);
+                                    atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].phi_z, phiRGB.z);
+                                    atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].phi_w, 0.0f);
                                     atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].M, 1.0f);
                                 }
                             }
@@ -12086,11 +12099,15 @@ kernel void sppm_trace_photons(
                                 vpMat, vp.wo, vpWiLocal, vp.uv, pLambda, rgb2specData, measuredBRDFData, &rng, textures);
                             contribSpectral = beta * bsdfSpectral;
                         }
-                        // Atomically accumulate phi and M
-                        atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].phi_x, contribSpectral.x);
-                        atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].phi_y, contribSpectral.y);
-                        atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].phi_z, contribSpectral.z);
-                        atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].phi_w, contribSpectral.w);
+                        // Atomically accumulate RGB Phi_i, matching PBRT's SPPMIntegrator.
+                        float3 phiRGB = spectral_packet_to_rgb(vp.throughput * contribSpectral,
+                                                               vp.lambda.lambda, vp.lambda.pdf,
+                                                               rgb2specData);
+                        phiRGB = clamp_max_component(phiRGB, rgb2specData);
+                        atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].phi_x, phiRGB.x);
+                        atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].phi_y, phiRGB.y);
+                        atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].phi_z, phiRGB.z);
+                        atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].phi_w, 0.0f);
                         atomicAddFloat((device atomic_uint*)&visiblePoints[vpIdx].M, 1.0f);
                     }
                 }
@@ -12199,16 +12216,12 @@ kernel void sppm_write_film(
 
     float r = visiblePoints[pixelIndex].searchRadius;
     float4 tau = visiblePoints[pixelIndex].tau;
-    float4 throughput = visiblePoints[pixelIndex].throughput;
-    GPU_SampledWavelengths lambda = visiblePoints[pixelIndex].lambda;
     bool isVolumetric = visiblePoints[pixelIndex].mediumIndex >= 0;
 
     float kernelMeasure = isVolumetric ? ((4.0f / 3.0f) * M_PI_F * r * r * r) : (M_PI_F * r * r);
     float denom = kernelMeasure * max(float(totalPhotonsEmitted), 1.0f);
 
-    float4 photonContrib = (tau / denom) * throughput;
-    float3 pixel = spectral_packet_to_rgb(photonContrib, lambda.lambda, lambda.pdf, rgb2specData);
-    pixel = clamp_max_component(pixel, rgb2specData);
+    float3 pixel = tau.xyz / denom;
 
     // Accumulate (not replace) — direct lighting from camera pass is already in pixels
     pixels[pixelIndex].color += float4(pixel, 0.0f);
