@@ -3134,7 +3134,7 @@ public class WavefrontIntegrator: Integrator {
                                     self.environmentMap = try textureLoader.newTexture(URL: url, options: options)
                                     print("[WavefrontIntegrator] Reloaded HDR Environment Map from file: \(imageLight.filename)")
                                 } catch {
-                                    print("[WavefrontIntegrator] Warning: Failed to reload HDR Environment Map \(imageLight.filename): \(error)")
+                                    fatalError("\(imageLight.filename): unable to reload PBRT v4 image infinite light texture: \(error)")
                                 }
                             } else if let tex = context.device.makeTexture(descriptor: texDesc) {
                                 var maxLum: Float = 0.0
@@ -3182,22 +3182,6 @@ public class WavefrontIntegrator: Integrator {
                             } catch {
                                 print("[WavefrontIntegrator] Warning: Failed to load EXR Environment Map \(file): \(error)")
                             }
-                        }
-                    } else if let imageLight = envLight as? ImageInfiniteLight {
-                        let file = imageLight.filename
-                        do {
-                            let url = URL(fileURLWithPath: file)
-                            let options: [MTKTextureLoader.Option: Any] = [
-                                .generateMipmaps: false,
-                                .origin: MTKTextureLoader.Origin.bottomLeft
-                            ]
-                            self.environmentMap = try textureLoader.newTexture(URL: url, options: options)
-                            if let em = self.environmentMap {
-                                MemoryTracker.shared.track("MTLTexture.envMap", bytes: em.width * em.height * 8)
-                            }
-                            print("[WavefrontIntegrator] Loaded EXR Environment Map for ImageInfiniteLight: \(file)")
-                        } catch {
-                            print("[WavefrontIntegrator] Warning: Failed to load EXR Environment Map \(file): \(error)")
                         }
                     }
                     

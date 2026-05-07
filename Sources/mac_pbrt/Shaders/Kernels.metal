@@ -7125,6 +7125,9 @@ kernel void shade_surface_plastic_coated(
         float4 texColor = sample_texture_wrap(textures[mat.albedoTexIndex], scaled_uv, mat.albedoWrapMode);
         albedo = texColor.rgb * float3(mat.texScaleR, mat.texScaleG, mat.texScaleB);
     }
+    if (mat.type == 7 || mat.type == 10) {
+        albedo = clamp(albedo, float3(0.0f), float3(1.0f));
+    }
     
  // Plastic / CoatedDiffuse / CoatedConductor (explicit split behavior)
         float3 wo = -ray.direction;
@@ -8191,6 +8194,9 @@ kernel void shade_surface_matte(
         float4 texColor = sample_texture_wrap(textures[mat.albedoTexIndex], scaled_uv, mat.albedoWrapMode);
         albedo = texColor.rgb * float3(mat.texScaleR, mat.texScaleG, mat.texScaleB);
     }
+    if (mat.type == 0 || mat.type == 7 || mat.type == 10 || mat.type == 11) {
+        albedo = clamp(albedo, float3(0.0f), float3(1.0f));
+    }
     float4 albedo_spectral = sample_rgb_spectrum_runtime(albedo, ray.lambda.lambda, rgb2specData);
     // DiffuseTransmission: sample transmittance texture into mat.k if present
     if (mat.type == 11) {
@@ -8198,11 +8204,13 @@ kernel void shade_surface_matte(
         if (transTexIdx >= 0 && transTexIdx < 127) {
             float2 trans_uv = texture_uv_transform(hit_uv, mat.transmittanceTexTransform);
             float4 transTexColor = sample_texture_wrap(textures[transTexIdx], trans_uv, mat.transmittanceWrapMode);
-            mat.k = transTexColor.rgb;
+            mat.k = clamp(transTexColor.rgb * mat.roughness.y, float3(0.0f), float3(1.0f));
+        } else {
+            mat.k = clamp(mat.k, float3(0.0f), float3(1.0f));
         }
     }
     float4 transmission_spectral = (mat.type == 11)
-        ? sample_rgb_spectrum_runtime(clamp(mat.k, float3(0.0f), float3(1.0f)), ray.lambda.lambda, rgb2specData)
+        ? sample_rgb_spectrum_runtime(mat.k, ray.lambda.lambda, rgb2specData)
         : float4(0.0f);
 
  // Matte (Diffuse)
@@ -9761,16 +9769,24 @@ inline float4 evaluate_bsdf_for_sppm(GPU_Material mat, float3 wo, float3 wi, flo
 }
 
 inline float sppm_bsdf_pdf(GPU_Material mat, float3 wo, float3 wi, float2 uv,
-                           device const float *measuredBRDFData) {
+                           device const float *measuredBRDFData,
+                           array<texture2d<float>, 119> textures) {
     float absWiZ = abs(wi.z);
     if (absWiZ <= 1e-7f) return 0.0f;
 
     switch (mat.type) {
         case 0:  // Matte
+            return absWiZ * M_1_PI_F;
+
         case 10: // Subsurface approximation
+            if (!any(sppm_material_albedo_rgb(mat, uv, textures) > 0.0f)) return 0.0f;
+            return absWiZ * M_1_PI_F;
+
         case 11: { // DiffuseTransmission
-            float pr = max(mat.albedo.x, max(mat.albedo.y, mat.albedo.z));
-            float pt = max(mat.k.x, max(mat.k.y, mat.k.z));
+            float3 reflectance = sppm_material_albedo_rgb(mat, uv, textures);
+            float3 transmittance = sppm_material_transmission_rgb(mat, uv, textures);
+            float pr = max(reflectance.x, max(reflectance.y, reflectance.z));
+            float pt = max(transmittance.x, max(transmittance.y, transmittance.z));
             float total = pr + pt;
             if (total <= 1e-7f) return 0.0f;
             float lobeProbability = (wo.z * wi.z >= 0.0f) ? (pr / total) : (pt / total);
@@ -11098,7 +11114,8 @@ kernel void sppm_generate_visible_points(
                             float lightDirPdf = light.twoSided
                                                 ? abs(cosLightEndpoint) * (0.5f / M_PI_F)
                                                 : max(0.0f, cosLightEndpoint) * (1.0f / M_PI_F);
-                            sampledLightToCameraPdfArea = lightDirPdf * max(0.0f, dot(hitN, L_dir)) /
+                            float cameraEndpointCos = (mat.type == 11) ? abs(dot(hitN, L_dir)) : max(0.0f, dot(hitN, L_dir));
+                            sampledLightToCameraPdfArea = lightDirPdf * cameraEndpointCos /
                                                           max(lightDist * lightDist, 1e-8f);
                         } else {
                             p_light = 0.0f;
@@ -11111,16 +11128,17 @@ kernel void sppm_generate_visible_points(
                         float lightDirPdf = light.twoSided
                                             ? abs(cosLightEndpoint) * (0.5f / M_PI_F)
                                             : max(0.0f, cosLightEndpoint) * (1.0f / M_PI_F);
-                        sampledLightToCameraPdfArea = lightDirPdf * max(0.0f, dot(hitN, L_dir)) /
+                        float cameraEndpointCos = (mat.type == 11) ? abs(dot(hitN, L_dir)) : max(0.0f, dot(hitN, L_dir));
+                        sampledLightToCameraPdfArea = lightDirPdf * cameraEndpointCos /
                                                       max(lightDist * lightDist, 1e-8f);
                     }
                 }
 
                 if (p_light > 0.0f && pChoice > 0.0f && any(Li > 0.0f)) {
                     float cosTheta = dot(hitN, L_dir);
-                    if (cosTheta > 0.0f) {
+                    if (cosTheta > 0.0f || (mat.type == 11 && abs(cosTheta) > 1e-7f)) {
                         raytracing::ray shadowRay;
-                        shadowRay.origin = hitP + hitN * 1e-4f;
+                        shadowRay.origin = hitP + ((cosTheta >= 0.0f) ? hitN : -hitN) * 1e-4f;
                         shadowRay.direction = L_dir;
                         shadowRay.min_distance = 0.0f;
                         shadowRay.max_distance = lightDist - 2e-4f;
@@ -11142,7 +11160,7 @@ kernel void sppm_generate_visible_points(
                                 throughput, wav.lambda, wav.pdf, Li, fCosWeightedSpectral, rgb2specData);
                             directRGB /= max(p_l, 1e-8f);
                             if (light.type == 2 || light.type == 6) {
-                                float p_bsdf = sppm_bsdf_pdf(mat, wo_local, wi_local, hitUV, measuredBRDFData);
+                                float p_bsdf = sppm_bsdf_pdf(mat, wo_local, wi_local, hitUV, measuredBRDFData, textures);
                                 directRGB *= power_heuristic(p_l, p_bsdf);
                                 if (bdptCameraContinuation && cameraPdfFwd > 0.0f && sampledLightToCameraPdfArea > 0.0f) {
                                     float cameraRi = sampledLightToCameraPdfArea / max(cameraPdfFwd, 1e-8f);
@@ -11171,7 +11189,7 @@ kernel void sppm_generate_visible_points(
 
                 float3 wi_world = normalize(wi_local.x * tangent + wi_local.y * bitangent + wi_local.z * hitN);
                 if (previousCameraVisiblePointIndex != 0xffffffffu) {
-                    float reversePdfDir = isSpec ? 0.0f : sppm_bsdf_pdf(mat, wi_local, wo_local, hitUV, measuredBRDFData);
+                    float reversePdfDir = isSpec ? 0.0f : sppm_bsdf_pdf(mat, wi_local, wo_local, hitUV, measuredBRDFData, textures);
                     if (reversePdfDir > 0.0f) {
                         float3 toPrev = previousCameraVertexP - hitP;
                         float prevDist2 = max(dot(toPrev, toPrev), 1e-8f);
@@ -11287,9 +11305,9 @@ kernel void sppm_generate_visible_points(
 
                 if (p_light > 0.0f && pChoice > 0.0f && any(Li > 0.0f)) {
                     float cosTheta = dot(hitN, L_dir);
-                    if (cosTheta > 0.0f) {
+                    if (cosTheta > 0.0f || (mat.type == 11 && abs(cosTheta) > 1e-7f)) {
                         raytracing::ray shadowRay;
-                        shadowRay.origin = hitP + hitN * 1e-4f;
+                        shadowRay.origin = hitP + ((cosTheta >= 0.0f) ? hitN : -hitN) * 1e-4f;
                         shadowRay.direction = L_dir;
                         shadowRay.min_distance = 0.0f;
                         shadowRay.max_distance = lightDist - 2e-4f;
@@ -11305,7 +11323,7 @@ kernel void sppm_generate_visible_points(
                             float p_l = pChoice * p_light;
                             directRGB /= max(p_l, 1e-8f);
                             if (light.type == 2 || light.type == 6) {
-                                float p_bsdf = sppm_bsdf_pdf(mat, wo_local, wi_local_light, hitUV, measuredBRDFData);
+                                float p_bsdf = sppm_bsdf_pdf(mat, wo_local, wi_local_light, hitUV, measuredBRDFData, textures);
                                 directRGB *= power_heuristic(p_l, p_bsdf);
                             }
                             directRGB = clamp_max_component(directRGB, rgb2specData);
@@ -11660,15 +11678,15 @@ kernel void bdpt_connect_visible_points(
                             cameraEval = float4(cameraPdfDir);
                         } else if (vp.materialIndex >= 0) {
                             float cosCamera = dot(vp.normal, -wiLightWorld);
-                            if (cosCamera > 0.0f) {
-                                GPU_Material vpMat = materials[vp.materialIndex];
+                            GPU_Material vpMat = materials[vp.materialIndex];
+                            if (cosCamera > 0.0f || (vpMat.type == 11 && abs(cosCamera) > 1e-7f)) {
                                 float3 vpTangent = abs(vp.normal.x) > 0.9f ? normalize(cross(float3(0, 1, 0), vp.normal)) : normalize(cross(float3(1, 0, 0), vp.normal));
                                 float3 vpBitangent = cross(vp.normal, vpTangent);
                                 float3 wiCameraWorld = -wiLightWorld;
                                 float3 wiCameraLocal = float3(dot(wiCameraWorld, vpTangent), dot(wiCameraWorld, vpBitangent), dot(wiCameraWorld, vp.normal));
                                 cameraEval = evaluate_bsdf_for_sppm(vpMat, vp.wo, wiCameraLocal, vp.uv, pLambda, rgb2specData, measuredBRDFData, &rng, textures);
-                                cameraPdfDir = sppm_bsdf_pdf(vpMat, vp.wo, wiCameraLocal, vp.uv, measuredBRDFData);
-                                geometry *= cosCamera;
+                                cameraPdfDir = sppm_bsdf_pdf(vpMat, vp.wo, wiCameraLocal, vp.uv, measuredBRDFData, textures);
+                                geometry *= (vpMat.type == 11) ? abs(cosCamera) : cosCamera;
                             }
                         }
 
@@ -11747,9 +11765,10 @@ kernel void bdpt_connect_visible_points(
                 float cosLight = dot(hitN, wiLightWorld);
                 bool cameraMedium = (vp.mediumIndex >= 0 && uint(vp.mediumIndex) < mediumSlotCount);
                 float cosCamera = cameraMedium ? 1.0f : dot(vp.normal, -wiLightWorld);
-                if (cosLight > 0.0f && cosCamera > 0.0f) {
+                bool lightSideOK = cosLight > 0.0f || (mat.type == 11 && abs(cosLight) > 1e-7f);
+                if (lightSideOK && (cameraMedium || abs(cosCamera) > 1e-7f)) {
                     raytracing::ray shadowRay;
-                    shadowRay.origin = hitP + hitN * 1e-4f;
+                    shadowRay.origin = hitP + ((cosLight >= 0.0f) ? hitN : -hitN) * 1e-4f;
                     shadowRay.direction = wiLightWorld;
                     shadowRay.min_distance = 0.0f;
                     shadowRay.max_distance = dist - 2e-4f;
@@ -11763,27 +11782,33 @@ kernel void bdpt_connect_visible_points(
 
                         float4 fCamera = float4(0.0f);
                         float cameraPdfDir = 0.0f;
+                        float cameraCosFactor = cameraMedium ? 1.0f : 0.0f;
                         if (cameraMedium) {
                             GPU_Medium vpMedium = media[vp.mediumIndex];
                             cameraPdfDir = hg_p(vp.normal, -wiLightWorld, vpMedium.g);
                             fCamera = float4(cameraPdfDir);
                         } else if (vp.materialIndex >= 0) {
                             GPU_Material vpMat = materials[vp.materialIndex];
-                            float3 vpTangent = abs(vp.normal.x) > 0.9f ? normalize(cross(float3(0, 1, 0), vp.normal)) : normalize(cross(float3(1, 0, 0), vp.normal));
-                            float3 vpBitangent = cross(vp.normal, vpTangent);
-                            float3 wiCameraWorld = -wiLightWorld;
-                            float3 wiCameraLocal = float3(dot(wiCameraWorld, vpTangent), dot(wiCameraWorld, vpBitangent), dot(wiCameraWorld, vp.normal));
-                            fCamera = evaluate_bsdf_for_sppm(vpMat, vp.wo, wiCameraLocal, vp.uv, pLambda, rgb2specData, measuredBRDFData, &rng, textures);
-                            cameraPdfDir = sppm_bsdf_pdf(vpMat, vp.wo, wiCameraLocal, vp.uv, measuredBRDFData);
+                            bool cameraSideOK = cosCamera > 0.0f || (vpMat.type == 11 && abs(cosCamera) > 1e-7f);
+                            if (cameraSideOK) {
+                                float3 vpTangent = abs(vp.normal.x) > 0.9f ? normalize(cross(float3(0, 1, 0), vp.normal)) : normalize(cross(float3(1, 0, 0), vp.normal));
+                                float3 vpBitangent = cross(vp.normal, vpTangent);
+                                float3 wiCameraWorld = -wiLightWorld;
+                                float3 wiCameraLocal = float3(dot(wiCameraWorld, vpTangent), dot(wiCameraWorld, vpBitangent), dot(wiCameraWorld, vp.normal));
+                                fCamera = evaluate_bsdf_for_sppm(vpMat, vp.wo, wiCameraLocal, vp.uv, pLambda, rgb2specData, measuredBRDFData, &rng, textures);
+                                cameraPdfDir = sppm_bsdf_pdf(vpMat, vp.wo, wiCameraLocal, vp.uv, measuredBRDFData, textures);
+                                cameraCosFactor = (vpMat.type == 11) ? abs(cosCamera) : cosCamera;
+                            }
                         }
 
                         int connectionMediumIndex = cameraMedium ? vp.mediumIndex : currentLightMediumIndex;
                         float4 connectionTr = bdpt_connection_medium_transmittance(
                             hitP, wiLightWorld, dist, connectionMediumIndex, media, mediumSlotCount,
                             pLambda, rgb2specData, majorantGridData, mediumTextures, &rng);
-                        float lightPdfDir = sppm_bsdf_pdf(mat, woLightLocal, wiLightLocal, hitUV, measuredBRDFData);
-                        float cameraPdfArea = cameraPdfDir * cosLight / dist2;
-                        float lightPdfArea = lightPdfDir * cosCamera / dist2;
+                        float lightPdfDir = sppm_bsdf_pdf(mat, woLightLocal, wiLightLocal, hitUV, measuredBRDFData, textures);
+                        float lightCosFactor = (mat.type == 11) ? abs(cosLight) : cosLight;
+                        float cameraPdfArea = cameraPdfDir * lightCosFactor / dist2;
+                        float lightPdfArea = lightPdfDir * cameraCosFactor / dist2;
                         float connectionMIS = power_heuristic(lightPdfArea, cameraPdfArea);
                         if (vp.cameraPdfFwd > 0.0f && vp.cameraPdfRev > 0.0f &&
                             !isnan(vp.cameraPdfFwd) && !isnan(vp.cameraPdfRev) &&
@@ -11791,7 +11816,7 @@ kernel void bdpt_connect_visible_points(
                             float cameraRi = vp.cameraPdfRev / max(vp.cameraPdfFwd, 1e-8f);
                             connectionMIS *= 1.0f / (1.0f + max(0.0f, cameraRi));
                         }
-                        float4 spectral = beta * connectionTr * fLight * fCamera * ((cosLight * cosCamera / dist2) * connectionMIS) * vp.throughput;
+                        float4 spectral = beta * connectionTr * fLight * fCamera * ((lightCosFactor * cameraCosFactor / dist2) * connectionMIS) * vp.throughput;
                         float3 sensorRGB = spectral_packet_to_sensor_rgb(spectral, pLambda, wav.pdf, rgb2specData);
                         float3 outputRGB = clamp_max_component(sensor_rgb_to_output_rgb(sensorRGB, rgb2specData), rgb2specData);
                         if (!any(isnan(outputRGB)) && !any(isinf(outputRGB))) {

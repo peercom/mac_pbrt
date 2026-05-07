@@ -122,6 +122,9 @@ public class ImageInfiniteLight: EnvironmentLight {
             
             let width = cgImage.width
             let height = cgImage.height
+            if width != height {
+                fatalError("\(filename): image resolution (\(width), \(height)) is non-square. PBRT v4 image infinite lights require square equal-area maps.")
+            }
             res = simd_int2(Int32(width), Int32(height))
             let len = CFDataGetLength(data)
             let ptr = CFDataGetBytePtr(data)!
@@ -135,9 +138,15 @@ public class ImageInfiniteLight: EnvironmentLight {
                 for y in 0..<height {
                     for x in 0..<width {
                         let idx = (y * cgImage.bytesPerRow / 4) + (x * floatsPerPixel)
-                        let r = max(0.0, floatPtr[idx])
-                        let g = floatsPerPixel > 1 ? max(0.0, floatPtr[idx+1]) : r
-                        let b = floatsPerPixel > 2 ? max(0.0, floatPtr[idx+2]) : r
+                        let rawR = floatPtr[idx]
+                        let rawG = floatsPerPixel > 1 ? floatPtr[idx+1] : rawR
+                        let rawB = floatsPerPixel > 2 ? floatPtr[idx+2] : rawR
+                        guard rawR.isFinite, rawG.isFinite, rawB.isFinite else {
+                            fatalError("\(filename): image has infinite or not-a-number pixel values and is not suitable as a light.")
+                        }
+                        let r = max(0.0, rawR)
+                        let g = max(0.0, rawG)
+                        let b = max(0.0, rawB)
                         let lum = r * 0.2126 + g * 0.7152 + b * 0.0722
                         filter.append(lum)
                         self.imagePixels[y * width + x] = simd_float4(r, g, b, 1.0)
@@ -149,9 +158,15 @@ public class ImageInfiniteLight: EnvironmentLight {
                 for y in 0..<height {
                     for x in 0..<width {
                         let idx = (y * cgImage.bytesPerRow / 2) + (x * floatsPerPixel)
-                        let r = max(0.0, Self.float16BitsToFloat(halfPtr[idx]))
-                        let g = floatsPerPixel > 1 ? max(0.0, Self.float16BitsToFloat(halfPtr[idx+1])) : r
-                        let b = floatsPerPixel > 2 ? max(0.0, Self.float16BitsToFloat(halfPtr[idx+2])) : r
+                        let rawR = Self.float16BitsToFloat(halfPtr[idx])
+                        let rawG = floatsPerPixel > 1 ? Self.float16BitsToFloat(halfPtr[idx+1]) : rawR
+                        let rawB = floatsPerPixel > 2 ? Self.float16BitsToFloat(halfPtr[idx+2]) : rawR
+                        guard rawR.isFinite, rawG.isFinite, rawB.isFinite else {
+                            fatalError("\(filename): image has infinite or not-a-number pixel values and is not suitable as a light.")
+                        }
+                        let r = max(0.0, rawR)
+                        let g = max(0.0, rawG)
+                        let b = max(0.0, rawB)
                         let lum = r * 0.2126 + g * 0.7152 + b * 0.0722
                         filter.append(lum)
                         self.imagePixels[y * width + x] = simd_float4(r, g, b, 1.0)
@@ -172,16 +187,11 @@ public class ImageInfiniteLight: EnvironmentLight {
                     }
                 }
             }
-            if width != height {
-                print("[ImageInfiniteLight] WARNING: \(filename) is \(width)x\(height); PBRT v4 image infinite lights expect square equal-area maps.")
-            }
         } else {
-            print("ImageInfiniteLight: Failed to load \(filename)")
-            filter = [1.0]
-            self.imagePixels = [simd_float4(1, 1, 1, 1)]
+            fatalError("\(filename): unable to read image for PBRT v4 image infinite light.")
         }
         if filter.isEmpty {
-            filter = [1.0]
+            fatalError("\(filename): image infinite light has no valid pixels.")
         }
 
         var compensated = filter

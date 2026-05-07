@@ -2226,6 +2226,7 @@ public class SceneBuilder {
             let scale = (params["scale"] as? Float) ?? 1.0
             var envScale = lightScale(params: params, paramName: "L", scale: scale)
             var filename: String? = nil
+            let portalPts = params["portal"] as? [Point3f]
             if let texName = params["filename"] as? String {
                 if texName.hasPrefix("/") || texName.hasPrefix("http") {
                     filename = texName
@@ -2236,13 +2237,16 @@ public class SceneBuilder {
                 }
             }
             if let fn = filename {
+                if params["L"] != nil && portalPts == nil {
+                    fatalError("Can't specify both emission \"L\" and \"filename\" with PBRT v4 ImageInfiniteLight.")
+                }
                 let light = ImageInfiniteLight(
                     lightToWorld: currentTransform,
-                    L: L * envScale,
+                    L: Spectrumf(constant: envScale),
                     filename: fn,
                     illuminance: params["illuminance"] as? Float)
                 // Parse portal quad vertices if specified
-                if let portalPts = params["portal"] as? [Point3f], portalPts.count == 4 {
+                if let portalPts, portalPts.count == 4 {
                     let worldPortal = portalPts.map { currentTransform.apply($0) }
                     light.setPortal(vertices: worldPortal)
                 }

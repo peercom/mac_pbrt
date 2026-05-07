@@ -713,7 +713,8 @@ enum HelpContent {
                 ```
 
                 Without a filename, emits uniform radiance in all directions. With a \
-                filename, uses an equirectangular HDR environment map (EXR or HDR format).
+                filename, uses PBRT v4's square equal-area HDR environment map convention \
+                (EXR or HDR format).
 
                 Parameters:
                 - `filename` (string) — HDR environment map path
