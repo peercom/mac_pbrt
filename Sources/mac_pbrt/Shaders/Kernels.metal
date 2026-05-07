@@ -5072,8 +5072,7 @@ kernel void shade_surface_glass(
         float3 ts = cross(n, ss);
         float3 wo_l = float3(dot(wo, ss), dot(wo, ts), dot(wo, n));
 
-        // Check smoothness against raw roughness BEFORE clamping —
-        // roughnessToAlpha maps 0→0.01 on CPU, so we must use the unclamped value.
+        // Check smoothness against raw roughness before the shader's safety clamp.
         bool effectivelySmooth = (etaMaterial == 1.0f) || (max(mat.roughness.x, mat.roughness.y) < 1e-3f);
         float alphax = max(0.001f, mat.roughness.x);
         float alphay = max(0.001f, mat.roughness.y);

@@ -88,6 +88,54 @@ final class TextureTests: XCTestCase {
         XCTAssertEqual(mapping.dv, 0.125, accuracy: 1e-6)
     }
 
+    func testSpectrumTextureCanUseNamedFloatTextureAsScale() {
+        let builder = SceneBuilder(state: ParserState())
+        builder.addTexture(
+            name: "mask",
+            type: "float",
+            texClass: "constant",
+            params: ["value": Float(0.25)]
+        )
+        builder.addTexture(
+            name: "maskedReflectance",
+            type: "spectrum",
+            texClass: "scale",
+            params: [
+                "tex": Spectrumf(values: [0.8, 0.4, 0.2, 1.0]),
+                "scale_ref": "mask"
+            ]
+        )
+
+        guard let texture = builder.namedSpectrumTextures["maskedReflectance"] else {
+            XCTFail("Expected spectrum scale texture to be registered")
+            return
+        }
+
+        let value = texture.evaluate(si: makeSurfaceInteraction(u: 0.5, v: 0.5))
+        XCTAssertEqual(value.values[0], 0.2, accuracy: 1e-6)
+        XCTAssertEqual(value.values[1], 0.1, accuracy: 1e-6)
+        XCTAssertEqual(value.values[2], 0.05, accuracy: 1e-6)
+    }
+
+    func testNamedGlassSpectrumAliasesResolveForDielectricEta() {
+        let material = SceneBuilder(state: ParserState()).makeMaterial(
+            type: "dielectric",
+            params: ["eta": "glass-BK7"]
+        )
+
+        guard let glass = material as? GlassMaterial,
+              let etaSpectrum = glass.etaSpectrum else {
+            XCTFail("Expected glass material with named eta spectrum")
+            return
+        }
+
+        let si = makeSurfaceInteraction(u: 0.5, v: 0.5)
+        let eta = etaSpectrum.evaluate(si: si)
+        XCTAssertGreaterThan(eta.values[0], 1.4)
+        XCTAssertGreaterThan(glass.index.evaluate(si: si), 1.4)
+        XCTAssertLessThan(glass.index.evaluate(si: si), 1.7)
+    }
+
     func testSceneBuilderRegistersFloatBilerpTexture() {
         let builder = SceneBuilder(state: ParserState())
         builder.addTexture(
@@ -777,6 +825,28 @@ final class TextureTests: XCTestCase {
         XCTAssertTrue(primitive.material is MatteMaterial)
     }
 
+    func testForwardNamedMaterialResolvesWhenDefinedLater() {
+        let scene = """
+        WorldBegin
+        NamedMaterial "late"
+        AreaLightSource "diffuse" "rgb L" [1 1 1]
+        Shape "sphere" "float radius" [1]
+        MakeNamedMaterial "late"
+            "string type" ["coateddiffuse"]
+            "rgb reflectance" [0.2 0.4 0.6]
+        WorldEnd
+        """
+        let parser = PBRTParser(lexer: PBRTLexer(string: scene))
+        guard let parsed = parser.parse(),
+              let aggregate = parsed.scene.aggregate as? SimpleAggregate,
+              let primitive = aggregate.primitives.first as? GeometricPrimitive else {
+            XCTFail("Expected scene with a resolved forward named material")
+            return
+        }
+
+        XCTAssertTrue(primitive.material is CoatedDiffuseMaterial)
+    }
+
     func testTriangleMeshAcceptsLegacyFloatUVAndSTAlias() {
         let scene = """
         WorldBegin
@@ -1040,6 +1110,179 @@ final class TextureTests: XCTestCase {
 
         XCTAssertEqual(reflected.values[0], 0.1 / Float.pi, accuracy: 1e-6)
         XCTAssertEqual(transmitted.values[0], 0.3 / Float.pi, accuracy: 1e-6)
+    }
+
+    func testDiffuseReflectionReturnsBlackAcrossOppositeHemisphere() {
+        let lambert = LambertianReflection(r: Spectrumf(constant: 0.8))
+        let orenNayar = OrenNayar(r: Spectrumf(constant: 0.8), sigma: 30.0)
+        let wo = Vector3f(0, 0, 1)
+        let wi = Vector3f(0, 0, -1)
+
+        XCTAssertTrue(lambert.f(wo: wo, wi: wi).isBlack())
+        XCTAssertTrue(orenNayar.f(wo: wo, wi: wi).isBlack())
+    }
+
+    func testMicrofacetReflectionReturnsBlackAcrossOppositeHemisphere() {
+        let bxdf = MicrofacetReflection(
+            r: Spectrumf(constant: 1.0),
+            distribution: TrowbridgeReitzDistribution(alphax: 0.5, alphay: 0.5),
+            fresnel: FresnelNoOp()
+        )
+
+        XCTAssertTrue(bxdf.f(wo: Vector3f(0, 0, 1), wi: Vector3f(0, 0, -1)).isBlack())
+    }
+
+    func testSmoothMicrofacetReflectionSamplesSpecularConductor() {
+        let eta = Spectrumf(constant: 0.2)
+        let k = Spectrumf(constant: 3.0)
+        let bxdf = MicrofacetReflection(
+            r: Spectrumf(constant: 1.0),
+            distribution: TrowbridgeReitzDistribution(alphax: 0.0, alphay: 0.0),
+            fresnel: FresnelConductor(etaI: Spectrumf(constant: 1.0), etaT: eta, k: k)
+        )
+
+        guard let sample = bxdf.sample_f(wo: Vector3f(0, 0, 1), u: (0.4, 0.7)) else {
+            XCTFail("Expected smooth conductor sample")
+            return
+        }
+
+        let expected = MathFresnel.frConductor(
+            cosThetaI: 1.0,
+            etaI: Spectrumf(constant: 1.0),
+            etaT: eta,
+            k: k
+        )
+        XCTAssertTrue(bxdf.type.contains(.specular))
+        XCTAssertEqual(sample.pdf, 1.0, accuracy: 1e-6)
+        XCTAssertEqual(sample.wi.x, 0.0, accuracy: 1e-6)
+        XCTAssertEqual(sample.wi.y, 0.0, accuracy: 1e-6)
+        XCTAssertEqual(sample.wi.z, 1.0, accuracy: 1e-6)
+        XCTAssertEqual(sample.f.values[0], expected.values[0], accuracy: 1e-6)
+    }
+
+    func testMicrofacetReflectionPDFMatchesSampledGGXDirection() {
+        let bxdf = MicrofacetReflection(
+            r: Spectrumf(constant: 1.0),
+            distribution: TrowbridgeReitzDistribution(alphax: 0.4, alphay: 0.4),
+            fresnel: FresnelNoOp()
+        )
+
+        guard let sample = bxdf.sample_f(wo: Vector3f(0, 0, 1), u: (0.25, 0.125)) else {
+            XCTFail("Expected rough microfacet reflection sample")
+            return
+        }
+
+        XCTAssertGreaterThan(sample.pdf, 0.0)
+        XCTAssertEqual(bxdf.pdf(wo: Vector3f(0, 0, 1), wi: sample.wi), sample.pdf, accuracy: 1e-5)
+    }
+
+    func testGlassMaterialUsesUnifiedDielectricFresnelSampling() {
+        var si = makeSurfaceInteraction(u: 0.5, v: 0.5)
+        let material = GlassMaterial(
+            kr: ConstantTexture(value: Spectrumf(constant: 1.0)),
+            kt: ConstantTexture(value: Spectrumf(constant: 1.0)),
+            uRoughness: ConstantTexture(value: Float(0.0)),
+            vRoughness: ConstantTexture(value: Float(0.0)),
+            index: ConstantTexture(value: Float(1.5)),
+            remapRoughness: true
+        )
+        material.computeBSDF(si: &si)
+
+        guard let reflected = si.bsdf?.sample_f(woW: Vector3f(0, 0, 1), u: (0.0, 0.5)),
+              let transmitted = si.bsdf?.sample_f(woW: Vector3f(0, 0, 1), u: (0.9, 0.5)) else {
+            XCTFail("Expected glass BSDF to sample both Fresnel branches")
+            return
+        }
+
+        XCTAssertTrue(reflected.sampledType.contains(.specular))
+        XCTAssertGreaterThan(reflected.wiW.z, 0.0)
+        XCTAssertLessThan(transmitted.wiW.z, 0.0)
+        XCTAssertEqual(reflected.f.values[0], 0.04, accuracy: 1e-4)
+        XCTAssertEqual(transmitted.f.values[0], 0.96 / (1.5 * 1.5), accuracy: 1e-4)
+    }
+
+    func testConductorFresnelUsesReferenceParallelTerm() {
+        let eta = Spectrumf(constant: 0.2)
+        let k = Spectrumf(constant: 3.0)
+        let value = MathFresnel.frConductor(
+            cosThetaI: 0.5,
+            etaI: Spectrumf(constant: 1.0),
+            etaT: eta,
+            k: k
+        )
+
+        XCTAssertEqual(value.values[0], 0.9184109, accuracy: 1e-5)
+        XCTAssertEqual(value.values[1], 0.9184109, accuracy: 1e-5)
+        XCTAssertEqual(value.values[2], 0.9184109, accuracy: 1e-5)
+    }
+
+    func testBSDFSamplePreservesSpecularDeltaWeight() {
+        let si = makeSurfaceInteraction(u: 0, v: 0)
+        let bsdf = BSDF(si: si)
+        bsdf.add(SpecularReflection(r: Spectrumf(values: [0.25, 0.5, 0.75, 1.0])))
+
+        guard let sample = bsdf.sample_f(woW: Vector3f(0, 0, 1), u: (0.3, 0.7)) else {
+            XCTFail("Expected specular BSDF sample")
+            return
+        }
+
+        XCTAssertTrue(sample.sampledType.contains(.specular))
+        XCTAssertEqual(sample.pdf, 1.0, accuracy: 1e-6)
+        XCTAssertEqual(sample.wiW.x, 0.0, accuracy: 1e-6)
+        XCTAssertEqual(sample.wiW.y, 0.0, accuracy: 1e-6)
+        XCTAssertEqual(sample.wiW.z, 1.0, accuracy: 1e-6)
+        XCTAssertEqual(sample.f.values[0], 0.25, accuracy: 1e-6)
+        XCTAssertEqual(sample.f.values[1], 0.5, accuracy: 1e-6)
+        XCTAssertEqual(sample.f.values[2], 0.75, accuracy: 1e-6)
+    }
+
+    func testTrowbridgeReitzRoughnessRemapMatchesPBRTv4() {
+        XCTAssertEqual(TrowbridgeReitzDistribution.roughnessToAlpha(roughness: 0.0), 0.0, accuracy: 1e-6)
+        XCTAssertEqual(TrowbridgeReitzDistribution.roughnessToAlpha(roughness: 0.25), 0.5, accuracy: 1e-6)
+        XCTAssertEqual(TrowbridgeReitzDistribution.roughnessToAlpha(roughness: 1.0), 1.0, accuracy: 1e-6)
+    }
+
+    func testTrowbridgeReitzZeroRoughnessStaysEffectivelySmooth() {
+        let smooth = TrowbridgeReitzDistribution(alphax: 0.0, alphay: 0.0)
+        XCTAssertTrue(smooth.effectivelySmooth)
+
+        let rough = TrowbridgeReitzDistribution(alphax: 0.2, alphay: 0.0)
+        XCTAssertFalse(rough.effectivelySmooth)
+        XCTAssertGreaterThanOrEqual(rough.alphay, 1e-4)
+    }
+
+    func testSmoothDielectricSamplingUsesProvidedSampleDimension() {
+        let bxdf = DielectricBxDF(
+            eta: 1.5,
+            distrib: TrowbridgeReitzDistribution(alphax: 0.0, alphay: 0.0)
+        )
+
+        let reflected = bxdf.sample_f(wo: Vector3f(0, 0, 1), u: (0.0, 0.5))
+        let transmitted = bxdf.sample_f(wo: Vector3f(0, 0, 1), u: (0.9, 0.5))
+
+        XCTAssertNotNil(reflected)
+        XCTAssertNotNil(transmitted)
+        XCTAssertGreaterThan(reflected?.wi.z ?? 0, 0)
+        XCTAssertLessThan(transmitted?.wi.z ?? 0, 0)
+        XCTAssertEqual(reflected?.pdf ?? 0, 0.04, accuracy: 1e-4)
+        XCTAssertEqual(transmitted?.pdf ?? 0, 0.96, accuracy: 1e-4)
+    }
+
+    func testRoughDielectricTransmissionSamplesNonBlackBTDF() {
+        let bxdf = DielectricBxDF(
+            eta: 1.5,
+            distrib: TrowbridgeReitzDistribution(alphax: 0.35, alphay: 0.35)
+        )
+
+        guard let sample = bxdf.sample_f(wo: Vector3f(0, 0, 1), u: (0.9, 0.35)) else {
+            XCTFail("Expected rough dielectric transmission sample")
+            return
+        }
+
+        XCTAssertLessThan(sample.wi.z, 0.0)
+        XCTAssertGreaterThan(sample.pdf, 0.0)
+        XCTAssertFalse(sample.f.isBlack())
+        XCTAssertGreaterThan(bxdf.pdf(wo: Vector3f(0, 0, 1), wi: sample.wi), 0.0)
     }
 
     func testConductorReflectanceMapsToReferenceEtaK() {

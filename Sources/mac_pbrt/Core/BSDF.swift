@@ -21,6 +21,7 @@ public func cosPhi(_ w: Vector3f) -> Float { let st = sinTheta(w); return st == 
 public func sinPhi(_ w: Vector3f) -> Float { let st = sinTheta(w); return st == 0 ? 0 : min(max(w.y / st, -1.0), 1.0) }
 public func cos2Phi(_ w: Vector3f) -> Float { let cp = cosPhi(w); return cp * cp }
 public func sin2Phi(_ w: Vector3f) -> Float { let sp = sinPhi(w); return sp * sp }
+public func sameHemisphere(_ w: Vector3f, _ wp: Vector3f) -> Bool { w.z * wp.z > 0 }
 
 public func cosineSampleHemisphere(_ u: (x: Float, y: Float)) -> Vector3f {
     let r = sqrt(max(0, u.x))
@@ -103,6 +104,10 @@ public class BSDF {
         if sample.pdf == 0 || sample.f.isBlack() { return nil }
         
         let wiW = localToWorld(sample.wi).normalized()
+        if chosen.type.contains(.specular) {
+            return (f: sample.f, wiW: wiW, pdf: sample.pdf, sampledType: chosen.type)
+        }
+
         let pdf = self.pdf(woW: woW, wiW: wiW, type: type)
         if pdf == 0 { return nil }
         return (f: f(woW: woW, wiW: wiW), wiW: wiW, pdf: pdf, sampledType: chosen.type)

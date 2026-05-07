@@ -361,27 +361,34 @@ public struct DielectricBxDF: BxDF {
         if cosThetaI == 0 || cosThetaO == 0 { return Spectrumf(constant: 0.0) }
         let reflect = wo.z * wi.z > 0
         
-        var wh = wo + wi
+        let etap: Float = reflect ? 1.0 : (cosThetaI > 0 ? eta : (1.0 / eta))
+        var wh = reflect ? (wo + wi) : (wo + wi * etap)
+        if wh.lengthSquared == 0 { return Spectrumf(constant: 0.0) }
+        wh = wh.normalized()
+        if wh.z < 0 { wh = -wh }
+        if wh.dot(wi) * cosThetaO < 0 || wh.dot(wo) * cosThetaI < 0 {
+            return Spectrumf(constant: 0.0)
+        }
+
+        let F = FresnelDielectric(etaI: 1.0, etaT: eta).evaluate(cosThetaI: wo.dot(wh))
+        let microfacetTerm = distrib.D(wh: wh) * distrib.G(wo: wo, wi: wi)
         if reflect {
-            if wh.z < 0 { wh = -wh }
-            wh = wh.normalized()
-            let F = FresnelDielectric(etaI: 1.0, etaT: eta).evaluate(cosThetaI: wo.dot(wh))
             let denom = abs(4.0 * cosThetaI * cosThetaO)
-            let microfacetTerm = distrib.D(wh: wh) * distrib.G(wo: wo, wi: wi)
-            
-            // F is Spectrumf, R is Spectrumf. denom and microfacetTerm are Float.
-            let rTerm = R * F
-            let scalarTerm = microfacetTerm / denom
-            return rTerm * scalarTerm
+            return R * F * (microfacetTerm / denom)
         } else {
-            // Rough Transmission (Approximate for now)
-            return Spectrumf(constant: 0.0) 
+            let denomBase = wi.dot(wh) + wo.dot(wh) / etap
+            let denom = denomBase * denomBase * cosThetaI * cosThetaO
+            if denom == 0 { return Spectrumf(constant: 0.0) }
+            var ft = microfacetTerm *
+                abs(wi.dot(wh) * wo.dot(wh) / denom)
+            ft /= etap * etap
+            return T * (Spectrumf(constant: 1.0) - F) * ft
         }
     }
     
     public func sample_f(wo: Vector3f, u: (x: Float, y: Float)) -> (f: Spectrumf, wi: Vector3f, pdf: Float)? {
         let F = FresnelDielectric(etaI: 1.0, etaT: eta).evaluate(cosThetaI: cosTheta(wo))
-        let uc = Float.random(in: 0..<1)
+        let uc = u.x
         let sampleReflect = uc < F.values[0] // Approximation since we need a float
         
         if distrib.effectivelySmooth {
@@ -390,8 +397,9 @@ public struct DielectricBxDF: BxDF {
                 let fVal = R * F / abs(cosTheta(wi))
                 return (f: fVal, wi: wi, pdf: F.values[0])
             } else {
-                guard let wi = refract(wo: wo, n: Vector3f(0, 0, wo.z > 0 ? 1 : -1), etaA: 1.0, etaB: eta) else { return nil }
-                let fVal = T * (Spectrumf(constant: 1.0) - F) / abs(cosTheta(wi)) // simplified
+                guard let refraction = refract(wo: wo, n: Vector3f(0, 0, 1), eta: eta) else { return nil }
+                let wi = refraction.wi
+                let fVal = T * (Spectrumf(constant: 1.0) - F) / (abs(cosTheta(wi)) * refraction.etap * refraction.etap)
                 return (f: fVal, wi: wi, pdf: 1.0 - F.values[0])
             }
         } else {
@@ -400,7 +408,7 @@ public struct DielectricBxDF: BxDF {
             if pdfWh == 0 { return nil }
             
             let Fh = FresnelDielectric(etaI: 1.0, etaT: eta).evaluate(cosThetaI: wo.dot(wh))
-            let sc = Float.random(in: 0..<1)
+            let sc = u.x
             
             if sc < Fh.values[0] {
                 let scalarTerm = 2.0 * wo.dot(wh)
@@ -412,43 +420,58 @@ public struct DielectricBxDF: BxDF {
                 if pdfVal == 0 { return nil }
                 return (f: self.f(wo: wo, wi: wi), wi: wi, pdf: pdfVal)
             } else {
-                guard let wi = refract(wo: wo, n: wh, etaA: 1.0, etaB: eta) else { return nil }
+                guard let refraction = refract(wo: wo, n: wh, eta: eta) else { return nil }
+                let wi = refraction.wi
                 if wo.z * wi.z >= 0 { return nil }
-                let pdfVal = (1.0 - Fh.values[0]) * pdfWh // simplified transmission pdf
+                let denom = wi.dot(wh) + wo.dot(wh) / refraction.etap
+                if denom == 0 { return nil }
+                let dwmDwi = abs(wi.dot(wh)) / (denom * denom)
+                let pdfVal = (1.0 - Fh.values[0]) * pdfWh * dwmDwi
                 return (f: self.f(wo: wo, wi: wi), wi: wi, pdf: pdfVal)
             }
         }
     }
     
-    private func refract(wo: Vector3f, n: Vector3f, etaA: Float, etaB: Float) -> Vector3f? {
-        let eta = etaA / etaB
-        let cosThetaI = wo.dot(n)
+    private func refract(wo: Vector3f, n normal: Vector3f, eta: Float) -> (wi: Vector3f, etap: Float)? {
+        var n = normal
+        var etap = eta
+        var cosThetaI = wo.dot(n)
+        if cosThetaI < 0 {
+            etap = 1.0 / etap
+            cosThetaI = -cosThetaI
+            n = -n
+        }
         let sin2ThetaI = max(0.0, 1.0 - cosThetaI * cosThetaI)
-        let sin2ThetaT = eta * eta * sin2ThetaI
+        let sin2ThetaT = sin2ThetaI / (etap * etap)
         if sin2ThetaT >= 1.0 { return nil }
         let cosThetaT = sqrt(1.0 - sin2ThetaT)
-        
-        // Break up expression for type-checker
-        let term1 = wo * (-eta)
-        let scalarTerm = (eta * cosThetaI - cosThetaT)
-        let term2 = n * scalarTerm
-        let wi = term1 + term2
-        
-        return wi
+
+        let wi = -wo / etap + n * (cosThetaI / etap - cosThetaT)
+        return (wi, etap)
     }
     
     public func pdf(wo: Vector3f, wi: Vector3f) -> Float {
         if distrib.effectivelySmooth { return 0.0 }
         
         let reflect = wo.z * wi.z > 0
-        var wh = wo + wi
-        if reflect {
-            wh = wh.normalized()
-            let F = FresnelDielectric(etaI: 1.0, etaT: eta).evaluate(cosThetaI: wo.dot(wh))
-            return F.values[0] * distrib.pdf(wo: wo, wh: wh) / (4.0 * wo.dot(wh))
-        } else {
-            // Rough Transmission PDF
+        let etap: Float = reflect ? 1.0 : (cosTheta(wo) > 0 ? eta : (1.0 / eta))
+        var wh = reflect ? (wo + wi) : (wo + wi * etap)
+        if wh.lengthSquared == 0 { return 0.0 }
+        wh = wh.normalized()
+        if wh.z < 0 { wh = -wh }
+        if wh.dot(wi) * cosTheta(wi) < 0 || wh.dot(wo) * cosTheta(wo) < 0 {
             return 0.0
         }
+
+        let F = FresnelDielectric(etaI: 1.0, etaT: eta).evaluate(cosThetaI: wo.dot(wh)).values[0]
+        if reflect {
+            let denom = 4.0 * abs(wo.dot(wh))
+            return denom > 0 ? F * distrib.pdf(wo: wo, wh: wh) / denom : 0.0
+        }
+
+        let denom = wi.dot(wh) + wo.dot(wh) / etap
+        if denom == 0 { return 0.0 }
+        let dwmDwi = abs(wi.dot(wh)) / (denom * denom)
+        return (1.0 - F) * distrib.pdf(wo: wo, wh: wh) * dwmDwi
     }
 }

@@ -3,7 +3,9 @@ import Foundation
 /// Microfacet Reflection BSDF
 /// Evaluates: f(w_o, w_i) = D(w_h) * G(w_o, w_i) * F(w_o) / (4 * cos(theta_o) * cos(theta_i))
 public struct MicrofacetReflection: BxDF {
-    public let type: [BxDFType] = [.reflection, .glossy]
+    public var type: [BxDFType] {
+        distribution.effectivelySmooth ? [.reflection, .specular] : [.reflection, .glossy]
+    }
     private let r: Spectrumf
     private let distribution: MicrofacetDistribution
     private let fresnel: Fresnel
@@ -15,6 +17,12 @@ public struct MicrofacetReflection: BxDF {
     }
 
     public func f(wo: Vector3f, wi: Vector3f) -> Spectrumf {
+        if !sameHemisphere(wo, wi) {
+            return Spectrumf(constant: 0)
+        }
+        if distribution.effectivelySmooth {
+            return Spectrumf(constant: 0)
+        }
         let cosThetaO = MicrofacetUtil.AbsCosTheta(wo)
         let cosThetaI = MicrofacetUtil.AbsCosTheta(wi)
         if cosThetaI == 0 || cosThetaO == 0 { return Spectrumf(constant: 0) }
@@ -23,7 +31,7 @@ public struct MicrofacetReflection: BxDF {
         if wh.lengthSquared == 0 { return Spectrumf(constant: 0) }
         wh = wh.normalized()
 
-        let F = fresnel.evaluate(cosThetaI: wi.dot(wh))
+        let F = fresnel.evaluate(cosThetaI: abs(wo.dot(wh)))
         let D = distribution.D(wh: wh)
         let G = distribution.G(wo: wo, wi: wi)
 
@@ -32,6 +40,13 @@ public struct MicrofacetReflection: BxDF {
 
     public func sample_f(wo: Vector3f, u: (x: Float, y: Float)) -> (f: Spectrumf, wi: Vector3f, pdf: Float)? {
         if wo.z == 0 { return nil }
+        if distribution.effectivelySmooth {
+            let wi = Vector3f(-wo.x, -wo.y, wo.z)
+            let absCos = MicrofacetUtil.AbsCosTheta(wi)
+            if absCos == 0 { return nil }
+            let fVal = r * fresnel.evaluate(cosThetaI: absCos) / absCos
+            return (fVal, wi, 1.0)
+        }
 
         let wh = distribution.sample_wh(wo: wo, u: u)
         let wi = Vector3f(
@@ -42,11 +57,29 @@ public struct MicrofacetReflection: BxDF {
 
         if wo.z * wi.z <= 0 { return nil } // Must be in same hemisphere for reflection
 
-        let pdf = distribution.pdf(wo: wo, wh: wh) / (4.0 * wo.dot(wh))
+        let pdf = distribution.pdf(wo: wo, wh: wh) / (4.0 * abs(wo.dot(wh)))
         if pdf <= 0.0 || pdf.isNaN { return nil }
 
         let fVal = f(wo: wo, wi: wi)
         return (fVal, wi, pdf)
+    }
+
+    public func pdf(wo: Vector3f, wi: Vector3f) -> Float {
+        if distribution.effectivelySmooth || !sameHemisphere(wo, wi) {
+            return 0.0
+        }
+
+        var wh = wo + wi
+        if wh.lengthSquared == 0 {
+            return 0.0
+        }
+        wh = wh.normalized()
+
+        let denom = 4.0 * abs(wo.dot(wh))
+        if denom == 0 {
+            return 0.0
+        }
+        return distribution.pdf(wo: wo, wh: wh) / denom
     }
 }
 
@@ -71,36 +104,34 @@ public struct SpecularTransmission: BxDF {
     }
 
     public func sample_f(wo: Vector3f, u: (x: Float, y: Float)) -> (f: Spectrumf, wi: Vector3f, pdf: Float)? {
-        let entering = wo.z > 0
-        let etaI = entering ? etaA : etaB
-        let etaT = entering ? etaB : etaA
-
-        guard let wi = refract(wo: wo, n: Normal3f(0, 0, 1), eta: etaI / etaT) else {
+        guard let refraction = refract(wo: wo, n: Normal3f(0, 0, 1), eta: etaB / etaA) else {
             return nil // Total Internal Reflection
         }
+        let wi = refraction.wi
 
         let pdf: Float = 1.0
         let F = fresnel.evaluate(cosThetaI: wo.z).values[0]
-        let ft = t * (1.0 - F)
+        let ft = t * (1.0 - F) / (refraction.etap * refraction.etap)
         
         // Account for radiance scaling during solid angle compression across boundaries
         return (ft / abs(wi.z), wi, pdf)
     }
     
-    private func refract(wo: Vector3f, n: Normal3f, eta: Float) -> Vector3f? {
-        let cosThetaI = wo.dot(n.toVector())
+    private func refract(wo: Vector3f, n normal: Normal3f, eta: Float) -> (wi: Vector3f, etap: Float)? {
+        var eta = eta
+        var n = normal.toVector()
+        var cosThetaI = wo.dot(n)
+        if cosThetaI < 0 {
+            eta = 1.0 / eta
+            cosThetaI = -cosThetaI
+            n = -n
+        }
         let sin2ThetaI = max(0.0, 1.0 - cosThetaI * cosThetaI)
-        let sin2ThetaT = eta * eta * sin2ThetaI
+        let sin2ThetaT = sin2ThetaI / (eta * eta)
         
         if sin2ThetaT >= 1 { return nil } // TIR
         let cosThetaT = sqrt(1.0 - sin2ThetaT)
-        // Vector pointing into the surface
-        let negWo = Vector3f(-wo.x, -wo.y, -wo.z)
-        let scaledWo = Vector3f(eta * negWo.x, eta * negWo.y, eta * negWo.z)
-        let scaledN = Vector3f((eta * cosThetaI - cosThetaT) * n.x,
-                               (eta * cosThetaI - cosThetaT) * n.y,
-                               (eta * cosThetaI - cosThetaT) * n.z)
-                               
-        return scaledWo + scaledN
+        let wi = -wo / eta + n * (cosThetaI / eta - cosThetaT)
+        return (wi, eta)
     }
 }

@@ -102,7 +102,7 @@ public struct MathFresnel {
             let t2 = 2.0 * cosThetaI * a
             let rs = (t1 - t2) / (t1 + t2)
             
-            let t3 = cosThetaI2 * a2plusb2 + sinThetaI4 * sinThetaI4
+            let t3 = cosThetaI2 * a2plusb2 + sinThetaI4
             let t4 = t2 * sinThetaI2
             let rp = rs * (t3 - t4) / (t3 + t4)
             

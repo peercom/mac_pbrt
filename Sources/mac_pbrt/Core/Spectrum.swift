@@ -327,8 +327,29 @@ extension SampledSpectrum where T == Float {
     }
 
     public static func getNamedSpectrum(_ name: String) -> Spectrumf? {
-        guard let data = Spectra.namedSpectra[name] else { return nil }
+        let key = canonicalNamedSpectrumKey(name)
+        guard let data = Spectra.namedSpectra[key] else { return nil }
         return fromInterleavedSpectrum(data)
+    }
+
+    private static func canonicalNamedSpectrumKey(_ name: String) -> String {
+        if Spectra.namedSpectra[name] != nil {
+            return name
+        }
+        let normalized = name
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        let aliases: [String: String] = [
+            "glass-bk7": "metal-GlassBK7-eta",
+            "glass-baf10": "metal-GlassBAF10-eta",
+            "glass-fk51a": "metal-GlassFK51A-eta",
+            "glass-lasf9": "metal-GlassLASF9-eta",
+            "glass-sf5": "metal-GlassSF5-eta",
+            "glass-sf10": "metal-GlassSF10-eta",
+            "glass-sf11": "metal-GlassSF11-eta",
+            "glass-f11": "metal-GlassSF11-eta"
+        ]
+        return aliases[normalized] ?? name
     }
 
     public static func loadSPDSpectrum(from path: String) -> Spectrumf? {

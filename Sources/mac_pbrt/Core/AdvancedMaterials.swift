@@ -86,20 +86,16 @@ public class GlassMaterial: Material {
         }
         
         let distrib = TrowbridgeReitzDistribution(alphax: ur, alphay: vr)
-        
-        if distrib.effectivelySmooth {
-            if !R.isBlack() {
-                bsdf.add(SpecularReflection(r: R)) // We still need to pass Fresnel for spec reflection
-            }
-            if !T.isBlack() {
-                bsdf.add(SpecularTransmission(t: T, etaA: 1.0, etaB: eta))
-            }
+        if !R.isBlack() && !T.isBlack() {
+            bsdf.add(DielectricBxDF(eta: eta, distrib: distrib, r: R, t: T))
         } else {
-            // Rough Glass (requires MicrofacetTransmission implementation which is complex)
-            // For now, mapping rough glass to fallback transmission
             if !R.isBlack() {
-                let fr = FresnelDielectric(etaI: 1.0, etaT: eta)
-                bsdf.add(MicrofacetReflection(r: R, distribution: distrib, fresnel: fr))
+                if distrib.effectivelySmooth {
+                    bsdf.add(SpecularReflection(r: R))
+                } else {
+                    let fr = FresnelDielectric(etaI: 1.0, etaT: eta)
+                    bsdf.add(MicrofacetReflection(r: R, distribution: distrib, fresnel: fr))
+                }
             }
             if !T.isBlack() {
                 bsdf.add(SpecularTransmission(t: T, etaA: 1.0, etaB: eta))

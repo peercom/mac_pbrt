@@ -6,6 +6,23 @@ public protocol Material: AnyObject {
     func computeBSDF(si: inout SurfaceInteraction)
 }
 
+public class DeferredNamedMaterial: Material {
+    public let name: String
+    public let fallback: Material
+    public var resolved: Material?
+    public var displacement: Texture<Float>?
+    public var alphaTexture: Texture<Float>?
+
+    public init(name: String, fallback: Material) {
+        self.name = name
+        self.fallback = fallback
+    }
+
+    public func computeBSDF(si: inout SurfaceInteraction) {
+        (resolved ?? fallback).computeBSDF(si: &si)
+    }
+}
+
 public enum MaterialNormalMapStore {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var textures: [ObjectIdentifier: Texture<Spectrumf>] = [:]
@@ -62,6 +79,9 @@ public struct LambertianReflection: BxDF {
     }
 
     public func f(wo: Vector3f, wi: Vector3f) -> Spectrumf {
+        if !sameHemisphere(wo, wi) {
+            return Spectrumf(constant: 0)
+        }
         // Lambert's cosine law: f = R / pi
         return r * (1.0 / .pi)
     }
@@ -146,6 +166,9 @@ public struct OrenNayar: BxDF {
     }
 
     public func f(wo: Vector3f, wi: Vector3f) -> Spectrumf {
+        if !sameHemisphere(wo, wi) {
+            return Spectrumf(constant: 0)
+        }
         let sinThetaI = MicrofacetUtil.SinTheta(wi)
         let sinThetaO = MicrofacetUtil.SinTheta(wo)
 

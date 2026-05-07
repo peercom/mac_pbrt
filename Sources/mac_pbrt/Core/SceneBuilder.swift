@@ -329,13 +329,22 @@ public class SceneBuilder {
             if isBuiltInMaterialType(matName) {
                 return makeMaterial(type: matName, params: [:])
             }
-            print("[WARNING] Named material '\(matName)' not found in namedMaterials (have \(namedMaterials.count) materials), using fallback")
-            return makeMaterial(type: matName, params: [:])
+            return DeferredNamedMaterial(name: matName, fallback: defaultFallbackMaterial())
         }()
+        if let deferred = material as? DeferredNamedMaterial,
+           let shapeAlpha = shapeAlphaTexture(from: params) {
+            deferred.alphaTexture = shapeAlpha
+            return deferred
+        }
         guard let shapeAlpha = shapeAlphaTexture(from: params) else {
             return material
         }
         return cloneMaterial(material, alphaTexture: combinedAlphaTexture(material.alphaTexture, shapeAlpha))
+    }
+
+    private func defaultFallbackMaterial() -> Material {
+        MatteMaterial(kd: ConstantTexture(value: Spectrumf(constant: 0.5)),
+                      sigma: ConstantTexture(value: 0.0))
     }
 
     private func isBuiltInMaterialType(_ rawType: String) -> Bool {
@@ -1006,6 +1015,8 @@ public class SceneBuilder {
         let texNameRaw = paramValue(name, params: params)
         if let texName = texNameRaw as? String, let tex = namedFloatTextures[texName] {
             return tex
+        } else if let texName = texNameRaw as? String, let spec = Spectrumf.getNamedSpectrum(texName) {
+            return ConstantTexture(value: scalarValue(from: spec))
         } else if let val = texNameRaw as? Float {
             return ConstantTexture(value: val)
         }
@@ -1017,11 +1028,18 @@ public class SceneBuilder {
         }
         return ConstantTexture(value: defaultVal)
     }
+
+    private func scalarValue(from spec: Spectrumf) -> Float {
+        (spec.values[0] + spec.values[1] + spec.values[2]) / 3.0
+    }
     
     private func getSpectrumTexture(name: String, params: [String: Any], defaultVal: Spectrumf) -> Texture<Spectrumf> {
         if let texName = paramValue(name, params: params) as? String {
             if let tex = namedSpectrumTextures[texName] {
                 return tex
+            }
+            if let tex = namedFloatTextures[texName] {
+                return FloatToSpectrumTexture(tex: tex)
             }
             if let spec = Spectrumf.getNamedSpectrum(texName) {
                 return ConstantTexture(value: spec)
@@ -2493,8 +2511,80 @@ public class SceneBuilder {
         }
         print("Configured Integrator '\(name)' with max depth \(self.maxDepth).")
     }
+
+    private func resolveDeferredNamedMaterials() {
+        var warnedMissing = Set<String>()
+        primitives = primitives.map { resolveDeferredNamedMaterials(in: $0, warnedMissing: &warnedMissing) }
+        instancedPrimitives = instancedPrimitives.mapValues { primitives in
+            primitives.map { resolveDeferredNamedMaterials(in: $0, warnedMissing: &warnedMissing) }
+        }
+        cachedInstancePrototypes.removeAll()
+    }
+
+    private func resolveDeferredNamedMaterials(in primitive: Primitive,
+                                               warnedMissing: inout Set<String>) -> Primitive {
+        if let geo = primitive as? GeometricPrimitive {
+            return GeometricPrimitive(shape: geo.shape,
+                                      material: resolveDeferredMaterial(geo.material, warnedMissing: &warnedMissing),
+                                      areaLight: geo.areaLight,
+                                      insideMedium: geo.insideMedium,
+                                      outsideMedium: geo.outsideMedium)
+        }
+        if let mesh = primitive as? MeshPrimitive {
+            return MeshPrimitive(mesh: mesh.mesh,
+                                 material: resolveDeferredMaterial(mesh.material, warnedMissing: &warnedMissing),
+                                 objectToWorld: mesh.objectToWorld,
+                                 worldToObject: mesh.worldToObject,
+                                 insideMedium: mesh.insideMedium,
+                                 outsideMedium: mesh.outsideMedium,
+                                 areaLightEmission: mesh.areaLightEmission,
+                                 areaLightTwoSided: mesh.areaLightTwoSided,
+                                 areaLightEmissionImage: mesh.areaLightEmissionImage,
+                                 areaLightImageScale: mesh.areaLightImageScale)
+        }
+        if let simple = primitive as? SimpleAggregate {
+            return SimpleAggregate(primitives: simple.primitives.map {
+                resolveDeferredNamedMaterials(in: $0, warnedMissing: &warnedMissing)
+            })
+        }
+        if let bvh = primitive as? BVHAccel {
+            bvh.primitives = bvh.primitives.map {
+                resolveDeferredNamedMaterials(in: $0, warnedMissing: &warnedMissing)
+            }
+            return bvh
+        }
+        if let instance = primitive as? InstancePrimitive {
+            return InstancePrimitive(prototype: resolveDeferredNamedMaterials(in: instance.prototype,
+                                                                             warnedMissing: &warnedMissing),
+                                     instanceToWorld: instance.instanceToWorld)
+        }
+        return primitive
+    }
+
+    private func resolveDeferredMaterial(_ material: Material?,
+                                         warnedMissing: inout Set<String>) -> Material? {
+        guard let deferred = material as? DeferredNamedMaterial else {
+            return material
+        }
+        guard let resolved = namedMaterials[deferred.name] else {
+            if warnedMissing.insert(deferred.name).inserted {
+                print("[WARNING] Named material '\(deferred.name)' was never defined; using fallback")
+            }
+            deferred.resolved = deferred.fallback
+            return deferred
+        }
+
+        let materialAlpha = combinedAlphaTexture(resolved.alphaTexture, deferred.alphaTexture)
+        let clone = cloneMaterial(resolved, alphaTexture: materialAlpha)
+        if let displacement = deferred.displacement {
+            clone.displacement = displacement
+        }
+        deferred.resolved = clone
+        return clone
+    }
     
     public func build() -> PBRTScene {
+        resolveDeferredNamedMaterials()
         let aggregate: Primitive
         if primitives.count > 1 {
             aggregate = BVHAccel(primitives: primitives)

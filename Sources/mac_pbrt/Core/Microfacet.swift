@@ -80,16 +80,18 @@ public struct TrowbridgeReitzDistribution: MicrofacetDistribution {
     public let alphay: Float
     
     public init(alphax: Float, alphay: Float) {
-        self.alphax = max(0.001, alphax)
-        self.alphay = max(0.001, alphay)
+        var ax = alphax
+        var ay = alphay
+        if max(ax, ay) >= 1e-3 {
+            ax = max(1e-4, ax)
+            ay = max(1e-4, ay)
+        }
+        self.alphax = ax
+        self.alphay = ay
     }
     
     public static func roughnessToAlpha(roughness: Float) -> Float {
-        // pbrt-v4 polynomial fit (TrowbridgeReitzDistribution::RoughnessToAlpha)
-        let r = max(roughness, Float(1e-3))
-        let x = log(r)
-        return 1.62142 + 0.819955 * x + 0.1734 * x * x +
-               0.0171201 * x * x * x + 0.000640711 * x * x * x * x
+        sqrt(max(0, roughness))
     }
     
     public var effectivelySmooth: Bool {
@@ -117,20 +119,29 @@ public struct TrowbridgeReitzDistribution: MicrofacetDistribution {
     }
     
     public func sample_wh(wo: Vector3f, u: (Float, Float)) -> Vector3f {
-        // Simple uniform spherical sampling of GGX (visible area sampling can be added later for optimized variance)
-        let phi: Float = (2 * .pi) * u.1
-        let u0 = u.0
-        
-        let tanTheta2 = alphax * alphax * u0 / (1.0 - u0)
-        let cosTheta = 1.0 / sqrt(1.0 + tanTheta2)
-        let sinTheta = sqrt(max(0.0, 1.0 - cosTheta * cosTheta))
-        
-        let wh = Vector3f(sinTheta * cos(phi), sinTheta * sin(phi), cosTheta)
-        if !sameHemisphere(w: wo, wp: wh) { return -wh }
-        return wh
+        var wh = Vector3f(alphax * wo.x, alphay * wo.y, wo.z).normalized()
+        if wh.z < 0 {
+            wh = -wh
+        }
+
+        let t1: Vector3f
+        if wh.z < 0.99999 {
+            t1 = Vector3f(0, 0, 1).cross(wh).normalized()
+        } else {
+            t1 = Vector3f(1, 0, 0)
+        }
+        let t2 = wh.cross(t1)
+
+        let r = sqrt(max(0, u.0))
+        let phi = 2.0 * Float.pi * u.1
+        let px = r * cos(phi)
+        let pyDisk = r * sin(phi)
+        let h = sqrt(max(0, 1.0 - px * px))
+        let py = h + ((1.0 + wh.z) * 0.5) * (pyDisk - h)
+        let pz = sqrt(max(0, 1.0 - px * px - py * py))
+        let nh = t1 * px + t2 * py + wh * pz
+
+        return Vector3f(alphax * nh.x, alphay * nh.y, max(1e-6, nh.z)).normalized()
     }
     
-    private func sameHemisphere(w: Vector3f, wp: Vector3f) -> Bool {
-        return w.z * wp.z > 0
-    }
 }

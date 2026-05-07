@@ -159,6 +159,19 @@ public class TransformTexture<T>: Texture<T> {
     }
 }
 
+public class FloatToSpectrumTexture: Texture<Spectrumf> {
+    public let tex: Texture<Float>
+
+    public init(tex: Texture<Float>) {
+        self.tex = tex
+        super.init()
+    }
+
+    public override func evaluate(si: SurfaceInteraction) -> Spectrumf {
+        Spectrumf(constant: tex.evaluate(si: si))
+    }
+}
+
 public class DirectionMixTexture<T>: Texture<T> {
     public let tex1: Texture<T>
     public let tex2: Texture<T>
