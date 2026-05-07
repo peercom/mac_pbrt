@@ -174,7 +174,8 @@ public class SceneBuilder {
                 scale: 1.0,
                 channelHint: .alpha,
                 disableFiltering: imageTex.mipmap.disableFiltering,
-                disableImageTextures: imageTex.mipmap.disableImageTextures
+                disableImageTextures: imageTex.mipmap.disableImageTextures,
+                encoding: .linear
             ) { spec in
                 spec.values[3]
             }
@@ -794,7 +795,6 @@ public class SceneBuilder {
                 reflectance = getSpectrumTexture(name: "Kd", params: params, defaultVal: Spectrumf(constant: 0.5))
             }
 
-            // pbrt-v4: uroughness defaults to roughness, vroughness defaults to roughness, roughness defaults to 0.5
             // pbrt-v4: uroughness defaults to roughness, vroughness defaults to roughness, roughness defaults to 0
             let roughnessFallback = getFloatTexture(name: "roughness", params: params, defaultVal: 0.0)
             var ur: Texture<Float>
@@ -949,7 +949,7 @@ public class SceneBuilder {
                 } else {
                     url = URL(fileURLWithPath: normalTexName)
                 }
-                let normalTex = ImageTexture<Spectrumf>(mapping: UVMapping2D(), filename: url.path, disableFiltering: disableTextureFiltering, disableImageTextures: disableImageTextures) { spec in spec }
+                let normalTex = ImageTexture<Spectrumf>(mapping: UVMapping2D(), filename: url.path, disableFiltering: disableTextureFiltering, disableImageTextures: disableImageTextures, encoding: .linear) { spec in spec }
                 MaterialNormalMapStore.set(normalTex, for: material)
             }
         }
@@ -1036,7 +1036,11 @@ public class SceneBuilder {
             let tex = makeSpectrumTexture(texClass: texClass, params: params)
             namedSpectrumTextures[name] = tex
         } else if type == "float" {
-            let tex = makeFloatTexture(texClass: texClass, params: params)
+            var floatParams = params
+            if name.lowercased().hasPrefix("alpha:") {
+                floatParams["_mac_pbrt_channel"] = "alpha"
+            }
+            let tex = makeFloatTexture(texClass: texClass, params: floatParams)
             namedFloatTextures[name] = tex
         }
     }
@@ -1054,7 +1058,8 @@ public class SceneBuilder {
                 } else {
                     url = URL(fileURLWithPath: filename)
                 }
-                let imgTex = ImageTexture<Spectrumf>(mapping: mapping, filename: url.path, wrapMode: wrapMode, disableFiltering: disableTextureFiltering, disableImageTextures: disableImageTextures) { spec in spec }
+                let encoding = ImageTextureEncoding.parse(params["encoding"], filename: url.path)
+                let imgTex = ImageTexture<Spectrumf>(mapping: mapping, filename: url.path, wrapMode: wrapMode, disableFiltering: disableTextureFiltering, disableImageTextures: disableImageTextures, encoding: encoding) { spec in spec }
                 if let scale = params["scale"] as? Float, scale != 1.0 {
                     return ScaleTexture<Spectrumf>(tex: imgTex, scale: ConstantTexture(value: Spectrumf(constant: scale)), multiply: { a, b in a * b })
                 } else if let scaleSpec = params["scale"] as? Spectrumf {
@@ -1132,7 +1137,11 @@ public class SceneBuilder {
                 } else {
                     url = URL(fileURLWithPath: filename)
                 }
-                let imgTex = ImageTexture<Float>(mapping: mapping, filename: url.path, wrapMode: wrapMode, disableFiltering: disableTextureFiltering, disableImageTextures: disableImageTextures) { spec in spec.values[0] }
+                let channelHint: ImageTextureChannel = ((params["_mac_pbrt_channel"] as? String)?.lowercased() == "alpha") ? .alpha : .red
+                let encoding: ImageTextureEncoding = channelHint == .alpha ? .linear : ImageTextureEncoding.parse(params["encoding"], filename: url.path)
+                let imgTex = ImageTexture<Float>(mapping: mapping, filename: url.path, wrapMode: wrapMode, channelHint: channelHint, disableFiltering: disableTextureFiltering, disableImageTextures: disableImageTextures, encoding: encoding) { spec in
+                    channelHint == .alpha ? spec.values[3] : spec.values[0]
+                }
                 if let scale = params["scale"] as? Float, scale != 1.0 {
                     return ScaleTexture<Float>(tex: imgTex, scale: ConstantTexture(value: scale), multiply: { a, b in a * b })
                 }

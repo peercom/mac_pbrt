@@ -8,6 +8,13 @@ using namespace metal;
 static_assert(sizeof(GPU_Intersection) == 64, "GPU_Intersection size mismatch");
 static_assert(sizeof(GPU_Material) == 368, "GPU_Material size mismatch");
 
+inline bool instance_swaps_handedness(GPU_InstanceData inst) {
+    float3 c0 = inst.objectToWorld[0].xyz;
+    float3 c1 = inst.objectToWorld[1].xyz;
+    float3 c2 = inst.objectToWorld[2].xyz;
+    return dot(c0, cross(c1, c2)) < 0.0f;
+}
+
 inline float4 sample_texture_wrap(texture2d<float> tex, float2 uv, int wrapMode) {
     constexpr sampler repeatSampler(coord::normalized, filter::linear, address::repeat);
     constexpr sampler blackSampler(coord::normalized, filter::linear, address::clamp_to_zero);
@@ -84,7 +91,7 @@ inline float mix_material_amount(GPU_Material mat, float2 uv,
                                  array<texture2d<float>, 127> textures) {
     float amount = mat.roughness.x;
     int amountTexIndex = as_type<int>(mat.sigmaA.x);
-    if (amountTexIndex >= 0) {
+    if (amountTexIndex >= 0 && amountTexIndex < 127) {
         float2 scaledUV = material_texture_uv(mat, uv);
         amount = sample_texture_wrap(textures[amountTexIndex], scaledUV, mat.albedoWrapMode).r * mat.texScaleR;
     }
@@ -614,7 +621,16 @@ inline float rand_float(thread RNG* rng) {
     return (r >> 8) * (1.0f / 16777216.0f); // 2^24
 }
 
+inline uint64_t mix_rng_seed(uint64_t v) {
+    v += 0x9E3779B97F4A7C15ULL;
+    v = (v ^ (v >> 30u)) * 0xBF58476D1CE4E5B9ULL;
+    v = (v ^ (v >> 27u)) * 0x94D049BB133111EBULL;
+    return v ^ (v >> 31u);
+}
+
 inline void init_rng(thread RNG* rng, uint64_t initstate, uint64_t initseq) {
+    initstate = mix_rng_seed(initstate ^ (initseq + 0xD1B54A32D192ED03ULL));
+    initseq = mix_rng_seed(initseq ^ (initstate + 0x9E3779B97F4A7C15ULL));
     rng->state = 0U;
     rng->inc = (initseq << 1u) | 1u;
     pcg32_random_r(rng);
@@ -2319,7 +2335,6 @@ inline void sample_emissive_triangle_for_light(thread RNG* rng,
                                                thread float& p_light,
                                                thread float3& pLightOut,
                                                thread float3& nLightOut) {
-    (void)emissiveTriangleCDF;
     if (start >= end || end > emissiveTriangleCount) {
         L = float3(0.0f, 1.0f, 0.0f);
         Li = float3(0.0f);
@@ -2330,11 +2345,9 @@ inline void sample_emissive_triangle_for_light(thread RNG* rng,
         return;
     }
 
-    float totalArea = 0.0f;
-    for (uint i = start; i < end; ++i) {
-        totalArea += max(0.0f, emissiveTriangles[i].area);
-    }
-    if (!(totalArea > 1e-8f)) {
+    float cdfStart = (start > 0u) ? emissiveTriangleCDF[start - 1u] : 0.0f;
+    float cdfEnd = emissiveTriangleCDF[end - 1u];
+    if (!(cdfEnd > cdfStart)) {
         L = float3(0.0f, 1.0f, 0.0f);
         Li = float3(0.0f);
         dist = 1e30f;
@@ -2345,16 +2358,20 @@ inline void sample_emissive_triangle_for_light(thread RNG* rng,
     }
 
     uPick = clamp(uPick, 0.0f, 0.99999994f);
-    float target = uPick * totalArea;
-    float accumArea = 0.0f;
-    uint selected = end - 1;
-    for (uint i = start; i < end; ++i) {
-        accumArea += max(0.0f, emissiveTriangles[i].area);
-        if (target <= accumArea) {
-            selected = i;
-            break;
+    float target = mix(cdfStart, cdfEnd, uPick);
+    uint first = start;
+    uint len = end - start;
+    while (len > 0u) {
+        uint halfLen = len >> 1;
+        uint middle = first + halfLen;
+        if (emissiveTriangleCDF[middle] < target) {
+            first = middle + 1u;
+            len -= halfLen + 1u;
+        } else {
+            len = halfLen;
         }
     }
+    uint selected = min(first, end - 1u);
 
     GPU_EmissiveTriangle tri = emissiveTriangles[selected];
     if (tri.area <= 1e-8f) {
@@ -2398,7 +2415,10 @@ inline void sample_emissive_triangle_for_light(thread RNG* rng,
         return;
     }
 
-    float pA = 1.0f / max(totalArea, 1e-8f);
+    float cdfHi = emissiveTriangleCDF[selected];
+    float cdfLo = (selected > start) ? emissiveTriangleCDF[selected - 1u] : cdfStart;
+    float conditionalPMF = max(1e-8f, (cdfHi - cdfLo) / max(cdfEnd - cdfStart, 1e-8f));
+    float pA = conditionalPMF / max(tri.area, 1e-8f);
     p_light = max(0.0f, pA * dist * dist / max(cosThetaLight, 1e-8f));
     Li = tri.emission;
 }
@@ -2994,7 +3014,7 @@ inline bool shadow_ray_unoccluded_alpha(
             int matIdx = inst.materialIndex;
             if (matIdx >= 0) {
                 GPU_Material mat = materials[matIdx];
-                if (mat.alphaTexIndex >= 0 && (inst.vertexOffset & 0x80000000) == 0) {
+                if (mat.alphaTexIndex >= 0 && mat.alphaTexIndex < 127 && (inst.vertexOffset & 0x80000000) == 0) {
                     uint primId = q.get_candidate_primitive_id();
                     float2 bary = q.get_candidate_triangle_barycentric_coord();
                     uint i0 = indices[inst.indexOffset + primId * 3];
@@ -3050,7 +3070,7 @@ inline bool sppm_shadow_unoccluded_alpha_glass(
                 int matIdx = inst.materialIndex;
                 if (matIdx >= 0) {
                     GPU_Material mat = materials[matIdx];
-                    if (mat.alphaTexIndex >= 0 && (inst.vertexOffset & 0x80000000) == 0) {
+                    if (mat.alphaTexIndex >= 0 && mat.alphaTexIndex < 119 && (inst.vertexOffset & 0x80000000) == 0) {
                         uint primId = q.get_candidate_primitive_id();
                         float2 bary = q.get_candidate_triangle_barycentric_coord();
                         uint i0 = indices[inst.indexOffset + primId * 3];
@@ -3198,7 +3218,7 @@ kernel void intersect_rays(
             int matIdx = inst.materialIndex;
             if (matIdx >= 0) {
                 GPU_Material mat = materials[matIdx];
-                if (mat.alphaTexIndex >= 0 && (inst.vertexOffset & 0x80000000) == 0) {
+                if (mat.alphaTexIndex >= 0 && mat.alphaTexIndex < 127 && (inst.vertexOffset & 0x80000000) == 0) {
                     uint primId = q.get_candidate_primitive_id();
                     float2 bary = q.get_candidate_triangle_barycentric_coord();
                     uint i0 = indices[inst.indexOffset + primId * 3];
@@ -3312,7 +3332,7 @@ kernel void intersect_rays_queued(
             int matIdx = inst.materialIndex;
             if (matIdx >= 0) {
                 GPU_Material mat = materials[matIdx];
-                if (mat.alphaTexIndex >= 0 && (inst.vertexOffset & 0x80000000) == 0) {
+                if (mat.alphaTexIndex >= 0 && mat.alphaTexIndex < 127 && (inst.vertexOffset & 0x80000000) == 0) {
                     uint primId = q.get_candidate_primitive_id();
                     float2 bary = q.get_candidate_triangle_barycentric_coord();
                     uint i0 = indices[inst.indexOffset + primId * 3];
@@ -3656,6 +3676,7 @@ kernel void process_medium_rays_queued(
     device float *envMapConditionalCDF [[buffer(25)]],
     device const float *majorantGridData [[buffer(27)]],
     device GPU_FilmPixel *pixels [[buffer(28)]],
+    constant uint &sampleIndex [[buffer(29)]],
     uint tid [[thread_position_in_grid]]
 ) {
     uint count = atomic_load_explicit(&mediumRayCount[0], memory_order_relaxed);
@@ -3691,7 +3712,9 @@ kernel void process_medium_rays_queued(
     atomic_fetch_add_explicit(&mediumDebugCounters[0], 1u, memory_order_relaxed);
 
     RNG rng_local;
-    init_rng(&rng_local, index ^ rngSeedBase, 0x9A4F3);
+    init_rng(&rng_local,
+             uint64_t(index) ^ uint64_t(rngSeedBase),
+             uint64_t(sampleIndex) * 3812497ULL + 0x9A4F3ULL);
 
     float tMax = distance;
 
@@ -4453,7 +4476,7 @@ kernel void trace_shadow_rays_queued(
             int matIdx = inst.materialIndex;
             if (matIdx >= 0) {
                 GPU_Material mat = materials[matIdx];
-                if (mat.alphaTexIndex >= 0 && (inst.vertexOffset & 0x80000000) == 0) {
+                if (mat.alphaTexIndex >= 0 && mat.alphaTexIndex < 127 && (inst.vertexOffset & 0x80000000) == 0) {
                     uint primId = q.get_candidate_primitive_id();
                     float2 bary = q.get_candidate_triangle_barycentric_coord();
                     uint i0 = indices[inst.indexOffset + primId * 3];
@@ -4642,10 +4665,10 @@ inline float3 material_shading_normal(GPU_Material mat,
                                       float3 n,
                                       float3 geom_n,
                                       array<texture2d<float>, 127> textures) {
-    if (mat.normalTexIndex >= 0) {
+    if (mat.normalTexIndex >= 0 && mat.normalTexIndex < 127) {
         n = normal_map_normal(mat.normalTexIndex, mat.normalWrapMode, mat.normalTexTransform, hit_uv, p0, p1, p2, uv0, uv1, uv2, n, geom_n, textures);
     }
-    if (mat.bumpTexIndex >= 0) {
+    if (mat.bumpTexIndex >= 0 && mat.bumpTexIndex < 127) {
         n = bump_normal(mat.bumpTexIndex, mat.bumpScale, mat.bumpWrapMode, mat.bumpTexTransform, hit_uv, p0, p1, p2, uv0, uv1, uv2, n, textures);
     }
     return n;
@@ -4728,10 +4751,10 @@ inline float3 material_shading_normal_sppm(GPU_Material mat,
                                            float3 n,
                                            float3 geom_n,
                                            array<texture2d<float>, 119> textures) {
-    if (mat.normalTexIndex >= 0) {
+    if (mat.normalTexIndex >= 0 && mat.normalTexIndex < 119) {
         n = normal_map_normal_sppm(mat.normalTexIndex, mat.normalWrapMode, mat.normalTexTransform, hit_uv, p0, p1, p2, uv0, uv1, uv2, n, geom_n, textures);
     }
-    if (mat.bumpTexIndex >= 0) {
+    if (mat.bumpTexIndex >= 0 && mat.bumpTexIndex < 119) {
         n = bump_normal_sppm(mat.bumpTexIndex, mat.bumpScale, mat.bumpWrapMode, mat.bumpTexTransform, hit_uv, p0, p1, p2, uv0, uv1, uv2, n, textures);
     }
     return n;
@@ -4813,6 +4836,7 @@ kernel void shade_surface_mirror(
 
         float3 cp = cross(p1 - p0, p2 - p0);
         geom_n = dot(cp, cp) > 0.0f ? normalize(cp) : float3(0, 1, 0);
+        if (instance_swaps_handedness(inst)) geom_n = -geom_n;
 
         float2 uv0 = uvs[inst.vertexOffset + i0];
         float2 uv1 = uvs[inst.vertexOffset + i1];
@@ -4846,7 +4870,7 @@ kernel void shade_surface_mirror(
     GPU_Material mat = materials[matIdx];
 
     float3 albedo = mat.albedo;
-    if (mat.albedoTexIndex >= 0) {
+    if (mat.albedoTexIndex >= 0 && mat.albedoTexIndex < 127) {
         float2 scaled_uv = material_texture_uv(mat, hit_uv, hit.p);
         float4 texColor = sample_texture_wrap(textures[mat.albedoTexIndex], scaled_uv, mat.albedoWrapMode);
         albedo = texColor.rgb * float3(mat.texScaleR, mat.texScaleG, mat.texScaleB);
@@ -4989,6 +5013,7 @@ kernel void shade_surface_glass(
 
         float3 cp = cross(p1 - p0, p2 - p0);
         geom_n = dot(cp, cp) > 0.0f ? normalize(cp) : float3(0, 1, 0);
+        if (instance_swaps_handedness(inst)) geom_n = -geom_n;
 
         float2 uv0 = uvs[inst.vertexOffset + i0];
         float2 uv1 = uvs[inst.vertexOffset + i1];
@@ -5022,7 +5047,7 @@ kernel void shade_surface_glass(
     GPU_Material mat = materials[matIdx];
 
     float3 albedo = mat.albedo;
-    if (mat.albedoTexIndex >= 0) {
+    if (mat.albedoTexIndex >= 0 && mat.albedoTexIndex < 127) {
         float2 scaled_uv = material_texture_uv(mat, hit_uv, hit.p);
         float4 texColor = sample_texture_wrap(textures[mat.albedoTexIndex], scaled_uv, mat.albedoWrapMode);
         albedo = texColor.rgb * float3(mat.texScaleR, mat.texScaleG, mat.texScaleB);
@@ -5169,7 +5194,7 @@ kernel void shade_surface_glass(
                     if (phi < 0) phi += 2.0f * M_PI_F;
                     float2 uv = float2(phi * (1.0f / (2.0f * M_PI_F)), theta * (1.0f / M_PI_F));
                     float4 texColor = float4(1.0f);
-                    if (light.texIndex >= 0 && light.texIndex < 128) {
+                    if (light.texIndex >= 0 && light.texIndex < 127) {
                         constexpr sampler bilinearSampler(coord::normalized, address::clamp_to_edge, filter::linear);
                         texColor = textures[light.texIndex].sample(bilinearSampler, uv);
                     }
@@ -5193,7 +5218,7 @@ kernel void shade_surface_glass(
                         } else {
                             float2 uv = float2(x / (2.0f * tanHalfFov) + 0.5f, y / (2.0f * tanHalfFov) + 0.5f);
                             float4 texColor = float4(1.0f);
-                            if (light.texIndex >= 0 && light.texIndex < 128) {
+                            if (light.texIndex >= 0 && light.texIndex < 127) {
                                 constexpr sampler bilinearSampler(coord::normalized, address::clamp_to_edge, filter::linear);
                                 texColor = textures[light.texIndex].sample(bilinearSampler, uv);
                             }
@@ -5223,12 +5248,12 @@ kernel void shade_surface_glass(
                 float bsdfPDF = useMIS ? p_bsdf_dl : 0.0f;
                 float lightPDFForMIS = max(lightPDF, 1e-8f);
                 float bsdfPDFForMIS = max(bsdfPDF, 0.0f);
-                float4 r_u_shadow = max(ray.prevRU, float4(0.0f)) * (bsdfPDFForMIS * bsdfPDFForMIS);
-                float4 r_l_shadow = max(ray.prevRU, float4(0.0f)) * (lightPDFForMIS * lightPDFForMIS);
+                float4 r_u_shadow = max(ray.prevRU, float4(0.0f)) * bsdfPDFForMIS;
+                float4 r_l_shadow = max(ray.prevRU, float4(0.0f)) * lightPDFForMIS;
 
                 float4 f_dl_spectral = sample_rgb_unbounded_spectrum_runtime(f_dl, ray.lambda.lambda, rgb2specData);
                 float4 fCosSpectral = f_dl_spectral * absCosTheta(wi_l_dl);
-                float3 unoccluded = spectral_direct_estimate_spectral_f(ray.throughput.values, ray.lambda.lambda, lambdaPDFLocal, Li, fCosSpectral, rgb2specData) * lightPDFForMIS;
+                float3 unoccluded = spectral_direct_estimate_spectral_f(ray.throughput.values, ray.lambda.lambda, lambdaPDFLocal, Li, fCosSpectral, rgb2specData);
                 float3 shadowOrigin;
                 float3 shadowDirection;
                 float shadowMaxDistance;
@@ -5637,6 +5662,7 @@ kernel void shade_surface_metal(
 
         float3 cp = cross(p1 - p0, p2 - p0);
         geom_n = dot(cp, cp) > 0.0f ? normalize(cp) : float3(0, 1, 0);
+        if (instance_swaps_handedness(inst)) geom_n = -geom_n;
 
         float2 uv0 = uvs[inst.vertexOffset + i0];
         float2 uv1 = uvs[inst.vertexOffset + i1];
@@ -5671,7 +5697,7 @@ kernel void shade_surface_metal(
     uint emissiveSampleCount = max(emissiveNEESamples, 1u);
     
     float3 albedo = mat.albedo;
-    if (mat.albedoTexIndex >= 0) {
+    if (mat.albedoTexIndex >= 0 && mat.albedoTexIndex < 127) {
         float2 scaled_uv = material_texture_uv(mat, hit_uv, hit.p);
         float4 texColor = sample_texture_wrap(textures[mat.albedoTexIndex], scaled_uv, mat.albedoWrapMode);
         albedo = texColor.rgb * float3(mat.texScaleR, mat.texScaleG, mat.texScaleB);
@@ -5806,7 +5832,7 @@ kernel void shade_surface_metal(
                 if (phi < 0) phi += 2.0f * M_PI_F;
                 float2 uv = float2(phi * (1.0f / (2.0f * M_PI_F)), theta * (1.0f / M_PI_F));
                 float4 texColor = float4(1.0f);
-                if (light.texIndex >= 0 && light.texIndex < 128) {
+                if (light.texIndex >= 0 && light.texIndex < 127) {
                     constexpr sampler bilinearSampler(coord::normalized, address::clamp_to_edge, filter::linear);
                     texColor = textures[light.texIndex].sample(bilinearSampler, uv);
                 }
@@ -5830,7 +5856,7 @@ kernel void shade_surface_metal(
                     } else {
                         float2 uv = float2(x / (2.0f * tanHalfFov) + 0.5f, y / (2.0f * tanHalfFov) + 0.5f);
                         float4 texColor = float4(1.0f);
-                        if (light.texIndex >= 0 && light.texIndex < 128) {
+                        if (light.texIndex >= 0 && light.texIndex < 127) {
                             constexpr sampler bilinearSampler(coord::normalized, address::clamp_to_edge, filter::linear);
                             texColor = textures[light.texIndex].sample(bilinearSampler, uv);
                         }
@@ -5869,10 +5895,10 @@ kernel void shade_surface_metal(
                     float bsdfPDF = useMIS ? p_spec : 0.0f;
                     float lightPDFForMIS = max(lightPDF, 1e-8f);
                     float bsdfPDFForMIS = max(bsdfPDF, 0.0f);
-                    float4 r_u_shadow = max(ray.prevRU, float4(0.0f)) * (bsdfPDFForMIS * bsdfPDFForMIS);
-                    float4 r_l_shadow = max(ray.prevRU, float4(0.0f)) * (lightPDFForMIS * lightPDFForMIS);
+                    float4 r_u_shadow = max(ray.prevRU, float4(0.0f)) * bsdfPDFForMIS;
+                    float4 r_l_shadow = max(ray.prevRU, float4(0.0f)) * lightPDFForMIS;
                     float4 fCosWeightedSpectral = f_light * cosTheta;
-                    float3 unoccluded = spectral_direct_estimate_spectral_f(ray.throughput.values, ray.lambda.lambda, ray.lambda.pdf, Li, fCosWeightedSpectral, rgb2specData) * lightPDFForMIS;
+                    float3 unoccluded = spectral_direct_estimate_spectral_f(ray.throughput.values, ray.lambda.lambda, ray.lambda.pdf, Li, fCosWeightedSpectral, rgb2specData);
 
                     float3 shadowOrigin;
                     float3 shadowDirection;
@@ -6362,8 +6388,8 @@ inline float layered_bxdf_pdf(float3 wo, float3 wi, float thickness, float3 albe
         }
     }
     float estimatedPdf = pdfSum / float(max(1, nSamples));
-    // Lerp(0.9f, 1 / (4*pi), estimatedPdf)
-    return (0.9f * (1.0f / (4.0f * M_PI_F))) + (0.1f * estimatedPdf); // Standard Lerp
+    // pbrt-v4 LayeredBxDF::PDF returns Lerp(0.9, 1/(4*pi), estimatedPdf).
+    return (0.1f * (1.0f / (4.0f * M_PI_F))) + (0.9f * estimatedPdf);
 }
 
 inline float3 layered_bxdf_sample_f(float3 wo, thread float3* wi_out, thread float* pdf_out, float thickness, float3 albedo, float g, int maxDepth, int nSamples, float eta, float3 diffuseR, float alphax, float alphay, thread RNG *rng) {
@@ -6814,7 +6840,8 @@ inline float layered_bxdf_pdf_conductor(float3 wo, float3 wi, float thickness, f
         }
     }
     float estimatedPdf = pdfSum / float(max(1, nSamples));
-    return (0.9f * (1.0f / (4.0f * M_PI_F))) + (0.1f * estimatedPdf);
+    // pbrt-v4 LayeredBxDF::PDF returns Lerp(0.9, 1/(4*pi), estimatedPdf).
+    return (0.1f * (1.0f / (4.0f * M_PI_F))) + (0.9f * estimatedPdf);
 }
 
 inline float3 layered_bxdf_sample_f_conductor(float3 wo, thread float3* wi_out, thread float* pdf_out, float thickness, float3 albedo, float g, int maxDepth, int nSamples, float eta, float3 cEta, float3 cK, float condAlphax, float condAlphay, float alphax, float alphay, thread RNG *rng) {
@@ -7059,6 +7086,7 @@ kernel void shade_surface_plastic_coated(
 
         float3 cp = cross(p1 - p0, p2 - p0);
         geom_n = dot(cp, cp) > 0.0f ? normalize(cp) : float3(0, 1, 0);
+        if (instance_swaps_handedness(inst)) geom_n = -geom_n;
 
         float2 uv0 = uvs[inst.vertexOffset + i0];
         float2 uv1 = uvs[inst.vertexOffset + i1];
@@ -7093,7 +7121,7 @@ kernel void shade_surface_plastic_coated(
     uint emissiveSampleCount = max(emissiveNEESamples, 1u);
     
     float3 albedo = mat.albedo;
-    if (mat.albedoTexIndex >= 0) {
+    if (mat.albedoTexIndex >= 0 && mat.albedoTexIndex < 127) {
         float2 scaled_uv = material_texture_uv(mat, hit_uv, hit.p);
         float4 texColor = sample_texture_wrap(textures[mat.albedoTexIndex], scaled_uv, mat.albedoWrapMode);
         albedo = texColor.rgb * float3(mat.texScaleR, mat.texScaleG, mat.texScaleB);
@@ -7240,7 +7268,7 @@ kernel void shade_surface_plastic_coated(
                 if (phi < 0) phi += 2.0f * M_PI_F;
                 float2 uv = float2(phi * (1.0f / (2.0f * M_PI_F)), theta * (1.0f / M_PI_F));
                 float4 texColor = float4(1.0f);
-                if (light.texIndex >= 0 && light.texIndex < 128) {
+                if (light.texIndex >= 0 && light.texIndex < 127) {
                     constexpr sampler bilinearSampler(coord::normalized, address::clamp_to_edge, filter::linear);
                     texColor = textures[light.texIndex].sample(bilinearSampler, uv);
                 }
@@ -7264,7 +7292,7 @@ kernel void shade_surface_plastic_coated(
                     } else {
                         float2 uv = float2(x / (2.0f * tanHalfFov) + 0.5f, y / (2.0f * tanHalfFov) + 0.5f);
                         float4 texColor = float4(1.0f);
-                        if (light.texIndex >= 0 && light.texIndex < 128) {
+                        if (light.texIndex >= 0 && light.texIndex < 127) {
                             constexpr sampler bilinearSampler(coord::normalized, address::clamp_to_edge, filter::linear);
                             texColor = textures[light.texIndex].sample(bilinearSampler, uv);
                         }
@@ -7342,19 +7370,19 @@ kernel void shade_surface_plastic_coated(
                 }
                 float lightPDFForMIS = max(lightPDF, 1e-8f);
                 float bsdfPDFForMIS = max(bsdfPDF, 0.0f);
-                float4 r_u_shadow = max(ray.prevRU, float4(0.0f)) * (bsdfPDFForMIS * bsdfPDFForMIS);
-                float4 r_l_shadow = max(ray.prevRU, float4(0.0f)) * (lightPDFForMIS * lightPDFForMIS);
+                float4 r_u_shadow = max(ray.prevRU, float4(0.0f)) * bsdfPDFForMIS;
+                float4 r_l_shadow = max(ray.prevRU, float4(0.0f)) * lightPDFForMIS;
                 float3 unoccluded;
                 if (mat.type == 8) {
                     float4 f_diffuse_spectral_conductor = sample_rgb_unbounded_spectrum_runtime(f_diffuse, ray.lambda.lambda, rgb2specData);
                     float4 fCosSpectral = f_diffuse_spectral_conductor * cosTheta;
-                    unoccluded = spectral_direct_estimate_spectral_f(ray.throughput.values, ray.lambda.lambda, lambdaPDFLocal, Li, fCosSpectral, rgb2specData) * lightPDFForMIS;
+                    unoccluded = spectral_direct_estimate_spectral_f(ray.throughput.values, ray.lambda.lambda, lambdaPDFLocal, Li, fCosSpectral, rgb2specData);
                 } else {
                     float4 fCosSpectral = f_diffuse_spectral * cosTheta;
                     if (mat.type != 7 && mat.type != 10) {
                         fCosSpectral += f_specular_spectral * cosTheta;
                     }
-                    unoccluded = spectral_direct_estimate_spectral_f(ray.throughput.values, ray.lambda.lambda, lambdaPDFLocal, Li, fCosSpectral, rgb2specData) * lightPDFForMIS;
+                    unoccluded = spectral_direct_estimate_spectral_f(ray.throughput.values, ray.lambda.lambda, lambdaPDFLocal, Li, fCosSpectral, rgb2specData);
                 }
 
                 float3 shadowOrigin;
@@ -7713,6 +7741,7 @@ kernel void shade_surface_hair(
 
         float3 cp = cross(p1 - p0, p2 - p0);
         geom_n = dot(cp, cp) > 0.0f ? normalize(cp) : float3(0, 1, 0);
+        if (instance_swaps_handedness(inst)) geom_n = -geom_n;
 
         float2 uv0 = uvs[inst.vertexOffset + i0];
         float2 uv1 = uvs[inst.vertexOffset + i1];
@@ -7746,7 +7775,7 @@ kernel void shade_surface_hair(
     GPU_Material mat = materials[matIdx];
 
     float3 albedo = mat.albedo;
-    if (mat.albedoTexIndex >= 0) {
+    if (mat.albedoTexIndex >= 0 && mat.albedoTexIndex < 127) {
         float2 scaled_uv = material_texture_uv(mat, hit_uv, hit.p);
         float4 texColor = sample_texture_wrap(textures[mat.albedoTexIndex], scaled_uv, mat.albedoWrapMode);
         albedo = texColor.rgb * float3(mat.texScaleR, mat.texScaleG, mat.texScaleB);
@@ -7921,11 +7950,11 @@ kernel void shade_surface_hair(
             float bsdfPDF = useMIS ? hairPDF : 0.0f;
             float lightPDFForMIS = max(lightPDF, 1e-8f);
             float bsdfPDFForMIS = max(bsdfPDF, 0.0f);
-            float4 r_u_shadow = max(ray.prevRU, float4(0.0f)) * (bsdfPDFForMIS * bsdfPDFForMIS);
-            float4 r_l_shadow = max(ray.prevRU, float4(0.0f)) * (lightPDFForMIS * lightPDFForMIS);
+            float4 r_u_shadow = max(ray.prevRU, float4(0.0f)) * bsdfPDFForMIS;
+            float4 r_l_shadow = max(ray.prevRU, float4(0.0f)) * lightPDFForMIS;
             float4 f_hair_spectral = sample_rgb_unbounded_spectrum_runtime(f_hair, ray.lambda.lambda, rgb2specData);
             float4 fCosSpectral = f_hair_spectral * abs(wi_l_dl.z);
-            float3 unoccluded = spectral_direct_estimate_spectral_f(ray.throughput.values, ray.lambda.lambda, ray.lambda.pdf, Li, fCosSpectral, rgb2specData) * lightPDFForMIS;
+            float3 unoccluded = spectral_direct_estimate_spectral_f(ray.throughput.values, ray.lambda.lambda, ray.lambda.pdf, Li, fCosSpectral, rgb2specData);
             float3 shadowOrigin;
             float3 shadowDirection;
             float shadowMaxDistance;
@@ -8121,6 +8150,7 @@ kernel void shade_surface_matte(
 
         float3 cp = cross(p1 - p0, p2 - p0);
         geom_n = dot(cp, cp) > 0.0f ? normalize(cp) : float3(0, 1, 0);
+        if (instance_swaps_handedness(inst)) geom_n = -geom_n;
 
         float2 uv0 = uvs[inst.vertexOffset + i0];
         float2 uv1 = uvs[inst.vertexOffset + i1];
@@ -8157,7 +8187,7 @@ kernel void shade_surface_matte(
     uint emissiveSampleCount = max(emissiveNEESamples, 1u);
 
     float3 albedo = mat.albedo;
-    if (mat.albedoTexIndex >= 0) {
+    if (mat.albedoTexIndex >= 0 && mat.albedoTexIndex < 127) {
         float2 scaled_uv = material_texture_uv(mat, hit_uv, hit.p);
         float4 texColor = sample_texture_wrap(textures[mat.albedoTexIndex], scaled_uv, mat.albedoWrapMode);
         albedo = texColor.rgb * float3(mat.texScaleR, mat.texScaleG, mat.texScaleB);
@@ -8166,7 +8196,7 @@ kernel void shade_surface_matte(
     // DiffuseTransmission: sample transmittance texture into mat.k if present
     if (mat.type == 11) {
         int transTexIdx = as_type<int>(mat.roughness.x);
-        if (transTexIdx >= 0) {
+        if (transTexIdx >= 0 && transTexIdx < 127) {
             float2 trans_uv = texture_uv_transform(hit_uv, mat.transmittanceTexTransform);
             float4 transTexColor = sample_texture_wrap(textures[transTexIdx], trans_uv, mat.transmittanceWrapMode);
             mat.k = transTexColor.rgb;
@@ -8293,7 +8323,7 @@ kernel void shade_surface_matte(
                 
                 float2 uv = float2(phi * (1.0f / (2.0f * M_PI_F)), theta * (1.0f / M_PI_F));
                 float4 texColor = float4(1.0f);
-                if (light.texIndex >= 0 && light.texIndex < 128) {
+                if (light.texIndex >= 0 && light.texIndex < 127) {
                     constexpr sampler bilinearSampler(coord::normalized, address::clamp_to_edge, filter::linear);
                     texColor = textures[light.texIndex].sample(bilinearSampler, uv);
                 }
@@ -8322,7 +8352,7 @@ kernel void shade_surface_matte(
                     } else {
                         float2 uv = float2(x / (2.0f * tanHalfFov) + 0.5f, y / (2.0f * tanHalfFov) + 0.5f);
                         float4 texColor = float4(1.0f);
-                        if (light.texIndex >= 0 && light.texIndex < 128) {
+                        if (light.texIndex >= 0 && light.texIndex < 127) {
                             constexpr sampler bilinearSampler(coord::normalized, address::clamp_to_edge, filter::linear);
                             texColor = textures[light.texIndex].sample(bilinearSampler, uv);
                         }
@@ -8366,10 +8396,10 @@ kernel void shade_surface_matte(
                     bsdfPDFForMIS = 0.0f;
                 }
             }
-            float4 r_u_shadow = max(ray.prevRU, float4(0.0f)) * (bsdfPDFForMIS * bsdfPDFForMIS);
-            float4 r_l_shadow = max(ray.prevRU, float4(0.0f)) * (lightPDFForMIS * lightPDFForMIS);
+            float4 r_u_shadow = max(ray.prevRU, float4(0.0f)) * bsdfPDFForMIS;
+            float4 r_l_shadow = max(ray.prevRU, float4(0.0f)) * lightPDFForMIS;
             float4 fCosSpectral = bsdfColorSpectral * (cosTheta * (1.0f / M_PI_F));
-            float3 unoccluded = spectral_direct_estimate_spectral_f(ray.throughput.values, ray.lambda.lambda, ray.lambda.pdf, Li, fCosSpectral, rgb2specData) * lightPDFForMIS;
+            float3 unoccluded = spectral_direct_estimate_spectral_f(ray.throughput.values, ray.lambda.lambda, ray.lambda.pdf, Li, fCosSpectral, rgb2specData);
 
             // DEBUG: capture after spectral estimate for spot light
             if (lights[i].type == 3) {
@@ -9306,6 +9336,7 @@ kernel void shade_surface_measured(
         float3 p2 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i2], 1.0f)).xyz;
         float3 cp = cross(p1 - p0, p2 - p0);
         geom_n = dot(cp, cp) > 0.0f ? normalize(cp) : float3(0, 1, 0);
+        if (instance_swaps_handedness(inst)) geom_n = -geom_n;
 
         float2 uv0 = uvs[inst.vertexOffset + i0];
         float2 uv1 = uvs[inst.vertexOffset + i1];
@@ -9452,10 +9483,10 @@ kernel void shade_surface_measured(
         float bsdf_pdf = useMIS ? measured_brdf_pdf(wo_local, wi_local, brdf, measuredBRDFData) : 0.0f;
         float lightPDFForMIS = max(lightPDF_val, 1e-8f);
         float bsdfPDFForMIS = max(bsdf_pdf, 0.0f);
-        float4 r_u_shadow = max(ray.prevRU, float4(0)) * (bsdfPDFForMIS * bsdfPDFForMIS);
-        float4 r_l_shadow = max(ray.prevRU, float4(0)) * (lightPDFForMIS * lightPDFForMIS);
+        float4 r_u_shadow = max(ray.prevRU, float4(0)) * bsdfPDFForMIS;
+        float4 r_l_shadow = max(ray.prevRU, float4(0)) * lightPDFForMIS;
 
-        float3 unoccluded = spectral_direct_estimate_spectral_f(ray.throughput.values, ray.lambda.lambda, ray.lambda.pdf, Li, fCosSpectral, rgb2specData) * lightPDFForMIS;
+        float3 unoccluded = spectral_direct_estimate_spectral_f(ray.throughput.values, ray.lambda.lambda, ray.lambda.pdf, Li, fCosSpectral, rgb2specData);
 
         float3 shadowOrigin, shadowDirection; float shadowMaxDistance;
         setup_shadow_segment(hit.p, geom_n, n, L, dist, hasLightEndpoint, lightPoint, lightNormal,
@@ -9571,7 +9602,7 @@ inline int3 sppm_to_grid(float3 pos, float3 gridMin, float invCellSize) {
 inline float3 sppm_material_albedo_rgb(GPU_Material mat, float2 uv,
                                        array<texture2d<float>, 119> textures) {
     float3 albedo = mat.albedo;
-    if (mat.albedoTexIndex >= 0) {
+    if (mat.albedoTexIndex >= 0 && mat.albedoTexIndex < 119) {
         float2 scaled_uv = material_texture_uv(mat, uv);
         float4 texColor = sample_texture_wrap(textures[mat.albedoTexIndex], scaled_uv, mat.albedoWrapMode);
         albedo = texColor.rgb * float3(mat.texScaleR, mat.texScaleG, mat.texScaleB);
@@ -9584,7 +9615,7 @@ inline float3 sppm_material_transmission_rgb(GPU_Material mat, float2 uv,
     float3 transmission = clamp(mat.k, float3(0.0f), float3(1.0f));
     if (mat.type == 11) {
         int transTexIdx = as_type<int>(mat.roughness.x);
-        if (transTexIdx >= 0) {
+        if (transTexIdx >= 0 && transTexIdx < 119) {
             float2 scaled_uv = texture_uv_transform(uv, mat.transmittanceTexTransform);
             float4 texColor = sample_texture_wrap(textures[transTexIdx], scaled_uv, mat.transmittanceWrapMode);
             transmission = clamp(texColor.rgb, float3(0.0f), float3(1.0f));
@@ -10638,7 +10669,7 @@ kernel void sppm_generate_visible_points(
                 int matIdx = inst.materialIndex;
                 if (matIdx >= 0) {
                     GPU_Material mat = materials[matIdx];
-                    if (mat.alphaTexIndex >= 0 && (inst.vertexOffset & 0x80000000) == 0) {
+                    if (mat.alphaTexIndex >= 0 && mat.alphaTexIndex < 119 && (inst.vertexOffset & 0x80000000) == 0) {
                         uint primId = q.get_candidate_primitive_id();
                         float2 bary = q.get_candidate_triangle_barycentric_coord();
                         uint i0 = indices[inst.indexOffset + primId * 3];
@@ -11057,17 +11088,10 @@ kernel void sppm_generate_visible_points(
                         uint rangeEnd = uint(max(0.0f, floor(light.position.y + 0.5f)));
                         float3 lightPoint, lightNormal;
                         if (rangeStart < rangeEnd && rangeEnd <= emissiveTriangleCount) {
-                            if (bdptCameraContinuation) {
-                                sample_emissive_triangle_for_light_area(&rng, hitP, emissiveTriangles,
-                                                                        emissiveTriangleCount,
-                                                                        rangeStart, rangeEnd, uPick,
-                                                                        L_dir, Li, lightDist, p_light, lightPoint, lightNormal);
-                            } else {
-                                sample_emissive_triangle_for_light(&rng, hitP, emissiveTriangles,
-                                                                   emissiveTriangleCDF, emissiveTriangleCount,
-                                                                   rangeStart, rangeEnd, uPick,
-                                                                   L_dir, Li, lightDist, p_light, lightPoint, lightNormal);
-                            }
+                            sample_emissive_triangle_for_light(&rng, hitP, emissiveTriangles,
+                                                               emissiveTriangleCDF, emissiveTriangleCount,
+                                                               rangeStart, rangeEnd, uPick,
+                                                               L_dir, Li, lightDist, p_light, lightPoint, lightNormal);
                             float cosLightEndpoint = emissiveTriangleCount > 0 ? dot(lightNormal, -L_dir) : 0.0f;
                             float lightDirPdf = light.twoSided
                                                 ? abs(cosLightEndpoint) * (0.5f / M_PI_F)
@@ -11393,6 +11417,7 @@ kernel void bdpt_connect_visible_points(
     uint visiblePointCount = nPixels * max(maxDepth, 1u);
     if (tid >= visiblePointCount || lightCount == 0) return;
     uint pixelIndex = tid % nPixels;
+    uint outputIndex = tid;
     GPU_SPPMVisiblePoint vp = visiblePoints[tid];
     if (vp.valid == 0) return;
     uint cameraEdges = max(vp.cameraDepth, 1u);
@@ -11460,10 +11485,9 @@ kernel void bdpt_connect_visible_points(
         uint rangeEnd = uint(max(0.0f, floor(light.position.y + 0.5f)));
         uint triIdx = 0u;
         float triPdf = 1.0f;
-        float totalArea = max(light.coneAngles.x, 0.0f);
-        if (!sample_emissive_triangle_index_for_light_area(emissiveTriangles, emissiveTriangleCount,
-                                                           rangeStart, rangeEnd, rand_float(&rng),
-                                                           triIdx, triPdf, totalArea)) {
+        if (!sample_emissive_triangle_index_for_light(emissiveTriangleCDF, emissiveTriangleCount,
+                                                      rangeStart, rangeEnd, rand_float(&rng),
+                                                      triIdx, triPdf)) {
             return;
         }
         GPU_EmissiveTriangle tri = emissiveTriangles[triIdx];
@@ -11527,7 +11551,7 @@ kernel void bdpt_connect_visible_points(
                 int matIdx = inst.materialIndex;
                 if (matIdx >= 0) {
                     GPU_Material mat = materials[matIdx];
-                    if (mat.alphaTexIndex >= 0 && (inst.vertexOffset & 0x80000000) == 0) {
+                    if (mat.alphaTexIndex >= 0 && mat.alphaTexIndex < 119 && (inst.vertexOffset & 0x80000000) == 0) {
                         uint primId = q.get_candidate_primitive_id();
                         float2 bary = q.get_candidate_triangle_barycentric_coord();
                         uint i0 = indices_buf[inst.indexOffset + primId * 3];
@@ -11659,7 +11683,7 @@ kernel void bdpt_connect_visible_points(
                         float3 sensorRGB = spectral_packet_to_sensor_rgb(spectral, pLambda, wav.pdf, rgb2specData);
                         float3 outputRGB = clamp_max_component(sensor_rgb_to_output_rgb(sensorRGB, rgb2specData), rgb2specData);
                         if (!any(isnan(outputRGB)) && !any(isinf(outputRGB))) {
-                            pixels[pixelIndex].color += float4(outputRGB, 0.0f);
+                            pixels[outputIndex].color += float4(outputRGB, 0.0f);
                         }
                     }
                 }
@@ -11769,7 +11793,7 @@ kernel void bdpt_connect_visible_points(
                         float3 sensorRGB = spectral_packet_to_sensor_rgb(spectral, pLambda, wav.pdf, rgb2specData);
                         float3 outputRGB = clamp_max_component(sensor_rgb_to_output_rgb(sensorRGB, rgb2specData), rgb2specData);
                         if (!any(isnan(outputRGB)) && !any(isinf(outputRGB))) {
-                            pixels[pixelIndex].color += float4(outputRGB, 0.0f);
+                            pixels[outputIndex].color += float4(outputRGB, 0.0f);
                         }
                     }
                 }
@@ -12088,7 +12112,7 @@ kernel void sppm_trace_photons(
                 int matIdx = inst.materialIndex;
                 if (matIdx >= 0) {
                     GPU_Material mat = materials[matIdx];
-                    if (mat.alphaTexIndex >= 0 && (inst.vertexOffset & 0x80000000) == 0) {
+                    if (mat.alphaTexIndex >= 0 && mat.alphaTexIndex < 119 && (inst.vertexOffset & 0x80000000) == 0) {
                         uint primId = q.get_candidate_primitive_id();
                         float2 bary = q.get_candidate_triangle_barycentric_coord();
                         uint i0 = indices_buf[inst.indexOffset + primId * 3];

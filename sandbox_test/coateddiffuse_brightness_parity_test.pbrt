@@ -1,0 +1,18 @@
+Film "rgb"
+    "integer xresolution" [64]
+    "integer yresolution" [64]
+    "string filename" "coateddiffuse_brightness_parity_test.exr"
+    "float maxcomponentvalue" 20
+
+LookAt 0 0 4  0 0 0  0 1 0
+Camera "perspective" "float fov" [35]
+Sampler "zsobol" "integer pixelsamples" [16]
+Integrator "volpath" "integer maxdepth" [5]
+
+WorldBegin
+LightSource "infinite" "rgb L" [1 1 1] "float scale" [1]
+
+Material "coateddiffuse"
+    "rgb reflectance" [0.5 0.5 0.5]
+    "float roughness" [0.5]
+Shape "disk" "float radius" [1.2]

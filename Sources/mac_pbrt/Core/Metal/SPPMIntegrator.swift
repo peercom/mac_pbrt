@@ -65,9 +65,15 @@ public class SPPMIntegrator: Integrator {
         self.sensorSettings = sensorSettings
         // Create wavefront integrator with 1-sample sampler for geometry building only
         let warmupSampler = IndependentSampler(samplesPerPixel: 1)
+        let warmupFilm = Film(resolution: film.fullResolution,
+                              diagonal: film.diagonal,
+                              filename: film.filename,
+                              filter: film.filter,
+                              outputColorSpaceName: film.outputColorSpaceName,
+                              sampleBoundsMin: film.sampleBoundsMin)
         self.wavefront = try WavefrontIntegrator(camera: camera,
                                                   sampler: warmupSampler,
-                                                  film: film,
+                                                  film: warmupFilm,
                                                   maxDepth: maxDepth,
                                                   sensorSettings: sensorSettings)
 
@@ -196,6 +202,7 @@ public class SPPMIntegrator: Integrator {
         print("[SPPM] Building geometry via WavefrontIntegrator...")
         wavefront.render(scene: scene, progress: nil)
         print("[SPPM] Geometry built.")
+        sppmFilm.clear()
 
         if shouldCancel?() == true { return }
 
@@ -316,8 +323,10 @@ public class SPPMIntegrator: Integrator {
             return
         }
 
-        // Film pixel buffer
-        let pixelBufferSize = nPixels * MemoryLayout<GPU_FilmPixel>.stride
+        // Film pixel buffer. BDPT writes one contribution slot per camera vertex,
+        // then the CPU reduces those slots per pixel to avoid GPU write races.
+        let pixelBufferPixelCount = bdptMode ? visiblePointCount : nPixels
+        let pixelBufferSize = pixelBufferPixelCount * MemoryLayout<GPU_FilmPixel>.stride
         guard let pixelBuffer = context.device.makeBuffer(length: pixelBufferSize, options: .storageModeShared) else {
             print("[SPPM] Failed to allocate pixel buffer")
             return
@@ -708,10 +717,16 @@ public class SPPMIntegrator: Integrator {
             // Read back pixel buffer and accumulate direct lighting
             let pixelPtr = pixelBuffer.contents().assumingMemoryBound(to: GPU_FilmPixel.self)
             for i in 0..<nPixels {
-                let px = pixelPtr[i]
-                var iterationRGB = simd_float3(px.color.x, px.color.y, px.color.z)
+                var iterationRGB = simd_float3.zero
                 if bdptMode {
+                    for slot in 0..<bdptVisiblePointSlots {
+                        let px = pixelPtr[i + slot * nPixels]
+                        iterationRGB += simd_float3(px.color.x, px.color.y, px.color.z)
+                    }
                     iterationRGB = Self.clampMaxComponent(iterationRGB, rgb2specData: rgb2specData)
+                } else {
+                    let px = pixelPtr[i]
+                    iterationRGB = simd_float3(px.color.x, px.color.y, px.color.z)
                 }
                 directLightAccum[i] += iterationRGB
             }

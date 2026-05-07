@@ -112,8 +112,9 @@ struct ContentView: View {
     @AppStorage("renderWidth") private var width: Int = 400
     @AppStorage("renderHeight") private var height: Int = 300
     @AppStorage("exposure") private var exposure: Double = 1.0
-    @AppStorage("useACESToneMap") private var useACESToneMap: Bool = true
+    @AppStorage("useACESToneMap") private var useACESToneMap: Bool = false
     @AppStorage("exposureMigrationV3Complete") private var exposureMigrationV3Complete: Bool = false
+    @AppStorage("pbrtPreviewToneMappingMigrationComplete") private var pbrtPreviewToneMappingMigrationComplete: Bool = false
     @State private var denoiserEnabled = false
     @AppStorage("maxDepth") private var maxBounceDepth: Int = 5
 
@@ -337,8 +338,10 @@ struct ContentView: View {
     // MARK: - Lifecycle
 
     private func applyExposureMigrationIfNeeded() {
-        if UserDefaults.standard.object(forKey: "useACESToneMap") == nil {
-            useACESToneMap = true
+        if !pbrtPreviewToneMappingMigrationComplete {
+            // pbrt-v4 writes/displays linear RGB by default; ACES is an explicit imgtool option.
+            useACESToneMap = false
+            pbrtPreviewToneMappingMigrationComplete = true
         }
         guard !exposureMigrationV3Complete else { return }
         exposure = 1.0

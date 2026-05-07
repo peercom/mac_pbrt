@@ -10,6 +10,74 @@ public enum ImageTextureChannel: String {
     case alpha
 }
 
+public enum ImageTextureEncoding: Equatable, CustomStringConvertible {
+    case linear
+    case sRGB
+    case gamma(Float)
+
+    public var description: String {
+        switch self {
+        case .linear:
+            return "linear"
+        case .sRGB:
+            return "sRGB"
+        case .gamma(let gamma):
+            return "gamma \(gamma)"
+        }
+    }
+
+    public var usesSRGBTextureSampling: Bool {
+        if case .sRGB = self { return true }
+        return false
+    }
+
+    public static func `default`(for filename: String) -> ImageTextureEncoding {
+        URL(fileURLWithPath: filename).pathExtension.lowercased() == "png" ? .sRGB : .linear
+    }
+
+    public static func parse(_ value: Any?, filename: String) -> ImageTextureEncoding {
+        guard let raw = value as? String else {
+            return .default(for: filename)
+        }
+        let lowered = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if lowered == "srgb" {
+            return .sRGB
+        }
+        if lowered == "linear" {
+            return .linear
+        }
+        if lowered.hasPrefix("gamma") {
+            let pieces = lowered.split(separator: " ")
+            if pieces.count == 2, let gamma = Float(pieces[1]), gamma > 0 {
+                return .gamma(gamma)
+            }
+        }
+        print("Warning: Unknown image texture encoding '\(raw)' for \(filename); using PBRT default.")
+        return .default(for: filename)
+    }
+}
+
+@inline(__always)
+private func sRGBToLinear(_ x: Float) -> Float {
+    let v = max(0, min(1, x))
+    if v <= 0.04045 {
+        return v / 12.92
+    }
+    return pow((v + 0.055) / 1.055, 2.4)
+}
+
+@inline(__always)
+private func encodedToLinear(_ x: Float, encoding: ImageTextureEncoding) -> Float {
+    switch encoding {
+    case .linear:
+        return x
+    case .sRGB:
+        return sRGBToLinear(x)
+    case .gamma(let gamma):
+        return pow(max(0, x), gamma)
+    }
+}
+
 nonisolated(unsafe) fileprivate var mipmapCacheQueue = DispatchQueue(label: "MIPMapCacheQueue")
 nonisolated(unsafe) fileprivate var mipmapDataCache: [String: Any] = [:]
 nonisolated(unsafe) fileprivate var mipmapResCache: [String: (width: Int, height: Int)] = [:]
@@ -35,27 +103,30 @@ public class MIPMap<T> {
     public let cacheTag: String
     public let disableFiltering: Bool
     public let disableImageTextures: Bool
+    public let encoding: ImageTextureEncoding
     private let convert: (Spectrumf) -> T
 
-    public init(filename: String, wrapMode: ImageWrapMode = .repeatMode, scale: Float = 1.0, cacheTag: String = "", disableFiltering: Bool = false, disableImageTextures: Bool = false, convert: @escaping (Spectrumf) -> T) {
+    public init(filename: String, wrapMode: ImageWrapMode = .repeatMode, scale: Float = 1.0, cacheTag: String = "", disableFiltering: Bool = false, disableImageTextures: Bool = false, encoding: ImageTextureEncoding? = nil, convert: @escaping (Spectrumf) -> T) {
         self.filename = filename
         self.wrapMode = wrapMode
         self.scale = scale
         self.cacheTag = cacheTag
         self.disableFiltering = disableFiltering
         self.disableImageTextures = disableImageTextures
+        self.encoding = encoding ?? .default(for: filename)
         self.convert = convert
         self.fallback = convert(Spectrumf(constant: 0))
     }
 
     /// Initialize a MIPMap with pre-loaded pixel data (used by LoomReader).
-    public init(data: [T], width: Int, height: Int, wrapMode: ImageWrapMode = .repeatMode, filename: String = "", scale: Float = 1.0, cacheTag: String = "", disableFiltering: Bool = false, disableImageTextures: Bool = false, convert: @escaping (Spectrumf) -> T) {
+    public init(data: [T], width: Int, height: Int, wrapMode: ImageWrapMode = .repeatMode, filename: String = "", scale: Float = 1.0, cacheTag: String = "", disableFiltering: Bool = false, disableImageTextures: Bool = false, encoding: ImageTextureEncoding? = nil, convert: @escaping (Spectrumf) -> T) {
         self.filename = filename
         self.wrapMode = wrapMode
         self.scale = scale
         self.cacheTag = cacheTag
         self.disableFiltering = disableFiltering
         self.disableImageTextures = disableImageTextures
+        self.encoding = encoding ?? .linear
         self.convert = convert
         self.fallback = convert(Spectrumf(constant: 0))
         self.data = data
@@ -68,7 +139,7 @@ public class MIPMap<T> {
         // Set flag first to avoid re-entry
         isLoaded = true
 
-        let cacheKey = "\(filename)_\(scale)_\(cacheTag)_\(disableImageTextures)_\(T.self)"
+        let cacheKey = "\(filename)_\(scale)_\(cacheTag)_\(disableImageTextures)_\(encoding)_\(T.self)"
         var loadedFromCache = false
         mipmapCacheQueue.sync {
             if let cachedData = mipmapDataCache[cacheKey] as? [T], let cachedRes = mipmapResCache[cacheKey] {
@@ -112,9 +183,12 @@ public class MIPMap<T> {
                 for x in 0..<width {
                     let i = (y * bitmapRep.bytesPerRow) + (x * bytesPerPixel)
 
-                    let r = Float(ptr[i]) / 255.0
-                    let g = (bytesPerPixel > 1) ? Float(ptr[i+1]) / 255.0 : r
-                    let b = (bytesPerPixel > 2) ? Float(ptr[i+2]) / 255.0 : r
+                    let encodedR = Float(ptr[i]) / 255.0
+                    let encodedG = (bytesPerPixel > 1) ? Float(ptr[i+1]) / 255.0 : encodedR
+                    let encodedB = (bytesPerPixel > 2) ? Float(ptr[i+2]) / 255.0 : encodedR
+                    let r = encodedToLinear(encodedR, encoding: encoding)
+                    let g = encodedToLinear(encodedG, encoding: encoding)
+                    let b = encodedToLinear(encodedB, encoding: encoding)
                     let a = (bytesPerPixel > 3) ? Float(ptr[i+3]) / 255.0 : 1.0
 
                     sum = sum + Spectrumf(values: [r * scale, g * scale, b * scale, a])
@@ -131,9 +205,12 @@ public class MIPMap<T> {
                 for x in 0..<width {
                     let i = (y * bitmapRep.bytesPerRow) + (x * bytesPerPixel)
 
-                    let r = Float(ptr[i]) / 255.0
-                    let g = (bytesPerPixel > 1) ? Float(ptr[i+1]) / 255.0 : r
-                    let b = (bytesPerPixel > 2) ? Float(ptr[i+2]) / 255.0 : r
+                    let encodedR = Float(ptr[i]) / 255.0
+                    let encodedG = (bytesPerPixel > 1) ? Float(ptr[i+1]) / 255.0 : encodedR
+                    let encodedB = (bytesPerPixel > 2) ? Float(ptr[i+2]) / 255.0 : encodedR
+                    let r = encodedToLinear(encodedR, encoding: encoding)
+                    let g = encodedToLinear(encodedG, encoding: encoding)
+                    let b = encodedToLinear(encodedB, encoding: encoding)
                     let a = (bytesPerPixel > 3) ? Float(ptr[i+3]) / 255.0 : 1.0
 
                     let spec = Spectrumf(values: [r * scale, g * scale, b * scale, a])
@@ -181,11 +258,11 @@ public class ImageTexture<T>: Texture<T> {
     public let mipmap: MIPMap<T>
     public let channelHint: ImageTextureChannel
 
-    public init(mapping: TextureMapping2D, filename: String, wrapMode: ImageWrapMode = .repeatMode, scale: Float = 1.0, channelHint: ImageTextureChannel = .red, disableFiltering: Bool = false, disableImageTextures: Bool = false, convert: @escaping (Spectrumf) -> T) {
+    public init(mapping: TextureMapping2D, filename: String, wrapMode: ImageWrapMode = .repeatMode, scale: Float = 1.0, channelHint: ImageTextureChannel = .red, disableFiltering: Bool = false, disableImageTextures: Bool = false, encoding: ImageTextureEncoding? = nil, convert: @escaping (Spectrumf) -> T) {
         self.filename = filename
         self.mapping = mapping
         self.channelHint = channelHint
-        self.mipmap = MIPMap(filename: filename, wrapMode: wrapMode, scale: scale, cacheTag: channelHint.rawValue, disableFiltering: disableFiltering, disableImageTextures: disableImageTextures, convert: convert)
+        self.mipmap = MIPMap(filename: filename, wrapMode: wrapMode, scale: scale, cacheTag: channelHint.rawValue, disableFiltering: disableFiltering, disableImageTextures: disableImageTextures, encoding: encoding, convert: convert)
         super.init()
     }
 

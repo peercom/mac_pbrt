@@ -168,6 +168,7 @@ public class WavefrontIntegrator: Integrator {
     private static let rgb2specCoeffCount = 3 * 64 * 64 * 64 * 3
     private static let sensorParamBase = rgb2specScaleCount + rgb2specCoeffCount
     private static let sensorMaxComponentOffset = 14
+    private static let maxMaterialTextureSlots = 127
 
     private struct FilmClampParameters {
         var maxComponentValue: Float
@@ -271,6 +272,7 @@ public class WavefrontIntegrator: Integrator {
     var densityTextures3D: [MTLTexture] = []
     var dummyDensityTexture3D: MTLTexture?
     var majorantGridBuffer: MTLBuffer?
+    private var prioritizeBaseTextures = false
     
     struct MaterialCacheKey: Hashable {
         let matId: ObjectIdentifier
@@ -526,10 +528,9 @@ public class WavefrontIntegrator: Integrator {
 
         let sensorName = sensorSettings.sensorName.lowercased()
         var whiteBalance = sensorSettings.whiteBalance
-        // PBRT default: RGBFilm illuminant defaults to D65 (6500K) for all sensors including cie1931.
-        // This white balance compensates for the D65 spectral shape used in illuminant spectra,
-        // ensuring that a white surface lit by D65 renders as neutral white in sRGB output.
-        if whiteBalance <= 0 {
+        // PBRT-v4 PixelSensor::Create leaves the default cie1931 sensor un-white-balanced
+        // unless "whitebalance" is explicitly provided. Named camera sensors default to D65.
+        if sensorName != "cie1931" && whiteBalance == 0 {
             whiteBalance = 6500.0
         }
         let isoFromScene = sensorSettings.iso > 0 ? sensorSettings.iso : 100.0
@@ -618,8 +619,11 @@ public class WavefrontIntegrator: Integrator {
             }
         }
 
+        let sourceWhiteDescription = whiteBalance != 0
+            ? "\(daylightWhitePointXY(temperature: whiteBalance))"
+            : "none"
         print("[SENSOR DEBUG] imagingRatio=\(imagingRatio), whiteBalance=\(whiteBalance)")
-        print("[SENSOR DEBUG] sourceWhite=\(daylightWhitePointXY(temperature: whiteBalance)), outputWhite=\(outputWhite)")
+        print("[SENSOR DEBUG] sourceWhite=\(sourceWhiteDescription), outputWhite=\(outputWhite)")
         print("[SENSOR DEBUG] baseRGBFromXYZ=\(baseRGBFromXYZ)")
         print("[SENSOR DEBUG] outputMatrixRGBFromXYZ=\(outputMatrixRGBFromXYZ)")
         print("[SENSOR DEBUG] outputMatrix (row-major)=\(outputMatrix)")
@@ -631,6 +635,7 @@ public class WavefrontIntegrator: Integrator {
                 sensor_name=\(sensorName)
                 imagingRatio=\(imagingRatio)
                 whiteBalance=\(whiteBalance)
+                sourceWhite=\(sourceWhiteDescription)
                 xyzFromSensorRGB=\(xyzFromSensorRGB)
                 outputMatrix=\(outputMatrix)
                 baseRGBFromXYZ=\(baseRGBFromXYZ)
@@ -1136,6 +1141,51 @@ public class WavefrontIntegrator: Integrator {
         return scaledTex
     }
 
+    private func makeRGBA8TextureFromDecodedImage(_ image: DecodedImageRGBA, srgb: Bool, label: String) -> MTLTexture? {
+        let pixelFormat: MTLPixelFormat = srgb ? .rgba8Unorm_srgb : .rgba8Unorm
+        let desc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: pixelFormat,
+            width: image.width,
+            height: image.height,
+            mipmapped: true)
+        desc.usage = [.shaderRead]
+        desc.storageMode = .managed
+        guard let tex = context.device.makeTexture(descriptor: desc) else { return nil }
+
+        var flipped = [UInt8](repeating: 0, count: image.width * image.height * 4)
+        flipped.withUnsafeMutableBytes { dstBytes in
+            image.data.withUnsafeBytes { srcBytes in
+                guard let dstBase = dstBytes.baseAddress,
+                      let srcBase = srcBytes.baseAddress else { return }
+                for y in 0..<image.height {
+                    let dstY = image.height - 1 - y
+                    memcpy(dstBase.advanced(by: dstY * image.width * 4),
+                           srcBase.advanced(by: y * image.bytesPerRow),
+                           image.width * 4)
+                }
+            }
+        }
+
+        flipped.withUnsafeBytes { bytes in
+            guard let baseAddress = bytes.baseAddress else { return }
+            tex.replace(
+                region: MTLRegionMake2D(0, 0, image.width, image.height),
+                mipmapLevel: 0,
+                withBytes: baseAddress,
+                bytesPerRow: image.width * 4)
+        }
+
+        if let cmdBuf = context.commandQueue.makeCommandBuffer(),
+           let blit = cmdBuf.makeBlitCommandEncoder() {
+            blit.generateMipmaps(for: tex)
+            blit.endEncoding()
+            cmdBuf.commit()
+            cmdBuf.waitUntilCompleted()
+        }
+        tex.label = label
+        return optimizeTexture(tex, srgb: srgb)
+    }
+
     private func loadGPUTexture(tex: Texture<Spectrumf>, textures: inout [MTLTexture], textureMap: inout [String: Int32], textureLoader: MTKTextureLoader) -> Int32 {
         var targetImgTex: ImageTexture<Spectrumf>? = nil
         if let imgTex = tex as? ImageTexture<Spectrumf> {
@@ -1154,37 +1204,54 @@ public class WavefrontIntegrator: Integrator {
         }
         
         let filename = imgTex.filename
-        if let existingTexIdx = textureMap[filename] {
+        let textureCacheKey = "\(filename):\(imgTex.mipmap.encoding)"
+        if let existingTexIdx = textureMap[textureCacheKey] {
             return existingTexIdx
         }
+        guard textures.count < Self.maxMaterialTextureSlots else {
+            print("[Texture] Material texture slot table full; skipping color texture \(filename)")
+            return -1
+        }
         
-        let cachedTex = GlobalMetalTextureCache.shared.texture(forKey: filename)
+        let cachedTex = GlobalMetalTextureCache.shared.texture(forKey: textureCacheKey)
         
         if let texMetal = cachedTex {
             let albedoTexIndex = Int32(textures.count)
             textures.append(texMetal)
-            textureMap[filename] = albedoTexIndex
+            textureMap[textureCacheKey] = albedoTexIndex
             print("GPU Texture Cache Hit: \(filename)")
             return albedoTexIndex
         } else {
             let url = URL(fileURLWithPath: filename)
+            let useSRGB = imgTex.mipmap.encoding.usesSRGBTextureSampling
             do {
                 let options: [MTKTextureLoader.Option: Any] = [
                     .generateMipmaps: true,
-                    .SRGB: true,
+                    .SRGB: useSRGB,
                     .origin: MTKTextureLoader.Origin.bottomLeft
                 ]
                 let rawTex = try textureLoader.newTexture(URL: url, options: options)
-                let texMetal = optimizeTexture(rawTex, srgb: true)
-                GlobalMetalTextureCache.shared.insert(texMetal, forKey: filename)
+                let texMetal = optimizeTexture(rawTex, srgb: useSRGB)
+                GlobalMetalTextureCache.shared.insert(texMetal, forKey: textureCacheKey)
                 let albedoTexIndex = Int32(textures.count)
                 textures.append(texMetal)
-                textureMap[filename] = albedoTexIndex
+                textureMap[textureCacheKey] = albedoTexIndex
                 let texBytesEstimate = texMetal.width * texMetal.height * 4
                 MemoryTracker.shared.track("MTLTexture.image", bytes: texBytesEstimate)
                 print("GPU Texture Cache Block loaded Image: \(filename)")
                 return albedoTexIndex
             } catch {
+                if let decoded = decodeImageRGBA(url: url),
+                   let texMetal = makeRGBA8TextureFromDecodedImage(decoded, srgb: useSRGB, label: filename) {
+                    GlobalMetalTextureCache.shared.insert(texMetal, forKey: textureCacheKey)
+                    let albedoTexIndex = Int32(textures.count)
+                    textures.append(texMetal)
+                    textureMap[textureCacheKey] = albedoTexIndex
+                    let texBytesEstimate = texMetal.width * texMetal.height * 4
+                    MemoryTracker.shared.track("MTLTexture.image", bytes: texBytesEstimate)
+                    print("GPU Texture ImageIO fallback loaded Image: \(filename)")
+                    return albedoTexIndex
+                }
                 print("Error loading GPU texture \(filename): \(error)")
                 return -1
             }
@@ -1193,6 +1260,7 @@ public class WavefrontIntegrator: Integrator {
     
     // Rasterize procedural Textures like Checkerboard to Metal Maps instantly
     private func bakeProceduralTextureGPU(tex: Texture<Spectrumf>, textures: inout [MTLTexture]) -> Int32 {
+        guard textures.count < Self.maxMaterialTextureSlots else { return -1 }
         let texRes = 256
         let ptr = UnsafeMutablePointer<Float>.allocate(capacity: texRes * texRes * 4)
         defer { ptr.deallocate() }
@@ -1241,6 +1309,7 @@ public class WavefrontIntegrator: Integrator {
 
         guard let imgTex = targetImgTex else {
             // Bake procedural float texture to GPU as single-channel r8Unorm
+            guard textures.count < Self.maxMaterialTextureSlots else { return -1 }
             let texRes = 256
             let ptr = UnsafeMutablePointer<UInt8>.allocate(capacity: texRes * texRes)
             defer { ptr.deallocate() }
@@ -1283,9 +1352,13 @@ public class WavefrontIntegrator: Integrator {
             return targetIndex
         }
 
-        let cacheKey = imgTex.filename + ":linear:\(imgTex.channelHint.rawValue)"
+        let cacheKey = imgTex.filename + ":\(imgTex.mipmap.encoding):\(imgTex.channelHint.rawValue)"
         if let existingTexIdx = textureMap[cacheKey] {
             return existingTexIdx
+        }
+        guard textures.count < Self.maxMaterialTextureSlots else {
+            print("[Texture] Material texture slot table full; skipping float texture \(imgTex.filename)")
+            return -1
         }
 
         let cachedTex = GlobalMetalTextureCache.shared.texture(forKey: cacheKey)
@@ -1327,13 +1400,14 @@ public class WavefrontIntegrator: Integrator {
                     print("GPU Alpha Texture loaded: \(imgTex.filename)")
                     return idx
                 }
+                let useSRGB = imgTex.mipmap.encoding.usesSRGBTextureSampling
                 let options: [MTKTextureLoader.Option: Any] = [
                     .generateMipmaps: true,
-                    .SRGB: false,
+                    .SRGB: useSRGB,
                     .origin: MTKTextureLoader.Origin.bottomLeft
                 ]
                 let rawTex = try textureLoader.newTexture(URL: url, options: options)
-                let texMetal = optimizeTexture(rawTex, srgb: false)
+                let texMetal = optimizeTexture(rawTex, srgb: useSRGB)
                 GlobalMetalTextureCache.shared.insert(texMetal, forKey: cacheKey)
                 let idx = Int32(textures.count)
                 textures.append(texMetal)
@@ -1370,6 +1444,159 @@ public class WavefrontIntegrator: Integrator {
             if st.tex is ImageTexture<Float> || st.scale is ImageTexture<Float> { return defaultValue }
         }
         return tex.evaluate(si: si)
+    }
+
+    private func collectSpectrumImageTextureKeys(_ tex: Texture<Spectrumf>, into keys: inout Set<String>) {
+        if let img = tex as? ImageTexture<Spectrumf> {
+            keys.insert("\(img.filename):\(img.mipmap.encoding)")
+        } else if let scale = tex as? ScaleTexture<Spectrumf> {
+            collectSpectrumImageTextureKeys(scale.tex, into: &keys)
+            collectSpectrumImageTextureKeys(scale.scale, into: &keys)
+        } else if let mix = tex as? MixTexture<Spectrumf> {
+            collectSpectrumImageTextureKeys(mix.tex1, into: &keys)
+            collectSpectrumImageTextureKeys(mix.tex2, into: &keys)
+            collectFloatImageTextureKeys(mix.amount, into: &keys)
+        } else if let transform = tex as? TransformTexture<Spectrumf> {
+            collectSpectrumImageTextureKeys(transform.tex, into: &keys)
+        } else if let directionMix = tex as? DirectionMixTexture<Spectrumf> {
+            collectSpectrumImageTextureKeys(directionMix.tex1, into: &keys)
+            collectSpectrumImageTextureKeys(directionMix.tex2, into: &keys)
+        } else if let checker = tex as? CheckerboardTexture<Spectrumf> {
+            collectSpectrumImageTextureKeys(checker.tex1, into: &keys)
+            collectSpectrumImageTextureKeys(checker.tex2, into: &keys)
+        } else if let checker = tex as? Checkerboard3DTexture<Spectrumf> {
+            collectSpectrumImageTextureKeys(checker.tex1, into: &keys)
+            collectSpectrumImageTextureKeys(checker.tex2, into: &keys)
+        } else if let dots = tex as? DotsTexture<Spectrumf> {
+            collectSpectrumImageTextureKeys(dots.inside, into: &keys)
+            collectSpectrumImageTextureKeys(dots.outside, into: &keys)
+        }
+    }
+
+    private func collectFloatImageTextureKeys(_ tex: Texture<Float>, into keys: inout Set<String>) {
+        if let img = tex as? ImageTexture<Float> {
+            keys.insert("\(img.filename):\(img.mipmap.encoding):\(img.channelHint.rawValue)")
+        } else if let scale = tex as? ScaleTexture<Float> {
+            collectFloatImageTextureKeys(scale.tex, into: &keys)
+            collectFloatImageTextureKeys(scale.scale, into: &keys)
+        } else if let mix = tex as? MixTexture<Float> {
+            collectFloatImageTextureKeys(mix.tex1, into: &keys)
+            collectFloatImageTextureKeys(mix.tex2, into: &keys)
+            collectFloatImageTextureKeys(mix.amount, into: &keys)
+        } else if let transform = tex as? TransformTexture<Float> {
+            collectFloatImageTextureKeys(transform.tex, into: &keys)
+        } else if let directionMix = tex as? DirectionMixTexture<Float> {
+            collectFloatImageTextureKeys(directionMix.tex1, into: &keys)
+            collectFloatImageTextureKeys(directionMix.tex2, into: &keys)
+        } else if let checker = tex as? CheckerboardTexture<Float> {
+            collectFloatImageTextureKeys(checker.tex1, into: &keys)
+            collectFloatImageTextureKeys(checker.tex2, into: &keys)
+        } else if let checker = tex as? Checkerboard3DTexture<Float> {
+            collectFloatImageTextureKeys(checker.tex1, into: &keys)
+            collectFloatImageTextureKeys(checker.tex2, into: &keys)
+        } else if let dots = tex as? DotsTexture<Float> {
+            collectFloatImageTextureKeys(dots.inside, into: &keys)
+            collectFloatImageTextureKeys(dots.outside, into: &keys)
+        }
+    }
+
+    private func collectMaterialImageTextureKeys(_ mat: Material, visited: inout Set<ObjectIdentifier>, into keys: inout Set<String>) {
+        let id = ObjectIdentifier(mat)
+        if visited.contains(id) { return }
+        visited.insert(id)
+
+        if let displacement = mat.displacement { collectFloatImageTextureKeys(displacement, into: &keys) }
+        if let alpha = mat.alphaTexture { collectFloatImageTextureKeys(alpha, into: &keys) }
+        if let normal = MaterialNormalMapStore.texture(for: mat) { collectSpectrumImageTextureKeys(normal, into: &keys) }
+
+        if let matte = mat as? MatteMaterial {
+            collectSpectrumImageTextureKeys(matte.kd, into: &keys)
+            collectFloatImageTextureKeys(matte.sigma, into: &keys)
+        } else if let plastic = mat as? PlasticMaterial {
+            collectSpectrumImageTextureKeys(plastic.kd, into: &keys)
+            collectSpectrumImageTextureKeys(plastic.ks, into: &keys)
+            collectFloatImageTextureKeys(plastic.roughness, into: &keys)
+        } else if let mirror = mat as? MirrorMaterial {
+            collectSpectrumImageTextureKeys(mirror.kr, into: &keys)
+        } else if let glass = mat as? GlassMaterial {
+            collectSpectrumImageTextureKeys(glass.kr, into: &keys)
+            collectSpectrumImageTextureKeys(glass.kt, into: &keys)
+            collectFloatImageTextureKeys(glass.uRoughness, into: &keys)
+            collectFloatImageTextureKeys(glass.vRoughness, into: &keys)
+            collectFloatImageTextureKeys(glass.index, into: &keys)
+            if let etaSpectrum = glass.etaSpectrum { collectSpectrumImageTextureKeys(etaSpectrum, into: &keys) }
+        } else if let thin = mat as? ThinDielectricMaterial {
+            collectFloatImageTextureKeys(thin.index, into: &keys)
+        } else if let metal = mat as? MetalMaterial {
+            collectSpectrumImageTextureKeys(metal.eta, into: &keys)
+            collectSpectrumImageTextureKeys(metal.k, into: &keys)
+            collectFloatImageTextureKeys(metal.uRoughness, into: &keys)
+            collectFloatImageTextureKeys(metal.vRoughness, into: &keys)
+        } else if let coatedDiffuse = mat as? CoatedDiffuseMaterial {
+            collectSpectrumImageTextureKeys(coatedDiffuse.reflectance, into: &keys)
+            collectFloatImageTextureKeys(coatedDiffuse.uRoughness, into: &keys)
+            collectFloatImageTextureKeys(coatedDiffuse.vRoughness, into: &keys)
+            collectFloatImageTextureKeys(coatedDiffuse.thickness, into: &keys)
+            collectFloatImageTextureKeys(coatedDiffuse.eta, into: &keys)
+            collectSpectrumImageTextureKeys(coatedDiffuse.albedo, into: &keys)
+            collectFloatImageTextureKeys(coatedDiffuse.g, into: &keys)
+        } else if let coatedConductor = mat as? CoatedConductorMaterial {
+            collectSpectrumImageTextureKeys(coatedConductor.conductorEta, into: &keys)
+            collectSpectrumImageTextureKeys(coatedConductor.conductorK, into: &keys)
+            collectFloatImageTextureKeys(coatedConductor.conductorURoughness, into: &keys)
+            collectFloatImageTextureKeys(coatedConductor.conductorVRoughness, into: &keys)
+            collectFloatImageTextureKeys(coatedConductor.interfaceURoughness, into: &keys)
+            collectFloatImageTextureKeys(coatedConductor.interfaceVRoughness, into: &keys)
+            collectFloatImageTextureKeys(coatedConductor.thickness, into: &keys)
+            collectFloatImageTextureKeys(coatedConductor.interfaceEta, into: &keys)
+            collectSpectrumImageTextureKeys(coatedConductor.albedo, into: &keys)
+            collectFloatImageTextureKeys(coatedConductor.g, into: &keys)
+        } else if let subsurface = mat as? SubsurfaceMaterial {
+            collectSpectrumImageTextureKeys(subsurface.reflectance, into: &keys)
+            collectSpectrumImageTextureKeys(subsurface.mfp, into: &keys)
+            collectFloatImageTextureKeys(subsurface.eta, into: &keys)
+            collectFloatImageTextureKeys(subsurface.uRoughness, into: &keys)
+            collectFloatImageTextureKeys(subsurface.vRoughness, into: &keys)
+        } else if let diffuseTransmission = mat as? DiffuseTransmissionMaterial {
+            collectSpectrumImageTextureKeys(diffuseTransmission.reflectance, into: &keys)
+            collectSpectrumImageTextureKeys(diffuseTransmission.transmittance, into: &keys)
+            collectFloatImageTextureKeys(diffuseTransmission.scale, into: &keys)
+        } else if let hair = mat as? HairMaterial {
+            if let sigmaA = hair.sigmaA { collectSpectrumImageTextureKeys(sigmaA, into: &keys) }
+            if let color = hair.color { collectSpectrumImageTextureKeys(color, into: &keys) }
+            if let eumelanin = hair.eumelanin { collectFloatImageTextureKeys(eumelanin, into: &keys) }
+            if let pheomelanin = hair.pheomelanin { collectFloatImageTextureKeys(pheomelanin, into: &keys) }
+            collectFloatImageTextureKeys(hair.eta, into: &keys)
+            collectFloatImageTextureKeys(hair.betaM, into: &keys)
+            collectFloatImageTextureKeys(hair.betaN, into: &keys)
+            collectFloatImageTextureKeys(hair.alpha, into: &keys)
+        } else if let mix = mat as? MixMaterial {
+            collectMaterialImageTextureKeys(mix.m1, visited: &visited, into: &keys)
+            collectMaterialImageTextureKeys(mix.m2, visited: &visited, into: &keys)
+            collectFloatImageTextureKeys(mix.amount, into: &keys)
+        }
+    }
+
+    private func collectSceneImageTextureKeys(_ primitive: Primitive, visitedMaterials: inout Set<ObjectIdentifier>, into keys: inout Set<String>) {
+        if let aggregate = primitive as? SimpleAggregate {
+            for p in aggregate.primitives {
+                collectSceneImageTextureKeys(p, visitedMaterials: &visitedMaterials, into: &keys)
+            }
+        } else if let bvh = primitive as? BVHAccel {
+            for p in bvh.primitives {
+                collectSceneImageTextureKeys(p, visitedMaterials: &visitedMaterials, into: &keys)
+            }
+        } else if let instance = primitive as? InstancePrimitive {
+            collectSceneImageTextureKeys(instance.prototype, visitedMaterials: &visitedMaterials, into: &keys)
+        } else if let mesh = primitive as? MeshPrimitive {
+            if let mat = mesh.material {
+                collectMaterialImageTextureKeys(mat, visited: &visitedMaterials, into: &keys)
+            }
+        } else if let geo = primitive as? GeometricPrimitive {
+            if let mat = geo.material {
+                collectMaterialImageTextureKeys(mat, visited: &visitedMaterials, into: &keys)
+            }
+        }
     }
 
     /// Encode a Material into the GPU material array, returning its index.
@@ -1426,7 +1653,9 @@ public class WavefrontIntegrator: Integrator {
         var normalWrapMode: Int32 = 0
         var transmittanceWrapMode: Int32 = 0
 
-        if let dispTex = mat.displacement {
+        let loadDetailTextures = !prioritizeBaseTextures
+
+        if loadDetailTextures, let dispTex = mat.displacement {
             let bumpTexInfo = loadGPUFloatTextureWithInfo(tex: dispTex, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
             bumpTexIndex = bumpTexInfo.index
             bumpTexTransform = gpuTextureTransform(bumpTexInfo)
@@ -1444,7 +1673,7 @@ public class WavefrontIntegrator: Integrator {
             alphaTexTransform = gpuTextureTransform(alphaTexInfo)
             alphaWrapMode = alphaTexInfo.wrapMode
         }
-        if let normalTex = MaterialNormalMapStore.texture(for: mat) {
+        if loadDetailTextures, let normalTex = MaterialNormalMapStore.texture(for: mat) {
             let normalTexInfo = loadGPUTextureWithInfo(tex: normalTex, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
             normalTexIndex = normalTexInfo.index
             normalTexTransform = gpuTextureTransform(normalTexInfo)
@@ -2568,6 +2797,14 @@ public class WavefrontIntegrator: Integrator {
             let maxTexStr = Self.maxTextureSize > 0 ? "\(Self.maxTextureSize)px" : "unlimited"
             print("[Texture] Optimization: max size=\(maxTexStr)")
 
+            var estimatedMaterialTextureKeys = Set<String>()
+            var visitedTextureMaterials = Set<ObjectIdentifier>()
+            collectSceneImageTextureKeys(scene.aggregate, visitedMaterials: &visitedTextureMaterials, into: &estimatedMaterialTextureKeys)
+            prioritizeBaseTextures = estimatedMaterialTextureKeys.count > Self.maxMaterialTextureSlots
+            if prioritizeBaseTextures {
+                print("[Texture] Scene references \(estimatedMaterialTextureKeys.count) unique material image textures; prioritizing base/alpha textures over bump/normal maps for the \(Self.maxMaterialTextureSlots)-slot GPU table.")
+            }
+
             var prototypeCache: [ObjectIdentifier: [PrototypeInstanceEntry]] = [:]
             gpuAnalyticShapes.removeAll(keepingCapacity: true)
             collectPrimitives(primitive: scene.aggregate, allVertices: &allVertices, allNormals: &allNormals, allIndices: &allIndices, allUVs: &allUVs, gpuMaterials: &gpuMaterials, materialMap: &materialMap, mediumNameToSlot: mediumNameToSlot, textures: &gatheredTextures, textureMap: &textureMap, textureLoader: textureLoader, instances: &gatheredInstances, prototypeCache: &prototypeCache)
@@ -2715,8 +2952,17 @@ public class WavefrontIntegrator: Integrator {
                     let i2 = Int(allIndices[triBase + 2])
 
                     let p0 = inst.transform.apply(allVertices[vOffset + i0]).toSIMD3()
-                    let p1 = inst.transform.apply(allVertices[vOffset + i1]).toSIMD3()
-                    let p2 = inst.transform.apply(allVertices[vOffset + i2]).toSIMD3()
+                    var p1 = inst.transform.apply(allVertices[vOffset + i1]).toSIMD3()
+                    var p2 = inst.transform.apply(allVertices[vOffset + i2]).toSIMD3()
+
+                    // PBRT transforms triangle vertices to render space, then still
+                    // flips geometric normals when the render transform swaps handedness.
+                    // Our reverseOrientation is already baked into indices, so swapping
+                    // these two vertices applies the remaining handedness correction for
+                    // emissive-triangle sampling without changing the sampled surface.
+                    if inst.transform.swapsHandedness {
+                        swap(&p1, &p2)
+                    }
 
                     let e1 = p1 - p0
                     let e2 = p2 - p0
@@ -3469,6 +3715,10 @@ public class WavefrontIntegrator: Integrator {
 
                 // Kernel A: Generate Rays once per sample.
                 if let generateCommandBuffer = context.commandQueue.makeCommandBuffer() {
+                    let sampleClearEncoder = generateCommandBuffer.makeBlitCommandEncoder()!
+                    sampleClearEncoder.fill(buffer: pixelBuffer, range: 0..<pixelBufferSize, value: 0)
+                    sampleClearEncoder.endEncoding()
+
                     let genEncoder = generateCommandBuffer.makeComputeCommandEncoder()!
                     genEncoder.setComputePipelineState(generateRaysPipeline)
                     genEncoder.setBuffer(rayBuffer, offset: 0, index: 0)
@@ -3691,6 +3941,7 @@ public class WavefrontIntegrator: Integrator {
                     processMediumEncoder.setBuffer((self.envMapCompensatedConditionalCDF ?? self.envMapConditionalCDF) ?? lightBuffer!, offset: 0, index: 25)
                     processMediumEncoder.setBuffer(majorantGridBuffer, offset: 0, index: 27)
                     processMediumEncoder.setBuffer(pixelBuffer, offset: 0, index: 28)
+                    processMediumEncoder.setBytes(&sampleIdx, length: MemoryLayout<UInt32>.size, index: 29)
 
                     let mediumThreads = MTLSize(width: nPixels, height: 1, depth: 1)
                     let mediumTgWidth = max(1, min(processMediumThreadsPerThreadgroupWidth, nPixels))
@@ -4182,7 +4433,7 @@ public class WavefrontIntegrator: Integrator {
                 let idx = y * res.x + x
                 let gpuPixel = pixelPtr[idx]
                 let rawAccum = simd_float3(gpuPixel.color.x, gpuPixel.color.y, gpuPixel.color.z)
-                let sampleContribution = rawAccum - rawPixelAccum[idx]
+                let sampleContribution = rawAccum
                 rawPixelAccum[idx] = rawAccum
                 filmPixelAccum[idx] += clampMaxComponent(sampleContribution, clampParameters: clampParameters)
                 

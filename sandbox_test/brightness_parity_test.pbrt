@@ -1,0 +1,20 @@
+LookAt 0 1.2 4  0 0.4 0  0 1 0
+Camera "perspective" "float fov" [45]
+Sampler "independent" "integer pixelsamples" [16]
+Integrator "volpath" "integer maxdepth" [2]
+Film "rgb" "string filename" ["brightness_parity_test.exr"] "integer xresolution" [64] "integer yresolution" [64]
+
+WorldBegin
+  LightSource "infinite" "rgb L" [1 1 1]
+
+  AttributeBegin
+    Translate 0 -0.7 0
+    Material "diffuse" "rgb reflectance" [0.5 0.5 0.5]
+    Shape "disk" "float radius" [4]
+  AttributeEnd
+
+  AttributeBegin
+    Translate 0 0.35 0
+    Material "diffuse" "rgb reflectance" [0.7 0.7 0.7]
+    Shape "sphere" "float radius" [0.7]
+  AttributeEnd

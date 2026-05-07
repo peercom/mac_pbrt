@@ -1,0 +1,18 @@
+Film "rgb"
+    "integer xresolution" [64]
+    "integer yresolution" [64]
+    "string filename" ["texture-encoding-parity.exr"]
+Sampler "zsobol" "integer pixelsamples" [16]
+Integrator "volpath"
+
+LookAt 0 0 4  0 0 0  0 1 0
+Camera "perspective" "float fov" [35]
+
+WorldBegin
+
+LightSource "infinite" "rgb L" [1 1 1] "float scale" [1]
+
+Texture "tex" "spectrum" "imagemap"
+    "string filename" ["/Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/bistro/textures/MASTER_Bistro_Main_Door_BaseColor.png"]
+Material "diffuse" "texture reflectance" ["tex"]
+Shape "disk" "float radius" [1.2]

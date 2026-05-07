@@ -185,7 +185,7 @@ struct GeometrySettingsView: View {
 
 struct FilmSettingsView: View {
     @AppStorage("exposure") private var exposure: Double = 1.0
-    @AppStorage("useACESToneMap") private var useACESToneMap: Bool = true
+    @AppStorage("useACESToneMap") private var useACESToneMap: Bool = false
 
     var body: some View {
         Form {
