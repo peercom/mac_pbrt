@@ -58,7 +58,7 @@ public class MatteMaterial: Material {
 
     public func computeBSDF(si: inout SurfaceInteraction) {
         let bsdf = BSDF(si: si)
-        let r = kd.evaluate(si: si)
+        let r = kd.evaluate(si: si).clamped()
         let sig = min(max(sigma.evaluate(si: si), 0.0), 90.0)
         
         if sig == 0 {
@@ -341,8 +341,8 @@ public class DiffuseTransmissionMaterial: Material {
     public func computeBSDF(si: inout SurfaceInteraction) {
         let bsdf = BSDF(si: si)
         let s = scale.evaluate(si: si)
-        let r = reflectance.evaluate(si: si) * s
-        let t = transmittance.evaluate(si: si) * s
+        let r = (reflectance.evaluate(si: si) * s).clamped()
+        let t = (transmittance.evaluate(si: si) * s).clamped()
         bsdf.add(DiffuseTransmissionBxDF(r: r, t: t))
         si.bsdf = bsdf
     }

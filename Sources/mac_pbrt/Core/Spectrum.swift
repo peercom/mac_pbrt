@@ -181,6 +181,16 @@ public struct SampledSpectrum<T: PBRTFloat>: Spectrum {
 
 public typealias Spectrumf = SampledSpectrum<Float>
 
+public extension SampledSpectrum where T == Float {
+    func clamped(low: Float = 0.0, high: Float = 1.0) -> SampledSpectrum<Float> {
+        var res = self
+        for i in 0..<Self.nSpectralSamples {
+            res.values[i] = min(max(res.values[i], low), high)
+        }
+        return res
+    }
+}
+
 public struct RGBSpectrum<T: PBRTFloat>: Spectrum {
     public var r, g, b: T
 

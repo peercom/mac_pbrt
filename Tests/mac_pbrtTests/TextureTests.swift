@@ -1112,6 +1112,47 @@ final class TextureTests: XCTestCase {
         XCTAssertEqual(transmitted.values[0], 0.3 / Float.pi, accuracy: 1e-6)
     }
 
+    func testDiffuseTransmissionMaterialClampsScaledAlbedoLikeReference() {
+        let material = DiffuseTransmissionMaterial(
+            reflectance: ConstantTexture(value: Spectrumf(constant: 0.8)),
+            transmittance: ConstantTexture(value: Spectrumf(values: [1.5, -0.5, 0.5, 1.0])),
+            scale: ConstantTexture(value: Float(2.0))
+        )
+        var si = makeSurfaceInteraction(u: 0, v: 0)
+        material.computeBSDF(si: &si)
+
+        guard let bsdf = si.bsdf else {
+            XCTFail("Expected BSDF")
+            return
+        }
+
+        let reflected = bsdf.f(woW: Vector3f(0, 0, 1), wiW: Vector3f(0, 0, 1))
+        let transmitted = bsdf.f(woW: Vector3f(0, 0, 1), wiW: Vector3f(0, 0, -1))
+
+        XCTAssertEqual(reflected.values[0], 1.0 / Float.pi, accuracy: 1e-6)
+        XCTAssertEqual(transmitted.values[0], 1.0 / Float.pi, accuracy: 1e-6)
+        XCTAssertEqual(transmitted.values[1], 0.0, accuracy: 1e-6)
+        XCTAssertEqual(transmitted.values[2], 1.0 / Float.pi, accuracy: 1e-6)
+    }
+
+    func testMatteMaterialClampsReflectanceLikeReference() {
+        let material = MatteMaterial(
+            kd: ConstantTexture(value: Spectrumf(values: [1.5, -0.5, 0.5, 1.0])),
+            sigma: ConstantTexture(value: Float(0.0))
+        )
+        var si = makeSurfaceInteraction(u: 0, v: 0)
+        material.computeBSDF(si: &si)
+
+        guard let reflected = si.bsdf?.f(woW: Vector3f(0, 0, 1), wiW: Vector3f(0, 0, 1)) else {
+            XCTFail("Expected BSDF")
+            return
+        }
+
+        XCTAssertEqual(reflected.values[0], 1.0 / Float.pi, accuracy: 1e-6)
+        XCTAssertEqual(reflected.values[1], 0.0, accuracy: 1e-6)
+        XCTAssertEqual(reflected.values[2], 0.5 / Float.pi, accuracy: 1e-6)
+    }
+
     func testDiffuseReflectionReturnsBlackAcrossOppositeHemisphere() {
         let lambert = LambertianReflection(r: Spectrumf(constant: 0.8))
         let orenNayar = OrenNayar(r: Spectrumf(constant: 0.8), sigma: 30.0)

@@ -169,12 +169,12 @@ public class CoatedDiffuseMaterial: Material {
         let distrib = TrowbridgeReitzDistribution(alphax: ur, alphay: vr)
         
         let top = DielectricBxDF(eta: e, distrib: distrib)
-        let bottom = LambertianReflection(r: reflectance.evaluate(si: si))
+        let bottom = LambertianReflection(r: reflectance.evaluate(si: si).clamped())
         
         let t = thickness.evaluate(si: si)
-        let a = albedo.evaluate(si: si)
+        let a = albedo.evaluate(si: si).clamped()
         
-        let gg = g.evaluate(si: si)
+        let gg = min(max(g.evaluate(si: si), -1.0), 1.0)
         let layered = LayeredBxDF(top: top, bottom: bottom, thickness: t, albedo: a, g: gg, maxDepth: maxDepth, nSamples: nSamples)
         
         bsdf.add(layered)
@@ -248,8 +248,8 @@ public class CoatedConductorMaterial: Material {
         let bottom = MicrofacetReflection(r: Spectrumf(constant: 1), distribution: bottomDistrib, fresnel: fr)
 
         let t = thickness.evaluate(si: si)
-        let a = albedo.evaluate(si: si)
-        let gg = g.evaluate(si: si)
+        let a = albedo.evaluate(si: si).clamped()
+        let gg = min(max(g.evaluate(si: si), -1.0), 1.0)
         let layered = LayeredBxDF(top: top, bottom: bottom, thickness: t, albedo: a, g: gg, maxDepth: maxDepth, nSamples: nSamples)
 
         bsdf.add(layered)

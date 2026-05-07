@@ -9606,6 +9606,9 @@ inline float3 sppm_material_albedo_rgb(GPU_Material mat, float2 uv,
         float4 texColor = sample_texture_wrap(textures[mat.albedoTexIndex], scaled_uv, mat.albedoWrapMode);
         albedo = texColor.rgb * float3(mat.texScaleR, mat.texScaleG, mat.texScaleB);
     }
+    if (mat.type == 0 || mat.type == 7 || mat.type == 10 || mat.type == 11) {
+        albedo = clamp(albedo, float3(0.0f), float3(1.0f));
+    }
     return albedo;
 }
 
@@ -9617,7 +9620,7 @@ inline float3 sppm_material_transmission_rgb(GPU_Material mat, float2 uv,
         if (transTexIdx >= 0 && transTexIdx < 119) {
             float2 scaled_uv = texture_uv_transform(uv, mat.transmittanceTexTransform);
             float4 texColor = sample_texture_wrap(textures[transTexIdx], scaled_uv, mat.transmittanceWrapMode);
-            transmission = clamp(texColor.rgb, float3(0.0f), float3(1.0f));
+            transmission = clamp(texColor.rgb * mat.roughness.y, float3(0.0f), float3(1.0f));
         }
     }
     return transmission;

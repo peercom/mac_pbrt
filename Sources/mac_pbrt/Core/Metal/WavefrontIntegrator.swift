@@ -1436,6 +1436,14 @@ public class WavefrontIntegrator: Integrator {
         return tex.evaluate(si: si).toSIMD3()
     }
 
+    private func clampAlbedo(_ value: simd_float3) -> simd_float3 {
+        simd_float3(
+            min(max(value.x, 0.0), 1.0),
+            min(max(value.y, 0.0), 1.0),
+            min(max(value.z, 0.0), 1.0)
+        )
+    }
+
     /// Evaluate a Float texture without triggering MIPMap file loads.
     /// Returns `defaultValue` for any file-backed texture tree.
     private func evaluateFloatOrDefault(_ tex: Texture<Float>, si: SurfaceInteraction, defaultValue: Float = 0.5) -> Float {
@@ -1721,7 +1729,7 @@ public class WavefrontIntegrator: Integrator {
         var appendedMaterial = false
         if let matte = mat as? MatteMaterial {
             type = 0
-            albedoColor = evaluateOrDefault(matte.kd, si: dummySI)
+            albedoColor = clampAlbedo(evaluateOrDefault(matte.kd, si: dummySI))
             let texInfo = loadGPUTextureWithInfo(tex: matte.kd, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
             albedoTexIndex = texInfo.index; texUScale = texInfo.uScale; texVScale = texInfo.vScale; texUOffset = texInfo.uOffset; texVOffset = texInfo.vOffset; texScaleRGB = texInfo.rgbScale; albedoWrapMode = texInfo.wrapMode; texMappingType = texInfo.mappingType; textureFromRender = texInfo.textureFromRender; planarS = texInfo.planarS; planarT = texInfo.planarT
         } else if let plastic = mat as? PlasticMaterial {
@@ -1735,7 +1743,7 @@ public class WavefrontIntegrator: Integrator {
             k = evaluateOrDefault(plastic.ks, si: dummySI)
         } else if let coatedDiffuse = mat as? CoatedDiffuseMaterial {
             type = 7
-            albedoColor = evaluateOrDefault(coatedDiffuse.reflectance, si: dummySI)
+            albedoColor = clampAlbedo(evaluateOrDefault(coatedDiffuse.reflectance, si: dummySI))
             let texInfo = loadGPUTextureWithInfo(tex: coatedDiffuse.reflectance, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
             albedoTexIndex = texInfo.index; texUScale = texInfo.uScale; texVScale = texInfo.vScale; texUOffset = texInfo.uOffset; texVOffset = texInfo.vOffset; texScaleRGB = texInfo.rgbScale; albedoWrapMode = texInfo.wrapMode; texMappingType = texInfo.mappingType; textureFromRender = texInfo.textureFromRender; planarS = texInfo.planarS; planarT = texInfo.planarT
             var ur = evaluateFloatOrDefault(coatedDiffuse.uRoughness, si: dummySI, defaultValue: 0.1)
@@ -1748,7 +1756,7 @@ public class WavefrontIntegrator: Integrator {
             k = simd_float3(1.0, 1.0, 1.0)
             let cdEta = evaluateFloatOrDefault(coatedDiffuse.eta, si: dummySI, defaultValue: 1.5)
             eta = simd_float3(cdEta, cdEta, cdEta)
-            let coatAlb = evaluateOrDefault(coatedDiffuse.albedo, si: dummySI)
+            let coatAlb = clampAlbedo(evaluateOrDefault(coatedDiffuse.albedo, si: dummySI))
             let coatG = max(Float(-1.0), min(Float(1.0), evaluateFloatOrDefault(coatedDiffuse.g, si: dummySI, defaultValue: 0.0)))
             let coatThickness = max(Float(0.0), evaluateFloatOrDefault(coatedDiffuse.thickness, si: dummySI, defaultValue: 0.01))
             let coatMaxDepth = Float(max(1, coatedDiffuse.maxDepth))
@@ -1790,7 +1798,7 @@ public class WavefrontIntegrator: Integrator {
                 cur = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: cur)
                 cvr = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: cvr)
             }
-            let ccAlb = evaluateOrDefault(cc.albedo, si: dummySI)
+            let ccAlb = clampAlbedo(evaluateOrDefault(cc.albedo, si: dummySI))
             let ccG = max(Float(-1.0), min(Float(1.0), evaluateFloatOrDefault(cc.g, si: dummySI, defaultValue: 0.0)))
             let ccThick = max(Float(0.0), evaluateFloatOrDefault(cc.thickness, si: dummySI, defaultValue: 0.01))
             let ccMD = Float(max(1, cc.maxDepth))
@@ -1912,7 +1920,7 @@ public class WavefrontIntegrator: Integrator {
             appendedMaterial = true
         } else if let sss = mat as? SubsurfaceMaterial {
             type = 10
-            let reflColor = evaluateOrDefault(sss.reflectance, si: dummySI)
+            let reflColor = clampAlbedo(evaluateOrDefault(sss.reflectance, si: dummySI))
             let sssTexInfo = loadGPUTextureWithInfo(tex: sss.reflectance, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
             albedoTexIndex = sssTexInfo.index; texUScale = sssTexInfo.uScale; texVScale = sssTexInfo.vScale; texUOffset = sssTexInfo.uOffset; texVOffset = sssTexInfo.vOffset; texScaleRGB = sssTexInfo.rgbScale; albedoWrapMode = sssTexInfo.wrapMode; texMappingType = sssTexInfo.mappingType; textureFromRender = sssTexInfo.textureFromRender; planarS = sssTexInfo.planarS; planarT = sssTexInfo.planarT
             let mfpColor = evaluateOrDefault(sss.mfp, si: dummySI) * sss.scale
@@ -1951,12 +1959,12 @@ public class WavefrontIntegrator: Integrator {
         } else if let dt = mat as? DiffuseTransmissionMaterial {
             type = 11
             let scaleVal = evaluateFloatOrDefault(dt.scale, si: dummySI, defaultValue: 1.0)
-            albedoColor = evaluateOrDefault(dt.reflectance, si: dummySI) * scaleVal
+            albedoColor = clampAlbedo(evaluateOrDefault(dt.reflectance, si: dummySI) * scaleVal)
             let dtTexInfo = loadGPUTextureWithInfo(tex: dt.reflectance, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
-            albedoTexIndex = dtTexInfo.index; texUScale = dtTexInfo.uScale; texVScale = dtTexInfo.vScale; texUOffset = dtTexInfo.uOffset; texVOffset = dtTexInfo.vOffset; texScaleRGB = dtTexInfo.rgbScale; albedoWrapMode = dtTexInfo.wrapMode; texMappingType = dtTexInfo.mappingType; textureFromRender = dtTexInfo.textureFromRender; planarS = dtTexInfo.planarS; planarT = dtTexInfo.planarT
-            k = evaluateOrDefault(dt.transmittance, si: dummySI) * scaleVal
+            albedoTexIndex = dtTexInfo.index; texUScale = dtTexInfo.uScale; texVScale = dtTexInfo.vScale; texUOffset = dtTexInfo.uOffset; texVOffset = dtTexInfo.vOffset; texScaleRGB = dtTexInfo.rgbScale * scaleVal; albedoWrapMode = dtTexInfo.wrapMode; texMappingType = dtTexInfo.mappingType; textureFromRender = dtTexInfo.textureFromRender; planarS = dtTexInfo.planarS; planarT = dtTexInfo.planarT
+            k = clampAlbedo(evaluateOrDefault(dt.transmittance, si: dummySI) * scaleVal)
             let transTexInfo = loadGPUTextureWithInfo(tex: dt.transmittance, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
-            roughness = simd_float2(Float(bitPattern: UInt32(bitPattern: transTexInfo.index)), 0)
+            roughness = simd_float2(Float(bitPattern: UInt32(bitPattern: transTexInfo.index)), scaleVal)
             transmittanceTexTransform = gpuTextureTransform(transTexInfo)
             transmittanceWrapMode = transTexInfo.wrapMode
         } else if let measured = mat as? MeasuredMaterial {
