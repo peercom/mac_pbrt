@@ -7,7 +7,6 @@ Camera "perspective" "float fov" 40
 
 WorldBegin
 
-LightSource "transform" "point3 P" [0 0 0] "point3 target" [0 0 -1]
 LightSource "distant" "point3 from" [10 10 10] "point3 to" [0 0 0] "rgb L" [2 2 2]
 
 AttributeBegin

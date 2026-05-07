@@ -53,6 +53,10 @@ private struct SendableCameraBox: @unchecked Sendable {
     let camera: Camera
 }
 
+private struct SendableSceneBox: @unchecked Sendable {
+    let scene: PBRTScene
+}
+
 struct ContentView: View {
     // MARK: - Render State
     @State private var isRendering = false
@@ -666,12 +670,12 @@ struct ContentView: View {
         isSceneGraphLoading = true
 
         let version = derivedContentVersion
-        let scene = cached.scene
-        let camera = cameraState?.reconstructCamera() ?? cached.camera
+        let sceneBox = SendableSceneBox(scene: cached.scene)
+        let cameraBox = SendableCameraBox(camera: cameraState?.reconstructCamera() ?? cached.camera)
         let sceneName = loadedSceneURL?.lastPathComponent ?? activeSceneName
 
-        sceneGraphBuildTask = Task.detached(priority: .utility) {
-            let snapshot = buildSceneGraphSnapshot(scene: scene, camera: camera, sceneName: sceneName)
+        sceneGraphBuildTask = Task.detached(priority: .utility) { @Sendable in
+            let snapshot = buildSceneGraphSnapshot(scene: sceneBox.scene, camera: cameraBox.camera, sceneName: sceneName)
             await MainActor.run {
                 guard self.derivedContentVersion == version else { return }
                 self.sceneGraphSnapshot = snapshot
@@ -691,11 +695,11 @@ struct ContentView: View {
         isPreviewLoading = true
 
         let version = derivedContentVersion
-        let scene = cached.scene
-        let camera = cameraState?.reconstructCamera() ?? cached.camera
+        let sceneBox = SendableSceneBox(scene: cached.scene)
+        let cameraBox = SendableCameraBox(camera: cameraState?.reconstructCamera() ?? cached.camera)
 
-        previewBuildTask = Task.detached(priority: .utility) {
-            let preview = buildPreviewScene(from: scene, camera: camera)
+        previewBuildTask = Task.detached(priority: .utility) { @Sendable in
+            let preview = buildPreviewScene(from: sceneBox.scene, camera: cameraBox.camera)
             await MainActor.run {
                 guard self.derivedContentVersion == version else { return }
                 self.previewScene = preview.scene

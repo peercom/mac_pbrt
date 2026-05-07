@@ -326,6 +326,9 @@ public class SceneBuilder {
         let matName = state.graphicsState.currentMaterial
         let material: Material = {
             if let m = namedMaterials[matName] { return m }
+            if isBuiltInMaterialType(matName) {
+                return makeMaterial(type: matName, params: [:])
+            }
             print("[WARNING] Named material '\(matName)' not found in namedMaterials (have \(namedMaterials.count) materials), using fallback")
             return makeMaterial(type: matName, params: [:])
         }()
@@ -333,6 +336,18 @@ public class SceneBuilder {
             return material
         }
         return cloneMaterial(material, alphaTexture: combinedAlphaTexture(material.alphaTexture, shapeAlpha))
+    }
+
+    private func isBuiltInMaterialType(_ rawType: String) -> Bool {
+        switch rawType.lowercased() {
+        case "coatedconductor", "coateddiffuse", "conductor", "dielectric",
+             "diffuse", "diffusetransmission", "glass", "hair", "interface",
+             "matte", "measured", "metal", "mirror", "mix", "none", "plastic",
+             "substrate", "subsurface", "thindielectric", "translucent":
+            return true
+        default:
+            return false
+        }
     }
 
     public func instancePrototype(named name: String) -> Primitive? {
@@ -1208,6 +1223,28 @@ public class SceneBuilder {
         return ConstantTexture(value: 1.0)
     }
     
+    private func textureCoordinates(from params: [String: Any]) -> [(u: Float, v: Float)]? {
+        for key in ["uv", "st"] {
+            if let uv = params[key] as? [(u: Float, v: Float)] {
+                return uv
+            }
+            if let uv = params[key] as? (u: Float, v: Float) {
+                return [uv]
+            }
+            if let values = params[key] as? [Float] {
+                var uv: [(u: Float, v: Float)] = []
+                uv.reserveCapacity(values.count / 2)
+                for i in stride(from: 0, to: values.count - 1, by: 2) {
+                    uv.append((values[i], values[i + 1]))
+                }
+                if !uv.isEmpty {
+                    return uv
+                }
+            }
+        }
+        return nil
+    }
+
     public func addShape(type: String, params: [String: Any]) {
         var shape: Shape?
         let currentTransform = state.graphicsState.currentTransform
@@ -1340,7 +1377,7 @@ public class SceneBuilder {
                 triIndices.append(v01)
             }
             
-            let uv = params["uv"] as? [(u: Float, v: Float)]
+            let uv = textureCoordinates(from: params)
             var triUVs: [(u: Float, v: Float)]? = nil
             if uv != nil {
                 // Since bilinearmesh is implicitly generated out of discrete sub-patches, we just pass the raw input UV stream downward. TriangleMesh currently doesn't re-index UVs per-face, it binds them per-vertex.
@@ -1443,7 +1480,7 @@ public class SceneBuilder {
                     vertexIndices: indices,
                     p: points,
                     n: params["N"] as? [Normal3f],
-                    uv: params["uv"] as? [(u: Float, v: Float)],
+                    uv: textureCoordinates(from: params),
                     reverseOrientation: state.graphicsState.reverseOrientation
                 )
                 
@@ -2293,10 +2330,14 @@ public class SceneBuilder {
                                      announce: Bool) -> Sampler {
         let lowerName = name.lowercased()
         let pixelsamples = (params["pixelsamples"] as? Int) ?? 16
-        if lowerName == "halton" {
+        if lowerName == "halton" || lowerName == "bestcandidate" {
             let fullRes = simd_int2(Int32(fullResolution.x), Int32(fullResolution.y))
             if announce {
-                print("Configured HaltonSampler with \(pixelsamples) samples per pixel.")
+                if lowerName == "bestcandidate" {
+                    print("Configured legacy BestCandidate sampler as HaltonSampler with \(pixelsamples) samples per pixel.")
+                } else {
+                    print("Configured HaltonSampler with \(pixelsamples) samples per pixel.")
+                }
             }
             return HaltonSampler(samplesPerPixel: pixelsamples, fullResolution: fullRes)
         } else if lowerName == "sobol" {
@@ -2352,8 +2393,8 @@ public class SceneBuilder {
     
     public func makePixelFilter(name: String, params: [String: Any]) {
         if name == "gaussian" {
-            let xradius = (params["xradius"] as? Float) ?? 1.5
-            let yradius = (params["yradius"] as? Float) ?? 1.5
+            let xradius = filterRadius(params, radiusName: "xradius", legacyWidthName: "xwidth", defaultValue: 1.5)
+            let yradius = filterRadius(params, radiusName: "yradius", legacyWidthName: "ywidth", defaultValue: 1.5)
             let alpha: Float
             if let sigma = params["sigma"] as? Float, sigma > 0 {
                 alpha = 1.0 / (2.0 * sigma * sigma)
@@ -2363,31 +2404,38 @@ public class SceneBuilder {
             self.pixelFilter = GaussianFilter(radius: simd_float2(xradius, yradius), alpha: alpha)
             print("Configured GaussianFilter with radius [\(xradius), \(yradius)] and alpha \(alpha)")
         } else if name == "triangle" {
-            let xradius = (params["xradius"] as? Float) ?? 2.0
-            let yradius = (params["yradius"] as? Float) ?? 2.0
+            let xradius = filterRadius(params, radiusName: "xradius", legacyWidthName: "xwidth", defaultValue: 2.0)
+            let yradius = filterRadius(params, radiusName: "yradius", legacyWidthName: "ywidth", defaultValue: 2.0)
             self.pixelFilter = TriangleFilter(radius: simd_float2(xradius, yradius))
             print("Configured TriangleFilter with radius [\(xradius), \(yradius)]")
         } else if name == "box" {
-            let xr = (params["xradius"] as? Float) ?? 0.5
-            let yr = (params["yradius"] as? Float) ?? 0.5
+            let xr = filterRadius(params, radiusName: "xradius", legacyWidthName: "xwidth", defaultValue: 0.5)
+            let yr = filterRadius(params, radiusName: "yradius", legacyWidthName: "ywidth", defaultValue: 0.5)
             self.pixelFilter = BoxFilter(radius: simd_float2(xr, yr))
             print("Configured BoxFilter with radius [\(xr), \(yr)]")
         } else if name == "mitchell" || name == "catmull-rom" {
-            let xr = (params["xradius"] as? Float) ?? 2.0
-            let yr = (params["yradius"] as? Float) ?? 2.0
+            let xr = filterRadius(params, radiusName: "xradius", legacyWidthName: "xwidth", defaultValue: 2.0)
+            let yr = filterRadius(params, radiusName: "yradius", legacyWidthName: "ywidth", defaultValue: 2.0)
             let B: Float = name == "catmull-rom" ? 0.0 : ((params["B"] as? Float) ?? (1.0/3.0))
             let C: Float = name == "catmull-rom" ? 0.5 : ((params["C"] as? Float) ?? (1.0/3.0))
             self.pixelFilter = MitchellFilter(radius: simd_float2(xr, yr), B: B, C: C)
             print("Configured MitchellFilter (B=\(B), C=\(C)) with radius [\(xr), \(yr)]")
         } else if name == "sinc" || name == "lanczosSinc" {
-            let xr = (params["xradius"] as? Float) ?? 4.0
-            let yr = (params["yradius"] as? Float) ?? 4.0
+            let xr = filterRadius(params, radiusName: "xradius", legacyWidthName: "xwidth", defaultValue: 4.0)
+            let yr = filterRadius(params, radiusName: "yradius", legacyWidthName: "ywidth", defaultValue: 4.0)
             let tau = (params["tau"] as? Float) ?? 3.0
             self.pixelFilter = LanczosSincFilter(radius: simd_float2(xr, yr), tau: tau)
             print("Configured LanczosSincFilter (tau=\(tau)) with radius [\(xr), \(yr)]")
         } else {
             warnUnimplemented("PixelFilter '\(name)'")
         }
+    }
+
+    private func filterRadius(_ params: [String: Any],
+                              radiusName: String,
+                              legacyWidthName: String,
+                              defaultValue: Float) -> Float {
+        (params[radiusName] as? Float) ?? (params[legacyWidthName] as? Float) ?? defaultValue
     }
     
     public func makeIntegrator(name: String, params: [String: Any]) {

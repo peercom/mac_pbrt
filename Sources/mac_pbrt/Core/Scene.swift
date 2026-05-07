@@ -35,7 +35,7 @@ public struct FilmSettings {
     }
 }
 
-public struct FilmCropWindow: Equatable {
+public struct FilmCropWindow: Equatable, Sendable {
     public var xMin: Float
     public var xMax: Float
     public var yMin: Float
@@ -66,10 +66,11 @@ public struct FilmCropWindow: Equatable {
     public func pixelBounds(fullResolution: (x: Int, y: Int)) -> (minX: Int, minY: Int, maxX: Int, maxY: Int) {
         let width = max(1, fullResolution.x)
         let height = max(1, fullResolution.y)
-        let minX = max(0, min(width - 1, Int(ceil(xMin * Float(width)))))
-        let minY = max(0, min(height - 1, Int(ceil(yMin * Float(height)))))
-        let maxX = max(minX + 1, min(width, Int(ceil(xMax * Float(width)))))
-        let maxY = max(minY + 1, min(height, Int(ceil(yMax * Float(height)))))
+        let epsilon: Float = 1e-5
+        let minX = max(0, min(width - 1, Int(ceil(xMin * Float(width) - epsilon))))
+        let minY = max(0, min(height - 1, Int(ceil(yMin * Float(height) - epsilon))))
+        let maxX = max(minX + 1, min(width, Int(ceil(xMax * Float(width) - epsilon))))
+        let maxY = max(minY + 1, min(height, Int(ceil(yMax * Float(height) - epsilon))))
         return (minX, minY, maxX, maxY)
     }
 

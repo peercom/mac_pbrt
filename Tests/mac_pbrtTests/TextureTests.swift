@@ -37,6 +37,30 @@ final class TextureTests: XCTestCase {
         XCTAssertEqual(texture.evaluate(si: makeSurfaceInteraction(u: 0.5, v: 0.5)), 15, accuracy: 1e-6)
     }
 
+    func testMIPMapLookupFiltersBilinearlyWhenFilteringIsEnabled() {
+        let mipmap = MIPMap<Float>(
+            data: [0, 10, 20, 30],
+            width: 2,
+            height: 2,
+            wrapMode: .clamp,
+            disableFiltering: false
+        ) { spec in spec.values[0] }
+
+        XCTAssertEqual(mipmap.lookup(s: 0.5, t: 0.5), 15, accuracy: 1e-6)
+    }
+
+    func testMIPMapLookupUsesNearestWhenFilteringIsDisabled() {
+        let mipmap = MIPMap<Float>(
+            data: [0, 10, 20, 30],
+            width: 2,
+            height: 2,
+            wrapMode: .clamp,
+            disableFiltering: true
+        ) { spec in spec.values[0] }
+
+        XCTAssertEqual(mipmap.lookup(s: 0.5, t: 0.5), 30, accuracy: 1e-6)
+    }
+
     func testSceneBuilderImageMapMappingKeepsReferenceScaleAndOffset() {
         let builder = SceneBuilder(state: ParserState())
         builder.addTexture(
@@ -332,6 +356,14 @@ final class TextureTests: XCTestCase {
         XCTAssertEqual(builder.sampler?.samplesPerPixel, 8)
     }
 
+    func testLegacyBestCandidateSamplerUsesLowDiscrepancyFallback() {
+        let builder = SceneBuilder(state: ParserState())
+        builder.makeSampler(name: "bestcandidate", params: ["pixelsamples": 64])
+
+        XCTAssertTrue(builder.sampler is HaltonSampler)
+        XCTAssertEqual(builder.sampler?.samplesPerPixel, 64)
+    }
+
     func testSobolSamplerAdvancesSamplesAndDimensions() {
         let sampler = SobolSampler(samplesPerPixel: 4, fullResolution: (16, 16))
         sampler.startPixel(p: (2, 3))
@@ -458,6 +490,22 @@ final class TextureTests: XCTestCase {
         XCTAssertEqual(filter.C, 0.2, accuracy: 1e-5)
     }
 
+    func testLegacyFilterWidthParametersMapToRadius() {
+        let scene = """
+        PixelFilter "mitchell" "float xwidth" [3] "float ywidth" [2]
+        WorldBegin
+        """
+        let parser = PBRTParser(lexer: PBRTLexer(string: scene))
+        guard let parsed = parser.parse(),
+              let filter = parsed.scene.pixelFilter as? MitchellFilter else {
+            XCTFail("Expected legacy filter parameters to configure MitchellFilter")
+            return
+        }
+
+        XCTAssertEqual(filter.radius.x, 3, accuracy: 1e-5)
+        XCTAssertEqual(filter.radius.y, 2, accuracy: 1e-5)
+    }
+
     func testSphericalCameraDefaultsToEqualAreaMapping() {
         let scene = """
         Camera "spherical"
@@ -526,6 +574,29 @@ final class TextureTests: XCTestCase {
         let bottom = camera.rasterToScreen.apply(Point3f(25, 100, 0))
         XCTAssertEqual(top.y, 2, accuracy: 1e-4)
         XCTAssertEqual(bottom.y, -2, accuracy: 1e-4)
+    }
+
+    func testRealisticCameraFallbackUsesLensFileFocalLength() {
+        let scene = """
+        Camera "realistic"
+            "string lensfile" ["dgauss.50mm.dat"]
+            "float aperturediameter" [8]
+            "float focusdistance" [5]
+        Film "rgb" "integer xresolution" [16] "integer yresolution" [16]
+        WorldBegin
+        """
+        let parser = PBRTParser(lexer: PBRTLexer(string: scene))
+        guard let parsed = parser.parse(), let camera = parsed.camera as? PerspectiveCamera else {
+            XCTFail("Expected realistic camera fallback to build a perspective camera")
+            return
+        }
+
+        let m00 = camera.cameraToScreen.m.m[0][0]
+        let fov = 2.0 * atan(1.0 / m00) * 180.0 / Float.pi
+        let expected = 2.0 * atan((35.0 / sqrt(2.0)) / (2.0 * 50.0)) * 180.0 / Float.pi
+        XCTAssertEqual(fov, expected, accuracy: 1e-4)
+        XCTAssertEqual(camera.lensRadius, 4, accuracy: 1e-6)
+        XCTAssertEqual(camera.focalDistance, 5, accuracy: 1e-6)
     }
 
     func testFilmCropWindowIsParsedAndMapsSamplesToCroppedStorage() {
@@ -689,6 +760,58 @@ final class TextureTests: XCTestCase {
         XCTAssertEqual(bounds.pMax.x, 1, accuracy: 1e-5)
     }
 
+    func testDefaultMaterialBindsAsMatteWithoutNamedMaterial() {
+        let scene = """
+        WorldBegin
+        Shape "sphere" "float radius" [1]
+        WorldEnd
+        """
+        let parser = PBRTParser(lexer: PBRTLexer(string: scene))
+        guard let parsed = parser.parse(),
+              let aggregate = parsed.scene.aggregate as? SimpleAggregate,
+              let primitive = aggregate.primitives.first as? GeometricPrimitive else {
+            XCTFail("Expected scene with default-material primitive")
+            return
+        }
+
+        XCTAssertTrue(primitive.material is MatteMaterial)
+    }
+
+    func testTriangleMeshAcceptsLegacyFloatUVAndSTAlias() {
+        let scene = """
+        WorldBegin
+        Shape "trianglemesh"
+            "integer indices" [0 1 2]
+            "point3 P" [0 0 0  1 0 0  0 1 0]
+            "float uv" [0 0  1 0  0 1]
+        Shape "trianglemesh"
+            "integer indices" [0 1 2]
+            "point3 P" [0 0 1  1 0 1  0 1 1]
+            "point2 st" [0.25 0.5  0.75 0.5  0.25 1]
+        WorldEnd
+        """
+        let parser = PBRTParser(lexer: PBRTLexer(string: scene))
+        guard let parsed = parser.parse(),
+              let aggregate = parsed.scene.aggregate as? BVHAccel,
+              aggregate.primitives.count == 2,
+              let firstMesh = aggregate.primitives[0] as? MeshPrimitive,
+              let secondMesh = aggregate.primitives[1] as? MeshPrimitive else {
+            XCTFail("Expected two triangle meshes")
+            return
+        }
+
+        guard let firstUV = firstMesh.mesh.uv,
+              let secondUV = secondMesh.mesh.uv else {
+            XCTFail("Expected UVs on both meshes")
+            return
+        }
+
+        XCTAssertEqual(firstUV[2].u, 0, accuracy: 1e-6)
+        XCTAssertEqual(firstUV[2].v, 1, accuracy: 1e-6)
+        XCTAssertEqual(secondUV[0].u, 0.25, accuracy: 1e-6)
+        XCTAssertEqual(secondUV[0].v, 0.5, accuracy: 1e-6)
+    }
+
     func testShapeAttributeAppliesAndDirectiveParametersOverrideIt() {
         let scene = """
         WorldBegin
@@ -786,6 +909,39 @@ final class TextureTests: XCTestCase {
         XCTAssertFalse(parsed.scene.simplePathSettings.sampleBSDF)
     }
 
+    func testLegacySurfaceIntegratorAliasesToIntegrator() {
+        let scene = """
+        SurfaceIntegrator "path" "integer maxdepth" [3]
+        WorldBegin
+        """
+        let parser = PBRTParser(lexer: PBRTLexer(string: scene))
+        guard let parsed = parser.parse() else {
+            XCTFail("Expected scene to parse")
+            return
+        }
+
+        XCTAssertEqual(parsed.scene.integratorName, "path")
+        XCTAssertEqual(parsed.scene.maxDepth, 3)
+    }
+
+    func testBracketedOptionValuesAreParsedAsScalars() {
+        let scene = """
+        Option "seed" [19]
+        Option "disablepixeljitter" [true]
+        Option "rendercoordsys" ["world"]
+        WorldBegin
+        """
+        let parser = PBRTParser(lexer: PBRTLexer(string: scene))
+        guard let parsed = parser.parse() else {
+            XCTFail("Expected scene to parse")
+            return
+        }
+
+        XCTAssertEqual(parsed.scene.renderOptions.seed, 19)
+        XCTAssertTrue(parsed.scene.renderOptions.disablePixelJitter)
+        XCTAssertEqual(parsed.scene.renderOptions.renderCoordinateSystem, "world")
+    }
+
     func testAmbientOcclusionIntegratorSettingsAreParsed() {
         let scene = """
         Integrator "ambientocclusion"
@@ -802,6 +958,25 @@ final class TextureTests: XCTestCase {
         XCTAssertEqual(parsed.scene.integratorName, "ambientocclusion")
         XCTAssertFalse(parsed.scene.aoSettings.cosSample)
         XCTAssertEqual(parsed.scene.aoSettings.maxDistance, 3.5, accuracy: 1e-5)
+    }
+
+    func testBracketedBoolMaterialParameterParsesAsScalar() {
+        let scene = """
+        MakeNamedMaterial "roughGlass"
+            "string type" ["glass"]
+            "float roughness" [0.2]
+            "bool remaproughness" [false]
+        WorldBegin
+        WorldEnd
+        """
+        let parser = PBRTParser(lexer: PBRTLexer(string: scene))
+        guard let parsed = parser.parse(),
+              let material = parsed.scene.namedMaterials["roughGlass"] as? GlassMaterial else {
+            XCTFail("Expected glass material to parse")
+            return
+        }
+
+        XCTAssertFalse(material.remapRoughness)
     }
 
     func testMaterialNormalMapIsParsedForGPUUse() {

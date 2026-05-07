@@ -8,7 +8,7 @@ public protocol Material: AnyObject {
 
 public enum MaterialNormalMapStore {
     private static let lock = NSLock()
-    private static var textures: [ObjectIdentifier: Texture<Spectrumf>] = [:]
+    nonisolated(unsafe) private static var textures: [ObjectIdentifier: Texture<Spectrumf>] = [:]
 
     public static func set(_ texture: Texture<Spectrumf>?, for material: Material) {
         lock.lock()

@@ -21,7 +21,7 @@ WorldBegin
 
 LightSource "infinite"
     "rgb L" [1 1 1]
-    "string filename" ["textures/sky/old_depot_2k.exr"]
+    "string filename" ["sunflowers_equiarea.exr"]
 
 AttributeBegin
     Material "coateddiffuse"
@@ -46,4 +46,3 @@ AttributeBegin
         "float roughness" [ 0.1 ]
     Shape "disk" "float radius" [2.0]
 AttributeEnd
-

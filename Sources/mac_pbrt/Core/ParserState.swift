@@ -102,6 +102,7 @@ public class ParserState {
     public var fov: Float = 90.0
     public var lensRadius: Float = 0.0
     public var focalDistance: Float = 1e6  // essentially infinity = pinhole default
+    public var realisticFallbackFocalLengthMM: Float?
     public var screenWindow: Bounds3f?
     public var frameAspectRatio: Float?
     public var filmResolution: (x: Int, y: Int) = (1280, 720)

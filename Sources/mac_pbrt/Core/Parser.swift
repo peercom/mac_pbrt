@@ -221,6 +221,20 @@ public class PBRTLexer {
 // MARK: - Parser
 
 public class PBRTParser {
+    private static let directiveNames: Set<String> = [
+        "Accelerator", "ActiveTransform", "AreaLightSource", "Attribute",
+        "AttributeBegin", "AttributeEnd", "Camera", "ColorSpace",
+        "ConcatTransform", "CoordinateSystem", "CoordSysTransform", "Film",
+        "Filter", "Identity", "Import", "Include", "Integrator",
+        "LightSource", "LookAt", "MakeNamedMaterial", "MakeNamedMedium",
+        "Material", "MediumInterface", "NamedMaterial", "ObjectBegin",
+        "ObjectEnd", "ObjectInstance", "Option", "PixelFilter",
+        "ReverseOrientation", "Rotate", "Sampler", "Scale", "Shape",
+        "SurfaceIntegrator", "Texture", "Transform", "TransformBegin",
+        "TransformEnd", "TransformTimes", "Translate", "WorldBegin",
+        "WorldEnd"
+    ]
+
     private let lexer: PBRTLexer
     private var state: ParserState
     public private(set) var builder: SceneBuilder
@@ -335,6 +349,7 @@ public class PBRTParser {
         }
         let screenWindow = state.screenWindow ?? defaultScreenWindow
         let camera: Camera
+        let fov = realisticFallbackFOV() ?? state.fov
         
         print("[Parser] cameraType is: '\(state.cameraType)'")
         
@@ -367,7 +382,7 @@ public class PBRTParser {
                 shutterClose: state.shutterClose,
                 lensRadius: state.lensRadius,
                 focalDistance: state.focalDistance,
-                fov: state.fov,
+                fov: fov,
                 fullResolution: state.filmResolution,
                 mediumName: state.cameraMediumName
             )
@@ -417,6 +432,9 @@ public class PBRTParser {
             }
             if type == "realistic", let focusDistance = cameraParams["focusdistance"] as? Float {
                 state.focalDistance = focusDistance
+            }
+            if type == "realistic", let lensFile = cameraParams["lensfile"] as? String {
+                state.realisticFallbackFocalLengthMM = realisticLensFocalLengthMM(from: lensFile)
             }
             if let frameAspectRatio = cameraParams["frameaspectratio"] as? Float, frameAspectRatio > 0 {
                 state.frameAspectRatio = frameAspectRatio
@@ -669,8 +687,8 @@ public class PBRTParser {
         case "MediumInterface":
             var inside = ""
             var outside = ""
-            if isNextStringLike() { inside = parseString() }
-            if isNextStringLike() { outside = parseString() }
+            if isNextStringArgumentLike() { inside = parseString() }
+            if isNextStringArgumentLike() { outside = parseString() }
             if outside.isEmpty {
                 outside = inside
             }
@@ -684,7 +702,7 @@ public class PBRTParser {
             let params = parseParamList()
             builder.makeAccelerator(name: name, params: params)
             
-        case "Integrator":
+        case "Integrator", "SurfaceIntegrator":
             var name = ""
             if isNextStringLike() {
                 name = parseString()
@@ -770,6 +788,71 @@ public class PBRTParser {
             swap(&state.shutterOpen, &state.shutterClose)
         }
     }
+
+    private func realisticFallbackFOV() -> Float? {
+        guard state.cameraType == "realistic",
+              let focalLengthMM = state.realisticFallbackFocalLengthMM,
+              focalLengthMM > 0 else {
+            return nil
+        }
+        let aspect = max(1e-6, Float(state.filmResolution.x) / Float(state.filmResolution.y))
+        let diagonal = max(1e-6, state.filmSettings.diagonal)
+        let sensorHeightMM = diagonal / sqrt(aspect * aspect + 1)
+        return 2.0 * atan(sensorHeightMM / (2.0 * focalLengthMM)) * 180.0 / Float.pi
+    }
+
+    private func realisticLensFocalLengthMM(from lensFile: String) -> Float? {
+        let url = resolveLensFileURL(lensFile)
+        let candidates = [url.lastPathComponent, (try? String(contentsOf: url, encoding: .utf8)) ?? ""]
+        for text in candidates {
+            if let value = focalLengthMM(in: text) {
+                return value
+            }
+        }
+        return nil
+    }
+
+    private func resolveLensFileURL(_ lensFile: String) -> URL {
+        if lensFile.hasPrefix("/") {
+            return URL(fileURLWithPath: lensFile)
+        }
+        if let baseURL = lexer.baseURL {
+            let local = baseURL.deletingLastPathComponent().appendingPathComponent(lensFile)
+            if FileManager.default.fileExists(atPath: local.path) {
+                return local
+            }
+        }
+        let bundled = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+            .appendingPathComponent("test_scenes/full scenes/lenses")
+            .appendingPathComponent(lensFile)
+        if FileManager.default.fileExists(atPath: bundled.path) {
+            return bundled
+        }
+        return URL(fileURLWithPath: lensFile)
+    }
+
+    private func focalLengthMM(in text: String) -> Float? {
+        let lower = text.lowercased()
+        var index = lower.startIndex
+        while let mmRange = lower[index...].range(of: "mm") {
+            var start = mmRange.lowerBound
+            while start > lower.startIndex {
+                let previous = lower.index(before: start)
+                let ch = lower[previous]
+                if ch.isNumber || ch == "." {
+                    start = previous
+                } else {
+                    break
+                }
+            }
+            if start < mmRange.lowerBound,
+               let value = Float(lower[start..<mmRange.lowerBound].drop { $0 == "." }) {
+                return value
+            }
+            index = mmRange.upperBound
+        }
+        return nil
+    }
     
     private func parseString() -> String {
         guard let token = lexer.nextToken() else {
@@ -793,8 +876,39 @@ public class PBRTParser {
         }
     }
 
+    private func isNextStringArgumentLike() -> Bool {
+        guard let token = lexer.peekToken() else { return false }
+        switch token {
+        case .string:
+            return true
+        case .unquotedString(let str):
+            return !Self.directiveNames.contains(str)
+        default:
+            return false
+        }
+    }
+
     private func parseOptionValue() -> String {
         guard let token = lexer.nextToken() else { return "" }
+        if case .leftBracket = token {
+            let value = parseOptionScalarValue()
+            while lexer.peekByte() != PBRTLexer.rbracketByte && lexer.peekByte() != nil {
+                _ = lexer.nextToken()
+            }
+            if lexer.peekByte() == PBRTLexer.rbracketByte {
+                _ = lexer.nextToken()
+            }
+            return value
+        }
+        return optionValueString(from: token)
+    }
+
+    private func parseOptionScalarValue() -> String {
+        guard let token = lexer.nextToken() else { return "" }
+        return optionValueString(from: token)
+    }
+
+    private func optionValueString(from token: PBRTToken) -> String {
         switch token {
         case .string(let str), .unquotedString(let str):
             return str
@@ -874,8 +988,18 @@ public class PBRTParser {
                     params[name] = parseString()
                 }
             case "bool":
-                let boolStr = parseString()
-                params[name] = (boolStr == "true")
+                func parseBool() -> Bool {
+                    parseString().lowercased() == "true"
+                }
+                if isArray {
+                    var vals: [Bool] = []
+                    while lexer.peekByte() != PBRTLexer.rbracketByte {
+                        vals.append(parseBool())
+                    }
+                    params[name] = vals.count == 1 ? vals[0] : vals
+                } else {
+                    params[name] = parseBool()
+                }
             case "color", "rgb":
                 if isArray {
                     var vals: [Spectrumf] = []

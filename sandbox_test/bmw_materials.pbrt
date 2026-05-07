@@ -16,7 +16,7 @@ Film "rgb"
 WorldBegin
 
 LightSource "infinite"
-    "string filename" [ "fallback.exr" ]
+    "string filename" [ "sunflowers_equiarea.exr" ]
     "float scale" [ 1 ]
 
 # Floor material: We'll make it CoatedDiffuse as discussed (very dark, glossy)

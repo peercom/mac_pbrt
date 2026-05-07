@@ -231,24 +231,57 @@ public class MIPMap<T> {
         loadIfNeeded()
         if resolution.width == 0 { return fallback }
 
-        var st = (s: s, t: t)
-
-        switch wrapMode {
-        case .repeatMode:
-            st.s = st.s - floor(st.s)
-            st.t = st.t - floor(st.t)
-        case .clamp:
-            st.s = max(0, min(1, st.s))
-            st.t = max(0, min(1, st.t))
-        case .black:
-            if st.s < 0 || st.s > 1 || st.t < 0 || st.t > 1 { return fallback }
+        if disableFiltering || resolution.width == 1 || resolution.height == 1 {
+            let tx = Int(floor(s * Float(resolution.width)))
+            // PBRT textures are usually origin lower-left, NSImage is upper-left
+            let ty = Int(floor((1.0 - t) * Float(resolution.height)))
+            return texel(x: tx, y: ty)
         }
 
-        let tx = max(0, min(resolution.width - 1, Int(st.s * Float(resolution.width))))
-        // PBRT textures are usually origin lower-left, NSImage is upper-left
-        let ty = max(0, min(resolution.height - 1, Int((1.0 - st.t) * Float(resolution.height))))
+        let x = s * Float(resolution.width) - 0.5
+        let y = (1.0 - t) * Float(resolution.height) - 0.5
+        let x0 = Int(floor(x))
+        let y0 = Int(floor(y))
+        let dx = x - Float(x0)
+        let dy = y - Float(y0)
 
-        return data[ty * resolution.width + tx]
+        let p00 = texel(x: x0, y: y0)
+        let p10 = texel(x: x0 + 1, y: y0)
+        let p01 = texel(x: x0, y: y0 + 1)
+        let p11 = texel(x: x0 + 1, y: y0 + 1)
+
+        let row0 = lerp(p00, p10, dx)
+        let row1 = lerp(p01, p11, dx)
+        return lerp(row0, row1, dy)
+    }
+
+    private func texel(x: Int, y: Int) -> T {
+        var ix = x
+        var iy = y
+        switch wrapMode {
+        case .repeatMode:
+            ix = ((ix % resolution.width) + resolution.width) % resolution.width
+            iy = ((iy % resolution.height) + resolution.height) % resolution.height
+        case .clamp:
+            ix = max(0, min(resolution.width - 1, ix))
+            iy = max(0, min(resolution.height - 1, iy))
+        case .black:
+            if ix < 0 || ix >= resolution.width || iy < 0 || iy >= resolution.height {
+                return fallback
+            }
+        }
+
+        return data[iy * resolution.width + ix]
+    }
+
+    private func lerp(_ a: T, _ b: T, _ t: Float) -> T {
+        if let af = a as? Float, let bf = b as? Float {
+            return (af * (1.0 - t) + bf * t) as! T
+        }
+        if let aspec = a as? Spectrumf, let bspec = b as? Spectrumf {
+            return (aspec * (1.0 - t) + bspec * t) as! T
+        }
+        return t < 0.5 ? a : b
     }
 }
 
