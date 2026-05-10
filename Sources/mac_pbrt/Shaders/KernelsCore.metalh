@@ -1,0 +1,1585 @@
+inline bool instance_swaps_handedness(GPU_InstanceData inst) {
+    float3 c0 = inst.objectToWorld[0].xyz;
+    float3 c1 = inst.objectToWorld[1].xyz;
+    float3 c2 = inst.objectToWorld[2].xyz;
+    return dot(c0, cross(c1, c2)) < 0.0f;
+}
+
+inline float4 sample_texture_wrap(texture2d<float> tex, float2 uv, int wrapMode) {
+    constexpr sampler repeatSampler(coord::normalized, filter::linear, address::repeat);
+    constexpr sampler blackSampler(coord::normalized, filter::linear, address::clamp_to_zero);
+    constexpr sampler clampSampler(coord::normalized, filter::linear, address::clamp_to_edge);
+    constexpr sampler nearestRepeatSampler(coord::normalized, filter::nearest, address::repeat);
+    constexpr sampler nearestBlackSampler(coord::normalized, filter::nearest, address::clamp_to_zero);
+    constexpr sampler nearestClampSampler(coord::normalized, filter::nearest, address::clamp_to_edge);
+    int wrap = wrapMode & 3;
+    bool nearest = (wrapMode & 4) != 0;
+    if (nearest) {
+        if (wrap == 1) {
+            return tex.sample(nearestBlackSampler, uv);
+        }
+        if (wrap == 2) {
+            return tex.sample(nearestClampSampler, uv);
+        }
+        return tex.sample(nearestRepeatSampler, uv);
+    }
+    if (wrap == 1) {
+        return tex.sample(blackSampler, uv);
+    }
+    if (wrap == 2) {
+        return tex.sample(clampSampler, uv);
+    }
+    return tex.sample(repeatSampler, uv);
+}
+
+inline float3 sample_environment_map_nearest(texture2d<float> envMap, float2 uv) {
+    constexpr sampler envSampler(coord::normalized, filter::nearest, address::clamp_to_edge);
+    return envMap.sample(envSampler, uv).xyz;
+}
+
+inline float2 spherical_texture_uv(float3 p) {
+    float len2 = dot(p, p);
+    if (len2 <= 1e-20f) return float2(0.0f);
+    float3 v = normalize(p);
+    float theta = acos(clamp(v.z, -1.0f, 1.0f));
+    float phi = atan2(v.y, v.x);
+    if (phi < 0.0f) phi += 2.0f * M_PI_F;
+    return float2(theta / M_PI_F, phi / (2.0f * M_PI_F));
+}
+
+inline float2 cylindrical_texture_uv(float3 p) {
+    float s = (M_PI_F + atan2(p.y, p.x)) / (2.0f * M_PI_F);
+    return float2(s, p.z);
+}
+
+inline float2 material_texture_uv(GPU_Material mat, float2 uv, float3 pRender) {
+    if (mat.texMappingType == 1) {
+        float3 pTex = (mat.textureFromRender * float4(pRender, 1.0f)).xyz;
+        return spherical_texture_uv(pTex);
+    }
+    if (mat.texMappingType == 2) {
+        float3 pTex = (mat.textureFromRender * float4(pRender, 1.0f)).xyz;
+        return cylindrical_texture_uv(pTex);
+    }
+    if (mat.texMappingType == 3) {
+        float3 pTex = (mat.textureFromRender * float4(pRender, 1.0f)).xyz;
+        return float2(dot(pTex, mat.planarS.xyz) + mat.planarS.w,
+                      dot(pTex, mat.planarT.xyz) + mat.planarT.w);
+    }
+    return uv * float2(mat.texUScale, mat.texVScale) + float2(mat.texUOffset, mat.texVOffset);
+}
+
+inline float2 material_texture_uv(GPU_Material mat, float2 uv) {
+    return uv * float2(mat.texUScale, mat.texVScale) + float2(mat.texUOffset, mat.texVOffset);
+}
+
+inline float2 texture_uv_transform(float2 uv, float4 transform) {
+    return uv * transform.xy + transform.zw;
+}
+
+inline float mix_material_amount(GPU_Material mat, float2 uv,
+                                 array<texture2d<float>, 127> textures) {
+    float amount = mat.roughness.x;
+    int amountTexIndex = as_type<int>(mat.sigmaA.x);
+    if (amountTexIndex >= 0 && amountTexIndex < 127) {
+        float2 scaledUV = material_texture_uv(mat, uv);
+        amount = sample_texture_wrap(textures[amountTexIndex], scaledUV, mat.albedoWrapMode).r * mat.texScaleR;
+    }
+    return clamp(amount, 0.0f, 1.0f);
+}
+
+inline float mix_material_amount_sppm(GPU_Material mat, float2 uv,
+                                      array<texture2d<float>, 119> textures) {
+    float amount = mat.roughness.x;
+    int amountTexIndex = as_type<int>(mat.sigmaA.x);
+    if (amountTexIndex >= 0 && amountTexIndex < 119) {
+        float2 scaledUV = material_texture_uv(mat, uv);
+        amount = sample_texture_wrap(textures[amountTexIndex], scaledUV, mat.albedoWrapMode).r * mat.texScaleR;
+    }
+    return clamp(amount, 0.0f, 1.0f);
+}
+
+// Resolve mix materials (type 9) by deterministic probabilistic selection.
+// Uses a hash of (pixelIndex, sampleIndex, materialIndex) to pick sub-material.
+// Returns the resolved (non-mix) material index and writes the resolved GPU_Material to outMat.
+inline int resolve_mix_material(int startMatIdx, uint pixelIndex, uint sampleIdx,
+                                float2 uv, device GPU_Material *materials,
+                                array<texture2d<float>, 127> textures,
+                                thread GPU_Material &outMat) {
+    int resolvedMatIdx = startMatIdx;
+    GPU_Material mat = materials[resolvedMatIdx];
+    while (mat.type == 9) {
+        int sub1 = mat.albedoTexIndex;
+        int sub2 = mat.bumpTexIndex;
+        float amount = mix_material_amount(mat, uv, textures);
+        uint h = (pixelIndex * 2654435761u) ^ (sampleIdx * 2246822519u)
+               ^ (uint(resolvedMatIdx) * 3266489917u);
+        float r = float(h & 0xFFFFu) / 65535.0f;
+        resolvedMatIdx = (r < amount) ? sub2 : sub1;
+        mat = materials[resolvedMatIdx];
+    }
+    outMat = mat;
+    return resolvedMatIdx;
+}
+
+inline int resolve_mix_material_sppm(int startMatIdx, uint pixelIndex, uint sampleIdx,
+                                     float2 uv, device GPU_Material *materials,
+                                     array<texture2d<float>, 119> textures,
+                                     thread GPU_Material &outMat) {
+    int resolvedMatIdx = startMatIdx;
+    GPU_Material mat = materials[resolvedMatIdx];
+    while (mat.type == 9) {
+        int sub1 = mat.albedoTexIndex;
+        int sub2 = mat.bumpTexIndex;
+        float amount = mix_material_amount_sppm(mat, uv, textures);
+        uint h = (pixelIndex * 2654435761u) ^ (sampleIdx * 2246822519u)
+               ^ (uint(resolvedMatIdx) * 3266489917u);
+        float r = float(h & 0xFFFFu) / 65535.0f;
+        resolvedMatIdx = (r < amount) ? sub2 : sub1;
+        mat = materials[resolvedMatIdx];
+    }
+    outMat = mat;
+    return resolvedMatIdx;
+}
+
+inline float sqr(float x) { return x * x; }
+inline float cosTheta(float3 w) { return w.z; }
+inline float cos2Theta(float3 w) { return w.z * w.z; }
+inline float absCosTheta(float3 w) { return abs(w.z); }
+inline float sin2Theta(float3 w) { return max(0.0f, 1.0f - cos2Theta(w)); }
+inline float sinTheta(float3 w) { return sqrt(sin2Theta(w)); }
+inline float tanTheta(float3 w) { return sinTheta(w) / cosTheta(w); }
+inline float tan2Theta(float3 w) { return sin2Theta(w) / cos2Theta(w); }
+inline uint FloatToBits(float f) {
+    return as_type<uint>(f);
+}
+
+
+inline float cosPhi(float3 w) {
+    float sint = sinTheta(w);
+    return (sint == 0.0f) ? 1.0f : clamp(w.x / sint, -1.0f, 1.0f);
+}
+inline float sinPhi(float3 w) {
+    float sint = sinTheta(w);
+    return (sint == 0.0f) ? 0.0f : clamp(w.y / sint, -1.0f, 1.0f);
+}
+
+inline float gaussian_wavelength(float lambda, float mean, float sigma) {
+    float d = (lambda - mean) / max(sigma, 1e-3f);
+    return exp(-0.5f * d * d);
+}
+
+inline float3 wavelength_to_rgb_basis(float lambda) {
+    float r = gaussian_wavelength(lambda, 610.0f, 35.0f);
+    float g = gaussian_wavelength(lambda, 545.0f, 30.0f);
+    float b = gaussian_wavelength(lambda, 460.0f, 25.0f);
+    return float3(r, g, b);
+}
+
+inline float sample_rgb_spectrum(float3 rgb, float lambda) {
+    float3 basis = wavelength_to_rgb_basis(lambda);
+    float m = max(1e-6f, max(basis.x, max(basis.y, basis.z)));
+    return max(0.0f, dot(rgb, basis / m));
+}
+
+inline float rgb2spec_coeff_at(device const float *coeff, int maxc, int z, int y, int x, int i) {
+    constexpr int res = 64;
+    int idx = (((((maxc * res + z) * res + y) * res + x) * 3) + i);
+    return coeff[idx];
+}
+
+inline int rgb2spec_find_z_interval(float z, device const float *scale) {
+    constexpr int res = 64;
+    int lo = 0;
+    int hi = res - 1;
+    while (hi - lo > 1) {
+        int mid = (lo + hi) >> 1;
+        if (scale[mid] < z) lo = mid;
+        else hi = mid;
+    }
+    return clamp(lo, 0, res - 2);
+}
+
+inline float sigmoid_spectrum_runtime(float x) {
+    if (isinf(x)) return x > 0.0f ? 1.0f : 0.0f;
+    return 0.5f + x / (2.0f * sqrt(1.0f + x * x));
+}
+
+inline float sample_rgb_sigmoid_polynomial_runtime(float3 rgb01,
+                                                   float lambda,
+                                                   device const float *rgb2specData) {
+    device const float *rgb2specScale = rgb2specData;
+    device const float *rgb2specCoeff = rgb2specData + 64;
+    if (max(rgb01.x, max(rgb01.y, rgb01.z)) <= 0.0f) return 0.0f;
+
+    float c0, c1, c2;
+    if (abs(rgb01.x - rgb01.y) < 1e-6f && abs(rgb01.y - rgb01.z) < 1e-6f) {
+        float v = clamp(rgb01.x, 0.0f, 1.0f);
+        float denom = sqrt(max(0.0f, v * (1.0f - v)));
+        c0 = 0.0f;
+        c1 = 0.0f;
+        c2 = (denom > 0.0f) ? ((v - 0.5f) / denom) : ((v >= 0.5f) ? INFINITY : -INFINITY);
+    } else {
+        constexpr int res = 64;
+        int maxc = (rgb01.x > rgb01.y) ? ((rgb01.x > rgb01.z) ? 0 : 2) : ((rgb01.y > rgb01.z) ? 1 : 2);
+        float z = rgb01[maxc];
+        float x = rgb01[(maxc + 1) % 3] * float(res - 1) / max(z, 1e-8f);
+        float y = rgb01[(maxc + 2) % 3] * float(res - 1) / max(z, 1e-8f);
+
+        int xi = min(int(x), res - 2);
+        int yi = min(int(y), res - 2);
+        int zi = rgb2spec_find_z_interval(z, rgb2specScale);
+        float dx = x - float(xi);
+        float dy = y - float(yi);
+        float z0 = rgb2specScale[zi];
+        float z1 = rgb2specScale[zi + 1];
+        float dz = (z - z0) / max(1e-8f, z1 - z0);
+
+        float cc[3];
+        for (int i = 0; i < 3; ++i) {
+            float c000 = rgb2spec_coeff_at(rgb2specCoeff, maxc, zi + 0, yi + 0, xi + 0, i);
+            float c100 = rgb2spec_coeff_at(rgb2specCoeff, maxc, zi + 0, yi + 0, xi + 1, i);
+            float c010 = rgb2spec_coeff_at(rgb2specCoeff, maxc, zi + 0, yi + 1, xi + 0, i);
+            float c110 = rgb2spec_coeff_at(rgb2specCoeff, maxc, zi + 0, yi + 1, xi + 1, i);
+            float c001 = rgb2spec_coeff_at(rgb2specCoeff, maxc, zi + 1, yi + 0, xi + 0, i);
+            float c101 = rgb2spec_coeff_at(rgb2specCoeff, maxc, zi + 1, yi + 0, xi + 1, i);
+            float c011 = rgb2spec_coeff_at(rgb2specCoeff, maxc, zi + 1, yi + 1, xi + 0, i);
+            float c111 = rgb2spec_coeff_at(rgb2specCoeff, maxc, zi + 1, yi + 1, xi + 1, i);
+
+            float c00 = mix(c000, c100, dx);
+            float c10 = mix(c010, c110, dx);
+            float c01 = mix(c001, c101, dx);
+            float c11 = mix(c011, c111, dx);
+            float c0i = mix(c00, c10, dy);
+            float c1i = mix(c01, c11, dy);
+            cc[i] = mix(c0i, c1i, dz);
+        }
+        c0 = cc[0];
+        c1 = cc[1];
+        c2 = cc[2];
+    }
+
+    float poly = fma(c0, lambda * lambda, fma(c1, lambda, c2));
+    return max(0.0f, sigmoid_spectrum_runtime(poly));
+}
+
+inline float sample_rgb_albedo_spectrum_runtime(float3 rgbIn,
+                                                float lambda,
+                                                device const float *rgb2specData) {
+    float3 rgb01 = clamp(max(rgbIn, float3(0.0f)), 0.0f, 1.0f);
+    return sample_rgb_sigmoid_polynomial_runtime(rgb01, lambda, rgb2specData);
+}
+
+inline float sample_rgb_unbounded_spectrum_runtime(float3 rgbIn,
+                                                   float lambda,
+                                                   device const float *rgb2specData) {
+    float3 rgbPos = max(rgbIn, float3(0.0f));
+    float m = max(rgbPos.x, max(rgbPos.y, rgbPos.z));
+    if (m <= 0.0f) return 0.0f;
+    float scale = 2.0f * m; // PBRT RGBUnboundedSpectrum
+    float3 rgb01 = rgbPos / max(1e-8f, scale);
+    float s = sample_rgb_sigmoid_polynomial_runtime(rgb01, lambda, rgb2specData);
+    return scale * s;
+}
+
+inline float sample_piecewise_linear_spectrum(
+    float lambda,
+    constant float *values,
+    int sampleCount,
+    float lambdaMin,
+    float lambdaMax) {
+    if (lambda <= lambdaMin) return values[0];
+    if (lambda >= lambdaMax) return values[sampleCount - 1];
+
+    float delta = (lambdaMax - lambdaMin) / float(sampleCount - 1);
+    float x = (lambda - lambdaMin) / delta;
+    int i0 = clamp(int(floor(x)), 0, sampleCount - 2);
+    int i1 = i0 + 1;
+    float t = x - float(i0);
+    return mix(values[i0], values[i1], t);
+}
+
+inline float sample_rgb_illuminant_spectrum_runtime(float3 rgbIn,
+                                                    float lambda,
+                                                    device const float *rgb2specData) {
+    float3 rgbPos = max(rgbIn, float3(0.0f));
+    float m = max(rgbPos.x, max(rgbPos.y, rgbPos.z));
+    if (m <= 0.0f) return 0.0f;
+    float scale = 2.0f * m;
+    float3 rgb01 = rgbPos / max(1e-8f, scale);
+    float s = sample_rgb_sigmoid_polynomial_runtime(rgb01, lambda, rgb2specData);
+    float illuminant_s = sample_piecewise_linear_spectrum(
+        lambda, CIE_Illum_D6500, kCIEIllumD6500SampleCount, kCIEIllumD6500LambdaMin, kCIEIllumD6500LambdaMax);
+    return scale * s * illuminant_s;
+}
+
+
+inline float sample_rgb_spectrum_runtime(float3 rgbIn,
+                                         float lambda,
+                                         device const float *rgb2specData) {
+    // Default behavior remains PBRT-like albedo semantics.
+    return sample_rgb_albedo_spectrum_runtime(rgbIn, lambda, rgb2specData);
+}
+
+inline float4 sample_rgb_illuminant_spectrum_runtime(float3 rgbIn, float4 lambda, device const float *data) {
+    return float4(
+        sample_rgb_illuminant_spectrum_runtime(rgbIn, lambda.x, data),
+        sample_rgb_illuminant_spectrum_runtime(rgbIn, lambda.y, data),
+        sample_rgb_illuminant_spectrum_runtime(rgbIn, lambda.z, data),
+        sample_rgb_illuminant_spectrum_runtime(rgbIn, lambda.w, data)
+    );
+}
+
+inline float4 sample_rgb_unbounded_spectrum_runtime(float3 rgbIn, float4 lambda, device const float *data) {
+    return float4(
+        sample_rgb_unbounded_spectrum_runtime(rgbIn, lambda.x, data),
+        sample_rgb_unbounded_spectrum_runtime(rgbIn, lambda.y, data),
+        sample_rgb_unbounded_spectrum_runtime(rgbIn, lambda.z, data),
+        sample_rgb_unbounded_spectrum_runtime(rgbIn, lambda.w, data)
+    );
+}
+
+inline float4 sample_rgb_spectrum_runtime(float3 rgbIn, float4 lambda, device const float *data) {
+    return float4(
+        sample_rgb_spectrum_runtime(rgbIn, lambda.x, data),
+        sample_rgb_spectrum_runtime(rgbIn, lambda.y, data),
+        sample_rgb_spectrum_runtime(rgbIn, lambda.z, data),
+        sample_rgb_spectrum_runtime(rgbIn, lambda.w, data)
+    );
+}
+
+#define RGB2SPEC_SCALE_COUNT 64
+#define RGB2SPEC_COEFF_COUNT (3 * 64 * 64 * 64 * 3)
+#define SENSOR_PARAM_BASE (RGB2SPEC_SCALE_COUNT + RGB2SPEC_COEFF_COUNT)
+#define SENSOR_MODE_OFFSET 10
+#define SENSOR_LAMBDA_MIN_OFFSET 11
+#define SENSOR_LAMBDA_MAX_OFFSET 12
+#define SENSOR_SAMPLE_COUNT_OFFSET 13
+#define SENSOR_MAX_COMPONENT_OFFSET 14
+#define SENSOR_CURVE_BASE_OFFSET 16
+
+inline float cie_table_sample(constant float *table, float lambda) {
+    if (lambda <= kCIELambdaMin) return table[0];
+    if (lambda >= kCIELambdaMax) return table[kCIESampleCount - 1];
+
+    float x = lambda - kCIELambdaMin; // 1nm table spacing
+    int i0 = clamp(int(floor(x)), 0, kCIESampleCount - 2);
+    int i1 = i0 + 1;
+    float t = x - float(i0);
+    return mix(table[i0], table[i1], t);
+}
+
+inline float sample_sensor_curve_runtime(device const float *rgb2specData,
+                                         int channel,
+                                         float lambda) {
+    float mode = rgb2specData[SENSOR_PARAM_BASE + SENSOR_MODE_OFFSET];
+    if (mode < 0.5f) {
+        if (channel == 0) return cie_table_sample(CIE_X, lambda);
+        if (channel == 1) return cie_table_sample(CIE_Y, lambda);
+        return cie_table_sample(CIE_Z, lambda);
+    }
+
+    float lambdaMin = rgb2specData[SENSOR_PARAM_BASE + SENSOR_LAMBDA_MIN_OFFSET];
+    float lambdaMax = rgb2specData[SENSOR_PARAM_BASE + SENSOR_LAMBDA_MAX_OFFSET];
+    int sampleCount = max(2, (int)rgb2specData[SENSOR_PARAM_BASE + SENSOR_SAMPLE_COUNT_OFFSET]);
+    float l = clamp(lambda, lambdaMin, lambdaMax);
+    float x = (l - lambdaMin) * (float(sampleCount - 1) / max(1e-6f, lambdaMax - lambdaMin));
+    int i0 = clamp((int)floor(x), 0, sampleCount - 2);
+    int i1 = i0 + 1;
+    float t = x - float(i0);
+
+    int channelBase = SENSOR_PARAM_BASE + SENSOR_CURVE_BASE_OFFSET + channel * sampleCount;
+    float v0 = rgb2specData[channelBase + i0];
+    float v1 = rgb2specData[channelBase + i1];
+    return mix(v0, v1, t);
+}
+
+inline float visible_wavelengths_pdf(float lambda) {
+    if (lambda < 360.0f || lambda > 830.0f) return 0.0f;
+    float x = 0.0072f * (lambda - 538.0f);
+    float c = cosh(x);
+    return 0.0039398042f / max(1e-8f, c * c);
+}
+
+inline float sample_visible_wavelength(float u) {
+    float uc = clamp(u, 0.0f, 1.0f);
+    return 538.0f - 138.888889f * atanh(0.85691062f - 1.82750197f * uc);
+}
+
+inline float pbrt_visible_wavelength_u(float u) {
+    return (u > 1.0f) ? (u - 1.0f) : u;
+}
+
+struct GPU_SceneLaunch {
+    float4 bounds;
+    uint rngSeed;
+    uint renderOptions;
+    uint pad1;
+    uint pad2;
+};
+
+constant uint GPU_RENDER_OPTION_DISABLE_PIXEL_JITTER = 1u;
+constant uint GPU_RENDER_OPTION_DISABLE_WAVELENGTH_JITTER = 2u;
+constant uint GPU_RENDER_OPTION_REGULARIZE_PATH_BSDFS = 4u;
+constant uint GPU_RENDER_OPTION_LIGHT_SAMPLER_SHIFT = 3u;
+constant uint GPU_RENDER_OPTION_LIGHT_SAMPLER_MASK = 3u;
+constant uint GPU_LIGHT_SAMPLER_UNIFORM = 1u;
+constant uint GPU_LIGHT_SAMPLER_POWER = 2u;
+
+inline GPU_SampledWavelengths sample_visible_wavelength_packet(float base) {
+    GPU_SampledWavelengths wav;
+    wav.lambda = float4(
+        sample_visible_wavelength(pbrt_visible_wavelength_u(base + 0.00f)),
+        sample_visible_wavelength(pbrt_visible_wavelength_u(base + 0.25f)),
+        sample_visible_wavelength(pbrt_visible_wavelength_u(base + 0.50f)),
+        sample_visible_wavelength(pbrt_visible_wavelength_u(base + 0.75f))
+    );
+    wav.pdf = float4(
+        max(1e-8f, visible_wavelengths_pdf(wav.lambda.x)),
+        max(1e-8f, visible_wavelengths_pdf(wav.lambda.y)),
+        max(1e-8f, visible_wavelengths_pdf(wav.lambda.z)),
+        max(1e-8f, visible_wavelengths_pdf(wav.lambda.w))
+    );
+    return wav;
+}
+
+inline GPU_SampledWavelengths sample_sppm_iteration_wavelengths(uint iterationIndex, uint rngSeed, uint renderOptions) {
+    float seedOffset = fract(float(rngSeed) * 0.61803398875f);
+    float base = ((renderOptions & GPU_RENDER_OPTION_DISABLE_WAVELENGTH_JITTER) != 0u)
+        ? 0.5f
+        : fract((float(iterationIndex) + 0.5f) * 0.7548776662466927f + seedOffset);
+    return sample_visible_wavelength_packet(base);
+}
+
+inline float3 spectral_packet_to_sensor_rgb(float4 L,
+                                            float4 lambda,
+                                            float4 lambdaPDF,
+                                            device const float *rgb2specData) {
+    // PBRT PixelSensor::ToSensorRGB equivalent for default "cie1931" sensor:
+    // sensor curves are X/Y/Z and imagingRatio defaults to 1.
+    // When secondary wavelengths are terminated (PDF=0), skip them — matches pbrt-v4.
+    float X = 0.0f, Y = 0.0f, Z = 0.0f;
+    float v0 = (lambdaPDF.x > 0.0f) ? L.x / lambdaPDF.x : 0.0f;
+    float v1 = (lambdaPDF.y > 0.0f) ? L.y / lambdaPDF.y : 0.0f;
+    float v2 = (lambdaPDF.z > 0.0f) ? L.z / lambdaPDF.z : 0.0f;
+    float v3 = (lambdaPDF.w > 0.0f) ? L.w / lambdaPDF.w : 0.0f;
+    X += v0 * sample_sensor_curve_runtime(rgb2specData, 0, lambda.x);
+    Y += v0 * sample_sensor_curve_runtime(rgb2specData, 1, lambda.x);
+    Z += v0 * sample_sensor_curve_runtime(rgb2specData, 2, lambda.x);
+    X += v1 * sample_sensor_curve_runtime(rgb2specData, 0, lambda.y);
+    Y += v1 * sample_sensor_curve_runtime(rgb2specData, 1, lambda.y);
+    Z += v1 * sample_sensor_curve_runtime(rgb2specData, 2, lambda.y);
+    X += v2 * sample_sensor_curve_runtime(rgb2specData, 0, lambda.z);
+    Y += v2 * sample_sensor_curve_runtime(rgb2specData, 1, lambda.z);
+    Z += v2 * sample_sensor_curve_runtime(rgb2specData, 2, lambda.z);
+    X += v3 * sample_sensor_curve_runtime(rgb2specData, 0, lambda.w);
+    Y += v3 * sample_sensor_curve_runtime(rgb2specData, 1, lambda.w);
+    Z += v3 * sample_sensor_curve_runtime(rgb2specData, 2, lambda.w);
+
+    // PBRT PixelSensor::ToSensorRGB: average over sampled wavelengths and apply imagingRatio.
+    float imagingRatio = 1.0f;
+    if (rgb2specData) imagingRatio = max(1e-6f, rgb2specData[SENSOR_PARAM_BASE + 0]);
+    float3 sensorRGB = float3(X, Y, Z) * (imagingRatio * 0.25f);
+    // Note: maxComponentValue clamping moved to pixel accumulation sites.
+    // Clamping here was incorrect because intermediate spectral estimates (NEE)
+    // haven't been divided by MIS weights yet, causing massive energy loss.
+    return sensorRGB;
+}
+
+/// Clamp per-sample contribution to maxComponentValue before pixel accumulation.
+/// This prevents fireflies while preserving energy in the MIS estimator.
+inline float3 clamp_max_component(float3 v, device const float *rgb2specData) {
+    if (rgb2specData) {
+        float maxComponent = rgb2specData[SENSOR_PARAM_BASE + SENSOR_MAX_COMPONENT_OFFSET];
+        if (maxComponent > 0.0f) {
+            float m00 = rgb2specData[SENSOR_PARAM_BASE + 1];
+            float m01 = rgb2specData[SENSOR_PARAM_BASE + 2];
+            float m02 = rgb2specData[SENSOR_PARAM_BASE + 3];
+            float m10 = rgb2specData[SENSOR_PARAM_BASE + 4];
+            float m11 = rgb2specData[SENSOR_PARAM_BASE + 5];
+            float m12 = rgb2specData[SENSOR_PARAM_BASE + 6];
+            float m20 = rgb2specData[SENSOR_PARAM_BASE + 7];
+            float m21 = rgb2specData[SENSOR_PARAM_BASE + 8];
+            float m22 = rgb2specData[SENSOR_PARAM_BASE + 9];
+            float det =
+                m00 * (m11 * m22 - m12 * m21) -
+                m01 * (m10 * m22 - m12 * m20) +
+                m02 * (m10 * m21 - m11 * m20);
+            if (abs(det) <= 1e-12f) return v;
+            float invDet = 1.0f / det;
+            float3 sensorRGB;
+            sensorRGB.x = ((m11 * m22 - m12 * m21) * v.x +
+                           (m02 * m21 - m01 * m22) * v.y +
+                           (m01 * m12 - m02 * m11) * v.z) * invDet;
+            sensorRGB.y = ((m12 * m20 - m10 * m22) * v.x +
+                           (m00 * m22 - m02 * m20) * v.y +
+                           (m02 * m10 - m00 * m12) * v.z) * invDet;
+            sensorRGB.z = ((m10 * m21 - m11 * m20) * v.x +
+                           (m01 * m20 - m00 * m21) * v.y +
+                           (m00 * m11 - m01 * m10) * v.z) * invDet;
+            float m = max(sensorRGB.x, max(sensorRGB.y, sensorRGB.z));
+            if (m > maxComponent) {
+                sensorRGB *= maxComponent / max(m, 1e-8f);
+                v.x = m00 * sensorRGB.x + m01 * sensorRGB.y + m02 * sensorRGB.z;
+                v.y = m10 * sensorRGB.x + m11 * sensorRGB.y + m12 * sensorRGB.z;
+                v.z = m20 * sensorRGB.x + m21 * sensorRGB.y + m22 * sensorRGB.z;
+            }
+        }
+    }
+    return v;
+}
+
+inline float3 sensor_rgb_to_output_rgb(float3 sensorRGB,
+                                       device const float *rgb2specData) {
+    // PBRT RGBFilm: outputRGBFromSensorRGB = RGBFromXYZ * sensor->XYZFromSensorRGB.
+    // For default cie1931 sensor with no white balance: XYZFromSensorRGB == identity.
+    float m00 = 3.2406f, m01 = -1.5372f, m02 = -0.4986f;
+    float m10 = -0.9689f, m11 = 1.8758f, m12 = 0.0415f;
+    float m20 = 0.0557f, m21 = -0.2040f, m22 = 1.0570f;
+    if (rgb2specData) {
+        m00 = rgb2specData[SENSOR_PARAM_BASE + 1];
+        m01 = rgb2specData[SENSOR_PARAM_BASE + 2];
+        m02 = rgb2specData[SENSOR_PARAM_BASE + 3];
+        m10 = rgb2specData[SENSOR_PARAM_BASE + 4];
+        m11 = rgb2specData[SENSOR_PARAM_BASE + 5];
+        m12 = rgb2specData[SENSOR_PARAM_BASE + 6];
+        m20 = rgb2specData[SENSOR_PARAM_BASE + 7];
+        m21 = rgb2specData[SENSOR_PARAM_BASE + 8];
+        m22 = rgb2specData[SENSOR_PARAM_BASE + 9];
+    }
+    float3 rgb;
+    rgb.x = m00 * sensorRGB.x + m01 * sensorRGB.y + m02 * sensorRGB.z;
+    rgb.y = m10 * sensorRGB.x + m11 * sensorRGB.y + m12 * sensorRGB.z;
+    rgb.z = m20 * sensorRGB.x + m21 * sensorRGB.y + m22 * sensorRGB.z;
+    return rgb;
+}
+
+inline bool project_perspective_camera_raster(GPU_Camera camera,
+                                              float3 pWorld,
+                                              thread float2& pRaster) {
+    if (camera.type != 0) return false;
+    float3 cameraOrigin = camera.cameraToWorld[3].xyz;
+    float3 pRel = pWorld - cameraOrigin;
+    float3 pCamera = float3(dot(pRel, camera.cameraToWorld[0].xyz),
+                            dot(pRel, camera.cameraToWorld[1].xyz),
+                            dot(pRel, camera.cameraToWorld[2].xyz));
+    if (pCamera.z <= 1e-6f) return false;
+
+    uint width = max(1u, camera.fullResolution.x);
+    uint height = max(1u, camera.fullResolution.y);
+    float4 c00h = camera.rasterToCamera * float4(0.0f, 0.0f, 0.0f, 1.0f);
+    float4 c10h = camera.rasterToCamera * float4(float(width), 0.0f, 0.0f, 1.0f);
+    float4 c01h = camera.rasterToCamera * float4(0.0f, float(height), 0.0f, 1.0f);
+    float3 c00 = c00h.xyz / max(c00h.w, 1e-8f);
+    float3 c10 = c10h.xyz / max(c10h.w, 1e-8f);
+    float3 c01 = c01h.xyz / max(c01h.w, 1e-8f);
+
+    float sx0 = c00.x / max(c00.z, 1e-8f);
+    float sx1 = c10.x / max(c10.z, 1e-8f);
+    float sy0 = c00.y / max(c00.z, 1e-8f);
+    float sy1 = c01.y / max(c01.z, 1e-8f);
+    float sx = pCamera.x / pCamera.z;
+    float sy = pCamera.y / pCamera.z;
+    float dx = sx1 - sx0;
+    float dy = sy1 - sy0;
+    if (abs(dx) <= 1e-8f || abs(dy) <= 1e-8f) return false;
+    float rx = (sx - sx0) / dx * float(width);
+    float ry = (sy - sy0) / dy * float(height);
+    constexpr float filterRadius = 1.5f;
+    float sampleMinX = -filterRadius + 0.5f;
+    float sampleMinY = -filterRadius + 0.5f;
+    float sampleMaxX = float(width) + filterRadius - 0.5f;
+    float sampleMaxY = float(height) + filterRadius - 0.5f;
+    if (rx < sampleMinX || ry < sampleMinY || rx >= sampleMaxX || ry >= sampleMaxY) return false;
+    pRaster = float2(rx, ry);
+    return true;
+}
+
+inline bool project_perspective_camera_raster_from_lens(GPU_Camera camera,
+                                                        float3 lensWorld,
+                                                        float3 lensToPointWorld,
+                                                        thread float2& pRaster) {
+    if (camera.type != 0) return false;
+
+    float3 cameraForward = normalize((camera.cameraToWorld * float4(0.0f, 0.0f, 1.0f, 0.0f)).xyz);
+    float cosTheta = dot(normalize(lensToPointWorld), cameraForward);
+    if (cosTheta <= 1e-6f) return false;
+
+    float focusDistance = camera.lensRadius > 0.0f ? camera.focalDistance : 1.0f;
+    float3 pFocusWorld = lensWorld + normalize(lensToPointWorld) * (focusDistance / cosTheta);
+    float3 cameraOrigin = camera.cameraToWorld[3].xyz;
+    float3 pRel = pFocusWorld - cameraOrigin;
+    float3 pCamera = float3(dot(pRel, camera.cameraToWorld[0].xyz),
+                            dot(pRel, camera.cameraToWorld[1].xyz),
+                            dot(pRel, camera.cameraToWorld[2].xyz));
+    if (pCamera.z <= 1e-6f) return false;
+
+    uint width = max(1u, camera.fullResolution.x);
+    uint height = max(1u, camera.fullResolution.y);
+    float4 c00h = camera.rasterToCamera * float4(0.0f, 0.0f, 0.0f, 1.0f);
+    float4 c10h = camera.rasterToCamera * float4(float(width), 0.0f, 0.0f, 1.0f);
+    float4 c01h = camera.rasterToCamera * float4(0.0f, float(height), 0.0f, 1.0f);
+    float3 c00 = c00h.xyz / max(c00h.w, 1e-8f);
+    float3 c10 = c10h.xyz / max(c10h.w, 1e-8f);
+    float3 c01 = c01h.xyz / max(c01h.w, 1e-8f);
+
+    float sx0 = c00.x / max(c00.z, 1e-8f);
+    float sx1 = c10.x / max(c10.z, 1e-8f);
+    float sy0 = c00.y / max(c00.z, 1e-8f);
+    float sy1 = c01.y / max(c01.z, 1e-8f);
+    float sx = pCamera.x / pCamera.z;
+    float sy = pCamera.y / pCamera.z;
+    float dx = sx1 - sx0;
+    float dy = sy1 - sy0;
+    if (abs(dx) <= 1e-8f || abs(dy) <= 1e-8f) return false;
+    float rx = (sx - sx0) / dx * float(width);
+    float ry = (sy - sy0) / dy * float(height);
+    constexpr float filterRadius = 1.5f;
+    float sampleMinX = -filterRadius + 0.5f;
+    float sampleMinY = -filterRadius + 0.5f;
+    float sampleMaxX = float(width) + filterRadius - 0.5f;
+    float sampleMaxY = float(height) + filterRadius - 0.5f;
+    if (rx < sampleMinX || ry < sampleMinY || rx >= sampleMaxX || ry >= sampleMaxY) return false;
+    pRaster = float2(rx, ry);
+    return true;
+}
+
+inline bool perspective_camera_importance_factor(GPU_Camera camera,
+                                                 float3 lensToPointWorld,
+                                                 float lensDist2,
+                                                 thread float& importance) {
+    if (camera.type != 0 || lensDist2 <= 1e-12f) return false;
+
+    uint width = max(1u, camera.fullResolution.x);
+    uint height = max(1u, camera.fullResolution.y);
+    float4 c00h = camera.rasterToCamera * float4(0.0f, 0.0f, 0.0f, 1.0f);
+    float4 c11h = camera.rasterToCamera * float4(float(width), float(height), 0.0f, 1.0f);
+    float3 c00 = c00h.xyz / max(c00h.w, 1e-8f);
+    float3 c11 = c11h.xyz / max(c11h.w, 1e-8f);
+    float2 pMin = c00.xy / max(c00.z, 1e-8f);
+    float2 pMax = c11.xy / max(c11.z, 1e-8f);
+    float imagePlaneArea = abs((pMax.x - pMin.x) * (pMax.y - pMin.y));
+    if (imagePlaneArea <= 1e-12f) return false;
+
+    float3 cameraForward = normalize((camera.cameraToWorld * float4(0.0f, 0.0f, 1.0f, 0.0f)).xyz);
+    float3 lensToPoint = normalize(lensToPointWorld);
+    float cosTheta = dot(lensToPoint, cameraForward);
+    if (cosTheta <= 1e-6f) return false;
+
+    float cos3 = cosTheta * cosTheta * cosTheta;
+    importance = 1.0f / (imagePlaneArea * cos3 * lensDist2);
+    return true;
+}
+
+inline float perspective_camera_direction_pdf(GPU_Camera camera, float3 rayDirWorld) {
+    if (camera.type != 0) return 0.0f;
+
+    uint width = max(1u, camera.fullResolution.x);
+    uint height = max(1u, camera.fullResolution.y);
+    float4 c00h = camera.rasterToCamera * float4(0.0f, 0.0f, 0.0f, 1.0f);
+    float4 c11h = camera.rasterToCamera * float4(float(width), float(height), 0.0f, 1.0f);
+    float3 c00 = c00h.xyz / max(c00h.w, 1e-8f);
+    float3 c11 = c11h.xyz / max(c11h.w, 1e-8f);
+    float2 pMin = c00.xy / max(c00.z, 1e-8f);
+    float2 pMax = c11.xy / max(c11.z, 1e-8f);
+    float imagePlaneArea = abs((pMax.x - pMin.x) * (pMax.y - pMin.y));
+    if (imagePlaneArea <= 1e-12f) return 0.0f;
+
+    float3 cameraForward = normalize((camera.cameraToWorld * float4(0.0f, 0.0f, 1.0f, 0.0f)).xyz);
+    float cosTheta = dot(normalize(rayDirWorld), cameraForward);
+    if (cosTheta <= 1e-6f) return 0.0f;
+    float cos3 = cosTheta * cosTheta * cosTheta;
+    return 1.0f / (imagePlaneArea * cos3);
+}
+
+inline float fast_erf_approx(float x) {
+    float s = x < 0.0f ? -1.0f : 1.0f;
+    float ax = abs(x);
+    float t = 1.0f / (1.0f + 0.3275911f * ax);
+    float y = 1.0f - (((((1.061405429f * t - 1.453152027f) * t) + 1.421413741f) * t
+                     - 0.284496736f) * t + 0.254829592f) * t * exp(-ax * ax);
+    return s * y;
+}
+
+inline float gaussian_filter_cdf_1d(float x, float radius, float alpha) {
+    float edge = exp(-alpha * radius * radius);
+    float sqrtAlpha = sqrt(alpha);
+    float gaussianIntegral = sqrt(M_PI_F) / (2.0f * sqrtAlpha);
+    float integral = gaussianIntegral * (fast_erf_approx(sqrtAlpha * x) - fast_erf_approx(-sqrtAlpha * radius))
+                   - edge * (x + radius);
+    float total = gaussianIntegral * (fast_erf_approx(sqrtAlpha * radius) - fast_erf_approx(-sqrtAlpha * radius))
+                - edge * (2.0f * radius);
+    return clamp(integral / max(total, 1e-8f), 0.0f, 1.0f);
+}
+
+inline float sample_gaussian_filter_1d(float u, float radius, float alpha) {
+    u = clamp(u, 0.0f, 0.99999994f);
+    float lo = -radius;
+    float hi = radius;
+    for (uint i = 0u; i < 16u; ++i) {
+        float mid = 0.5f * (lo + hi);
+        if (gaussian_filter_cdf_1d(mid, radius, alpha) < u) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    return 0.5f * (lo + hi);
+}
+
+inline float2 sample_default_gaussian_filter(float2 u) {
+    constexpr float radius = 1.5f;
+    constexpr float alpha = 2.0f;
+    return float2(sample_gaussian_filter_1d(u.x, radius, alpha),
+                  sample_gaussian_filter_1d(u.y, radius, alpha));
+}
+
+inline float pbrt_smooth_step(float x, float a, float b) {
+    if (a == b) return (x < a) ? 0.0f : 1.0f;
+    float t = clamp((x - a) / (b - a), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+inline float pbrt_smooth_step_pdf(float x, float a, float b) {
+    if (x < a || x > b || a == b) return 0.0f;
+    return (2.0f / (b - a)) * pbrt_smooth_step(x, a, b);
+}
+
+inline float pbrt_sample_smooth_step(float u, float a, float b) {
+    u = clamp(u, 0.0f, 0.99999994f);
+    float lo = a;
+    float hi = b;
+    for (uint i = 0u; i < 20u; ++i) {
+        float mid = 0.5f * (lo + hi);
+        float t = (mid - a) / max(b - a, 1e-8f);
+        float cdf = 2.0f * t * t * t - t * t * t * t;
+        if (cdf < u) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    return 0.5f * (lo + hi);
+}
+
+inline float pbrt_spot_light_sample_le_pdf_dir(float cosTheta,
+                                               float cosTotalWidth,
+                                               float cosFalloffStart) {
+    float centerWeight = max(0.0f, 1.0f - cosFalloffStart);
+    float falloffWeight = max(0.0f, 0.5f * (cosFalloffStart - cosTotalWidth));
+    float sectionSum = centerWeight + falloffWeight;
+    if (sectionSum <= 1e-8f) {
+        return (cosTheta >= cosFalloffStart)
+            ? (1.0f / max(2.0f * M_PI_F * (1.0f - cosFalloffStart), 1e-8f))
+            : 0.0f;
+    }
+    if (cosTheta >= cosFalloffStart) {
+        float sectionPdf = centerWeight / sectionSum;
+        return sectionPdf / max(2.0f * M_PI_F * (1.0f - cosFalloffStart), 1e-8f);
+    }
+    if (cosTheta >= cosTotalWidth) {
+        float sectionPdf = falloffWeight / sectionSum;
+        return pbrt_smooth_step_pdf(cosTheta, cosTotalWidth, cosFalloffStart) *
+               sectionPdf * (0.5f * M_1_PI_F);
+    }
+    return 0.0f;
+}
+
+inline float3 spectral_packet_to_rgb(float4 L,
+                                     float4 lambda,
+                                     float4 lambdaPDF,
+                                     device const float *rgb2specData) {
+    float3 sensorRGB = spectral_packet_to_sensor_rgb(L, lambda, lambdaPDF, rgb2specData);
+    return sensor_rgb_to_output_rgb(sensorRGB, rgb2specData);
+}
+
+inline float3 spectral_direct_estimate(float4 throughputLambda,
+                                       float4 lambda,
+                                       float4 lambdaPDF,
+                                       float3 Li,
+                                       float3 fCosWeighted,
+                                       device const float *rgb2specData) {
+    float4 L;
+    L.x = throughputLambda.x *
+          sample_rgb_spectrum(Li, lambda.x) *
+          sample_rgb_spectrum(fCosWeighted, lambda.x);
+    L.y = throughputLambda.y *
+          sample_rgb_spectrum(Li, lambda.y) *
+          sample_rgb_spectrum(fCosWeighted, lambda.y);
+    L.z = throughputLambda.z *
+          sample_rgb_spectrum(Li, lambda.z) *
+          sample_rgb_spectrum(fCosWeighted, lambda.z);
+    L.w = throughputLambda.w *
+          sample_rgb_spectrum(Li, lambda.w) *
+          sample_rgb_spectrum(fCosWeighted, lambda.w);
+    return spectral_packet_to_rgb(L, lambda, lambdaPDF, rgb2specData);
+}
+
+inline float3 spectral_direct_estimate_runtime(float4 throughputLambda,
+                                               float4 lambda,
+                                               float4 lambdaPDF,
+                                               float3 Li,
+                                               float3 fCosWeighted,
+                                               device const float *rgb2specData) {
+    float4 L;
+    L.x = throughputLambda.x *
+          sample_rgb_illuminant_spectrum_runtime(Li, lambda.x, rgb2specData) *
+          sample_rgb_unbounded_spectrum_runtime(fCosWeighted, lambda.x, rgb2specData);
+    L.y = throughputLambda.y *
+          sample_rgb_illuminant_spectrum_runtime(Li, lambda.y, rgb2specData) *
+          sample_rgb_unbounded_spectrum_runtime(fCosWeighted, lambda.y, rgb2specData);
+    L.z = throughputLambda.z *
+          sample_rgb_illuminant_spectrum_runtime(Li, lambda.z, rgb2specData) *
+          sample_rgb_unbounded_spectrum_runtime(fCosWeighted, lambda.z, rgb2specData);
+    L.w = throughputLambda.w *
+          sample_rgb_illuminant_spectrum_runtime(Li, lambda.w, rgb2specData) *
+          sample_rgb_unbounded_spectrum_runtime(fCosWeighted, lambda.w, rgb2specData);
+    return spectral_packet_to_rgb(L, lambda, lambdaPDF, rgb2specData);
+}
+
+/// Direct estimate variant where BSDF*cos is already spectral (float4 per-wavelength).
+inline float3 spectral_direct_estimate_spectral_f(float4 throughputLambda,
+                                                   float4 lambda,
+                                                   float4 lambdaPDF,
+                                                   float3 Li,
+                                                   float4 fCosWeightedSpectral,
+                                                   device const float *rgb2specData) {
+    float4 L;
+    L.x = throughputLambda.x * sample_rgb_illuminant_spectrum_runtime(Li, lambda.x, rgb2specData) * fCosWeightedSpectral.x;
+    L.y = throughputLambda.y * sample_rgb_illuminant_spectrum_runtime(Li, lambda.y, rgb2specData) * fCosWeightedSpectral.y;
+    L.z = throughputLambda.z * sample_rgb_illuminant_spectrum_runtime(Li, lambda.z, rgb2specData) * fCosWeightedSpectral.z;
+    L.w = throughputLambda.w * sample_rgb_illuminant_spectrum_runtime(Li, lambda.w, rgb2specData) * fCosWeightedSpectral.w;
+    return spectral_packet_to_rgb(L, lambda, lambdaPDF, rgb2specData);
+}
+
+// Standard PCG32 Generator State
+struct RNG {
+    uint64_t state;
+    uint64_t inc;
+};
+
+inline uint32_t pcg32_random_r(thread RNG* rng) {
+    uint64_t oldstate = rng->state;
+    // Advance internal state
+    rng->state = oldstate * 6364136223846793005ULL + (rng->inc | 1);
+    // Calculate output function (XSH RR), uses old state for max ILP
+    uint32_t xorshifted = ((oldstate >> 18u) ^ oldstate) >> 27u;
+    uint32_t rot = oldstate >> 59u;
+    return (xorshifted >> rot) | (xorshifted << ((-rot) & 31));
+}
+
+inline float rand_float(thread RNG* rng) {
+    // Generate a uniform random float in [0, 1) using 24 bits of precision
+    uint32_t r = pcg32_random_r(rng);
+    return (r >> 8) * (1.0f / 16777216.0f); // 2^24
+}
+
+inline float uint_to_float01(uint v) {
+    return (v >> 8) * (1.0f / 16777216.0f);
+}
+
+inline uint64_t mix_rng_seed(uint64_t v) {
+    v += 0x9E3779B97F4A7C15ULL;
+    v = (v ^ (v >> 30u)) * 0xBF58476D1CE4E5B9ULL;
+    v = (v ^ (v >> 27u)) * 0x94D049BB133111EBULL;
+    return v ^ (v >> 31u);
+}
+
+inline void init_rng(thread RNG* rng, uint64_t initstate, uint64_t initseq) {
+    initstate = mix_rng_seed(initstate ^ (initseq + 0xD1B54A32D192ED03ULL));
+    initseq = mix_rng_seed(initseq ^ (initstate + 0x9E3779B97F4A7C15ULL));
+    rng->state = 0U;
+    rng->inc = (initseq << 1u) | 1u;
+    pcg32_random_r(rng);
+    rng->state += initstate;
+    pcg32_random_r(rng);
+}
+
+inline uint bdpt_ld_prime(uint dimension) {
+    switch (dimension % 16u) {
+        case 0u: return 2u;
+        case 1u: return 3u;
+        case 2u: return 5u;
+        case 3u: return 7u;
+        case 4u: return 11u;
+        case 5u: return 13u;
+        case 6u: return 17u;
+        case 7u: return 19u;
+        case 8u: return 23u;
+        case 9u: return 29u;
+        case 10u: return 31u;
+        case 11u: return 37u;
+        case 12u: return 41u;
+        case 13u: return 43u;
+        case 14u: return 47u;
+        default: return 53u;
+    }
+}
+
+inline float radical_inverse_base(uint index, uint base) {
+    float invBase = 1.0f / float(base);
+    float invBi = invBase;
+    float value = 0.0f;
+    while (index > 0u) {
+        uint digit = index % base;
+        value += float(digit) * invBi;
+        index /= base;
+        invBi *= invBase;
+    }
+    return value;
+}
+
+inline float bdpt_ld_sample(uint iterationIndex, uint streamIndex, uint dimension, uint rngSeed) {
+    uint base = bdpt_ld_prime(dimension);
+    float u = radical_inverse_base(iterationIndex + 1u, base);
+    uint64_t h = mix_rng_seed(uint64_t(streamIndex) * 0x9E3779B185EBCA87ULL ^
+                              uint64_t(dimension + 1u) * 0xC2B2AE3D27D4EB4FULL ^
+                              uint64_t(rngSeed));
+    u = fract(u + uint_to_float01(uint(h >> 32u)));
+    return clamp(u, 1.0e-7f, 0.9999999f);
+}
+
+inline float3 fresnel_conductor(float cosThetaI, float3 etaI, float3 etaT, float3 k) {
+    cosThetaI = clamp(cosThetaI, -1.0f, 1.0f);
+    float3 eta = etaT / etaI;
+    float3 etak = k / etaI;
+    
+    float cosThetaI2 = cosThetaI * cosThetaI;
+    float sinThetaI2 = max(0.0f, 1.0f - cosThetaI2);
+    float sinThetaI4 = sinThetaI2 * sinThetaI2;
+    
+    float3 eta2 = eta * eta;
+    float3 etak2 = etak * etak;
+    
+    float3 t0 = eta2 - etak2 - sinThetaI2;
+    float3 a2plusb2 = sqrt(max(float3(0.0f), t0 * t0 + 4.0f * eta2 * etak2));
+    float3 t1 = a2plusb2 + cosThetaI2;
+    float3 a = sqrt(max(float3(0.0f), 0.5f * (a2plusb2 + t0)));
+    float3 t2 = 2.0f * cosThetaI * a;
+    float3 rs = (t1 - t2) / (t1 + t2);
+    
+    float3 t3 = cosThetaI2 * a2plusb2 + sinThetaI4;
+    float3 t4 = t2 * sinThetaI2;
+    float3 rp = rs * (t3 - t4) / (t3 + t4);
+    
+    return 0.5f * (rp + rs);
+}
+
+/// Scalar Fresnel conductor for a single wavelength (eta and k are scalars).
+inline float fresnel_conductor_scalar(float cosThetaI, float eta, float k) {
+    cosThetaI = clamp(cosThetaI, -1.0f, 1.0f);
+    float ct2 = cosThetaI * cosThetaI;
+    float st2 = max(0.0f, 1.0f - ct2);
+    float st4 = st2 * st2;
+    float eta2 = eta * eta;
+    float k2 = k * k;
+    float t0 = eta2 - k2 - st2;
+    float a2b2 = sqrt(max(0.0f, t0 * t0 + 4.0f * eta2 * k2));
+    float t1 = a2b2 + ct2;
+    float a = sqrt(max(0.0f, 0.5f * (a2b2 + t0)));
+    float t2 = 2.0f * cosThetaI * a;
+    float rs = (t1 - t2) / (t1 + t2);
+    float t3 = ct2 * a2b2 + st4;
+    float t4 = t2 * st2;
+    float rp = rs * (t3 - t4) / (t3 + t4);
+    return 0.5f * (rp + rs);
+}
+
+/// Spectral Fresnel conductor: reconstruct eta(λ) and k(λ) per-wavelength via RGB2Spec,
+/// then compute scalar Fresnel for each wavelength channel.
+inline float4 fresnel_conductor_spectral(float cosThetaI, float3 etaRGB, float3 kRGB,
+                                          float4 lambda, device const float *rgb2specData) {
+    float4 etaSpec = sample_rgb_unbounded_spectrum_runtime(etaRGB, lambda, rgb2specData);
+    float4 kSpec = sample_rgb_unbounded_spectrum_runtime(kRGB, lambda, rgb2specData);
+    return float4(
+        fresnel_conductor_scalar(cosThetaI, etaSpec.x, kSpec.x),
+        fresnel_conductor_scalar(cosThetaI, etaSpec.y, kSpec.y),
+        fresnel_conductor_scalar(cosThetaI, etaSpec.z, kSpec.z),
+        fresnel_conductor_scalar(cosThetaI, etaSpec.w, kSpec.w)
+    );
+}
+
+/// Interpolate a piecewise-linear spectral function stored as [lambda, eta, k] triples.
+/// Returns (eta, k) at the given wavelength via linear interpolation.
+inline float2 interpolate_spectral_conductor(device const float *data, int offset, int count, float wavelength) {
+    if (count <= 0) return float2(1.0f, 0.0f);
+    // First sample
+    float w0 = data[offset];
+    float e0 = data[offset + 1];
+    float k0 = data[offset + 2];
+    if (wavelength <= w0) return float2(e0, k0);
+    // Last sample
+    int lastIdx = offset + (count - 1) * 3;
+    float wN = data[lastIdx];
+    float eN = data[lastIdx + 1];
+    float kN = data[lastIdx + 2];
+    if (wavelength >= wN) return float2(eN, kN);
+    // Binary search for interval
+    int lo = 0, hi = count - 1;
+    while (lo + 1 < hi) {
+        int mid = (lo + hi) / 2;
+        float wMid = data[offset + mid * 3];
+        if (wavelength < wMid) hi = mid;
+        else lo = mid;
+    }
+    int i0 = offset + lo * 3;
+    int i1 = offset + hi * 3;
+    float wA = data[i0], eA = data[i0 + 1], kA = data[i0 + 2];
+    float wB = data[i1], eB = data[i1 + 1], kB = data[i1 + 2];
+    float t = (wavelength - wA) / max(1e-6f, wB - wA);
+    return float2(mix(eA, eB, t), mix(kA, kB, t));
+}
+
+/// Spectral Fresnel conductor using raw spectral eta/k data (no RGB2Spec round-trip).
+/// mat.sigmaA.x = bit-cast offset into spectralData, mat.sigmaA.y = bit-cast count.
+inline float4 fresnel_conductor_spectral_raw(float cosThetaI, GPU_Material mat,
+                                              float4 lambda, device const float *spectralData,
+                                              device const float *rgb2specData) {
+    int offset = as_type<int>(mat.sigmaA.x);
+    int count = as_type<int>(mat.sigmaA.y);
+    if (offset >= 0 && count > 0 && spectralData != nullptr) {
+        float4 result;
+        for (int ch = 0; ch < 4; ch++) {
+            float2 ek = interpolate_spectral_conductor(spectralData, offset, count, lambda[ch]);
+            result[ch] = fresnel_conductor_scalar(cosThetaI, ek.x, ek.y);
+        }
+        return result;
+    }
+    // Fallback to RGB2Spec reconstruction
+    return fresnel_conductor_spectral(cosThetaI, mat.eta, mat.k, lambda, rgb2specData);
+}
+
+// HG Phase
+inline float hg_p(float3 wo, float3 wi, float g) {
+    float cosTheta = dot(wo, wi);
+    float denom = 1.0f + g * g + 2.0f * g * cosTheta;
+    return (1.0f / (4.0f * M_PI_F)) * (1.0f - g * g) / (denom * sqrt(max(1e-8f, denom)));
+}
+
+inline float3 hg_sample_p(float3 wo, float g, float2 u, thread float *pdf) {
+    float cosTheta;
+    if (abs(g) < 1e-3f) {
+        cosTheta = 1.0f - 2.0f * u.x;
+    } else {
+        float sqrTerm = (1.0f - g * g) / (1.0f + g - 2.0f * g * u.x);
+        cosTheta = -(1.0f + g * g - sqrTerm * sqrTerm) / (2.0f * g);
+    }
+    float sinTheta = sqrt(max(0.0f, 1.0f - cosTheta * cosTheta));
+    float phi = 2.0f * M_PI_F * u.y;
+    
+    float3 v1, v2;
+    if (abs(wo.x) > abs(wo.y)) {
+        v1 = normalize(float3(-wo.z, 0.0f, wo.x));
+    } else {
+        v1 = normalize(float3(0.0f, wo.z, -wo.y));
+    }
+    v2 = cross(wo, v1);
+    
+    float3 wi = sinTheta * cos(phi) * v1 + sinTheta * sin(phi) * v2 + cosTheta * wo;
+    *pdf = hg_p(wo, wi, g);
+    return wi;
+}
+
+inline float fresnel_dielectric(float cosThetaI, float etaI, float etaT) {
+    cosThetaI = clamp(cosThetaI, -1.0f, 1.0f);
+    bool entering = cosThetaI > 0.0f;
+    if (!entering) {
+        float tmp = etaI; etaI = etaT; etaT = tmp;
+        cosThetaI = abs(cosThetaI);
+    }
+    float sinThetaI = sqrt(max(0.0f, 1.0f - cosThetaI * cosThetaI));
+    float sinThetaT = etaI / etaT * sinThetaI;
+    if (sinThetaT >= 1.0f) return 1.0f; // Total Internal Reflection
+    
+    float cosThetaT = sqrt(max(0.0f, 1.0f - sinThetaT * sinThetaT));
+    float rParl = ((etaT * cosThetaI) - (etaI * cosThetaT)) / ((etaT * cosThetaI) + (etaI * cosThetaT));
+    float rPerp = ((etaI * cosThetaI) - (etaT * cosThetaT)) / ((etaI * cosThetaI) + (etaT * cosThetaT));
+    return (rParl * rParl + rPerp * rPerp) / 2.0f;
+}
+
+
+inline float trowbridge_reitz_D(float3 wh, float alphax, float alphay) {
+    float tan2T = tan2Theta(wh);
+    if (isinf(tan2T) || isnan(tan2T)) return 0.0f;
+    float cos4T = sqr(cos2Theta(wh));
+    float e = (sqr(cosPhi(wh) / alphax) + sqr(sinPhi(wh) / alphay)) * tan2T;
+    return 1.0f / (M_PI_F * alphax * alphay * cos4T * sqr(1.0f + e));
+}
+
+inline float trowbridge_reitz_lambda(float3 w, float alphax, float alphay) {
+    float absTanT = abs(tanTheta(w));
+    if (isinf(absTanT)) return 0.0f;
+    float alpha = sqrt(sqr(cosPhi(w) * alphax) + sqr(sinPhi(w) * alphay));
+    float alpha2Tan2 = sqr(alpha * absTanT);
+    return (-1.0f + sqrt(1.0f + alpha2Tan2)) / 2.0f;
+}
+
+inline float trowbridge_reitz_G(float3 wo, float3 wi, float alphax, float alphay) {
+    return 1.0f / (1.0f + trowbridge_reitz_lambda(wo, alphax, alphay) + trowbridge_reitz_lambda(wi, alphax, alphay));
+}
+
+inline float trowbridge_reitz_G1(float3 w, float alphax, float alphay) {
+    return 1.0f / (1.0f + trowbridge_reitz_lambda(w, alphax, alphay));
+}
+
+inline float trowbridge_reitz_visible_wm_pdf(float3 wo, float3 wm, float alphax, float alphay) {
+    float absCosWo = absCosTheta(wo);
+    if (absCosWo <= 1e-6f) return 0.0f;
+    return trowbridge_reitz_G1(wo, alphax, alphay) * trowbridge_reitz_D(wm, alphax, alphay) * abs(dot(wo, wm)) / absCosWo;
+}
+
+inline float2 sample_uniform_disk_polar(float u1, float u2) {
+    float r = sqrt(u1);
+    float phi = 2.0f * M_PI_F * u2;
+    return float2(r * cos(phi), r * sin(phi));
+}
+
+inline float2 sample_concentric_disk(float2 u) {
+    float2 uOffset = 2.0f * u - float2(1.0f, 1.0f);
+    if (uOffset.x == 0.0f && uOffset.y == 0.0f) return float2(0.0f, 0.0f);
+    float theta, r;
+    if (abs(uOffset.x) > abs(uOffset.y)) {
+        r = uOffset.x;
+        theta = (M_PI_F / 4.0f) * (uOffset.y / uOffset.x);
+    } else {
+        r = uOffset.y;
+        theta = (M_PI_F / 2.0f) - (M_PI_F / 4.0f) * (uOffset.x / uOffset.y);
+    }
+    return r * float2(cos(theta), sin(theta));
+}
+
+inline float3 sample_trowbridge_reitz_visible_normal(float3 wo, float alphax, float alphay, float u1, float u2) {
+    float3 wh = normalize(float3(alphax * wo.x, alphay * wo.y, wo.z));
+    if (wh.z < 0.0f) wh = -wh;
+    
+    float3 T1 = (wh.z < 0.99999f) ? normalize(cross(float3(0.0f, 0.0f, 1.0f), wh)) : float3(1.0f, 0.0f, 0.0f);
+    float3 T2 = cross(wh, T1);
+    
+    float2 p = sample_uniform_disk_polar(u1, u2);
+    float h = sqrt(max(0.0f, 1.0f - p.x * p.x));
+    p.y = mix(h, p.y, 0.5f * (1.0f + wh.z));
+    
+    float pz = sqrt(max(0.0f, 1.0f - dot(p, p)));
+    float3 nh = p.x * T1 + p.y * T2 + pz * wh;
+    return normalize(float3(alphax * nh.x, alphay * nh.y, max(1e-6f, nh.z)));
+}
+
+#define BXDF_REFLECTION_FLAG 1u
+#define BXDF_TRANSMISSION_FLAG 2u
+
+inline bool has_spectrum_energy(float3 s) {
+    return (s.x > 0.0f) || (s.y > 0.0f) || (s.z > 0.0f);
+}
+
+inline bool secondary_wavelengths_terminated(float4 lambdaPDF) {
+    return lambdaPDF.y == 0.0f && lambdaPDF.z == 0.0f && lambdaPDF.w == 0.0f;
+}
+
+inline float4 terminate_secondary_wavelengths(float4 lambdaPDF) {
+    if (secondary_wavelengths_terminated(lambdaPDF))
+        return lambdaPDF;
+    lambdaPDF.x *= 0.25f; // NSpectrumSamples == 4
+    lambdaPDF.y = 0.0f;
+    lambdaPDF.z = 0.0f;
+    lambdaPDF.w = 0.0f;
+    return lambdaPDF;
+}
+
+inline bool eval_rough_dielectric_f_pdf(
+    float3 wo,
+    float3 wi,
+    float etaMaterial,
+    float alphax,
+    float alphay,
+    float3 kr,
+    float3 kt,
+    uint sampleFlags,
+    thread float3 &f,
+    thread float &pdf
+) {
+    f = float3(0.0f);
+    pdf = 0.0f;
+    if (etaMaterial == 1.0f) return false;
+    if (wo.z == 0.0f || wi.z == 0.0f) return false;
+
+    bool reflect = (wi.z * wo.z) > 0.0f;
+    float etap = 1.0f;
+    if (!reflect)
+        etap = (wo.z > 0.0f) ? etaMaterial : (1.0f / etaMaterial);
+
+    float3 wm = wi * etap + wo;
+    if (wm.x == 0.0f && wm.y == 0.0f && wm.z == 0.0f) return false;
+    wm = normalize(wm);
+    if (wm.z < 0.0f) wm = -wm;
+
+    if (dot(wm, wi) * wi.z < 0.0f || dot(wm, wo) * wo.z < 0.0f) return false;
+
+    float R = fresnel_dielectric(dot(wo, wm), 1.0f, etaMaterial);
+    float T = 1.0f - R;
+    float pr = ((sampleFlags & BXDF_REFLECTION_FLAG) != 0u && has_spectrum_energy(kr)) ? R : 0.0f;
+    float pt = ((sampleFlags & BXDF_TRANSMISSION_FLAG) != 0u && has_spectrum_energy(kt)) ? T : 0.0f;
+    float sum = pr + pt;
+    if (sum <= 1e-7f) return false;
+
+    float D = trowbridge_reitz_D(wm, alphax, alphay);
+    float G = trowbridge_reitz_G(wo, wi, alphax, alphay);
+    float pWm = trowbridge_reitz_visible_wm_pdf(wo, wm, alphax, alphay);
+
+    if (reflect) {
+        float denom = max(1e-8f, abs(4.0f * wi.z * wo.z));
+        f = kr * float3(D * G * R / denom);
+        pdf = pWm / (4.0f * max(abs(dot(wo, wm)), 1e-6f)) * (pr / sum);
+    } else {
+        float dotWiWm = dot(wi, wm);
+        float dotWoWm = dot(wo, wm);
+        float denomTerm = dotWiWm + dotWoWm / etap;
+        float denom = max(1e-8f, denomTerm * denomTerm);
+        float dwm_dwi = abs(dotWiWm) / denom;
+        pdf = pWm * dwm_dwi * (pt / sum);
+
+        float cosProd = max(1e-8f, abs(wi.z * wo.z));
+        float ft = D * T * G * abs((dotWiWm * dotWoWm) / (cosProd * denom));
+        ft /= max(1e-8f, etap * etap); // Radiance transport mode
+        f = kt * float3(ft);
+    }
+
+    if (pdf <= 0.0f || isnan(pdf) || isinf(pdf)) return false;
+    if ((f.x <= 0.0f && f.y <= 0.0f && f.z <= 0.0f) || any(isnan(f)) || any(isinf(f))) return false;
+    return true;
+}
+
+// Math Helpers for HairBxDF
+inline float I0(float x) {
+    float val = 0.0f;
+    float x2i = 1.0f;
+    long ifact = 1;
+    long i4 = 1;
+    for (int i = 0; i < 10; ++i) {
+        if (i > 1) ifact *= i;
+        val += x2i / (i4 * ifact * ifact);
+        x2i *= x * x;
+        i4 *= 4;
+    }
+    return val;
+}
+
+inline float LogI0(float x) {
+    if (x > 12) {
+        return x + 0.5f * (-1.8378770664f + log(1.0f / x) + 1.0f / (8.0f * x)); // -1.8378... is -log(2*pi)
+    } else {
+        return log(I0(x));
+    }
+}
+
+inline float Logistic(float x, float s) {
+    x = abs(x);
+    return exp(-x / s) / (s * sqr(1.0f + exp(-x / s)));
+}
+
+inline float LogisticCDF(float x, float s) {
+    return 1.0f / (1.0f + exp(-x / s));
+}
+
+inline float TrimmedLogistic(float x, float s, float a, float b) {
+    return Logistic(x, s) / (LogisticCDF(b, s) - LogisticCDF(a, s));
+}
+
+inline float SampleTrimmedLogistic(float u, float s, float a, float b) {
+    float k = LogisticCDF(b, s) - LogisticCDF(a, s);
+    float x = -s * log(1.0f / (u * k + LogisticCDF(a, s)) - 1.0f);
+    return clamp(x, a, b);
+}
+
+// HairBxDF Physics Functions
+inline float Mp(float cosTheta_i, float cosTheta_o, float sinTheta_i, float sinTheta_o, float v) {
+    float a = cosTheta_i * cosTheta_o / v;
+    float b = sinTheta_i * sinTheta_o / v;
+    float mp = (v <= 0.1f)
+                    ? (exp(LogI0(a) - b - 1.0f / v + 0.6931f + log(1.0f / (2.0f * v))))
+                    : (exp(-b) * I0(a)) / (sinh(1.0f / v) * 2.0f * v);
+    return mp;
+}
+
+struct HairApData {
+    float3 ap[4];
+};
+
+inline HairApData Ap(float cosTheta_o, float eta, float h, float3 T) {
+    HairApData data;
+    float cosGamma_o = sqrt(max(0.0f, 1.0f - sqr(h)));
+    float cosTheta = cosTheta_o * cosGamma_o;
+    float f = fresnel_dielectric(cosTheta, 1.0f, eta);
+    
+    data.ap[0] = float3(f);
+    data.ap[1] = sqr(1.0f - f) * T;
+    data.ap[2] = data.ap[1] * T * f;
+    
+    float3 denom = 1.0f - T * f;
+    data.ap[3] = data.ap[2] * f * T / max(float3(1e-5f), denom);
+    return data;
+}
+
+inline float Phi(int p, float gamma_o, float gamma_t) {
+    return 2.0f * p * gamma_t - 2.0f * gamma_o + p * M_PI_F;
+}
+
+inline float Np(float phi, int p, float s, float gamma_o, float gamma_t) {
+    float dphi = phi - Phi(p, gamma_o, gamma_t);
+    while (dphi > M_PI_F) dphi -= 2.0f * M_PI_F;
+    while (dphi < -M_PI_F) dphi += 2.0f * M_PI_F;
+    return TrimmedLogistic(dphi, s, -M_PI_F, M_PI_F);
+}
+
+struct HairApPDF {
+    float pdf[4];
+};
+
+inline void hair_scattering_params(float beta_m,
+                                   float beta_n,
+                                   float alpha,
+                                   thread float v[4],
+                                   thread float& s,
+                                   thread float sin2kAlpha[3],
+                                   thread float cos2kAlpha[3]) {
+    float bm = clamp(beta_m, 0.0f, 1.0f);
+    float bn = clamp(beta_n, 0.0f, 1.0f);
+    float v0 = sqr(0.726f * bm + 0.812f * sqr(bm) + 3.7f * pow(bm, 20.0f));
+    v[0] = v0;
+    v[1] = 0.25f * v0;
+    v[2] = 4.0f * v0;
+    v[3] = v[2];
+    constexpr float SqrtPiOver8 = 0.626657069f;
+    s = SqrtPiOver8 * (0.265f * bn + 1.194f * sqr(bn) + 5.372f * pow(bn, 22.0f));
+    s = max(1e-5f, s);
+
+    sin2kAlpha[0] = sin(alpha);
+    cos2kAlpha[0] = sqrt(max(0.0f, 1.0f - sqr(sin2kAlpha[0])));
+    for (int i = 1; i < 3; ++i) {
+        sin2kAlpha[i] = 2.0f * cos2kAlpha[i - 1] * sin2kAlpha[i - 1];
+        cos2kAlpha[i] = sqr(cos2kAlpha[i - 1]) - sqr(sin2kAlpha[i - 1]);
+    }
+}
+
+inline void hair_scaled_theta_o(int p,
+                                float sinTheta_o,
+                                float cosTheta_o,
+                                const thread float sin2kAlpha[3],
+                                const thread float cos2kAlpha[3],
+                                thread float& sinThetap_o,
+                                thread float& cosThetap_o) {
+    if (p == 0) {
+        sinThetap_o = sinTheta_o * cos2kAlpha[1] - cosTheta_o * sin2kAlpha[1];
+        cosThetap_o = cosTheta_o * cos2kAlpha[1] + sinTheta_o * sin2kAlpha[1];
+    } else if (p == 1) {
+        sinThetap_o = sinTheta_o * cos2kAlpha[0] + cosTheta_o * sin2kAlpha[0];
+        cosThetap_o = cosTheta_o * cos2kAlpha[0] - sinTheta_o * sin2kAlpha[0];
+    } else if (p == 2) {
+        sinThetap_o = sinTheta_o * cos2kAlpha[2] + cosTheta_o * sin2kAlpha[2];
+        cosThetap_o = cosTheta_o * cos2kAlpha[2] - sinTheta_o * sin2kAlpha[2];
+    } else {
+        sinThetap_o = sinTheta_o;
+        cosThetap_o = cosTheta_o;
+    }
+    cosThetap_o = abs(cosThetap_o);
+}
+
+inline float3 hair_f_eval(float3 wo_l,
+                          float3 wi_l,
+                          float h,
+                          float eta,
+                          float3 sigma_a,
+                          float beta_m,
+                          float beta_n,
+                          float alpha) {
+    float sinTheta_o = clamp(wo_l.x, -1.0f, 1.0f);
+    float cosTheta_o = sqrt(max(0.0f, 1.0f - sqr(sinTheta_o)));
+    if (cosTheta_o <= 1e-5f) return float3(0.0f);
+    float phi_o = atan2(wo_l.z, wo_l.y);
+    float gamma_o = asin(clamp(h, -1.0f, 1.0f));
+
+    float sinTheta_i = clamp(wi_l.x, -1.0f, 1.0f);
+    float cosTheta_i = sqrt(max(0.0f, 1.0f - sqr(sinTheta_i)));
+    float phi_i = atan2(wi_l.z, wi_l.y);
+
+    float sinTheta_t = sinTheta_o / max(eta, 1e-5f);
+    float cosTheta_t = sqrt(max(0.0f, 1.0f - sqr(sinTheta_t)));
+    float etap = sqrt(max(1e-5f, sqr(eta) - sqr(sinTheta_o))) / cosTheta_o;
+    float sinGamma_t = h / max(etap, 1e-5f);
+    float cosGamma_t = sqrt(max(0.0f, 1.0f - sqr(sinGamma_t)));
+    float gamma_t = asin(clamp(sinGamma_t, -1.0f, 1.0f));
+    float3 T = exp(-sigma_a * (2.0f * cosGamma_t / max(1e-5f, cosTheta_t)));
+    HairApData ap = Ap(cosTheta_o, eta, h, T);
+
+    float v[4], s;
+    float sin2kAlpha[3], cos2kAlpha[3];
+    hair_scattering_params(beta_m, beta_n, alpha, v, s, sin2kAlpha, cos2kAlpha);
+
+    float phi = phi_i - phi_o;
+    float3 fsum = float3(0.0f);
+    for (int p = 0; p < 3; ++p) {
+        float sinThetap_o, cosThetap_o;
+        hair_scaled_theta_o(p, sinTheta_o, cosTheta_o, sin2kAlpha, cos2kAlpha, sinThetap_o, cosThetap_o);
+        fsum += Mp(cosTheta_i, cosThetap_o, sinTheta_i, sinThetap_o, v[p]) *
+                ap.ap[p] * Np(phi, p, s, gamma_o, gamma_t);
+    }
+    fsum += Mp(cosTheta_i, cosTheta_o, sinTheta_i, sinTheta_o, v[3]) * ap.ap[3] * (1.0f / (2.0f * M_PI_F));
+    float absCosWi = max(abs(wi_l.z), 1e-6f);
+    return fsum / absCosWi;
+}
+
+inline HairApPDF CalcApPDF(float cosTheta_o, float eta, float h, float3 sigma_a) {
+    HairApPDF pdf;
+    float sinTheta_o = sqrt(max(0.0f, 1.0f - sqr(cosTheta_o)));
+    float sinTheta_t = sinTheta_o / eta;
+    float cosTheta_t = sqrt(max(0.0f, 1.0f - sqr(sinTheta_t)));
+    
+    float etap = sqrt(max(1e-5f, sqr(eta) - sqr(sinTheta_o))) / cosTheta_o;
+    float sinGamma_t = h / etap;
+    float cosGamma_t = sqrt(max(0.0f, 1.0f - sqr(sinGamma_t)));
+    
+    float3 T = exp(-sigma_a * (2.0f * cosGamma_t / max(1e-5f, cosTheta_t)));
+    HairApData ap = Ap(cosTheta_o, eta, h, T);
+    
+    float sumY = 0.0f;
+    float maxAp[4];
+    for (int i = 0; i <= 3; ++i) {
+        float max_val = max(max(ap.ap[i].x, ap.ap[i].y), ap.ap[i].z);
+        maxAp[i] = max_val;
+        sumY += max_val;
+    }
+    float invSum = sumY > 0.0f ? 1.0f / sumY : 0.0f;
+    for (int i = 0; i <= 3; ++i) {
+        pdf.pdf[i] = maxAp[i] * invSum;
+    }
+    return pdf;
+}
+
+inline float hair_bsdf_pdf(float3 wo_l,
+                           float3 wi_l,
+                           float h,
+                           float eta,
+                           float3 sigma_a,
+                           float beta_m,
+                           float beta_n,
+                           float alpha) {
+    float sinTheta_o = clamp(wo_l.x, -1.0f, 1.0f);
+    float cosTheta_o = sqrt(max(0.0f, 1.0f - sqr(sinTheta_o)));
+    if (cosTheta_o <= 1e-5f) return 0.0f;
+    float phi_o = atan2(wo_l.z, wo_l.y);
+    float gamma_o = asin(clamp(h, -1.0f, 1.0f));
+
+    float sinTheta_i = clamp(wi_l.x, -1.0f, 1.0f);
+    float cosTheta_i = sqrt(max(0.0f, 1.0f - sqr(sinTheta_i)));
+    float phi_i = atan2(wi_l.z, wi_l.y);
+
+    float etap = sqrt(max(1e-5f, sqr(eta) - sqr(sinTheta_o))) / cosTheta_o;
+    float sinGamma_t = h / max(etap, 1e-5f);
+    float gamma_t = asin(clamp(sinGamma_t, -1.0f, 1.0f));
+
+    HairApPDF apPdf = CalcApPDF(cosTheta_o, eta, h, sigma_a);
+    float v[4], s;
+    float sin2kAlpha[3], cos2kAlpha[3];
+    hair_scattering_params(beta_m, beta_n, alpha, v, s, sin2kAlpha, cos2kAlpha);
+
+    float phi = phi_i - phi_o;
+    float pdf = 0.0f;
+    for (int p = 0; p < 3; ++p) {
+        float sinThetap_o, cosThetap_o;
+        hair_scaled_theta_o(p, sinTheta_o, cosTheta_o, sin2kAlpha, cos2kAlpha, sinThetap_o, cosThetap_o);
+        pdf += Mp(cosTheta_i, cosThetap_o, sinTheta_i, sinThetap_o, v[p]) *
+               apPdf.pdf[p] * Np(phi, p, s, gamma_o, gamma_t);
+    }
+    pdf += Mp(cosTheta_i, cosTheta_o, sinTheta_i, sinTheta_o, v[3]) *
+           apPdf.pdf[3] * (1.0f / (2.0f * M_PI_F));
+    if (!isfinite(pdf) || pdf <= 0.0f) return 0.0f;
+    return pdf;
+}
+
+struct Sample1DResult {
+    float value;
+    float pdf;
+    int offset;
+};
+
+inline Sample1DResult samplePiecewiseConstant1D(device float *cdf, int count, float funcInt, float u) {
+    int first = 0;
+    int len = count + 1;
+    while (len > 0) {
+        int halfLen = len >> 1;
+        int middle = first + halfLen;
+        if (cdf[middle] <= u) {
+            first = middle + 1;
+            len -= halfLen + 1;
+        } else {
+            len = halfLen;
+        }
+    }
+
+    int o = max(0, first - 1);
+    o = min(o, count - 1);
+
+    float du = u - cdf[o];
+    if (cdf[o + 1] - cdf[o] > 0.0f) {
+        du /= (cdf[o + 1] - cdf[o]);
+    }
+
+    float pdf = (cdf[o + 1] - cdf[o]) * (float)count;
+
+    float t = ((float)o + du) / (float)count;
+    Sample1DResult res;
+    res.value = t;
+    res.pdf = pdf;
+    res.offset = o;
+    return res;
+}
+
+struct Sample2DResult {
+    float2 value;
+    float pdf;
+};
+
+inline Sample2DResult samplePiecewiseConstant2D(
+    device float *marginalCDF, int marginalCount,
+    device float *conditionalCDF, int conditionalCount,
+    float2 u)
+{
+    Sample1DResult d1 = samplePiecewiseConstant1D(marginalCDF, marginalCount, 1.0f, u.y);
+    int condOffset = d1.offset * (conditionalCount + 1);
+    Sample1DResult d0 = samplePiecewiseConstant1D(conditionalCDF + condOffset, conditionalCount, 1.0f, u.x);
+
+    Sample2DResult res;
+    res.value = float2(d0.value, d1.value);
+    res.pdf = d0.pdf * d1.pdf;
+    return res;
+}
+
+inline float3 camera_equal_area_square_to_sphere(float2 p) {
+    if (p.x < 0.0f) {
+        p.x = -p.x;
+        p.y = 1.0f - p.y;
+    } else if (p.x > 1.0f) {
+        p.x = 2.0f - p.x;
+        p.y = 1.0f - p.y;
+    }
+    if (p.y < 0.0f) {
+        p.x = 1.0f - p.x;
+        p.y = -p.y;
+    } else if (p.y > 1.0f) {
+        p.x = 1.0f - p.x;
+        p.y = 2.0f - p.y;
+    }
+
+    float u = 2.0f * p.x - 1.0f;
+    float v = 2.0f * p.y - 1.0f;
+    float up = abs(u);
+    float vp = abs(v);
+    float signedDistance = 1.0f - (up + vp);
+    float d = abs(signedDistance);
+    float r = 1.0f - d;
+    float phi = (r == 0.0f ? 1.0f : (vp - up) / r + 1.0f) * M_PI_F / 4.0f;
+    float z = copysign(1.0f - r * r, signedDistance);
+    float radial = r * sqrt(max(0.0f, 2.0f - r * r));
+    float cosPhi = copysign(cos(phi), u);
+    float sinPhi = copysign(sin(phi), v);
+    return float3(cosPhi * radial, sinPhi * radial, z);
+}

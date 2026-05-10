@@ -1,0 +1,905 @@
+static inline float measured_theta2u(float theta) { return sqrt(theta * (2.0f / M_PI_F)); }
+static inline float measured_u2theta(float u) { return u * u * (M_PI_F / 2.0f); }
+static inline float measured_phi2u(float phi) { return phi / (2.0f * M_PI_F) + 0.5f; }
+static inline float measured_u2phi(float u) { return (2.0f * u - 1.0f) * M_PI_F; }
+static inline float measured_safe_sqrt(float x) { return sqrt(max(0.0f, x)); }
+
+// Binary search: find largest i such that data[offset + i] <= value, within [0, size-1)
+static inline uint measured_find_interval(uint size, device const float* data, uint offset, float value) {
+    if (size <= 2) return 0;
+    uint low = 0, high = size;
+    while (low + 1 < high) {
+        uint mid = (low + high) / 2;
+        if (data[offset + mid] <= value) low = mid;
+        else high = mid;
+    }
+    return min(low, size - 2);
+}
+
+// Dim=2 parametric lookup: interpolate across phi_i and theta_i parameter slices.
+// pw = {phiW0, phiW1, thetaW0, thetaW1}, strides from BRDF header.
+static inline float measured_lookup2(device const float* data, uint i0, uint size,
+                                     float phiW0, float phiW1, uint phiStride,
+                                     float thetaW0, float thetaW1, uint thetaStride) {
+    uint ps = phiStride * size;
+    uint ts = thetaStride * size;
+    float v0 = data[i0] * phiW0 + data[i0 + ps] * phiW1;
+    float v1 = data[i0 + ts] * phiW0 + data[i0 + ts + ps] * phiW1;
+    return v0 * thetaW0 + v1 * thetaW1;
+}
+
+static inline float measured_lookup3(device const float* data, uint i0, uint size,
+                                     float phiW0, float phiW1, uint phiStride,
+                                     float thetaW0, float thetaW1, uint thetaStride,
+                                     float lambdaW0, float lambdaW1, uint lambdaStride) {
+    uint ls = lambdaStride * size;
+    float l0 = measured_lookup2(data, i0, size, phiW0, phiW1, phiStride, thetaW0, thetaW1, thetaStride);
+    float l1 = measured_lookup2(data, i0 + ls, size, phiW0, phiW1, phiStride, thetaW0, thetaW1, thetaStride);
+    return l0 * lambdaW0 + l1 * lambdaW1;
+}
+
+// Compute parameter weights and slice_offset for a given phi_o, theta_o.
+struct MeasuredParamWeights {
+    float phiW0, phiW1, thetaW0, thetaW1;
+    uint sliceOffset; // = phi_idx * phiStride + theta_idx * thetaStride
+};
+
+static inline MeasuredParamWeights measured_compute_param_weights(
+    float phi_o, float theta_o,
+    device const float* brdfData, GPU_MeasuredBRDF brdf)
+{
+    MeasuredParamWeights w;
+    // Phi parameter
+    if (brdf.nPhi <= 1) {
+        w.phiW0 = 1.0f; w.phiW1 = 0.0f;
+        w.sliceOffset = 0;
+    } else {
+        uint phi_idx = measured_find_interval(brdf.nPhi, brdfData, brdf.phiParamsOffset, phi_o);
+        float p0 = brdfData[brdf.phiParamsOffset + phi_idx];
+        float p1 = brdfData[brdf.phiParamsOffset + phi_idx + 1];
+        w.phiW1 = clamp((phi_o - p0) / (p1 - p0), 0.0f, 1.0f);
+        w.phiW0 = 1.0f - w.phiW1;
+        w.sliceOffset = brdf.phiStride * phi_idx;
+    }
+    // Theta parameter
+    if (brdf.nTheta <= 1) {
+        w.thetaW0 = 1.0f; w.thetaW1 = 0.0f;
+    } else {
+        uint theta_idx = measured_find_interval(brdf.nTheta, brdfData, brdf.thetaParamsOffset, theta_o);
+        float t0 = brdfData[brdf.thetaParamsOffset + theta_idx];
+        float t1 = brdfData[brdf.thetaParamsOffset + theta_idx + 1];
+        w.thetaW1 = clamp((theta_o - t0) / (t1 - t0), 0.0f, 1.0f);
+        w.thetaW0 = 1.0f - w.thetaW1;
+        w.sliceOffset += brdf.thetaStride * theta_idx;
+    }
+    return w;
+}
+
+// PiecewiseLinear2D Evaluate (Dim=0, no params) for ndf/sigma
+static inline float measured_eval0(device const float* data, uint offset,
+                                   uint xSize, uint ySize, float2 pos) {
+    float px = pos.x * float(xSize - 1);
+    float py = pos.y * float(ySize - 1);
+    int ix = min(int(px), int(xSize) - 2);
+    int iy = min(int(py), int(ySize) - 2);
+    if (ix < 0) ix = 0;
+    if (iy < 0) iy = 0;
+    float wx = px - float(ix);
+    float wy = py - float(iy);
+    uint base = offset + uint(iy) * xSize + uint(ix);
+    float v00 = data[base], v10 = data[base + 1];
+    float v01 = data[base + xSize], v11 = data[base + xSize + 1];
+    return ((1-wy)*((1-wx)*v00 + wx*v10) + wy*((1-wx)*v01 + wx*v11))
+           * float(xSize - 1) * float(ySize - 1);
+}
+
+// PiecewiseLinear2D Evaluate (Dim=2) for luminance
+// Evaluate PiecewiseLinear2D (Dim=2) with explicit strides
+static inline float measured_eval_dim2(device const float* data, uint dataOffset,
+                                       uint xSize, uint ySize, float2 pos,
+                                       MeasuredParamWeights pw,
+                                       uint phiStride, uint thetaStride) {
+    float px = pos.x * float(xSize - 1);
+    float py = pos.y * float(ySize - 1);
+    int ix = min(int(px), int(xSize) - 2);
+    int iy = min(int(py), int(ySize) - 2);
+    if (ix < 0) ix = 0;
+    if (iy < 0) iy = 0;
+    float wx = px - float(ix);
+    float wy = py - float(iy);
+    uint size = xSize * ySize;
+    uint base = dataOffset + pw.sliceOffset * size + uint(iy) * xSize + uint(ix);
+    float v00 = measured_lookup2(data, base, size, pw.phiW0, pw.phiW1, phiStride, pw.thetaW0, pw.thetaW1, thetaStride);
+    float v10 = measured_lookup2(data, base + 1, size, pw.phiW0, pw.phiW1, phiStride, pw.thetaW0, pw.thetaW1, thetaStride);
+    float v01 = measured_lookup2(data, base + xSize, size, pw.phiW0, pw.phiW1, phiStride, pw.thetaW0, pw.thetaW1, thetaStride);
+    float v11 = measured_lookup2(data, base + xSize + 1, size, pw.phiW0, pw.phiW1, phiStride, pw.thetaW0, pw.thetaW1, thetaStride);
+    return ((1-wy)*((1-wx)*v00 + wx*v10) + wy*((1-wx)*v01 + wx*v11))
+           * float(xSize - 1) * float(ySize - 1);
+}
+
+// Evaluate RGB (3 channels) using Dim=2 eval per channel
+static inline float3 measured_eval_rgb(device const float* data, GPU_MeasuredBRDF brdf,
+                                       float2 pos, MeasuredParamWeights pw) {
+    uint xSize = brdf.rgbXSize, ySize = brdf.rgbYSize;
+    uint size = xSize * ySize;
+    // RGB strides: channel is innermost (stride=1), theta next (*3), phi outermost (*3*nTheta)
+    uint rgbThetaStride = brdf.thetaStride * 3;
+    uint rgbPhiStride = brdf.phiStride * 3;
+    float3 result;
+    for (int c = 0; c < 3; c++) {
+        // Each channel is offset by c * size from the base
+        uint chOffset = brdf.rgbDataOffset + c * size + pw.sliceOffset * 3 * size;
+        float px = pos.x * float(xSize - 1);
+        float py = pos.y * float(ySize - 1);
+        int ix = min(int(px), int(xSize) - 2);
+        int iy = min(int(py), int(ySize) - 2);
+        if (ix < 0) ix = 0;
+        if (iy < 0) iy = 0;
+        float wx = px - float(ix);
+        float wy = py - float(iy);
+        uint base = chOffset + uint(iy) * xSize + uint(ix);
+        float v00 = measured_lookup2(data, base, size, pw.phiW0, pw.phiW1, rgbPhiStride, pw.thetaW0, pw.thetaW1, rgbThetaStride);
+        float v10 = measured_lookup2(data, base + 1, size, pw.phiW0, pw.phiW1, rgbPhiStride, pw.thetaW0, pw.thetaW1, rgbThetaStride);
+        float v01 = measured_lookup2(data, base + xSize, size, pw.phiW0, pw.phiW1, rgbPhiStride, pw.thetaW0, pw.thetaW1, rgbThetaStride);
+        float v11 = measured_lookup2(data, base + xSize + 1, size, pw.phiW0, pw.phiW1, rgbPhiStride, pw.thetaW0, pw.thetaW1, rgbThetaStride);
+        result[c] = ((1-wy)*((1-wx)*v00 + wx*v10) + wy*((1-wx)*v01 + wx*v11))
+                     * float(xSize - 1) * float(ySize - 1);
+    }
+    return result;
+}
+
+static inline float measured_eval_spectrum_channel(device const float* data, GPU_MeasuredBRDF brdf,
+                                                   float2 pos, MeasuredParamWeights pw,
+                                                   float lambda) {
+    uint xSize = brdf.spectraXSize, ySize = brdf.spectraYSize;
+    uint size = xSize * ySize;
+    uint lambdaIdx = 0;
+    float lambdaW0 = 1.0f, lambdaW1 = 0.0f;
+    if (brdf.nWavelengths > 1) {
+        lambdaIdx = measured_find_interval(brdf.nWavelengths, data, brdf.wavelengthsOffset, lambda);
+        float l0 = data[brdf.wavelengthsOffset + lambdaIdx];
+        float l1 = data[brdf.wavelengthsOffset + lambdaIdx + 1];
+        lambdaW1 = clamp((lambda - l0) / max(1e-8f, l1 - l0), 0.0f, 1.0f);
+        lambdaW0 = 1.0f - lambdaW1;
+    }
+
+    uint spectralThetaStride = brdf.thetaStride * max(brdf.nWavelengths, 1u);
+    uint spectralPhiStride = brdf.phiStride * max(brdf.nWavelengths, 1u);
+    uint spectralSliceOffset = pw.sliceOffset * max(brdf.nWavelengths, 1u) + lambdaIdx;
+
+    float px = pos.x * float(xSize - 1);
+    float py = pos.y * float(ySize - 1);
+    int ix = min(int(px), int(xSize) - 2);
+    int iy = min(int(py), int(ySize) - 2);
+    if (ix < 0) ix = 0;
+    if (iy < 0) iy = 0;
+    float wx = px - float(ix);
+    float wy = py - float(iy);
+    uint base = brdf.spectraDataOffset + spectralSliceOffset * size + uint(iy) * xSize + uint(ix);
+
+    float v00 = measured_lookup3(data, base, size, pw.phiW0, pw.phiW1, spectralPhiStride,
+                                 pw.thetaW0, pw.thetaW1, spectralThetaStride, lambdaW0, lambdaW1, 1u);
+    float v10 = measured_lookup3(data, base + 1, size, pw.phiW0, pw.phiW1, spectralPhiStride,
+                                 pw.thetaW0, pw.thetaW1, spectralThetaStride, lambdaW0, lambdaW1, 1u);
+    float v01 = measured_lookup3(data, base + xSize, size, pw.phiW0, pw.phiW1, spectralPhiStride,
+                                 pw.thetaW0, pw.thetaW1, spectralThetaStride, lambdaW0, lambdaW1, 1u);
+    float v11 = measured_lookup3(data, base + xSize + 1, size, pw.phiW0, pw.phiW1, spectralPhiStride,
+                                 pw.thetaW0, pw.thetaW1, spectralThetaStride, lambdaW0, lambdaW1, 1u);
+    return ((1-wy)*((1-wx)*v00 + wx*v10) + wy*((1-wx)*v01 + wx*v11))
+           * float(xSize - 1) * float(ySize - 1);
+}
+
+// PiecewiseLinear2D Sample (Dim=2) - CDF inversion
+struct PLSample2D {
+    float2 p;
+    float pdf;
+};
+
+static inline PLSample2D measured_sample_dim2(device const float* allData,
+                                              uint dataOffset, uint condCDFOffset, uint margCDFOffset,
+                                              uint xSize, uint ySize,
+                                              float2 sample, MeasuredParamWeights pw,
+                                              uint phiStride, uint thetaStride) {
+    uint size = xSize * ySize;
+    // Clamp sample to (0,1)
+    sample.x = clamp(sample.x, 1e-6f, 1.0f - 1e-6f);
+    sample.y = clamp(sample.y, 1e-6f, 1.0f - 1e-6f);
+
+    // Find row via marginal CDF
+    uint margBase = margCDFOffset + pw.sliceOffset * ySize;
+    // Binary search on marginal CDF
+    uint row = 0;
+    {
+        uint lo = 0, hi = ySize;
+        while (lo + 1 < hi) {
+            uint mid = (lo + hi) / 2;
+            float val = measured_lookup2(allData, margBase + mid, ySize, pw.phiW0, pw.phiW1, phiStride, pw.thetaW0, pw.thetaW1, thetaStride);
+            if (val < sample.y) lo = mid;
+            else hi = mid;
+        }
+        row = lo;
+    }
+
+    float margRow = measured_lookup2(allData, margBase + row, ySize, pw.phiW0, pw.phiW1, phiStride, pw.thetaW0, pw.thetaW1, thetaStride);
+    sample.y -= margRow;
+
+    // Interpolate row endpoints for conditional normalization
+    uint condBase = condCDFOffset + pw.sliceOffset * size;
+    uint offset_row = condBase + row * xSize;
+    float r0 = measured_lookup2(allData, offset_row + xSize - 1, size, pw.phiW0, pw.phiW1, phiStride, pw.thetaW0, pw.thetaW1, thetaStride);
+    float r1 = measured_lookup2(allData, offset_row + 2 * xSize - 1, size, pw.phiW0, pw.phiW1, phiStride, pw.thetaW0, pw.thetaW1, thetaStride);
+
+    bool is_const = abs(r0 - r1) < 1e-4f * (r0 + r1);
+    if (is_const) {
+        sample.y = 2.0f * sample.y;
+    } else {
+        sample.y = r0 - measured_safe_sqrt(r0 * r0 - 2.0f * sample.y * (r0 - r1));
+    }
+    sample.y /= is_const ? (r0 + r1) : (r0 - r1);
+
+    sample.x *= (1.0f - sample.y) * r0 + sample.y * r1;
+
+    // Find column via conditional CDF
+    uint col = 0;
+    {
+        uint lo = 0, hi = xSize;
+        while (lo + 1 < hi) {
+            uint mid = (lo + hi) / 2;
+            float v0 = measured_lookup2(allData, offset_row + mid, size, pw.phiW0, pw.phiW1, phiStride, pw.thetaW0, pw.thetaW1, thetaStride);
+            float v1 = measured_lookup2(allData, offset_row + xSize + mid, size, pw.phiW0, pw.phiW1, phiStride, pw.thetaW0, pw.thetaW1, thetaStride);
+            float val = (1.0f - sample.y) * v0 + sample.y * v1;
+            if (val < sample.x) lo = mid;
+            else hi = mid;
+        }
+        col = lo;
+    }
+
+    {
+        float v0 = measured_lookup2(allData, offset_row + col, size, pw.phiW0, pw.phiW1, phiStride, pw.thetaW0, pw.thetaW1, thetaStride);
+        float v1 = measured_lookup2(allData, offset_row + xSize + col, size, pw.phiW0, pw.phiW1, phiStride, pw.thetaW0, pw.thetaW1, thetaStride);
+        sample.x -= (1.0f - sample.y) * v0 + sample.y * v1;
+    }
+
+    // Bilinear interpolation of data values at the 4 cell corners
+    uint dataBase = dataOffset + pw.sliceOffset * size;
+    uint cell = dataBase + row * xSize + col;
+    float d00 = measured_lookup2(allData, cell, size, pw.phiW0, pw.phiW1, phiStride, pw.thetaW0, pw.thetaW1, thetaStride);
+    float d10 = measured_lookup2(allData, cell + 1, size, pw.phiW0, pw.phiW1, phiStride, pw.thetaW0, pw.thetaW1, thetaStride);
+    float d01 = measured_lookup2(allData, cell + xSize, size, pw.phiW0, pw.phiW1, phiStride, pw.thetaW0, pw.thetaW1, thetaStride);
+    float d11 = measured_lookup2(allData, cell + xSize + 1, size, pw.phiW0, pw.phiW1, phiStride, pw.thetaW0, pw.thetaW1, thetaStride);
+
+    float c0 = (1.0f - sample.y) * d00 + sample.y * d01;
+    float c1 = (1.0f - sample.y) * d10 + sample.y * d11;
+
+    is_const = abs(c0 - c1) < 1e-4f * (c0 + c1);
+    if (is_const) {
+        sample.x = 2.0f * sample.x;
+    } else {
+        sample.x = c0 - measured_safe_sqrt(c0 * c0 - 2.0f * sample.x * (c0 - c1));
+    }
+    sample.x /= is_const ? (c0 + c1) : (c0 - c1);
+
+    float pdf = ((1.0f - sample.x) * c0 + sample.x * c1) * float(xSize - 1) * float(ySize - 1);
+    float patchX = 1.0f / float(xSize - 1);
+    float patchY = 1.0f / float(ySize - 1);
+
+    PLSample2D result;
+    result.p = float2((float(col) + sample.x) * patchX, (float(row) + sample.y) * patchY);
+    result.pdf = pdf;
+    return result;
+}
+
+// PiecewiseLinear2D Invert (Dim=2) - reverse CDF lookup
+static inline PLSample2D measured_invert_dim2(device const float* allData,
+                                              uint dataOffset, uint condCDFOffset, uint margCDFOffset,
+                                              uint xSize, uint ySize,
+                                              float2 pos, MeasuredParamWeights pw,
+                                              uint phiStride, uint thetaStride) {
+    uint size = xSize * ySize;
+    float px = pos.x * float(xSize - 1);
+    float py = pos.y * float(ySize - 1);
+    int ix = min(int(px), int(xSize) - 2);
+    int iy = min(int(py), int(ySize) - 2);
+    if (ix < 0) ix = 0;
+    if (iy < 0) iy = 0;
+    float sx = px - float(ix);
+    float sy = py - float(iy);
+
+    uint dataBase = dataOffset + pw.sliceOffset * size;
+    uint cell = dataBase + uint(iy) * xSize + uint(ix);
+
+    float d00 = measured_lookup2(allData, cell, size, pw.phiW0, pw.phiW1, phiStride, pw.thetaW0, pw.thetaW1, thetaStride);
+    float d10 = measured_lookup2(allData, cell + 1, size, pw.phiW0, pw.phiW1, phiStride, pw.thetaW0, pw.thetaW1, thetaStride);
+    float d01 = measured_lookup2(allData, cell + xSize, size, pw.phiW0, pw.phiW1, phiStride, pw.thetaW0, pw.thetaW1, thetaStride);
+    float d11 = measured_lookup2(allData, cell + xSize + 1, size, pw.phiW0, pw.phiW1, phiStride, pw.thetaW0, pw.thetaW1, thetaStride);
+
+    float c0 = (1.0f - sy) * d00 + sy * d01;
+    float c1 = (1.0f - sy) * d10 + sy * d11;
+    float pdf = (1.0f - sx) * c0 + sx * c1;
+
+    // Invert x
+    float sample_x = sx * c0 + 0.5f * sx * sx * (c1 - c0);
+
+    uint condBase = condCDFOffset + pw.sliceOffset * size;
+    uint offset_row = condBase + uint(iy) * xSize + uint(ix);
+    float cv0 = measured_lookup2(allData, offset_row, size, pw.phiW0, pw.phiW1, phiStride, pw.thetaW0, pw.thetaW1, thetaStride);
+    float cv1 = measured_lookup2(allData, offset_row + xSize, size, pw.phiW0, pw.phiW1, phiStride, pw.thetaW0, pw.thetaW1, thetaStride);
+    sample_x += (1.0f - sy) * cv0 + sy * cv1;
+
+    uint row_start = condBase + uint(iy) * xSize;
+    float r0 = measured_lookup2(allData, row_start + xSize - 1, size, pw.phiW0, pw.phiW1, phiStride, pw.thetaW0, pw.thetaW1, thetaStride);
+    float r1 = measured_lookup2(allData, row_start + 2 * xSize - 1, size, pw.phiW0, pw.phiW1, phiStride, pw.thetaW0, pw.thetaW1, thetaStride);
+    sample_x /= max(1e-10f, (1.0f - sy) * r0 + sy * r1);
+
+    // Invert y
+    float sample_y = sy * r0 + 0.5f * sy * sy * (r1 - r0);
+
+    uint margBase = margCDFOffset + pw.sliceOffset * ySize;
+    sample_y += measured_lookup2(allData, margBase + uint(iy), ySize, pw.phiW0, pw.phiW1, phiStride, pw.thetaW0, pw.thetaW1, thetaStride);
+
+    PLSample2D result;
+    result.p = float2(sample_x, sample_y);
+    result.pdf = pdf * float(xSize - 1) * float(ySize - 1);
+    return result;
+}
+
+// ---- Measured BRDF eval / sample / pdf ----
+
+static inline float3 measured_brdf_eval(float3 wo, float3 wi,
+                                        GPU_MeasuredBRDF brdf, device const float* data) {
+    if (wo.z * wi.z <= 0) return float3(0);  // different hemispheres
+    float3 lo = wo, li = wi;
+    if (lo.z < 0) { lo = -lo; li = -li; }
+
+    float3 wm = li + lo;
+    if (length_squared(wm) < 1e-10f) return float3(0);
+    wm = normalize(wm);
+
+    float theta_o = acos(clamp(lo.z, -1.0f, 1.0f));
+    float phi_o = atan2(lo.y, lo.x);
+    float theta_m = acos(clamp(wm.z, -1.0f, 1.0f));
+    float phi_m = atan2(wm.y, wm.x);
+
+    float2 u_wo = float2(measured_theta2u(theta_o), measured_phi2u(phi_o));
+    float2 u_wm = float2(measured_theta2u(theta_m),
+                          measured_phi2u(brdf.isotropic ? (phi_m - phi_o) : phi_m));
+    u_wm.y = u_wm.y - floor(u_wm.y);
+
+    MeasuredParamWeights pw = measured_compute_param_weights(phi_o, theta_o, data, brdf);
+
+    // Invert VNDF to get sample coordinates
+    PLSample2D ui = measured_invert_dim2(data, brdf.vndfDataOffset, brdf.vndfCondCDFOffset, brdf.vndfMargCDFOffset,
+                                         brdf.vndfXSize, brdf.vndfYSize, u_wm, pw,
+                                         brdf.phiStride, brdf.thetaStride);
+
+    // Evaluate RGB
+    float3 fr = max(float3(0), measured_eval_rgb(data, brdf, ui.p, pw));
+
+    // NDF / (4 * sigma * cos_theta_i)
+    float ndf_val = measured_eval0(data, brdf.ndfDataOffset, brdf.ndfXSize, brdf.ndfYSize, u_wm);
+    float sigma_val = measured_eval0(data, brdf.sigmaDataOffset, brdf.ndfXSize, brdf.ndfYSize, u_wo);
+    float cos_theta_i = abs(li.z);
+
+    float denom = 4.0f * sigma_val * cos_theta_i;
+    if (denom < 1e-10f) return float3(0);
+
+    return fr * ndf_val / denom;
+}
+
+static inline float4 measured_brdf_eval_spectral(float3 wo, float3 wi,
+                                                 GPU_MeasuredBRDF brdf,
+                                                 device const float* data,
+                                                 float4 lambda,
+                                                 device const float* rgb2specData) {
+    if (brdf.hasSpectra == 0 || brdf.nWavelengths == 0) {
+        float3 f_rgb = measured_brdf_eval(wo, wi, brdf, data);
+        return sample_rgb_unbounded_spectrum_runtime(max(f_rgb, float3(0.0f)), lambda, rgb2specData);
+    }
+
+    if (wo.z * wi.z <= 0) return float4(0);
+    float3 lo = wo, li = wi;
+    if (lo.z < 0) { lo = -lo; li = -li; }
+
+    float3 wm = li + lo;
+    if (length_squared(wm) < 1e-10f) return float4(0);
+    wm = normalize(wm);
+
+    float theta_o = acos(clamp(lo.z, -1.0f, 1.0f));
+    float phi_o = atan2(lo.y, lo.x);
+    float theta_m = acos(clamp(wm.z, -1.0f, 1.0f));
+    float phi_m = atan2(wm.y, wm.x);
+
+    float2 u_wo = float2(measured_theta2u(theta_o), measured_phi2u(phi_o));
+    float2 u_wm = float2(measured_theta2u(theta_m),
+                          measured_phi2u(brdf.isotropic ? (phi_m - phi_o) : phi_m));
+    u_wm.y = u_wm.y - floor(u_wm.y);
+
+    MeasuredParamWeights pw = measured_compute_param_weights(phi_o, theta_o, data, brdf);
+
+    PLSample2D ui = measured_invert_dim2(data, brdf.vndfDataOffset, brdf.vndfCondCDFOffset, brdf.vndfMargCDFOffset,
+                                         brdf.vndfXSize, brdf.vndfYSize, u_wm, pw,
+                                         brdf.phiStride, brdf.thetaStride);
+
+    float4 fr = max(float4(0),
+                    float4(measured_eval_spectrum_channel(data, brdf, ui.p, pw, lambda.x),
+                           measured_eval_spectrum_channel(data, brdf, ui.p, pw, lambda.y),
+                           measured_eval_spectrum_channel(data, brdf, ui.p, pw, lambda.z),
+                           measured_eval_spectrum_channel(data, brdf, ui.p, pw, lambda.w)));
+
+    float ndf_val = measured_eval0(data, brdf.ndfDataOffset, brdf.ndfXSize, brdf.ndfYSize, u_wm);
+    float sigma_val = measured_eval0(data, brdf.sigmaDataOffset, brdf.ndfXSize, brdf.ndfYSize, u_wo);
+    float denom = 4.0f * sigma_val * abs(li.z);
+    if (denom < 1e-10f) return float4(0);
+
+    return fr * (ndf_val / denom);
+}
+
+struct MeasuredBRDFSample {
+    float3 wi;
+    float pdf;
+    float4 f;
+};
+
+static inline MeasuredBRDFSample measured_brdf_sample(float3 wo, float2 u_rand,
+                                                      GPU_MeasuredBRDF brdf, device const float* data,
+                                                      float4 lambda, device const float* rgb2specData) {
+    MeasuredBRDFSample result;
+    result.wi = float3(0);
+    result.pdf = 0;
+    result.f = float4(0);
+
+    bool flip = wo.z <= 0;
+    float3 lo = flip ? -wo : wo;
+
+    float theta_o = acos(clamp(lo.z, -1.0f, 1.0f));
+    float phi_o = atan2(lo.y, lo.x);
+
+    MeasuredParamWeights pw = measured_compute_param_weights(phi_o, theta_o, data, brdf);
+
+    // Warp sample through luminance
+    PLSample2D lum_s = measured_sample_dim2(data, brdf.lumDataOffset, brdf.lumCondCDFOffset, brdf.lumMargCDFOffset,
+                                            brdf.lumXSize, brdf.lumYSize, u_rand, pw,
+                                            brdf.phiStride, brdf.thetaStride);
+    float lum_pdf = lum_s.pdf;
+    if (lum_pdf < 1e-10f) return result;
+
+    // Sample VNDF
+    PLSample2D vndf_s = measured_sample_dim2(data, brdf.vndfDataOffset, brdf.vndfCondCDFOffset, brdf.vndfMargCDFOffset,
+                                             brdf.vndfXSize, brdf.vndfYSize, lum_s.p, pw,
+                                             brdf.phiStride, brdf.thetaStride);
+    float vndf_pdf = vndf_s.pdf;
+    if (vndf_pdf < 1e-10f) return result;
+
+    // Convert to microfacet normal
+    float theta_m = measured_u2theta(vndf_s.p.x);
+    float phi_m = measured_u2phi(vndf_s.p.y);
+    if (brdf.isotropic) phi_m += phi_o;
+
+    float sin_theta_m = sin(theta_m);
+    float cos_theta_m = cos(theta_m);
+    float3 wm = float3(sin_theta_m * cos(phi_m), sin_theta_m * sin(phi_m), cos_theta_m);
+
+    // Reflect wo about wm to get wi
+    float3 li = 2.0f * dot(lo, wm) * wm - lo;
+    if (li.z <= 0) return result;
+
+    float4 fr;
+    if (brdf.hasSpectra != 0 && brdf.nWavelengths > 0) {
+        fr = max(float4(0),
+                 float4(measured_eval_spectrum_channel(data, brdf, lum_s.p, pw, lambda.x),
+                        measured_eval_spectrum_channel(data, brdf, lum_s.p, pw, lambda.y),
+                        measured_eval_spectrum_channel(data, brdf, lum_s.p, pw, lambda.z),
+                        measured_eval_spectrum_channel(data, brdf, lum_s.p, pw, lambda.w)));
+    } else {
+        float3 fr_rgb = max(float3(0), measured_eval_rgb(data, brdf, lum_s.p, pw));
+        fr = sample_rgb_unbounded_spectrum_runtime(fr_rgb, lambda, rgb2specData);
+    }
+
+    // NDF and sigma
+    float2 u_wo = float2(measured_theta2u(theta_o), measured_phi2u(phi_o));
+    float2 u_wm = float2(measured_theta2u(theta_m),
+                          measured_phi2u(brdf.isotropic ? (phi_m - phi_o) : phi_m));
+    u_wm.y = u_wm.y - floor(u_wm.y);
+
+    float ndf_val = measured_eval0(data, brdf.ndfDataOffset, brdf.ndfXSize, brdf.ndfYSize, u_wm);
+    float sigma_val = measured_eval0(data, brdf.sigmaDataOffset, brdf.ndfXSize, brdf.ndfYSize, u_wo);
+
+    float denom = 4.0f * sigma_val * abs(li.z);
+    if (denom < 1e-10f) return result;
+    fr *= ndf_val / denom;
+
+    // PDF: vndf_pdf * lum_pdf / jacobian
+    float jacobian = 4.0f * dot(lo, wm) * max(2.0f * M_PI_F * M_PI_F * vndf_s.p.x * sin_theta_m, 1e-6f);
+    result.pdf = vndf_pdf * lum_pdf / max(jacobian, 1e-10f);
+    result.f = fr;
+    result.wi = flip ? -li : li;
+    return result;
+}
+
+static inline float measured_brdf_pdf(float3 wo, float3 wi,
+                                      GPU_MeasuredBRDF brdf, device const float* data) {
+    if (wo.z * wi.z <= 0) return 0;
+    float3 lo = wo, li = wi;
+    if (lo.z < 0) { lo = -lo; li = -li; }
+
+    float3 wm = li + lo;
+    if (length_squared(wm) < 1e-10f) return 0;
+    wm = normalize(wm);
+
+    float theta_o = acos(clamp(lo.z, -1.0f, 1.0f));
+    float phi_o = atan2(lo.y, lo.x);
+    float theta_m = acos(clamp(wm.z, -1.0f, 1.0f));
+    float phi_m = atan2(wm.y, wm.x);
+
+    float2 u_wm = float2(measured_theta2u(theta_m),
+                          measured_phi2u(brdf.isotropic ? (phi_m - phi_o) : phi_m));
+    u_wm.y = u_wm.y - floor(u_wm.y);
+
+    MeasuredParamWeights pw = measured_compute_param_weights(phi_o, theta_o, data, brdf);
+
+    PLSample2D ui = measured_invert_dim2(data, brdf.vndfDataOffset, brdf.vndfCondCDFOffset, brdf.vndfMargCDFOffset,
+                                         brdf.vndfXSize, brdf.vndfYSize, u_wm, pw,
+                                         brdf.phiStride, brdf.thetaStride);
+
+    float lum_eval = measured_eval_dim2(data, brdf.lumDataOffset, brdf.lumXSize, brdf.lumYSize,
+                                        ui.p, pw, brdf.phiStride, brdf.thetaStride);
+
+    float sin_theta_m = sqrt(wm.x * wm.x + wm.y * wm.y);
+    float jacobian = 4.0f * dot(lo, wm) * max(2.0f * M_PI_F * M_PI_F * u_wm.x * sin_theta_m, 1e-6f);
+
+    return ui.pdf * lum_eval / max(jacobian, 1e-10f);
+}
+
+static inline GPU_MeasuredBRDF load_measured_brdf_header(int brdfIdx, device const float *measuredBRDFData) {
+    GPU_MeasuredBRDF brdf;
+    device const uint* headerPtr = (device const uint*)(measuredBRDFData) + uint(brdfIdx) * (sizeof(GPU_MeasuredBRDF) / sizeof(uint));
+    brdf.ndfDataOffset = headerPtr[0];
+    brdf.sigmaDataOffset = headerPtr[1];
+    brdf.vndfDataOffset = headerPtr[2];
+    brdf.vndfCondCDFOffset = headerPtr[3];
+    brdf.vndfMargCDFOffset = headerPtr[4];
+    brdf.lumDataOffset = headerPtr[5];
+    brdf.lumCondCDFOffset = headerPtr[6];
+    brdf.lumMargCDFOffset = headerPtr[7];
+    brdf.rgbDataOffset = headerPtr[8];
+    brdf.spectraDataOffset = headerPtr[9];
+    brdf.wavelengthsOffset = headerPtr[10];
+    brdf.thetaParamsOffset = headerPtr[11];
+    brdf.phiParamsOffset = headerPtr[12];
+    brdf.ndfXSize = headerPtr[13];
+    brdf.ndfYSize = headerPtr[14];
+    brdf.vndfXSize = headerPtr[15];
+    brdf.vndfYSize = headerPtr[16];
+    brdf.lumXSize = headerPtr[17];
+    brdf.lumYSize = headerPtr[18];
+    brdf.rgbXSize = headerPtr[19];
+    brdf.rgbYSize = headerPtr[20];
+    brdf.spectraXSize = headerPtr[21];
+    brdf.spectraYSize = headerPtr[22];
+    brdf.nTheta = headerPtr[23];
+    brdf.nPhi = headerPtr[24];
+    brdf.nWavelengths = headerPtr[25];
+    brdf.hasSpectra = headerPtr[26];
+    brdf.isotropic = headerPtr[27];
+    brdf.phiStride = headerPtr[28];
+    brdf.thetaStride = headerPtr[29];
+    brdf.pad0 = headerPtr[30];
+    return brdf;
+}
+
+// ============================================================================
+// shade_surface_measured kernel
+// ============================================================================
+kernel void shade_surface_measured(
+    device GPU_Ray *rays [[buffer(0)]],
+    device GPU_Intersection *hits [[buffer(1)]],
+    device GPU_FilmPixel *pixels [[buffer(2)]],
+    device const float *lightPMF [[buffer(3)]],
+    device packed_float3 *vertices [[buffer(4)]],
+    device uint *indices [[buffer(5)]],
+    constant uint &sampleIndex [[buffer(6)]],
+    device GPU_Light *lights [[buffer(7)]],
+    constant uint &lightCount [[buffer(8)]],
+    device GPU_Material *materials [[buffer(9)]],
+    raytracing::instance_acceleration_structure accel [[buffer(10)]],
+    device GPU_InstanceData *instanceData [[buffer(11)]],
+    device float2 *uvs [[buffer(12)]],
+    device packed_float3 *normals [[buffer(13)]],
+    array<texture2d<float>, 127> textures [[texture(0)]],
+    texture2d<float> envMap [[texture(127)]],
+    device float *envMapMarginalCDF [[buffer(14)]],
+    device float *envMapConditionalCDF [[buffer(15)]],
+    device GPU_EmissiveTriangle *emissiveTriangles [[buffer(16)]],
+    constant uint &emissiveTriangleCount [[buffer(17)]],
+    device float *emissiveTriangleCDF [[buffer(18)]],
+    constant uint &emissiveNEESamples [[buffer(19)]],
+    constant uint &pathDepth [[buffer(20)]],
+    device uint *surfaceHitIndices [[buffer(21)]],
+    device atomic_uint *surfaceHitCount [[buffer(22)]],
+    constant uint &surfaceHitQueueCapacity [[buffer(23)]],
+    device GPU_ShadowRay *shadowRays [[buffer(24)]],
+    device atomic_uint *shadowRayCount [[buffer(25)]],
+    constant uint &enableQueuedShadowRays [[buffer(26)]],
+    constant uint &shadowQueueCapacity [[buffer(27)]],
+    device atomic_uint *shadowQueueOverflowCount [[buffer(28)]],
+    device const float *measuredBRDFData [[buffer(29)]],
+    device const float *rgb2specData [[buffer(30)]],
+    uint3 tid [[thread_position_in_grid]]
+) {
+    uint hitCount = atomic_load_explicit(&surfaceHitCount[0], memory_order_relaxed);
+    if (tid.x >= surfaceHitQueueCapacity) return;
+    if (tid.x >= hitCount) return;
+    uint index = surfaceHitIndices[tid.x];
+
+    GPU_Ray ray = rays[index];
+    if (!ray.active) return;
+
+    GPU_Intersection hit = hits[index];
+    if (hit.materialIndex < 0) return;
+
+    GPU_InstanceData inst = instanceData[hit.materialIndex];
+
+    // Resolve mix materials
+    GPU_Material resolvedMat;
+    int matIdx = resolve_mix_material(inst.materialIndex, index, sampleIndex, hit.uv, materials, textures, resolvedMat);
+
+    // Load measured BRDF header from the packed buffer
+    int brdfIdx = resolvedMat.albedoTexIndex;
+    if (brdfIdx < 0) { rays[index].active = false; return; }
+    GPU_MeasuredBRDF brdf = load_measured_brdf_header(brdfIdx, measuredBRDFData);
+
+    // Compute geometry (same as matte kernel)
+    float3 geom_n, n;
+    float2 hit_uv;
+
+    if ((inst.vertexOffset & 0x80000000) != 0) {
+        geom_n = hit.n; n = hit.n; hit_uv = hit.uv;
+        // Face-forward for analytic shapes
+        if (dot(geom_n, ray.direction) > 0.0f) { geom_n = -geom_n; n = -n; }
+    } else {
+        uint i0 = indices[inst.indexOffset + hit.primitiveIndex * 3];
+        uint i1 = indices[inst.indexOffset + hit.primitiveIndex * 3 + 1];
+        uint i2 = indices[inst.indexOffset + hit.primitiveIndex * 3 + 2];
+        float3 p0 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i0], 1.0f)).xyz;
+        float3 p1 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i1], 1.0f)).xyz;
+        float3 p2 = (inst.objectToWorld * float4(vertices[inst.vertexOffset + i2], 1.0f)).xyz;
+        float3 cp = cross(p1 - p0, p2 - p0);
+        geom_n = dot(cp, cp) > 0.0f ? normalize(cp) : float3(0, 1, 0);
+        if (instance_swaps_handedness(inst)) geom_n = -geom_n;
+
+        float2 uv0 = uvs[inst.vertexOffset + i0];
+        float2 uv1 = uvs[inst.vertexOffset + i1];
+        float2 uv2 = uvs[inst.vertexOffset + i2];
+        float b_u = hit.barycentrics.x, b_v = hit.barycentrics.y, b_w = 1.0f - b_u - b_v;
+        hit_uv = b_w * uv0 + b_u * uv1 + b_v * uv2;
+
+        float3 n0 = normals[inst.vertexOffset + i0];
+        float3 n1 = normals[inst.vertexOffset + i1];
+        float3 n2 = normals[inst.vertexOffset + i2];
+        float3 n_obj = b_w * n0 + b_u * n1 + b_v * n2;
+        float len_n = length(n_obj);
+        if (len_n > 0) n_obj /= len_n; else n_obj = float3(0,1,0);
+        float3x3 normalMatrix = float3x3(inst.objectToWorld[0].xyz, inst.objectToWorld[1].xyz, inst.objectToWorld[2].xyz);
+        n = normalize(normalMatrix * n_obj);
+        if (length(n) < 0.1f || isnan(n.x)) n = geom_n;
+        if (dot(n, geom_n) < 0) n = -n;
+        if (dot(geom_n, ray.direction) > 0) { geom_n = -geom_n; n = -n; }
+
+        GPU_Material mat_tmp = materials[matIdx];
+        n = material_shading_normal(mat_tmp, hit_uv, p0, p1, p2, uv0, uv1, uv2, n, geom_n, textures);
+    }
+    rays[index].prevSurfacePoint = hit.p;
+    rays[index].prevSurfaceNormal = geom_n;
+
+    // Build local frame from shading normal
+    float3 ss = (abs(n.x) > 0.1f) ? normalize(cross(n, float3(0, 1, 0))) : normalize(cross(n, float3(1, 0, 0)));
+    float3 ts = cross(n, ss);
+
+    float3 wo_world = -ray.direction;
+    float3 wo_local = float3(dot(wo_world, ss), dot(wo_world, ts), dot(wo_world, n));
+
+    // ---- NEE (Direct Lighting) ----
+    float3 radiance = float3(0);
+    RNG rng_dl;
+    init_rng(&rng_dl, index, sampleIndex * 3812497ULL + 34567ULL);
+    float3 lightCtxP = spawn_surface_ray_origin(hit.p, geom_n, n, wo_world);
+
+    float lightChoicePMF = 1.0f;
+    uint sampledLightIndex = 0u;
+    if (lightCount > 0u) {
+        float uLight = rand_float(&rng_dl);
+        sample_light_index_for_render_options(lightPMF, lightCount, lights, lightCtxP, n,
+                                              emissiveTriangleCount, uLight, ray.renderOptions,
+                                              sampledLightIndex, lightChoicePMF);
+    }
+
+    for (uint i = 0; i < lightCount; ++i) {
+        if (i != sampledLightIndex) continue;
+        if (lightChoicePMF <= 0.0f) continue;
+
+        GPU_Light light = lights[i];
+        float3 L; float3 Li; float dist;
+        float p_light_infinite = 1.0f, p_light_area = 0.0f;
+        float3 lightPoint = float3(0); float3 lightNormal = float3(0, 1, 0);
+        bool hasLightEndpoint = false;
+
+        if (light.type == 2) {
+            if (is_null_texture(envMap)) {
+                continue;
+            }
+            sample_infinite_light(&rng_dl, n, light, envMap, envMapMarginalCDF, envMapConditionalCDF, hit.p, L, Li, dist, p_light_infinite);
+        } else if (light.type == 0) {
+            float3 toLight = light.position - hit.p; dist = length(toLight); L = toLight / dist;
+            Li = light.color / (dist * dist);
+            lightPoint = light.position; lightNormal = -L; hasLightEndpoint = true;
+        } else if (light.type == 6) {
+            if (emissiveTriangleCount > 0) {
+                float uPick = rand_float(&rng_dl);
+                uint rangeStart = uint(max(0.0f, floor(light.position.x + 0.5f)));
+                uint rangeEnd = uint(max(0.0f, floor(light.position.y + 0.5f)));
+                if (rangeStart < rangeEnd && rangeEnd <= emissiveTriangleCount)
+                    sample_emissive_triangle_for_light(&rng_dl, hit.p, emissiveTriangles, emissiveTriangleCDF, emissiveTriangleCount, rangeStart, rangeEnd, uPick, float2(rand_float(&rng_dl), rand_float(&rng_dl)), L, Li, dist, p_light_area, lightPoint, lightNormal);
+                else
+                    sample_emissive_triangle(&rng_dl, hit.p, emissiveTriangles, emissiveTriangleCDF, emissiveTriangleCount, uPick, L, Li, dist, p_light_area, lightPoint, lightNormal);
+            } else {
+                sample_area_light(&rng_dl, hit.p, light, L, Li, dist, p_light_area, lightPoint, lightNormal);
+            }
+            hasLightEndpoint = true;
+        } else if (light.type == 1) {
+            L = normalize(light.direction); Li = light.color; dist = infinite_light_shadow_distance(light);
+        } else if (light.type == 3) {
+            float3 toLight = light.position - hit.p; dist = length(toLight); L = toLight / dist;
+            float3 wLocal = normalize((light.worldToLight * float4(-L, 0)).xyz);
+            float cosThetaLight = wLocal.z;
+            float falloff = 0.0f;
+            if (cosThetaLight >= light.coneAngles.y) falloff = 1.0f;
+            else if (cosThetaLight > light.coneAngles.x && light.coneAngles.x != light.coneAngles.y) {
+                float d = (cosThetaLight - light.coneAngles.x) / (light.coneAngles.y - light.coneAngles.x);
+                falloff = d * d * d * d;
+            }
+            Li = (light.color * falloff) / (dist * dist);
+            lightPoint = light.position; lightNormal = -L; hasLightEndpoint = true;
+        } else if (light.type == 4) {
+            float3 toLight = light.position - hit.p; dist = length(toLight); L = toLight / dist;
+            float3 localDir = normalize((light.worldToLight * float4(-L, 0)).xyz);
+            float theta_g = acos(clamp(localDir.z, -1.0f, 1.0f));
+            float phi_g = atan2(localDir.y, localDir.x); if (phi_g < 0) phi_g += 2*M_PI_F;
+            float2 uv_g = float2(phi_g / (2*M_PI_F), theta_g / M_PI_F);
+            float4 texColor = float4(1);
+            if (light.texIndex >= 0 && light.texIndex < 127) {
+                constexpr sampler s(coord::normalized, address::clamp_to_edge, filter::linear);
+                texColor = textures[light.texIndex].sample(s, uv_g);
+            }
+            Li = (light.color * texColor.xyz) / (dist * dist);
+            lightPoint = light.position; lightNormal = -L; hasLightEndpoint = true;
+        } else if (light.type == 5) {
+            float3 toLight = light.position - hit.p; dist = length(toLight); L = toLight / dist;
+            float3 localDir = normalize((light.worldToLight * float4(-L, 0)).xyz);
+            if (localDir.z < 0.0f) {
+                Li = float3(0.0f);
+            } else {
+                float x = localDir.x / localDir.z;
+                float y = localDir.y / localDir.z;
+                float tanHalfFov = light.coneAngles.x;
+                if (abs(x) > tanHalfFov || abs(y) > tanHalfFov) {
+                    Li = float3(0.0f);
+                } else {
+                    float2 uv_p = float2(x / (2.0f * tanHalfFov) + 0.5f,
+                                         y / (2.0f * tanHalfFov) + 0.5f);
+                    float4 texColor = float4(1);
+                    if (light.texIndex >= 0 && light.texIndex < 127) {
+                        constexpr sampler s(coord::normalized, address::clamp_to_edge, filter::linear);
+                        texColor = textures[light.texIndex].sample(s, uv_p);
+                    }
+                    Li = (light.color * texColor.xyz) / (dist * dist);
+                }
+            }
+            lightPoint = light.position; lightNormal = -L; hasLightEndpoint = true;
+        } else {
+            L = normalize(light.direction); Li = light.color; dist = infinite_light_shadow_distance(light);
+        }
+
+        // Evaluate measured BRDF for this light direction
+        float3 wi_local = float3(dot(L, ss), dot(L, ts), dot(L, n));
+        float4 f_eval_spectral = measured_brdf_eval_spectral(
+            wo_local, wi_local, brdf, measuredBRDFData, ray.lambda.lambda, rgb2specData);
+        float cos_theta = max(0.0f, dot(n, L));
+        float4 fCosSpectral = f_eval_spectral * cos_theta;
+
+        bool useMIS = (light.type == 2 || light.type == 6);
+        float lightPDF_val = lightChoicePMF;
+        if (light.type == 2) lightPDF_val = p_light_infinite * lightChoicePMF;
+        else if (light.type == 6) lightPDF_val = p_light_area * lightChoicePMF;
+
+        float bsdf_pdf = useMIS ? measured_brdf_pdf(wo_local, wi_local, brdf, measuredBRDFData) : 0.0f;
+        float lightPDFForMIS = max(lightPDF_val, 1e-8f);
+        float bsdfPDFForMIS = max(bsdf_pdf, 0.0f);
+        float directDenomMIS = pbrt_direct_lighting_denominator(lightPDFForMIS, bsdfPDFForMIS, useMIS);
+        float4 r_u_shadow = float4(0.0f);
+        float4 r_l_shadow = float4(directDenomMIS);
+
+        float3 unoccluded = spectral_direct_estimate_light_spectral_f(ray.throughput.values, ray.lambda.lambda, ray.lambda.pdf, light, Li, fCosSpectral, rgb2specData);
+
+        float3 shadowOrigin, shadowDirection; float shadowMaxDistance;
+        setup_shadow_segment(hit.p, geom_n, n, L, dist, hasLightEndpoint, lightPoint, lightNormal,
+                             shadowOrigin, shadowDirection, shadowMaxDistance);
+
+        if (enableQueuedShadowRays != 0u) {
+            uint out = atomic_fetch_add_explicit(&shadowRayCount[0], 1u, memory_order_relaxed);
+            if (out < shadowQueueCapacity) {
+                GPU_ShadowRay s;
+                s.origin = shadowOrigin; s.direction = shadowDirection;
+                s.maxDistance = shadowMaxDistance; s.pixelIndex = index;
+                s.contribution = unoccluded; s.mediumIndex = ray.mediumIndex;
+                s.r_u = r_u_shadow; s.r_l = r_l_shadow;
+                shadowRays[out] = s;
+            } else {
+                atomic_fetch_add_explicit(&shadowQueueOverflowCount[0], 1u, memory_order_relaxed);
+                raytracing::ray sRay;
+                sRay.origin = shadowOrigin; sRay.direction = shadowDirection;
+                sRay.min_distance = 0; sRay.max_distance = shadowMaxDistance;
+                if (shadow_ray_unoccluded_alpha(sRay, accel, instanceData, materials, indices, uvs, textures, 0xFF)) {
+                    float denomMIS = directDenomMIS;
+                    radiance += unoccluded / denomMIS;
+                }
+            }
+        } else {
+            raytracing::ray sRay;
+            sRay.origin = shadowOrigin; sRay.direction = shadowDirection;
+            sRay.min_distance = 0; sRay.max_distance = shadowMaxDistance;
+            if (shadow_ray_unoccluded_alpha(sRay, accel, instanceData, materials, indices, uvs, textures, 0xFF)) {
+                float denomMIS = directDenomMIS;
+                radiance += unoccluded / denomMIS;
+            }
+        }
+    }
+
+    // Accumulate direct lighting
+    float3 addedLight = clamp_max_component(radiance, rgb2specData);
+    if (!isnan(addedLight.x) && !isnan(addedLight.y) && !isnan(addedLight.z) &&
+        !isinf(addedLight.x) && !isinf(addedLight.y) && !isinf(addedLight.z)) {
+        pixels[index].color += float4(addedLight, 1.0f);
+    }
+
+    // ---- BSDF Sampling (Indirect) ----
+    RNG rng;
+    init_rng(&rng, index, sampleIndex * 3812497ULL + as_type<uint>(ray.direction.x) + as_type<uint>(ray.direction.y));
+    float2 u_bsdf = float2(rand_float(&rng), rand_float(&rng));
+
+    MeasuredBRDFSample bsdf_sample = measured_brdf_sample(
+        wo_local, u_bsdf, brdf, measuredBRDFData, ray.lambda.lambda, rgb2specData);
+    if (bsdf_sample.pdf < 1e-10f || all(bsdf_sample.f <= float4(0))) {
+        rays[index].active = false;
+        return;
+    }
+
+    // Convert wi from local to world
+    float3 wi_world = normalize(bsdf_sample.wi.x * ss + bsdf_sample.wi.y * ts + bsdf_sample.wi.z * n);
+
+    rays[index].origin = spawn_surface_ray_origin(hit.p, geom_n, n, wi_world);
+    rays[index].direction = wi_world;
+    rays[index].tMax = 1e30f;
+    rays[index].lastSpecularBounce = 0;
+    rays[index].anyNonSpecularBounces = true;
+
+    rays[index].prevRU = ray.prevRU;
+    rays[index].prevRL = ray.prevRU / max(bsdf_sample.pdf, 1e-8f);
+    rays[index].etaScale = ray.etaScale;
+
+    float4 f_over_pdf = bsdf_sample.f * (abs(bsdf_sample.wi.z) / bsdf_sample.pdf);
+    rays[index].throughput.values *= f_over_pdf;
+
+    if (isnan(rays[index].throughput.values.x) || isinf(rays[index].throughput.values.x)) {
+        rays[index].active = false;
+        return;
+    }
+
+    if (!apply_russian_roulette(&rng, pathDepth, &rays[index].throughput, rays[index].prevRU, rays[index].etaScale)) {
+        rays[index].active = false;
+        return;
+    }
+}
+
+// ============================================================================
+// SPPM (Stochastic Progressive Photon Mapping) Kernels
+// ============================================================================

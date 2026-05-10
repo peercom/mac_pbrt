@@ -107,13 +107,17 @@ public class DiffuseAreaLight: AreaLight {
     public let twoSided: Bool
     public let emissionImage: DiffuseAreaLightImage?
     public let imageScale: Spectrumf?
+    public let blackbodyTemperature: Float
+    public let blackbodyScale: Float
     
-    public init(Lemit: Spectrumf, shape: Shape, twoSided: Bool = false, emissionImage: DiffuseAreaLightImage? = nil, imageScale: Spectrumf? = nil) {
+    public init(Lemit: Spectrumf, shape: Shape, twoSided: Bool = false, emissionImage: DiffuseAreaLightImage? = nil, imageScale: Spectrumf? = nil, blackbodyTemperature: Float = 0, blackbodyScale: Float = 0) {
         self.Lemit = Lemit
         self.shape = shape
         self.twoSided = twoSided
         self.emissionImage = emissionImage
         self.imageScale = imageScale
+        self.blackbodyTemperature = blackbodyTemperature
+        self.blackbodyScale = blackbodyScale
         self.area = shape.area()
     }
     

@@ -1,0 +1,211 @@
+inline float3 bump_normal(int bumpTexIndex, float bumpScale, int wrapMode, float4 texTransform,
+                          float2 hit_uv,
+                          float3 p0, float3 p1, float3 p2,
+                          float2 uv0, float2 uv1, float2 uv2,
+                          float3 n,
+                          array<texture2d<float>, 127> textures) {
+    float du = 0.0005f;
+    float dv = 0.0005f;
+
+    float2 uv0Mapped = texture_uv_transform(hit_uv, texTransform);
+    float h0 = sample_texture_wrap(textures[bumpTexIndex], uv0Mapped, wrapMode).r * bumpScale;
+    float hu = sample_texture_wrap(textures[bumpTexIndex], texture_uv_transform(hit_uv + float2(du, 0.0f), texTransform), wrapMode).r * bumpScale;
+    float hv = sample_texture_wrap(textures[bumpTexIndex], texture_uv_transform(hit_uv + float2(0.0f, dv), texTransform), wrapMode).r * bumpScale;
+
+    float dhdu = (hu - h0) / du;
+    float dhdv = (hv - h0) / dv;
+
+    // Compute dpdu/dpdv from triangle edges and UV deltas
+    float2 duv02 = uv0 - uv2;
+    float2 duv12 = uv1 - uv2;
+    float3 dp02 = p0 - p2;
+    float3 dp12 = p1 - p2;
+    float det = duv02.x * duv12.y - duv02.y * duv12.x;
+
+    float3 dpdu, dpdv;
+    if (abs(det) < 1e-8f) {
+        // Degenerate UVs: build an arbitrary tangent frame
+        float3 t1, t2;
+        if (abs(n.x) > abs(n.y)) {
+            float inv = 1.0f / sqrt(n.x * n.x + n.z * n.z);
+            t1 = float3(-n.z * inv, 0.0f, n.x * inv);
+        } else {
+            float inv = 1.0f / sqrt(n.y * n.y + n.z * n.z);
+            t1 = float3(0.0f, n.z * inv, -n.y * inv);
+        }
+        t2 = cross(n, t1);
+        dpdu = t1;
+        dpdv = t2;
+    } else {
+        float invDet = 1.0f / det;
+        dpdu = ( duv12.y * dp02 - duv02.y * dp12) * invDet;
+        dpdv = (-duv12.x * dp02 + duv02.x * dp12) * invDet;
+    }
+
+    float3 bumpedDpdu = dpdu + dhdu * n;
+    float3 bumpedDpdv = dpdv + dhdv * n;
+    float3 bumped = normalize(cross(bumpedDpdu, bumpedDpdv));
+    if (length(bumped) < 0.1f || isnan(bumped.x)) return n;
+    // Ensure bumped normal is on same side as the original shading normal.
+    if (dot(bumped, n) < 0.0f) bumped = -bumped;
+    return bumped;
+}
+
+inline void tangent_frame_from_triangle(float2 uv0, float2 uv1, float2 uv2,
+                                        float3 p0, float3 p1, float3 p2,
+                                        float3 n,
+                                        thread float3 &tangent,
+                                        thread float3 &bitangent) {
+    float2 duv02 = uv0 - uv2;
+    float2 duv12 = uv1 - uv2;
+    float3 dp02 = p0 - p2;
+    float3 dp12 = p1 - p2;
+    float det = duv02.x * duv12.y - duv02.y * duv12.x;
+
+    if (abs(det) < 1e-8f) {
+        if (abs(n.x) > abs(n.y)) {
+            float inv = 1.0f / sqrt(max(1e-12f, n.x * n.x + n.z * n.z));
+            tangent = float3(-n.z * inv, 0.0f, n.x * inv);
+        } else {
+            float inv = 1.0f / sqrt(max(1e-12f, n.y * n.y + n.z * n.z));
+            tangent = float3(0.0f, n.z * inv, -n.y * inv);
+        }
+        bitangent = normalize(cross(n, tangent));
+    } else {
+        float invDet = 1.0f / det;
+        float3 dpdu = ( duv12.y * dp02 - duv02.y * dp12) * invDet;
+        float3 dpdv = (-duv12.x * dp02 + duv02.x * dp12) * invDet;
+        tangent = normalize(dpdu - n * dot(n, dpdu));
+        if (length(tangent) < 1e-6f || isnan(tangent.x)) {
+            tangent = normalize(cross(abs(n.y) < 0.999f ? float3(0, 1, 0) : float3(1, 0, 0), n));
+        }
+        bitangent = normalize(dpdv - n * dot(n, dpdv));
+        if (length(bitangent) < 1e-6f || isnan(bitangent.x)) {
+            bitangent = normalize(cross(n, tangent));
+        }
+    }
+}
+
+inline float3 normal_map_normal(int normalTexIndex,
+                                int wrapMode,
+                                float4 texTransform,
+                                float2 hit_uv,
+                                float3 p0, float3 p1, float3 p2,
+                                float2 uv0, float2 uv1, float2 uv2,
+                                float3 n,
+                                float3 geom_n,
+                                array<texture2d<float>, 127> textures) {
+    float3 encoded = sample_texture_wrap(textures[normalTexIndex], texture_uv_transform(hit_uv, texTransform), wrapMode).rgb;
+    float3 local = encoded * 2.0f - 1.0f;
+    if (length(local) < 1e-5f || isnan(local.x)) return n;
+    local = normalize(local);
+
+    float3 tangent, bitangent;
+    tangent_frame_from_triangle(uv0, uv1, uv2, p0, p1, p2, n, tangent, bitangent);
+    float3 mapped = normalize(local.x * tangent + local.y * bitangent + local.z * n);
+    if (length(mapped) < 0.1f || isnan(mapped.x)) return n;
+    if (dot(mapped, geom_n) < 0.0f) mapped = -mapped;
+    return mapped;
+}
+
+inline float3 material_shading_normal(GPU_Material mat,
+                                      float2 hit_uv,
+                                      float3 p0, float3 p1, float3 p2,
+                                      float2 uv0, float2 uv1, float2 uv2,
+                                      float3 n,
+                                      float3 geom_n,
+                                      array<texture2d<float>, 127> textures) {
+    if (mat.normalTexIndex >= 0 && mat.normalTexIndex < 127) {
+        n = normal_map_normal(mat.normalTexIndex, mat.normalWrapMode, mat.normalTexTransform, hit_uv, p0, p1, p2, uv0, uv1, uv2, n, geom_n, textures);
+    }
+    if (mat.bumpTexIndex >= 0 && mat.bumpTexIndex < 127) {
+        n = bump_normal(mat.bumpTexIndex, mat.bumpScale, mat.bumpWrapMode, mat.bumpTexTransform, hit_uv, p0, p1, p2, uv0, uv1, uv2, n, textures);
+    }
+    return n;
+}
+
+inline float3 bump_normal_sppm(int bumpTexIndex, float bumpScale, int wrapMode, float4 texTransform,
+                               float2 hit_uv,
+                               float3 p0, float3 p1, float3 p2,
+                               float2 uv0, float2 uv1, float2 uv2,
+                               float3 n,
+                               array<texture2d<float>, 119> textures) {
+    float du = 0.0005f;
+    float dv = 0.0005f;
+
+    float h0 = sample_texture_wrap(textures[bumpTexIndex], texture_uv_transform(hit_uv, texTransform), wrapMode).r * bumpScale;
+    float hu = sample_texture_wrap(textures[bumpTexIndex], texture_uv_transform(hit_uv + float2(du, 0.0f), texTransform), wrapMode).r * bumpScale;
+    float hv = sample_texture_wrap(textures[bumpTexIndex], texture_uv_transform(hit_uv + float2(0.0f, dv), texTransform), wrapMode).r * bumpScale;
+
+    float dhdu = (hu - h0) / du;
+    float dhdv = (hv - h0) / dv;
+
+    float2 duv02 = uv0 - uv2;
+    float2 duv12 = uv1 - uv2;
+    float3 dp02 = p0 - p2;
+    float3 dp12 = p1 - p2;
+    float det = duv02.x * duv12.y - duv02.y * duv12.x;
+
+    float3 dpdu, dpdv;
+    if (abs(det) < 1e-8f) {
+        float3 t1;
+        if (abs(n.x) > abs(n.y)) {
+            float inv = 1.0f / sqrt(max(1e-12f, n.x * n.x + n.z * n.z));
+            t1 = float3(-n.z * inv, 0.0f, n.x * inv);
+        } else {
+            float inv = 1.0f / sqrt(max(1e-12f, n.y * n.y + n.z * n.z));
+            t1 = float3(0.0f, n.z * inv, -n.y * inv);
+        }
+        dpdu = t1;
+        dpdv = cross(n, t1);
+    } else {
+        float invDet = 1.0f / det;
+        dpdu = ( duv12.y * dp02 - duv02.y * dp12) * invDet;
+        dpdv = (-duv12.x * dp02 + duv02.x * dp12) * invDet;
+    }
+
+    float3 bumpedDpdu = dpdu + dhdu * n;
+    float3 bumpedDpdv = dpdv + dhdv * n;
+    float3 bumped = normalize(cross(bumpedDpdu, bumpedDpdv));
+    if (length(bumped) < 0.1f || isnan(bumped.x)) return n;
+    if (dot(bumped, n) < 0.0f) bumped = -bumped;
+    return bumped;
+}
+
+inline float3 normal_map_normal_sppm(int normalTexIndex,
+                                     int wrapMode,
+                                     float4 texTransform,
+                                     float2 hit_uv,
+                                     float3 p0, float3 p1, float3 p2,
+                                     float2 uv0, float2 uv1, float2 uv2,
+                                     float3 n,
+                                     float3 geom_n,
+                                     array<texture2d<float>, 119> textures) {
+    float3 encoded = sample_texture_wrap(textures[normalTexIndex], texture_uv_transform(hit_uv, texTransform), wrapMode).rgb;
+    float3 local = encoded * 2.0f - 1.0f;
+    if (length(local) < 1e-5f || isnan(local.x)) return n;
+    local = normalize(local);
+
+    float3 tangent, bitangent;
+    tangent_frame_from_triangle(uv0, uv1, uv2, p0, p1, p2, n, tangent, bitangent);
+    float3 mapped = normalize(local.x * tangent + local.y * bitangent + local.z * n);
+    if (length(mapped) < 0.1f || isnan(mapped.x)) return n;
+    if (dot(mapped, geom_n) < 0.0f) mapped = -mapped;
+    return mapped;
+}
+
+inline float3 material_shading_normal_sppm(GPU_Material mat,
+                                           float2 hit_uv,
+                                           float3 p0, float3 p1, float3 p2,
+                                           float2 uv0, float2 uv1, float2 uv2,
+                                           float3 n,
+                                           float3 geom_n,
+                                           array<texture2d<float>, 119> textures) {
+    if (mat.normalTexIndex >= 0 && mat.normalTexIndex < 119) {
+        n = normal_map_normal_sppm(mat.normalTexIndex, mat.normalWrapMode, mat.normalTexTransform, hit_uv, p0, p1, p2, uv0, uv1, uv2, n, geom_n, textures);
+    }
+    if (mat.bumpTexIndex >= 0 && mat.bumpTexIndex < 119) {
+        n = bump_normal_sppm(mat.bumpTexIndex, mat.bumpScale, mat.bumpWrapMode, mat.bumpTexTransform, hit_uv, p0, p1, p2, uv0, uv1, uv2, n, textures);
+    }
+    return n;
+}

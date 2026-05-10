@@ -127,7 +127,7 @@ public struct Cylinder: Shape {
         let nObj = Normal3f(cos(phi), sin(phi), 0).normalized()
         let pWorld = objectToWorld.apply(pObj)
         var nWorld = objectToWorld.apply(nObj).normalized()
-        if reverseOrientation != transformSwapsHandedness { nWorld = -nWorld }
+        if reverseOrientation { nWorld = -nWorld }
         let uv = (
             u: phiMax > 0 ? phi / phiMax : 0,
             v: zMax != zMin ? (z - zMin) / (zMax - zMin) : 0

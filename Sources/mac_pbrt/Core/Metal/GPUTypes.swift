@@ -304,21 +304,27 @@ public struct GPU_EmissiveTriangle {
     public var p0: simd_float3
     public var p1: simd_float3
     public var p2: simd_float3
+    public var normal: simd_float3
     public var emission: simd_float3
     public var area: Float
     public var twoSidedFlag: Float
     public var emitterSlot: Float
     public var outsideMediumIndex: Int32
+    public var blackbodyTemperature: Float
+    public var blackbodyScale: Float
 
-    public init(p0: simd_float3, p1: simd_float3, p2: simd_float3, emission: simd_float3, area: Float, twoSidedFlag: Float = 0, emitterSlot: Float = 0, outsideMediumIndex: Int32 = -1) {
+    public init(p0: simd_float3, p1: simd_float3, p2: simd_float3, normal: simd_float3 = simd_float3(0, 1, 0), emission: simd_float3, area: Float, twoSidedFlag: Float = 0, emitterSlot: Float = 0, outsideMediumIndex: Int32 = -1, blackbodyTemperature: Float = 0, blackbodyScale: Float = 0) {
         self.p0 = p0
         self.p1 = p1
         self.p2 = p2
+        self.normal = normal
         self.emission = emission
         self.area = area
         self.twoSidedFlag = twoSidedFlag
         self.emitterSlot = emitterSlot
         self.outsideMediumIndex = outsideMediumIndex
+        self.blackbodyTemperature = blackbodyTemperature
+        self.blackbodyScale = blackbodyScale
     }
 }
 
@@ -537,6 +543,8 @@ public struct GPU_SPPMVisiblePoint {
     public var searchRadius: Float
     public var normal: simd_float3
     public var N: Float
+    public var geomNormal: simd_float3
+    public var geomPad: Float
     public var wo: simd_float3
     public var M: Float
     public var throughput: simd_float4
@@ -552,6 +560,7 @@ public struct GPU_SPPMVisiblePoint {
     public var mediumIndex: Int32
     public var cameraPdfFwd: Float
     public var cameraPdfRev: Float
+    public var cameraMisPrefix: Float
     public var cameraDepth: UInt32
 
     public init() {
@@ -559,6 +568,8 @@ public struct GPU_SPPMVisiblePoint {
         self.searchRadius = 0
         self.normal = .zero
         self.N = 0
+        self.geomNormal = .zero
+        self.geomPad = 0
         self.wo = .zero
         self.M = 0
         self.throughput = .zero
@@ -574,6 +585,7 @@ public struct GPU_SPPMVisiblePoint {
         self.mediumIndex = -1
         self.cameraPdfFwd = 0
         self.cameraPdfRev = 0
+        self.cameraMisPrefix = 0
         self.cameraDepth = 0
     }
 }

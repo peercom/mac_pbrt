@@ -225,7 +225,9 @@ private func replacedPrimitive(_ primitive: Primitive, canonicalMap: [ObjectIden
                 areaLightEmission: mesh.areaLightEmission,
                 areaLightTwoSided: mesh.areaLightTwoSided,
                 areaLightEmissionImage: mesh.areaLightEmissionImage,
-                areaLightImageScale: mesh.areaLightImageScale
+                areaLightImageScale: mesh.areaLightImageScale,
+                areaLightBlackbodyTemperature: mesh.areaLightBlackbodyTemperature,
+                areaLightBlackbodyScale: mesh.areaLightBlackbodyScale
             )
         }
     }

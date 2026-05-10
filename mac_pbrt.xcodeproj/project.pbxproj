@@ -136,6 +136,12 @@
 
 /* Begin PBXFileReference section */
 		010FC6857E34FB515233CD54 /* Kernels.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = Kernels.metal; sourceTree = "<group>"; };
+		010FC6857E34FB515233CE01 /* KernelsCore.metalh */ = {isa = PBXFileReference; lastKnownFileType = text; path = KernelsCore.metalh; sourceTree = "<group>"; };
+		010FC6857E34FB515233CE02 /* KernelsLayeredBSDF.metalh */ = {isa = PBXFileReference; lastKnownFileType = text; path = KernelsLayeredBSDF.metalh; sourceTree = "<group>"; };
+		010FC6857E34FB515233CE03 /* KernelsLightMediaBDPT.metalh */ = {isa = PBXFileReference; lastKnownFileType = text; path = KernelsLightMediaBDPT.metalh; sourceTree = "<group>"; };
+		010FC6857E34FB515233CE04 /* KernelsMeasuredBRDF.metalh */ = {isa = PBXFileReference; lastKnownFileType = text; path = KernelsMeasuredBRDF.metalh; sourceTree = "<group>"; };
+		010FC6857E34FB515233CE05 /* KernelsNormals.metalh */ = {isa = PBXFileReference; lastKnownFileType = text; path = KernelsNormals.metalh; sourceTree = "<group>"; };
+		010FC6857E34FB515233CE06 /* KernelsSPPMBDPTHelpers.metalh */ = {isa = PBXFileReference; lastKnownFileType = text; path = KernelsSPPMBDPTHelpers.metalh; sourceTree = "<group>"; };
 		AA1B2C3D4E5F6002B8C9D0E1 /* BSDFLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BSDFLoader.swift; sourceTree = "<group>"; };
 		AA1B2C3D4E5F6004B8C9D0E1 /* Marginal2D.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Marginal2D.swift; sourceTree = "<group>"; };
 		01FC902180BC87340B01767F /* Cylinder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Cylinder.swift; sourceTree = "<group>"; };
@@ -304,6 +310,12 @@
 			children = (
 				B787518F1281D53629AC8812 /* CIETables.metalh */,
 				010FC6857E34FB515233CD54 /* Kernels.metal */,
+				010FC6857E34FB515233CE01 /* KernelsCore.metalh */,
+				010FC6857E34FB515233CE02 /* KernelsLayeredBSDF.metalh */,
+				010FC6857E34FB515233CE03 /* KernelsLightMediaBDPT.metalh */,
+				010FC6857E34FB515233CE04 /* KernelsMeasuredBRDF.metalh */,
+				010FC6857E34FB515233CE05 /* KernelsNormals.metalh */,
+				010FC6857E34FB515233CE06 /* KernelsSPPMBDPTHelpers.metalh */,
 				4BBDC0C9DDCD598DC5B55E73 /* RGBToSpectrum_sRGBTable.metalh */,
 				6487F3E3AEC3C10A95360DF0 /* ShaderTypes.h */,
 			);

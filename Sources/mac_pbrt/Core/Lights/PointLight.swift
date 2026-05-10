@@ -6,10 +6,14 @@ public class PointLight: Light {
     
     public let pLight: Point3f
     public let i: Spectrumf // Intensity
+    public let blackbodyTemperature: Float
+    public let blackbodyScale: Float
 
-    public init(pLight: Point3f, i: Spectrumf) {
+    public init(pLight: Point3f, i: Spectrumf, blackbodyTemperature: Float = 0, blackbodyScale: Float = 0) {
         self.pLight = pLight
         self.i = i
+        self.blackbodyTemperature = blackbodyTemperature
+        self.blackbodyScale = blackbodyScale
     }
 
     public func sampleLi(si: Interaction, u: (x: Float, y: Float)) -> (lightIntensity: Spectrumf, wi: Vector3f, pdf: Float, visibility: VisibilityTester) {

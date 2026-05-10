@@ -6,10 +6,14 @@ public class DistantLight: Light {
     
     public let l: Spectrumf // Radiance
     public let wLight: Vector3f // Light direction
+    public let blackbodyTemperature: Float
+    public let blackbodyScale: Float
 
-    public init(wLight: Vector3f, l: Spectrumf) {
+    public init(wLight: Vector3f, l: Spectrumf, blackbodyTemperature: Float = 0, blackbodyScale: Float = 0) {
         self.wLight = wLight.normalized()
         self.l = l
+        self.blackbodyTemperature = blackbodyTemperature
+        self.blackbodyScale = blackbodyScale
     }
 
     public func sampleLi(si: Interaction, u: (x: Float, y: Float)) -> (lightIntensity: Spectrumf, wi: Vector3f, pdf: Float, visibility: VisibilityTester) {

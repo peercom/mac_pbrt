@@ -89,7 +89,7 @@ public struct Disk: Shape {
         let pObj = Point3f(r * cos(phi), r * sin(phi), height)
         let nObj = Normal3f(0, 0, 1)
         var nWorld = objectToWorld.apply(nObj).normalized()
-        if reverseOrientation != transformSwapsHandedness { nWorld = -nWorld }
+        if reverseOrientation { nWorld = -nWorld }
         let denom = max(radius - innerRadius, 1e-8)
         let uv = (u: phiMax > 0 ? phi / phiMax : 0, v: (radius - r) / denom)
         let it = Interaction(p: objectToWorld.apply(pObj), n: nWorld, wo: Vector3f(0, 0, 0), time: 0, uv: uv)

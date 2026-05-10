@@ -1369,6 +1369,7 @@ public class WavefrontIntegrator: Integrator {
             return idx
         } else {
             let url = URL(fileURLWithPath: imgTex.filename)
+            let useSRGB = imgTex.mipmap.encoding.usesSRGBTextureSampling
             do {
                 if imgTex.channelHint == .alpha {
                     guard let image = decodeImageRGBA(url: url) else {
@@ -1400,7 +1401,6 @@ public class WavefrontIntegrator: Integrator {
                     print("GPU Alpha Texture loaded: \(imgTex.filename)")
                     return idx
                 }
-                let useSRGB = imgTex.mipmap.encoding.usesSRGBTextureSampling
                 let options: [MTKTextureLoader.Option: Any] = [
                     .generateMipmaps: true,
                     .SRGB: useSRGB,
@@ -1416,6 +1416,16 @@ public class WavefrontIntegrator: Integrator {
                 print("GPU Bump Texture loaded: \(imgTex.filename)")
                 return idx
             } catch {
+                if let decoded = decodeImageRGBA(url: url),
+                   let texMetal = makeRGBA8TextureFromDecodedImage(decoded, srgb: useSRGB, label: imgTex.filename) {
+                    GlobalMetalTextureCache.shared.insert(texMetal, forKey: cacheKey)
+                    let idx = Int32(textures.count)
+                    textures.append(texMetal)
+                    textureMap[cacheKey] = idx
+                    MemoryTracker.shared.track("MTLTexture.bump", bytes: texMetal.width * texMetal.height)
+                    print("GPU Bump Texture ImageIO fallback loaded: \(imgTex.filename)")
+                    return idx
+                }
                 print("Error loading GPU bump texture \(imgTex.filename): \(error)")
                 return -1
             }
@@ -2119,7 +2129,7 @@ public class WavefrontIntegrator: Integrator {
     }
 
     /// Cached instance data for a processed prototype (accel + metadata, without transform).
-    private typealias PrimitiveInstanceEntry = (accel: MTLAccelerationStructure, transform: Transform, vertexOffset: UInt32, indexOffset: UInt32, indexCount: UInt32, materialIndex: Int32, insideMediumIndex: Int32, outsideMediumIndex: Int32, areaLightTwoSided: Bool, areaLightImage: AreaLightImagePayload?)
+    private typealias PrimitiveInstanceEntry = (accel: MTLAccelerationStructure, transform: Transform, vertexOffset: UInt32, indexOffset: UInt32, indexCount: UInt32, materialIndex: Int32, insideMediumIndex: Int32, outsideMediumIndex: Int32, areaLightTwoSided: Bool, areaLightShapeType: Float, areaLightImage: AreaLightImagePayload?, areaLightBlackbodyTemperature: Float, areaLightBlackbodyScale: Float)
     private typealias PrototypeInstanceEntry = PrimitiveInstanceEntry
 
     private struct CurveBatchKey {
@@ -2227,7 +2237,10 @@ public class WavefrontIntegrator: Integrator {
                           insideMediumIndex: insideMediumIndex,
                           outsideMediumIndex: outsideMediumIndex,
                           areaLightTwoSided: false,
-                          areaLightImage: nil))
+                          areaLightShapeType: 0,
+                          areaLightImage: nil,
+                          areaLightBlackbodyTemperature: 0,
+                          areaLightBlackbodyScale: 0))
 
         if batch.count >= 1000 {
             let curveBytes = batch.count * MemoryLayout<GPU_AnalyticShape>.stride
@@ -2317,7 +2330,7 @@ public class WavefrontIntegrator: Integrator {
             if let cachedEntries = prototypeCache[protoId] {
                 // Reuse previously processed prototype — just add new instances with this transform
                 for entry in cachedEntries {
-                    instances.append((accel: entry.accel, transform: composedTransform * entry.transform, vertexOffset: entry.vertexOffset, indexOffset: entry.indexOffset, indexCount: entry.indexCount, materialIndex: entry.materialIndex, insideMediumIndex: entry.insideMediumIndex, outsideMediumIndex: entry.outsideMediumIndex, areaLightTwoSided: entry.areaLightTwoSided, areaLightImage: entry.areaLightImage))
+                    instances.append((accel: entry.accel, transform: composedTransform * entry.transform, vertexOffset: entry.vertexOffset, indexOffset: entry.indexOffset, indexCount: entry.indexCount, materialIndex: entry.materialIndex, insideMediumIndex: entry.insideMediumIndex, outsideMediumIndex: entry.outsideMediumIndex, areaLightTwoSided: entry.areaLightTwoSided, areaLightShapeType: entry.areaLightShapeType, areaLightImage: entry.areaLightImage, areaLightBlackbodyTemperature: entry.areaLightBlackbodyTemperature, areaLightBlackbodyScale: entry.areaLightBlackbodyScale))
                 }
             } else if allVertices.count > maxVertices {
                 // Budget exceeded — skip this prototype to prevent OOM
@@ -2333,8 +2346,8 @@ public class WavefrontIntegrator: Integrator {
                 var cached: [PrototypeInstanceEntry] = []
                 cached.reserveCapacity(localInstances.count)
                 for inst in localInstances {
-                    cached.append((accel: inst.accel, transform: inst.transform, vertexOffset: inst.vertexOffset, indexOffset: inst.indexOffset, indexCount: inst.indexCount, materialIndex: inst.materialIndex, insideMediumIndex: inst.insideMediumIndex, outsideMediumIndex: inst.outsideMediumIndex, areaLightTwoSided: inst.areaLightTwoSided, areaLightImage: inst.areaLightImage))
-                    instances.append((accel: inst.accel, transform: composedTransform * inst.transform, vertexOffset: inst.vertexOffset, indexOffset: inst.indexOffset, indexCount: inst.indexCount, materialIndex: inst.materialIndex, insideMediumIndex: inst.insideMediumIndex, outsideMediumIndex: inst.outsideMediumIndex, areaLightTwoSided: inst.areaLightTwoSided, areaLightImage: inst.areaLightImage))
+                    cached.append((accel: inst.accel, transform: inst.transform, vertexOffset: inst.vertexOffset, indexOffset: inst.indexOffset, indexCount: inst.indexCount, materialIndex: inst.materialIndex, insideMediumIndex: inst.insideMediumIndex, outsideMediumIndex: inst.outsideMediumIndex, areaLightTwoSided: inst.areaLightTwoSided, areaLightShapeType: inst.areaLightShapeType, areaLightImage: inst.areaLightImage, areaLightBlackbodyTemperature: inst.areaLightBlackbodyTemperature, areaLightBlackbodyScale: inst.areaLightBlackbodyScale))
+                    instances.append((accel: inst.accel, transform: composedTransform * inst.transform, vertexOffset: inst.vertexOffset, indexOffset: inst.indexOffset, indexCount: inst.indexCount, materialIndex: inst.materialIndex, insideMediumIndex: inst.insideMediumIndex, outsideMediumIndex: inst.outsideMediumIndex, areaLightTwoSided: inst.areaLightTwoSided, areaLightShapeType: inst.areaLightShapeType, areaLightImage: inst.areaLightImage, areaLightBlackbodyTemperature: inst.areaLightBlackbodyTemperature, areaLightBlackbodyScale: inst.areaLightBlackbodyScale))
                 }
                 prototypeCache[protoId] = cached
                 let addedVerts = allVertices.count - vertsBefore
@@ -2407,7 +2420,7 @@ public class WavefrontIntegrator: Integrator {
             let areaLightImage = meshPrim.areaLightEmissionImage.flatMap { image in
                 meshPrim.areaLightImageScale.map { AreaLightImagePayload(image: image, imageScale: $0) }
             }
-            instances.append((accel: buildResult.accel, transform: finalTransform, vertexOffset: vOffset, indexOffset: iOffset, indexCount: UInt32(mesh.vertexIndices.count), materialIndex: matIdx, insideMediumIndex: insideMediumIndex, outsideMediumIndex: outsideMediumIndex, areaLightTwoSided: meshPrim.areaLightTwoSided, areaLightImage: areaLightImage))
+            instances.append((accel: buildResult.accel, transform: finalTransform, vertexOffset: vOffset, indexOffset: iOffset, indexCount: UInt32(mesh.vertexIndices.count), materialIndex: matIdx, insideMediumIndex: insideMediumIndex, outsideMediumIndex: outsideMediumIndex, areaLightTwoSided: meshPrim.areaLightTwoSided, areaLightShapeType: 0, areaLightImage: areaLightImage, areaLightBlackbodyTemperature: meshPrim.areaLightBlackbodyTemperature, areaLightBlackbodyScale: meshPrim.areaLightBlackbodyScale))
         } else if let geo = primitive as? GeometricPrimitive {
             var matIdx: Int32 = -1
             if let mat = geo.material {
@@ -2483,8 +2496,9 @@ public class WavefrontIntegrator: Integrator {
                 
                 // For analytic shapes, encode the analytic index into the Instance UserID mask.
                 // We use vertexOffset to store this since it isn't a triangle mesh.
-                let twoSidedAreaLight = geo.areaLight != nil ? (geo.areaLight as! DiffuseAreaLight).twoSided : false
-                instances.append((accel: buildResult.accel, transform: instanceTransform, vertexOffset: 0x8000_0000 | analyticIdx, indexOffset: 0, indexCount: 0, materialIndex: matIdx, insideMediumIndex: insideMediumIndex, outsideMediumIndex: outsideMediumIndex, areaLightTwoSided: twoSidedAreaLight, areaLightImage: nil))
+                let diffuseArea = geo.areaLight as? DiffuseAreaLight
+                let twoSidedAreaLight = diffuseArea?.twoSided ?? false
+                instances.append((accel: buildResult.accel, transform: instanceTransform, vertexOffset: 0x8000_0000 | analyticIdx, indexOffset: 0, indexCount: 0, materialIndex: matIdx, insideMediumIndex: insideMediumIndex, outsideMediumIndex: outsideMediumIndex, areaLightTwoSided: twoSidedAreaLight, areaLightShapeType: (geo.shape is Sphere && diffuseArea != nil) ? 1 : 0, areaLightImage: nil, areaLightBlackbodyTemperature: diffuseArea?.blackbodyTemperature ?? 0, areaLightBlackbodyScale: diffuseArea?.blackbodyScale ?? 0))
             } else {
                 // Tessellate shape to TriangleMesh (analytic shapes when configured, plus Hyperboloid/Cone/etc.)
                 let mesh = geo.shape.tesselate()
@@ -2535,17 +2549,18 @@ public class WavefrontIntegrator: Integrator {
                     allUVs.append(contentsOf: [simd_float2](repeating: .zero, count: mesh.p.count))
                 }
                 
-                let twoSidedAreaLight = geo.areaLight != nil ? (geo.areaLight as! DiffuseAreaLight).twoSided : false
-                let areaLightImage = (geo.areaLight as? DiffuseAreaLight).flatMap { areaLight in
+                let diffuseArea = geo.areaLight as? DiffuseAreaLight
+                let twoSidedAreaLight = diffuseArea?.twoSided ?? false
+                let areaLightImage = diffuseArea.flatMap { areaLight in
                     areaLight.emissionImage.flatMap { image in
                         areaLight.imageScale.map { AreaLightImagePayload(image: image, imageScale: $0) }
                     }
                 }
-                instances.append((accel: buildResult.accel, transform: instanceTransform * geo.shape.objectToWorld, vertexOffset: vOffset, indexOffset: iOffset, indexCount: UInt32(mesh.vertexIndices.count), materialIndex: matIdx, insideMediumIndex: insideMediumIndex, outsideMediumIndex: outsideMediumIndex, areaLightTwoSided: twoSidedAreaLight, areaLightImage: areaLightImage))
+                instances.append((accel: buildResult.accel, transform: instanceTransform * geo.shape.objectToWorld, vertexOffset: vOffset, indexOffset: iOffset, indexCount: UInt32(mesh.vertexIndices.count), materialIndex: matIdx, insideMediumIndex: insideMediumIndex, outsideMediumIndex: outsideMediumIndex, areaLightTwoSided: twoSidedAreaLight, areaLightShapeType: (geo.shape is Sphere && diffuseArea != nil) ? 1 : 0, areaLightImage: areaLightImage, areaLightBlackbodyTemperature: diffuseArea?.blackbodyTemperature ?? 0, areaLightBlackbodyScale: diffuseArea?.blackbodyScale ?? 0))
             }
         }
     }
-    
+
     private func buildFilterCDF(filter: Filter, N: Int)
         -> (marginal: [Float], conditional: [Float], config: GPU_FilterConfig) {
         let rx = filter.radius.x, ry = filter.radius.y
@@ -2576,6 +2591,10 @@ public class WavefrontIntegrator: Integrator {
     }
 
     public func render(scene: PBRTScene, progress: ((Double) -> Void)?, shouldCancel: (() -> Bool)? = nil) {
+        render(scene: scene, progress: progress, shouldCancel: shouldCancel, buildOnly: false)
+    }
+
+    public func render(scene: PBRTScene, progress: ((Double) -> Void)?, shouldCancel: (() -> Bool)? = nil, buildOnly: Bool) {
         if shouldCancel?() == true { return }
         GlobalMetalTextureCache.shared.lockForRender()
         defer { GlobalMetalTextureCache.shared.unlockForRender() }
@@ -2875,12 +2894,8 @@ public class WavefrontIntegrator: Integrator {
                 MemoryTracker.shared.track("MTLBuffer.uvs", bytes: uvSize)
             }
 
-            // Free CPU-side normals now. Keep UVs until emissive triangle setup so
-            // textured area-light radiance can be evaluated per sampled triangle.
-            let normalsMB = Double(allNormals.count * MemoryLayout<Normal3f>.stride) / (1024 * 1024)
-            let uvsMB = Double(allUVs.count * MemoryLayout<simd_float2>.stride) / (1024 * 1024)
-            allNormals = []
-            print("[Memory] Freed CPU normals (\(String(format: "%.1f", normalsMB)) MB); retaining UVs (\(String(format: "%.1f", uvsMB)) MB) for emissive texture setup")
+            // Keep CPU-side normals and UVs until emissive triangle setup so
+            // area-light normals and textured radiance can match pbrt's shape sampling.
 
             // Create material buffer
             if gpuMaterials.isEmpty {
@@ -2930,6 +2945,9 @@ public class WavefrontIntegrator: Integrator {
             var emissiveEmitterTotalPower: [simd_float3] = []
             var emissiveEmitterCentroidWeighted: [simd_float3] = []
             var emissiveEmitterAvgNormal: [simd_float3] = []
+            var emissiveEmitterShapeType: [Float] = []
+            var emissiveEmitterBlackbodyTemperature: [Float] = []
+            var emissiveEmitterBlackbodyScale: [Float] = []
             var emissiveEmitterRangeStart: [Int32] = []
             var emissiveEmitterRangeEnd: [Int32] = []
             var gpuEmissiveTriangles: [GPU_EmissiveTriangle] = []
@@ -2960,22 +2978,34 @@ public class WavefrontIntegrator: Integrator {
                     let i2 = Int(allIndices[triBase + 2])
 
                     let p0 = inst.transform.apply(allVertices[vOffset + i0]).toSIMD3()
-                    var p1 = inst.transform.apply(allVertices[vOffset + i1]).toSIMD3()
-                    var p2 = inst.transform.apply(allVertices[vOffset + i2]).toSIMD3()
-
-                    // PBRT transforms triangle vertices to render space, then still
-                    // flips geometric normals when the render transform swaps handedness.
-                    // Our reverseOrientation is already baked into indices, so swapping
-                    // these two vertices applies the remaining handedness correction for
-                    // emissive-triangle sampling without changing the sampled surface.
-                    if inst.transform.swapsHandedness {
-                        swap(&p1, &p2)
-                    }
+                    let p1 = inst.transform.apply(allVertices[vOffset + i1]).toSIMD3()
+                    let p2 = inst.transform.apply(allVertices[vOffset + i2]).toSIMD3()
 
                     let e1 = p1 - p0
                     let e2 = p2 - p0
-                    let area = 0.5 * length(cross(e1, e2))
+                    let faceCross = cross(e1, e2)
+                    let area = 0.5 * length(faceCross)
                     if area > 1e-8 {
+                        var lightNormal = normalize(faceCross)
+                        if allNormals.indices.contains(vOffset + i0),
+                           allNormals.indices.contains(vOffset + i1),
+                           allNormals.indices.contains(vOffset + i2) {
+                            let n0 = allNormals[vOffset + i0]
+                            let n1 = allNormals[vOffset + i1]
+                            let n2 = allNormals[vOffset + i2]
+                            let nObj = Normal3f((n0.x + n1.x + n2.x) / 3.0,
+                                                (n0.y + n1.y + n2.y) / 3.0,
+                                                (n0.z + n1.z + n2.z) / 3.0)
+                            let nWorld = inst.transform.apply(nObj).normalized()
+                            let ns = nWorld.toVector().toSIMD3()
+                            if length(ns) > 1e-8 && dot(lightNormal, ns) < 0 {
+                                lightNormal = -lightNormal
+                            }
+                        } else if inst.transform.swapsHandedness {
+                            // PBRT keeps transformed vertex order stable and applies
+                            // handedness to the geometric normal used by Shape::Sample.
+                            lightNormal = -lightNormal
+                        }
                         var emission = baseEmission
                         if let payload = inst.areaLightImage {
                             let uv0 = allUVs.indices.contains(vOffset + i0) ? allUVs[vOffset + i0] : simd_float2.zero
@@ -2996,12 +3026,15 @@ public class WavefrontIntegrator: Integrator {
                             emissiveEmitterTotalPower.append(simd_float3.zero)
                             emissiveEmitterCentroidWeighted.append(simd_float3.zero)
                             emissiveEmitterAvgNormal.append(simd_float3.zero)
+                            emissiveEmitterShapeType.append(inst.areaLightShapeType)
+                            emissiveEmitterBlackbodyTemperature.append(inst.areaLightBlackbodyTemperature)
+                            emissiveEmitterBlackbodyScale.append(inst.areaLightBlackbodyScale)
                             emissiveEmitterRangeStart.append(-1)
                             emissiveEmitterRangeEnd.append(-1)
                         }
                         let emissiveIndex = Int32(gpuEmissiveTriangles.count)
                         let twoSidedFlag: Float = inst.areaLightTwoSided ? 1.0 : 0.0
-                        gpuEmissiveTriangles.append(GPU_EmissiveTriangle(p0: p0, p1: p1, p2: p2, emission: emission, area: area, twoSidedFlag: twoSidedFlag, emitterSlot: Float(slot), outsideMediumIndex: inst.outsideMediumIndex))
+                        gpuEmissiveTriangles.append(GPU_EmissiveTriangle(p0: p0, p1: p1, p2: p2, normal: lightNormal, emission: emission, area: area, twoSidedFlag: twoSidedFlag, emitterSlot: Float(slot), outsideMediumIndex: inst.outsideMediumIndex, blackbodyTemperature: inst.areaLightBlackbodyTemperature, blackbodyScale: inst.areaLightBlackbodyScale))
                         emissiveTriangleEmitterSlot.append(slot)
                         let slotIndex = Int(slot)
                         if emissiveEmitterRangeStart[slotIndex] < 0 {
@@ -3011,7 +3044,7 @@ public class WavefrontIntegrator: Integrator {
                         emissiveEmitterTotalArea[slotIndex] += area
                         emissiveEmitterTotalPower[slotIndex] += emission * area
                         emissiveEmitterCentroidWeighted[slotIndex] += ((p0 + p1 + p2) * (1.0 / 3.0)) * area
-                        emissiveEmitterAvgNormal[slotIndex] += cross(e1, e2) // Area weighted normal
+                        emissiveEmitterAvgNormal[slotIndex] += lightNormal * area
                         if globalPrim >= 0 && globalPrim < emissivePrimitiveToLightIndex.count {
                             emissivePrimitiveToLightIndex[globalPrim] = emissiveIndex
                         }
@@ -3021,14 +3054,16 @@ public class WavefrontIntegrator: Integrator {
             }
             self.emissivePrimitiveCount = UInt32(emissivePrimitiveToLightIndex.count)
 
-            // Free CPU-side vertices, indices, and UVs — no longer needed after emissive triangle building
+            // Free CPU-side vertices, normals, indices, and UVs — no longer needed after emissive triangle building
             let verticesMB = Double(allVertices.count * MemoryLayout<Point3f>.stride) / (1024 * 1024)
+            let normalsMB = Double(allNormals.count * MemoryLayout<Normal3f>.stride) / (1024 * 1024)
             let indicesMB = Double(allIndices.count * MemoryLayout<UInt32>.stride) / (1024 * 1024)
             let retainedUVsMB = Double(allUVs.count * MemoryLayout<simd_float2>.stride) / (1024 * 1024)
             allVertices = []
+            allNormals = []
             allIndices = []
             allUVs = []
-            print("[Memory] Freed CPU vertices (\(String(format: "%.1f", verticesMB)) MB), indices (\(String(format: "%.1f", indicesMB)) MB), and UVs (\(String(format: "%.1f", retainedUVsMB)) MB)")
+            print("[Memory] Freed CPU vertices (\(String(format: "%.1f", verticesMB)) MB), normals (\(String(format: "%.1f", normalsMB)) MB), indices (\(String(format: "%.1f", indicesMB)) MB), and UVs (\(String(format: "%.1f", retainedUVsMB)) MB)")
 
             var emissiveEmitterCosThetaO = [Float](repeating: 1.0, count: emissiveEmitterTotalArea.count)
             for i in gpuEmissiveTriangles.indices {
@@ -3056,6 +3091,7 @@ public class WavefrontIntegrator: Integrator {
                     p0: simd_float3.zero,
                     p1: simd_float3(1, 0, 0),
                     p2: simd_float3(0, 1, 0),
+                    normal: simd_float3(0, 0, 1),
                     emission: simd_float3.zero,
                     area: 0
                 )
@@ -3109,9 +3145,11 @@ public class WavefrontIntegrator: Integrator {
             var gpuLights = scene.lights.compactMap { light -> GPU_Light? in
                 if let pt = light as? PointLight {
                     print("[GPU_Light] Point: color=\(pt.i.toSIMD3()), pos=\(pt.pLight.toSIMD3())")
-                    return GPU_Light(color: pt.i.toSIMD3(), position: pt.pLight.toSIMD3(), direction: simd_float3(0,0,0), type: 0)
+                    return GPU_Light(color: pt.i.toSIMD3(), position: pt.pLight.toSIMD3(), direction: simd_float3(0,0,0), type: 0,
+                                     portalV0: simd_float3(pt.blackbodyTemperature, pt.blackbodyScale, 0))
                 } else if let dist = light as? DistantLight {
-                    return GPU_Light(color: dist.l.toSIMD3(), position: simd_float3(0,0,0), direction: dist.wLight.toSIMD3(), type: 1)
+                    return GPU_Light(color: dist.l.toSIMD3(), position: simd_float3(0,0,0), direction: dist.wLight.toSIMD3(), type: 1, coneAngles: simd_float2(sceneRadius, 0), phi: sceneRadius,
+                                     portalV0: simd_float3(dist.blackbodyTemperature, dist.blackbodyScale, 0))
                 } else if let envLight = light as? EnvironmentLight {
                     if let imageLight = envLight as? ImageInfiniteLight {
                         if self.environmentMap != nil {
@@ -3187,6 +3225,10 @@ public class WavefrontIntegrator: Integrator {
                     
                     var lightL = simd_float3(1, 1, 1)
                     var envMapData = simd_float3(0, 0, 0)
+                    var pV0 = simd_float3.zero, pV1 = simd_float3.zero, pV2 = simd_float3.zero, pV3 = simd_float3.zero
+                    var pNormal = simd_float3.zero
+                    var pArea: Float = 0
+                    var pHasPortal: Int32 = 0
                     
                     if let imageLight = envLight as? ImageInfiniteLight {
                         lightL = imageLight.L.toSIMD3()
@@ -3209,15 +3251,12 @@ public class WavefrontIntegrator: Integrator {
                         envMapData = simd_float3(Float(dist.pConditionalV[0].count), Float(dist.pMarginal.count), dist.integral)
                     } else if let infLight = envLight as? InfiniteAreaLight {
                         lightL = infLight.L.toSIMD3()
+                        pV0 = simd_float3(infLight.blackbodyTemperature, infLight.blackbodyScale, 0)
                     }
                     
                     let w2l = envLight.worldToLight.m.toSIMD4x4()
                     print("[DEBUG] Infinite light GPU_Light.color = \(lightL), envMapData = \(envMapData), hasEnvMap = \(self.environmentMap != nil)")
                     // Encode portal data if available
-                    var pV0 = simd_float3.zero, pV1 = simd_float3.zero, pV2 = simd_float3.zero, pV3 = simd_float3.zero
-                    var pNormal = simd_float3.zero
-                    var pArea: Float = 0
-                    var pHasPortal: Int32 = 0
                     if let imageLight = envLight as? ImageInfiniteLight,
                        let verts = imageLight.portalVertices, verts.count == 4,
                        let normal = imageLight.portalNormal,
@@ -3231,7 +3270,8 @@ public class WavefrontIntegrator: Integrator {
                         pHasPortal = 1
                         print("[DEBUG] Portal encoded: v0=\(pV0), v1=\(pV1), v2=\(pV2), v3=\(pV3), normal=\(pNormal), area=\(pArea)")
                     }
-                    return GPU_Light(color: lightL, position: simd_float3(0,0,0), direction: simd_float3(0,1,0), type: 2, worldToLight: w2l, envMapSizeIntegral: envMapData,
+                    return GPU_Light(color: lightL, position: simd_float3(0,0,0), direction: simd_float3(0,1,0), type: 2, worldToLight: w2l, coneAngles: simd_float2(envLight.worldRadius, 0), envMapSizeIntegral: envMapData,
+                                     phi: envLight.worldRadius,
                                      portalV0: pV0, portalV1: pV1, portalV2: pV2, portalV3: pV3,
                                      portalNormal: pNormal, portalArea: pArea, hasPortal: pHasPortal)
                 } else if let spot = light as? SpotLight {
@@ -3239,7 +3279,8 @@ public class WavefrontIntegrator: Integrator {
                     let falloffStart = spot.cosFalloffStart
                     let angles = simd_float2(totalWidth, falloffStart)
                     let T = spot.pWorldToObj.m.toSIMD4x4()
-                    return GPU_Light(color: spot.I.toSIMD3(), position: spot.pLight.toSIMD3(), direction: spot.wLight.toSIMD3(), type: 3, worldToLight: T, coneAngles: angles)
+                    return GPU_Light(color: spot.I.toSIMD3(), position: spot.pLight.toSIMD3(), direction: spot.wLight.toSIMD3(), type: 3, worldToLight: T, coneAngles: angles,
+                                     portalV0: simd_float3(spot.blackbodyTemperature, spot.blackbodyScale, 0))
                 } else if let gonio = light as? GoniometricLight {
                     var mapIndex: Int32 = -1
                     if !gonio.texMapName.isEmpty {
@@ -3281,10 +3322,12 @@ public class WavefrontIntegrator: Integrator {
                     let boundsScale = simd_float2(tan(fov * Float.pi / 180.0 * 0.5), 0)
                     return GPU_Light(color: proj.I.toSIMD3(), position: proj.pLight.toSIMD3(), direction: simd_float3(0,0,0), type: 5, worldToLight: T, coneAngles: boundsScale, texIndex: mapIndex)
                 } else if let area = light as? DiffuseAreaLight {
-                    // When emissive triangles are available, they provide the
-                    // geometric area-light sampling path. Skip the legacy
-                    // analytic area-light approximation to avoid mixed estimators.
-                    if self.emissiveTriangleCount > 0 {
+                    // Mesh area lights are represented by emissive triangles
+                    // below. Analytic area lights (notably pavilion-night's
+                    // sphere lights) are not in that triangle list, so keep a
+                    // separate GPU_Light for them just as pbrt keeps each
+                    // DiffuseAreaLight in the PowerLightSampler.
+                    if self.emissiveTriangleCount > 0 && !(area.shape is Sphere) {
                         return nil
                     }
                     let bounds = area.shape.bounds()
@@ -3309,7 +3352,11 @@ public class WavefrontIntegrator: Integrator {
                         phi: 0,
                         cosTheta_o: 0,
                         cosTheta_e: 0,
-                        twoSided: area.twoSided
+                        twoSided: area.twoSided,
+                        // Analytic diffuse area lights do not have an emissive-triangle
+                        // payload, so stash blackbody metadata in otherwise-unused portal
+                        // fields. Triangle-backed emitters keep this data per triangle.
+                        portalV0: simd_float3(area.blackbodyTemperature, area.blackbodyScale, 0)
                     )
                 }
                 return nil
@@ -3343,7 +3390,7 @@ public class WavefrontIntegrator: Integrator {
                             // direction stores emitter centroid proxy for contextual PMF.
                             direction: centroid,
                             type: 6,
-                            coneAngles: simd_float2(totalArea, 0),
+                            coneAngles: simd_float2(totalArea, emissiveEmitterShapeType[slot]),
                             texIndex: Int32(slot),
                             envMapSizeIntegral: avgNormal,
                             phi: 0,
@@ -3384,6 +3431,49 @@ public class WavefrontIntegrator: Integrator {
                 @inline(__always) func averageComponent(_ c: simd_float3) -> Float {
                     max(1e-6, (c.x + c.y + c.z) / 3.0)
                 }
+                @inline(__always) func maxComponent(_ c: simd_float3) -> Float {
+                    max(1e-6, max(c.x, max(c.y, c.z)))
+                }
+                @inline(__always) func visibleWavelength(_ u: Float) -> Float {
+                    let uc = min(max(u, 1e-7), 0.9999999)
+                    return 538.0 - 138.888889 * atanh(0.85691062 - 1.82750197 * uc)
+                }
+                @inline(__always) func pbrtVisibleWavelength(_ u: Float) -> Float {
+                    538.0 - 138.888889 * atanh(0.85691062 - 1.82750197 * u)
+                }
+                @inline(__always) func visibleWavelengthPDF(_ lambda: Float) -> Float {
+                    guard lambda >= 360, lambda <= 830 else { return 0 }
+                    let x = 0.0072 * (lambda - 538.0)
+                    let c = cosh(x)
+                    return 0.0039398042 / max(1e-8, c * c)
+                }
+                @inline(__always) func normalizedBlackbody(_ lambdaNm: Float, temperature: Float) -> Float {
+                    let T = max(1.0, temperature)
+                    let c2: Float = 1.4387769e-2
+                    func radiance(_ nm: Float) -> Float {
+                        let lambdaM = nm * 1e-9
+                        let exponent = c2 / max(1e-12, lambdaM * T)
+                        return (1.0 / pow(lambdaM, 5)) / max(1e-20, exp(exponent) - 1.0)
+                    }
+                    let lambdaMaxNm = (2.8977721e-3 / T) * 1e9
+                    return radiance(lambdaNm) / max(radiance(lambdaMaxNm), 1e-20)
+                }
+                @inline(__always) func blackbodyPowerAverage(temperature: Float, scale: Float) -> Float {
+                    // Match pbrt-v4 PowerLightSampler: SampleVisible(0.5) wraps only
+                    // when u > 1. With pbrt's inverse-CDF constants, the u == 1
+                    // lane lands just above 830nm, gets PDF 0, and SafeDiv()
+                    // contributes 0 for that lane.
+                    let us: [Float] = [0.5, 0.75, 1.0, 0.25]
+                    var sum: Float = 0
+                    for u in us {
+                        let lambda = pbrtVisibleWavelength(u)
+                        let pdf = visibleWavelengthPDF(lambda)
+                        if pdf > 0 {
+                            sum += normalizedBlackbody(lambda, temperature: temperature) * scale / pdf
+                        }
+                    }
+                    return max(1e-6, sum * 0.25)
+                }
                 for i in gpuLights.indices {
                     var l = gpuLights[i]
                     let avg = averageComponent(l.color)
@@ -3406,10 +3496,18 @@ public class WavefrontIntegrator: Integrator {
                     case 3: // SpotLight::Phi from cone falloff integral
                         let cosTotalWidth = l.coneAngles.x
                         let cosFalloffStart = l.coneAngles.y
-                        let coneIntegral = max(1e-4, (1.0 - cosFalloffStart) + 0.5 * (cosFalloffStart - cosTotalWidth))
-                        w = 2.0 * pi * coneIntegral * avg
-                        l.cosTheta_o = cosTotalWidth
-                        l.cosTheta_e = cosFalloffStart
+                        // PBRT-v4 SpotLight::Bounds uses a conservative point-light
+                        // power bound and a DirectionCone based on the falloff-start
+                        // cone, not the full cone-integrated Phi used by Phi().
+                        w = (4.0 * pi) * maxComponent(l.color)
+                        l.cosTheta_o = cosFalloffStart
+                        let totalAngle = acos(max(-1.0, min(1.0, cosTotalWidth)))
+                        let falloffAngle = acos(max(-1.0, min(1.0, cosFalloffStart)))
+                        var cosThetaE = cos(totalAngle - falloffAngle)
+                        if cosThetaE == 1.0 && cosTotalWidth != cosFalloffStart {
+                            cosThetaE = 0.999
+                        }
+                        l.cosTheta_e = cosThetaE
                     case 4: // Goniometric light (point-like base)
                         w = (4.0 * pi) * avg
                     case 5: // Projection light (cone-like approximation)
@@ -3549,17 +3647,6 @@ public class WavefrontIntegrator: Integrator {
               let emissiveTriToLightBuf = emissiveTriangleToAreaLightIndexBuffer else { return }
         if shouldCancel?() == true { return }
 
-        // 2. Allocate buffers (pooled to reduce allocation churn across render() calls)
-        let rayBufferSize = nPixels * MemoryLayout<GPU_Ray>.stride
-        let hitBufferSize = nPixels * MemoryLayout<GPU_Intersection>.stride
-        let pixelBufferSize = nPixels * MemoryLayout<GPU_FilmPixel>.stride
-
-        guard let rayBuffer = pooledBuffer(length: rayBufferSize, options: .storageModePrivate),
-              let hitBuffer = pooledBuffer(length: hitBufferSize, options: .storageModePrivate),
-              let pixelBuffer = pooledBuffer(length: pixelBufferSize, options: .storageModeShared) else {
-            print("[RENDER GUARD] Ray/hit/pixel buffer alloc failed!"); return
-        }
-
         let mediumUpload = gpuMedia.isEmpty ? [GPU_Medium()] : gpuMedia
         let medBufSize = mediumUpload.count * MemoryLayout<GPU_Medium>.stride
         guard let mediumBuffer = context.device.makeBuffer(bytes: mediumUpload, length: medBufSize, options: .storageModeShared) else {
@@ -3580,6 +3667,22 @@ public class WavefrontIntegrator: Integrator {
             print("[MajorantGrid] Buffer: \(allMajorantData.count) floats (\(allMajorantData.count * 4) bytes)")
         }
         let _ = (ProcessInfo.processInfo.environment["PBRT_DEBUG_MEDIUM"] == "1")
+
+        if buildOnly {
+            print("[WavefrontIntegrator] Scene resources built; skipped wavefront sample pass.")
+            return
+        }
+
+        // 2. Allocate buffers (pooled to reduce allocation churn across render() calls)
+        let rayBufferSize = nPixels * MemoryLayout<GPU_Ray>.stride
+        let hitBufferSize = nPixels * MemoryLayout<GPU_Intersection>.stride
+        let pixelBufferSize = nPixels * MemoryLayout<GPU_FilmPixel>.stride
+
+        guard let rayBuffer = pooledBuffer(length: rayBufferSize, options: .storageModePrivate),
+              let hitBuffer = pooledBuffer(length: hitBufferSize, options: .storageModePrivate),
+              let pixelBuffer = pooledBuffer(length: pixelBufferSize, options: .storageModeShared) else {
+            print("[RENDER GUARD] Ray/hit/pixel buffer alloc failed!"); return
+        }
 
         // MetalFX denoiser setup
         let useDenoiser = denoiserEnabled
@@ -4115,7 +4218,9 @@ public class WavefrontIntegrator: Integrator {
                         shadeEncoder.setBytes(&hitQueueCapacity, length: MemoryLayout<UInt32>.size, index: 23)
                         shadeEncoder.setBuffer(shadowRayBuffer, offset: 0, index: 24)
                         shadeEncoder.setBuffer(shadowRayCountBuffer, offset: 0, index: 25)
-                        var enableQueuedShadow: UInt32 = 1
+                        // Use inline visibility for direct lighting. The separate queued shadow
+                        // trace kernel currently reports all pavilion daylight rays visible.
+                        var enableQueuedShadow: UInt32 = 0
                         shadeEncoder.setBytes(&enableQueuedShadow, length: MemoryLayout<UInt32>.size, index: 26)
                         shadeEncoder.setBytes(&shadowCapacityValue, length: MemoryLayout<UInt32>.size, index: 27)
                         shadeEncoder.setBuffer(shadowOverflowCountBuffer, offset: 0, index: 28)
@@ -4184,7 +4289,9 @@ public class WavefrontIntegrator: Integrator {
                         mEncoder.setBytes(&hitQueueCapacity, length: MemoryLayout<UInt32>.size, index: 23)
                         mEncoder.setBuffer(shadowRayBuffer, offset: 0, index: 24)
                         mEncoder.setBuffer(shadowRayCountBuffer, offset: 0, index: 25)
-                        var enableQueuedShadow: UInt32 = 1
+                        // Use inline visibility for direct lighting. The separate queued shadow
+                        // trace kernel currently reports all pavilion daylight rays visible.
+                        var enableQueuedShadow: UInt32 = 0
                         mEncoder.setBytes(&enableQueuedShadow, length: MemoryLayout<UInt32>.size, index: 26)
                         mEncoder.setBytes(&shadowCapacityValue, length: MemoryLayout<UInt32>.size, index: 27)
                         mEncoder.setBuffer(shadowOverflowCountBuffer, offset: 0, index: 28)

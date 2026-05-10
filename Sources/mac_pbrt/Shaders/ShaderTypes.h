@@ -94,11 +94,14 @@ typedef struct {
   simd_float3 p0;
   simd_float3 p1;
   simd_float3 p2;
+  simd_float3 normal;
   simd_float3 emission;
   float area;
   float twoSidedFlag;
   float emitterSlot;
   int outsideMediumIndex;
+  float blackbodyTemperature;
+  float blackbodyScale;
 } GPU_EmissiveTriangle;
 
 typedef struct {
@@ -252,6 +255,8 @@ typedef struct {
     float searchRadius;
     simd_float3 normal;
     float N;               // accumulated photon count
+    simd_float3 geomNormal;
+    float geomPad;
     simd_float3 wo;
     float M;               // new photons this iteration
     simd_float4 throughput; // spectral 4-channel camera throughput
@@ -267,6 +272,7 @@ typedef struct {
     int mediumIndex;       // >= 0 for volumetric VP (index into media[]), -1 for surface VP
     float cameraPdfFwd;    // area-density proxy from previous camera-path vertex
     float cameraPdfRev;    // reverse area-density proxy toward previous camera-path vertex
+    float cameraMisPrefix; // pbrt MIS ratio sum for earlier camera-path vertices
     unsigned int cameraDepth;
 } GPU_SPPMVisiblePoint;
 

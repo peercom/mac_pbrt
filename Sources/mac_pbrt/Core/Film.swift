@@ -150,6 +150,39 @@ public class Film: @unchecked Sendable {
         pixels[y * fullResolution.x + x]
     }
 
+    public func radianceSummary() -> (min: simd_float3, max: simd_float3, avg: simd_float3, nonZeroPixels: Int, weightedPixels: Int) {
+        var minRGB = simd_float3(repeating: Float.greatestFiniteMagnitude)
+        var maxRGB = simd_float3(repeating: -Float.greatestFiniteMagnitude)
+        var sumRGB = simd_float3.zero
+        var nonZero = 0
+        var weighted = 0
+        let count = min(pixels.count, weights.count)
+
+        for index in 0..<count {
+            let weight = weights[index]
+            if weight > 0 { weighted += 1 }
+            let pixel = weight > 0 ? (pixels[index] * (1.0 / weight)) : pixels[index]
+            let rgb = outputColorToLinearSRGB(simd_float3(pixel.values[0], pixel.values[1], pixel.values[2]),
+                                              from: outputColorSpaceName)
+            let sanitized = simd_float3(
+                rgb.x.isFinite ? rgb.x : 0,
+                rgb.y.isFinite ? rgb.y : 0,
+                rgb.z.isFinite ? rgb.z : 0
+            )
+            minRGB = simd_min(minRGB, sanitized)
+            maxRGB = simd_max(maxRGB, sanitized)
+            sumRGB += sanitized
+            if simd_reduce_max(abs(sanitized)) > 1e-8 {
+                nonZero += 1
+            }
+        }
+
+        if count == 0 {
+            return (.zero, .zero, .zero, 0, 0)
+        }
+        return (minRGB, maxRGB, sumRGB / Float(count), nonZero, weighted)
+    }
+
     /// Generates a display-ready Low Dynamic Range (LDR) representation of the Film.
     ///
     /// > Note: **UI Preview Semantics vs Metric Radiometric Export**

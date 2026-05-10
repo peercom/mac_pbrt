@@ -90,6 +90,19 @@ public class SPPMIntegrator: Integrator {
         max(1, pipeline.threadExecutionWidth)
     }
 
+    private static func lightSamplerModeBits(_ strategy: String) -> UInt32 {
+        switch strategy.lowercased() {
+        case "uniform":
+            return 1
+        case "power":
+            return 2
+        case "bvh", "exhaustive":
+            return 0
+        default:
+            return 0
+        }
+    }
+
     private func sampleSensorCurve(channel: Int, lambda: Float, rgb2specData: [Float]) -> Float {
         let base = Self.sensorParamBase
         guard rgb2specData.count > base + Self.sensorCurveBaseOffset else {
@@ -197,10 +210,10 @@ public class SPPMIntegrator: Integrator {
     public func render(scene: PBRTScene, progress: ((Double) -> Void)?, shouldCancel: (() -> Bool)? = nil) {
         if shouldCancel?() == true { return }
 
-        // Phase 0: Build geometry using WavefrontIntegrator's infrastructure.
-        // The wavefront integrator was created with a 1-sample sampler, so this is fast.
+        // Phase 0: Build reusable scene resources using WavefrontIntegrator's
+        // infrastructure without tracing a separate wavefront sample.
         print("[SPPM] Building geometry via WavefrontIntegrator...")
-        wavefront.render(scene: scene, progress: nil)
+        wavefront.render(scene: scene, progress: nil, shouldCancel: shouldCancel, buildOnly: true)
         print("[SPPM] Geometry built.")
         sppmFilm.clear()
 
@@ -260,6 +273,7 @@ public class SPPMIntegrator: Integrator {
         let renderOptionBits: UInt32 = (scene.renderOptions.disablePixelJitter ? 1 : 0)
             | (scene.renderOptions.disableWavelengthJitter ? 2 : 0)
             | (scene.renderOptions.regularizePathBSDFs ? 4 : 0)
+            | (Self.lightSamplerModeBits(scene.renderOptions.lightSamplerStrategy) << 3)
         var sceneLaunch = SPPMSceneLaunch(bounds: simd_float4(sceneCenter.x, sceneCenter.y, sceneCenter.z, sceneRadius),
                                           rngSeed: rngSeed,
                                           renderOptions: renderOptionBits)
@@ -279,17 +293,24 @@ public class SPPMIntegrator: Integrator {
 
         // Allocate SPPM-specific buffers
         let vpStride = MemoryLayout<GPU_SPPMVisiblePoint>.stride
-        let bdptVisiblePointSlots = bdptMode ? max(1, maxDepth) : 1
+        // A BDPT camera vertex at exactly maxDepth can only pair with at least
+        // one light edge, which is rejected by the max-depth constraint. Keep
+        // tracing depth unchanged, but don't allocate the unreachable final slot.
+        let bdptVisiblePointSlots = bdptMode ? max(1, maxDepth - 1) : 1
         let visiblePointCount = nPixels * bdptVisiblePointSlots
         let vpBufferSize = visiblePointCount * vpStride
-        guard let visiblePointBuffer = context.device.makeBuffer(length: vpBufferSize, options: .storageModeShared) else {
+        let visiblePointOptions: MTLResourceOptions = bdptMode ? .storageModePrivate : .storageModeShared
+        guard let visiblePointBuffer = context.device.makeBuffer(length: vpBufferSize, options: visiblePointOptions) else {
             print("[SPPM] Failed to allocate visible point buffer (\(vpBufferSize) bytes)")
             return
         }
         MemoryTracker.shared.track("SPPM.visiblePoints", bytes: vpBufferSize)
 
-        // Hash grid sizing — will be recomputed per iteration from VP positions/radii
-        // Use next prime >= nPixels for hash size (better distribution than gridRes^3)
+        // Hash grid sizing — will be recomputed per iteration from VP positions/radii.
+        // BDPT does not run SPPM's photon-density/hash-grid passes, so keep those
+        // buffers as one-element dummies instead of allocating the full SPPM pool.
+        // At full GUI resolutions the unused 27-cell list pool can otherwise put
+        // macOS under severe memory pressure before the first sample is displayed.
         func nextPrime(after n: Int) -> Int {
             var candidate = max(n, 2)
             if candidate % 2 == 0 { candidate += 1 }
@@ -301,14 +322,14 @@ public class SPPMIntegrator: Integrator {
                 return candidate
             }
         }
-        let hashSize = UInt32(nextPrime(after: nPixels))
+        let hashSize = bdptMode ? UInt32(1) : UInt32(nextPrime(after: nPixels))
         let hashCellStride = MemoryLayout<GPU_SPPMHashCell>.stride
         let hashGridBufferSize = Int(hashSize) * hashCellStride
         let hashGridBuffer = context.device.makeBuffer(length: hashGridBufferSize, options: .storageModeShared)!
         MemoryTracker.shared.track("SPPM.hashGrid", bytes: hashGridBufferSize)
 
         // List node pool for multi-cell VP insertion (each VP can be in up to 27 cells)
-        let maxNodes = UInt32(nPixels * 27)
+        let maxNodes = bdptMode ? UInt32(1) : UInt32(nPixels * 27)
         let listNodeStride = MemoryLayout<GPU_SPPMListNode>.stride
         let listNodePoolSize = Int(maxNodes) * listNodeStride
         guard let listNodePoolBuffer = context.device.makeBuffer(length: listNodePoolSize, options: .storageModeShared) else {
@@ -323,9 +344,10 @@ public class SPPMIntegrator: Integrator {
             return
         }
 
-        // Film pixel buffer. BDPT writes one contribution slot per camera vertex,
-        // then the CPU reduces those slots per pixel to avoid GPU write races.
-        let pixelBufferPixelCount = bdptMode ? visiblePointCount : nPixels
+        // Film pixel buffer. BDPT camera vertices now accumulate atomically into
+        // the pixel they contribute to, so it does not need one output slot per
+        // stored camera vertex.
+        let pixelBufferPixelCount = nPixels
         let pixelBufferSize = pixelBufferPixelCount * MemoryLayout<GPU_FilmPixel>.stride
         guard let pixelBuffer = context.device.makeBuffer(length: pixelBufferSize, options: .storageModeShared) else {
             print("[SPPM] Failed to allocate pixel buffer")
@@ -413,8 +435,10 @@ public class SPPMIntegrator: Integrator {
         let envMapCondCDF = wavefront.envMapConditionalCDF ?? context.device.makeBuffer(length: MemoryLayout<Float>.stride, options: .storageModeShared)!
         let measuredBRDFBuf = wavefront.measuredBRDFBuffer ?? context.device.makeBuffer(length: MemoryLayout<Float>.stride, options: .storageModeShared)!
 
-        // Accumulated direct lighting on CPU (averaged over iterations)
-        var directLightAccum = [simd_float3](repeating: .zero, count: nPixels)
+        // SPPM needs a CPU direct-light accumulator to combine with progressive
+        // photon flux. BDPT has no photon-density pass, so it can update the
+        // film with a running average directly and avoid this extra full-frame buffer.
+        var directLightAccum = bdptMode ? [] : [simd_float3](repeating: .zero, count: nPixels)
         let rgb2specCount = rgb2specBuf.length / MemoryLayout<Float>.stride
         let rgb2specData = Array(UnsafeBufferPointer(
             start: rgb2specBuf.contents().assumingMemoryBound(to: Float.self),
@@ -542,6 +566,8 @@ public class SPPMIntegrator: Integrator {
                     enc.setBytes(&sceneLaunch, length: MemoryLayout<SPPMSceneLaunch>.stride, index: 25)
                     enc.setBuffer(envMapMargCDF, offset: 0, index: 26)
                     enc.setBuffer(envMapCondCDF, offset: 0, index: 27)
+                    enc.setBytes(&gpuCamera, length: MemoryLayout<GPU_Camera>.stride, index: 28)
+                    enc.setBytes(&resValue, length: MemoryLayout<simd_uint2>.stride, index: 29)
 
                     if !textureArray.isEmpty {
                         enc.setTextures(textureArray, range: 0..<min(textureArray.count, 119))
@@ -559,7 +585,7 @@ public class SPPMIntegrator: Integrator {
                     if let descBuf = wavefront.iasDescriptorBuffer { enc.useResource(descBuf, usage: .read) }
 
                     let tw = threadgroupWidth1D(for: bdptConnectVisiblePointsPipeline)
-                    enc.dispatchThreads(MTLSize(width: visiblePointCount, height: 1, depth: 1),
+                    enc.dispatchThreads(MTLSize(width: nPixels, height: 1, depth: 1),
                                         threadsPerThreadgroup: MTLSize(width: tw, height: 1, depth: 1))
                     enc.endEncoding()
                 }
@@ -716,32 +742,35 @@ public class SPPMIntegrator: Integrator {
 
             // Read back pixel buffer and accumulate direct lighting
             let pixelPtr = pixelBuffer.contents().assumingMemoryBound(to: GPU_FilmPixel.self)
-            for i in 0..<nPixels {
-                var iterationRGB = simd_float3.zero
-                if bdptMode {
-                    for slot in 0..<bdptVisiblePointSlots {
-                        let px = pixelPtr[i + slot * nPixels]
-                        iterationRGB += simd_float3(px.color.x, px.color.y, px.color.z)
-                    }
-                    iterationRGB = Self.clampMaxComponent(iterationRGB, rgb2specData: rgb2specData)
-                } else {
+            if !bdptMode {
+                for i in 0..<nPixels {
                     let px = pixelPtr[i]
-                    iterationRGB = simd_float3(px.color.x, px.color.y, px.color.z)
+                    let iterationRGB = simd_float3(px.color.x, px.color.y, px.color.z)
+                    directLightAccum[i] += iterationRGB
                 }
-                directLightAccum[i] += iterationRGB
             }
 
             // Write combined result (averaged direct + photon) to film
             let invIterations = 1.0 / Float(iteration + 1)
-            let vpPtr = visiblePointBuffer.contents().assumingMemoryBound(to: GPU_SPPMVisiblePoint.self)
+            let vpPtr = bdptMode ? nil : visiblePointBuffer.contents().assumingMemoryBound(to: GPU_SPPMVisiblePoint.self)
             for y in 0..<res.y {
                 for x in 0..<res.x {
                     let idx = y * res.x + x
                     // Averaged direct lighting
-                    let direct = directLightAccum[idx] * invIterations
+                    let direct: simd_float3
+                    if bdptMode {
+                        let px = pixelPtr[idx]
+                        let iterationRGB = Self.clampMaxComponent(simd_float3(px.color.x, px.color.y, px.color.z),
+                                                                   rgb2specData: rgb2specData)
+                        let previous = film.getPixel(x: x, y: y)
+                        let previousRGB = simd_float3(previous.values[0], previous.values[1], previous.values[2])
+                        direct = (previousRGB * Float(iteration) + iterationRGB) * invIterations
+                    } else {
+                        direct = directLightAccum[idx] * invIterations
+                    }
                     // Photon contribution from visible point
                     var photon = simd_float3.zero
-                    if !bdptMode {
+                    if !bdptMode, let vpPtr {
                         let r = vpPtr[idx].searchRadius
                         let tau = vpPtr[idx].tau
                         let isVolumetric = vpPtr[idx].mediumIndex >= 0
@@ -764,19 +793,25 @@ public class SPPMIntegrator: Integrator {
                 var totalRadius: Float = 0
                 var maxR: Float = 0
                 var validCount = 0
-                let diagVisibleCount = bdptMode ? visiblePointCount : nPixels
-                for i in 0..<diagVisibleCount {
-                    if i < nPixels {
-                        let d = directLightAccum[i] * invIterations
-                        sumDirect += d
+                for i in 0..<nPixels {
+                    if bdptMode {
+                        let x = i % res.x
+                        let y = i / res.x
+                        let p = film.getPixel(x: x, y: y)
+                        sumDirect += simd_float3(p.values[0], p.values[1], p.values[2])
+                    } else {
+                        sumDirect += directLightAccum[i] * invIterations
                     }
-                    if vpPtr[i].valid != 0 {
+                }
+                let diagVisibleCount = bdptMode ? 0 : nPixels
+                for i in 0..<diagVisibleCount {
+                    if let vpPtr, vpPtr[i].valid != 0 {
                         validCount += 1
                         totalM += vpPtr[i].M
                         totalRadius += vpPtr[i].searchRadius
                         maxR = max(maxR, vpPtr[i].searchRadius)
                     }
-                    if !bdptMode {
+                    if !bdptMode, let vpPtr {
                         let r = vpPtr[i].searchRadius
                         let tau = vpPtr[i].tau
                         let isVol = vpPtr[i].mediumIndex >= 0

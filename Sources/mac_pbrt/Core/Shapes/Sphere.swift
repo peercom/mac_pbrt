@@ -49,7 +49,7 @@ public struct Sphere: Shape {
         )
         let pWorld = objectToWorld.apply(pObj)
         var nWorld = objectToWorld.apply(nObj).normalized()
-        if reverseOrientation != transformSwapsHandedness { nWorld = -nWorld }
+        if reverseOrientation { nWorld = -nWorld }
         
         let it = Interaction(p: pWorld, n: nWorld, wo: Vector3f(0, 0, 0), time: 0, uv: uv)
         let pdfVal = 1.0 / area()

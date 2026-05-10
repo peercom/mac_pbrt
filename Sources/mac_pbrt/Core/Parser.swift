@@ -273,26 +273,21 @@ public class PBRTParser {
         var samples: [Float] = []
         samples.reserveCapacity(((830 - 360) / 5 + 1) * 2)
 
-        // Planck law in relative units (we normalize later).
+        // pbrt-v4 BlackbodySpectrum normalizes by Wien's peak wavelength,
+        // which can be outside the visible range for warm emitters.
         let c2: Float = 1.4387769e-2 // m*K
-        var maxRadiance: Float = 0
-        for lambdaNm in stride(from: 360, through: 830, by: 5) {
-            let lambdaM = Float(lambdaNm) * 1e-9
+        func relativeBlackbody(lambdaNm: Float) -> Float {
+            let lambdaM = lambdaNm * 1e-9
             let l5 = pow(lambdaM, 5)
             let exponent = c2 / max(1e-12, lambdaM * T)
             let denom = max(1e-20, exp(exponent) - 1.0)
-            let radiance = (1.0 / l5) / denom
-            if radiance > maxRadiance { maxRadiance = radiance }
-            samples.append(Float(lambdaNm))
-            samples.append(radiance)
+            return (1.0 / l5) / denom
         }
-
-        // Normalize to peak = 1 (before applying user scale)
-        if maxRadiance > 0 {
-            let invMax = 1.0 / maxRadiance
-            for i in stride(from: 1, to: samples.count, by: 2) {
-                samples[i] *= invMax
-            }
+        let lambdaMaxNm = (2.8977721e-3 / T) * 1e9
+        let invPeakRadiance = 1.0 / max(relativeBlackbody(lambdaNm: lambdaMaxNm), 1e-20)
+        for lambdaNm in stride(from: 360, through: 830, by: 5) {
+            samples.append(Float(lambdaNm))
+            samples.append(relativeBlackbody(lambdaNm: Float(lambdaNm)) * invPeakRadiance)
         }
 
         // Compute InnerProduct(Y_bar, BB_normalized) = SpectrumToPhotometric
@@ -1119,25 +1114,30 @@ public class PBRTParser {
                 }
             case "blackbody":
                 let bbResult: (Spectrumf, Float)
+                var blackbodyTemperature: Float = 0
                 if isArray {
                     var vals: [Float] = []
                     while lexer.peekByte() != PBRTLexer.rbracketByte {
                         vals.append(parseFloat())
                     }
                     if vals.count == 2 {
+                        blackbodyTemperature = vals[0]
                         bbResult = blackbodySpectrum(temperatureKelvin: vals[0], scale: vals[1])
                     } else if vals.count >= 1 {
+                        blackbodyTemperature = vals[0]
                         bbResult = blackbodySpectrum(temperatureKelvin: vals[0], scale: 1.0)
                     } else {
                         bbResult = (Spectrumf(constant: 1), 1.0)
                     }
                 } else {
                     let temp = parseFloat()
+                    blackbodyTemperature = temp
                     bbResult = blackbodySpectrum(temperatureKelvin: temp, scale: 1.0)
                 }
                 params[name] = bbResult.0
                 params["__blackbody_\(name)"] = true
                 params["__blackbody_photometric_\(name)"] = bbResult.1
+                params["__blackbody_temperature_\(name)"] = blackbodyTemperature
             default:
                 // Skip unhandled type values
                 if isArray {

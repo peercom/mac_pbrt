@@ -1432,7 +1432,9 @@ public class SceneBuilder {
                                          areaLightEmission: areaEmission,
                                          areaLightTwoSided: areaTwoSided,
                                          areaLightEmissionImage: areaEmissionInfo?.image,
-                                         areaLightImageScale: areaEmissionInfo?.imageScale)
+                                         areaLightImageScale: areaEmissionInfo?.imageScale,
+                                         areaLightBlackbodyTemperature: areaEmissionInfo?.blackbodyTemperature ?? 0,
+                                         areaLightBlackbodyScale: areaEmissionInfo?.blackbodyScale ?? 0)
             if activeInstanceName == nil {
                 appendTriangleAreaLights(for: mesh,
                                          objectToWorld: currentTransform,
@@ -1521,7 +1523,9 @@ public class SceneBuilder {
                                              areaLightEmission: areaEmission,
                                              areaLightTwoSided: areaTwoSided,
                                              areaLightEmissionImage: areaEmissionInfo?.image,
-                                             areaLightImageScale: areaEmissionInfo?.imageScale)
+                                             areaLightImageScale: areaEmissionInfo?.imageScale,
+                                             areaLightBlackbodyTemperature: areaEmissionInfo?.blackbodyTemperature ?? 0,
+                                             areaLightBlackbodyScale: areaEmissionInfo?.blackbodyScale ?? 0)
                 if activeInstanceName == nil {
                     appendTriangleAreaLights(for: mesh,
                                              objectToWorld: currentTransform,
@@ -1589,7 +1593,9 @@ public class SceneBuilder {
                                          areaLightEmission: areaEmission,
                                          areaLightTwoSided: areaTwoSided,
                                          areaLightEmissionImage: areaEmissionInfo?.image,
-                                         areaLightImageScale: areaEmissionInfo?.imageScale)
+                                         areaLightImageScale: areaEmissionInfo?.imageScale,
+                                         areaLightBlackbodyTemperature: areaEmissionInfo?.blackbodyTemperature ?? 0,
+                                         areaLightBlackbodyScale: areaEmissionInfo?.blackbodyScale ?? 0)
             if activeInstanceName == nil {
                 appendTriangleAreaLights(for: mesh,
                                          objectToWorld: currentTransform,
@@ -1644,7 +1650,9 @@ public class SceneBuilder {
                                          areaLightEmission: areaEmission,
                                          areaLightTwoSided: areaTwoSided,
                                          areaLightEmissionImage: areaEmissionInfo?.image,
-                                         areaLightImageScale: areaEmissionInfo?.imageScale)
+                                         areaLightImageScale: areaEmissionInfo?.imageScale,
+                                         areaLightBlackbodyTemperature: areaEmissionInfo?.blackbodyTemperature ?? 0,
+                                         areaLightBlackbodyScale: areaEmissionInfo?.blackbodyScale ?? 0)
             if activeInstanceName == nil {
                 appendTriangleAreaLights(for: mesh,
                                          objectToWorld: currentTransform,
@@ -1687,7 +1695,9 @@ public class SceneBuilder {
                                          areaLightEmission: areaEmission,
                                          areaLightTwoSided: areaTwoSided,
                                          areaLightEmissionImage: areaEmissionInfo?.image,
-                                         areaLightImageScale: areaEmissionInfo?.imageScale)
+                                         areaLightImageScale: areaEmissionInfo?.imageScale,
+                                         areaLightBlackbodyTemperature: areaEmissionInfo?.blackbodyTemperature ?? 0,
+                                         areaLightBlackbodyScale: areaEmissionInfo?.blackbodyScale ?? 0)
             if activeInstanceName == nil {
                 appendTriangleAreaLights(for: mesh,
                                          objectToWorld: currentTransform,
@@ -1718,7 +1728,9 @@ public class SceneBuilder {
                                              shape: s,
                                              twoSided: emission.twoSided,
                                              emissionImage: emission.image,
-                                             imageScale: emission.imageScale)
+                                             imageScale: emission.imageScale,
+                                             blackbodyTemperature: emission.blackbodyTemperature,
+                                             blackbodyScale: emission.blackbodyScale)
                 areaLight = light
                 if verboseParseLogging { print("DEBUG: Attached AreaLight to shape '\(type)' with normalized L=\(emission.L)") }
                 if activeInstanceName == nil {
@@ -1736,23 +1748,25 @@ public class SceneBuilder {
         }
     }
     
-    // PBRT-v4 normalizes light sources by SpectrumToPhotometric(illuminant), which
-    // for RGBIlluminantSpectrum extracts just the D65 illuminant and computes
-    // InnerProduct(CIE_Y, D65) = sum_1nm(Y_bar(λ) * D65(λ)) ≈ 10567.08.
-    // This is NOT the same as CIE_Y_integral (sum of Y_bar alone = 106.857).
-    // The D65 values are normalized with D65(560nm) = 100, so the inner product
-    // with Y_bar is roughly 100× larger than CIE_Y_integral.
+    // PBRT-v4 normalizes RGBIlluminantSpectrum lights by the D65 illuminant:
+    // InnerProduct(CIE_Y, D65) ≈ 10567.08.  The current GPU light path stores
+    // compact RGB and reconstructs lights as RGBIlluminantSpectrum/D65, so keep
+    // this normalization here until light spectra are uploaded explicitly.
     private static let spectrumToPhotometricD65: Float = 10567.084
 
     /// Normalize light scale by SpectrumToPhotometric(illuminant), matching pbrt-v4.
-    /// pbrt-v4's SpectrumToPhotometric STRIPS the RGB component from RGBIlluminantSpectrum
-    /// and uses only the D65 illuminant: InnerProduct(CIE_Y, D65) = 10567.
-    /// Since our GPU reconstructs ALL lights as RGBIlluminantSpectrum(rgb, D65),
-    /// the D65 normalization is always correct — the 2*m*sigmoid factor in the
-    /// RGBIlluminantSpectrum exactly compensates for any difference between the
-    /// original spectrum's photometric integral and D65's.
     private func lightScale(params: [String: Any], paramName: String, scale: Float) -> Float {
         return scale / Self.spectrumToPhotometricD65
+    }
+
+    private func blackbodyLightMetadata(params: [String: Any], paramName: String, scale: Float) -> (temperature: Float, scale: Float) {
+        guard let temperature = params["__blackbody_temperature_\(paramName)"] as? Float,
+              let photometric = params["__blackbody_photometric_\(paramName)"] as? Float,
+              temperature > 100.0,
+              photometric > 1e-8 else {
+            return (0, 0)
+        }
+        return (temperature, scale / photometric)
     }
 
     /// Compute total surface area of a triangle mesh in world space.
@@ -1815,7 +1829,9 @@ public class SceneBuilder {
                                            shape: shape,
                                            twoSided: areaLight.twoSided,
                                            emissionImage: areaLight.emissionImage,
-                                           imageScale: areaLight.imageScale))
+                                           imageScale: areaLight.imageScale,
+                                           blackbodyTemperature: areaLight.blackbodyTemperature,
+                                           blackbodyScale: areaLight.blackbodyScale))
             return
         }
 
@@ -2026,6 +2042,8 @@ public class SceneBuilder {
         let twoSided: Bool
         let image: DiffuseAreaLightImage?
         let imageScale: Spectrumf?
+        let blackbodyTemperature: Float
+        let blackbodyScale: Float
     }
 
     /// Compute area light emission from params, with optional power specification.
@@ -2036,6 +2054,7 @@ public class SceneBuilder {
     private func areaLightEmission(params: [String: Any], shapeArea: Float) -> AreaLightEmissionInfo? {
         let scale = (params["scale"] as? Float) ?? 1.0
         let twoSided = (params["twosided"] as? Bool) ?? false
+        let blackbodyTemperature = params["__blackbody_temperature_L"] as? Float
         let image = areaLightImage(params: params)
         let imageAverage = image.map { averageAreaLightImageRGB(image: $0) }
         var L: Spectrumf
@@ -2054,6 +2073,18 @@ public class SceneBuilder {
         } else {
             L = L * lightScale(params: params, paramName: "L", scale: scale)
         }
+        let blackbodyPhotometric = params["__blackbody_photometric_L"] as? Float
+        let blackbodyScale: Float = {
+            guard blackbodyTemperature != nil, let blackbodyPhotometric, blackbodyPhotometric > 1e-8 else {
+                return 0
+            }
+            if let power = params["power"] as? Float, shapeArea > 0 {
+                let baseDivisor = twoSided ? (shapeArea * 2.0 * .pi) : (shapeArea * .pi)
+                let divisor = baseDivisor * max(imageAverageY ?? 1.0, 1e-8)
+                return scale * power / max(divisor * blackbodyPhotometric, 1e-8)
+            }
+            return scale / blackbodyPhotometric
+        }()
         let imageScale: Spectrumf?
         if let imageAverage, image != nil {
             let sx = abs(imageAverage.x) > 1e-8 ? L.values[0] / imageAverage.x : 0
@@ -2063,7 +2094,7 @@ public class SceneBuilder {
         } else {
             imageScale = nil
         }
-        return AreaLightEmissionInfo(L: L, twoSided: twoSided, image: image, imageScale: imageScale)
+        return AreaLightEmissionInfo(L: L, twoSided: twoSided, image: image, imageScale: imageScale, blackbodyTemperature: blackbodyTemperature ?? 0, blackbodyScale: blackbodyScale)
     }
 
     private func areaLightImage(params: [String: Any]) -> DiffuseAreaLightImage? {
@@ -2195,24 +2226,28 @@ public class SceneBuilder {
         case "point":
             var I = (params["I"] as? Spectrumf) ?? Spectrumf(constant: 1)
             let scale = (params["scale"] as? Float) ?? 1.0
+            var blackbody = blackbodyLightMetadata(params: params, paramName: "I", scale: scale)
             if let power = params["power"] as? Float {
                 // pbrt-v4: Phi = 4π * I → I = power / 4π
                 let powerScale = power / (4.0 * .pi)
                 I = I * (scale * powerScale / Self.spectrumToPhotometricD65)
+                blackbody.scale *= powerScale
             } else {
                 I = I * lightScale(params: params, paramName: "I", scale: scale)
             }
             let from = (params["from"] as? Point3f) ?? Point3f(0, 0, 0)
             let pLight = currentTransform.apply(from)
             print("  [Point] pos=\(pLight), I=\(I.toSIMD3())")
-            lights.append(PointLight(pLight: pLight, i: I))
+            lights.append(PointLight(pLight: pLight, i: I, blackbodyTemperature: blackbody.temperature, blackbodyScale: blackbody.scale))
         case "distant":
             var L = (params["L"] as? Spectrumf) ?? Spectrumf(constant: 1)
             let scale = (params["scale"] as? Float) ?? 1.0
+            var blackbody = blackbodyLightMetadata(params: params, paramName: "L", scale: scale)
             if let illuminance = params["illuminance"] as? Float {
                 // pbrt-v4: illuminance (lux) directly sets the scale
                 // E = L * spectrumToPhotometric → L = illuminance / spectrumToPhotometric
                 L = L * (scale * illuminance / Self.spectrumToPhotometricD65)
+                blackbody.scale *= illuminance
             } else {
                 L = L * lightScale(params: params, paramName: "L", scale: scale)
             }
@@ -2220,11 +2255,12 @@ public class SceneBuilder {
             let to = (params["to"] as? Point3f) ?? Point3f(0, 0, 1)
             // Transform directly applying to direction in parser world space
             let dir = currentTransform.apply(from - to).normalized()
-            lights.append(DistantLight(wLight: dir, l: L))
+            lights.append(DistantLight(wLight: dir, l: L, blackbodyTemperature: blackbody.temperature, blackbodyScale: blackbody.scale))
         case "infinite":
             var L = (params["L"] as? Spectrumf) ?? Spectrumf(constant: 1)
             let scale = (params["scale"] as? Float) ?? 1.0
             var envScale = lightScale(params: params, paramName: "L", scale: scale)
+            var blackbody = blackbodyLightMetadata(params: params, paramName: "L", scale: scale)
             var filename: String? = nil
             let portalPts = params["portal"] as? [Point3f]
             if let texName = params["filename"] as? String {
@@ -2256,15 +2292,17 @@ public class SceneBuilder {
                     // pbrt-v4 scales uniform infinite lights so upper-hemisphere
                     // illuminance is the requested lux value: E = pi * L_v.
                     envScale *= illuminance / Float.pi
+                    blackbody.scale *= illuminance / Float.pi
                 }
                 L = L * envScale
                 print("  [Infinite] L=\(L.toSIMD3())")
-                let light = InfiniteAreaLight(lightToWorld: currentTransform, L: L, filename: nil)
+                let light = InfiniteAreaLight(lightToWorld: currentTransform, L: L, filename: nil, blackbodyTemperature: blackbody.temperature, blackbodyScale: blackbody.scale)
                 lights.append(light)
             }
         case "spot":
             var I = (params["I"] as? Spectrumf) ?? Spectrumf(constant: 1)
             let scale = (params["scale"] as? Float) ?? 1.0
+            var blackbody = blackbodyLightMetadata(params: params, paramName: "I", scale: scale)
             let coneAngle = (params["coneangle"] as? Float) ?? 30.0
             let coneDelta = (params["conedeltaangle"] as? Float) ?? 5.0
             if let power = params["power"] as? Float {
@@ -2274,6 +2312,7 @@ public class SceneBuilder {
                 let solidAngle = 2.0 * Float.pi * (1.0 - (cosFalloffStart + cosTotalWidth) / 2.0)
                 let powerScale = power / max(solidAngle, 1e-8)
                 I = I * (scale * powerScale / Self.spectrumToPhotometricD65)
+                blackbody.scale *= powerScale
             } else {
                 I = I * lightScale(params: params, paramName: "I", scale: scale)
             }
@@ -2291,7 +2330,7 @@ public class SceneBuilder {
             ])
             let objToWorld = currentTransform * Transform(lightToWorld)
             
-            let light = SpotLight(pObjToWorld: objToWorld, I: I, totalWidth: coneAngle, falloffStart: coneAngle - coneDelta)
+            let light = SpotLight(pObjToWorld: objToWorld, I: I, totalWidth: coneAngle, falloffStart: coneAngle - coneDelta, blackbodyTemperature: blackbody.temperature, blackbodyScale: blackbody.scale)
             print("  [Spot] pos=\(light.pLight), I=\(I.toSIMD3()), cone=\(coneAngle), from=\(from), to=\(to)")
             lights.append(light)
         case "goniometric":
@@ -2544,7 +2583,9 @@ public class SceneBuilder {
                                  areaLightEmission: mesh.areaLightEmission,
                                  areaLightTwoSided: mesh.areaLightTwoSided,
                                  areaLightEmissionImage: mesh.areaLightEmissionImage,
-                                 areaLightImageScale: mesh.areaLightImageScale)
+                                 areaLightImageScale: mesh.areaLightImageScale,
+                                 areaLightBlackbodyTemperature: mesh.areaLightBlackbodyTemperature,
+                                 areaLightBlackbodyScale: mesh.areaLightBlackbodyScale)
         }
         if let simple = primitive as? SimpleAggregate {
             return SimpleAggregate(primitives: simple.primitives.map {
@@ -2614,7 +2655,15 @@ public class SceneBuilder {
                                          seed: globalSeed)
         }
 
-        let resolvedLightSamplerStrategy = (lights.count == 1) ? "uniform" : lightSamplerStrategy
+        let normalizedIntegratorName = integratorName.lowercased()
+        let resolvedLightSamplerStrategy: String
+        if normalizedIntegratorName == "bdpt" {
+            // pbrt-v4's BDPTIntegrator constructs a PowerLightSampler directly and
+            // does not expose the generic "lightsampler" parameter.
+            resolvedLightSamplerStrategy = "power"
+        } else {
+            resolvedLightSamplerStrategy = (lights.count == 1) ? "uniform" : lightSamplerStrategy
+        }
 
         return PBRTScene(aggregate: aggregate,
                          lights: lights,

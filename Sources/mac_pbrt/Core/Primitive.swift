@@ -76,6 +76,8 @@ public struct MeshPrimitive: Primitive {
     public let areaLightTwoSided: Bool
     public let areaLightEmissionImage: DiffuseAreaLightImage?
     public let areaLightImageScale: Spectrumf?
+    public let areaLightBlackbodyTemperature: Float
+    public let areaLightBlackbodyScale: Float
     
     public init(mesh: TriangleMesh,
                 material: Material?,
@@ -86,7 +88,9 @@ public struct MeshPrimitive: Primitive {
                 areaLightEmission: Spectrumf? = nil,
                 areaLightTwoSided: Bool = false,
                 areaLightEmissionImage: DiffuseAreaLightImage? = nil,
-                areaLightImageScale: Spectrumf? = nil) {
+                areaLightImageScale: Spectrumf? = nil,
+                areaLightBlackbodyTemperature: Float = 0,
+                areaLightBlackbodyScale: Float = 0) {
         self.mesh = mesh
         self.material = material
         self.objectToWorld = objectToWorld
@@ -97,6 +101,8 @@ public struct MeshPrimitive: Primitive {
         self.areaLightTwoSided = areaLightTwoSided
         self.areaLightEmissionImage = areaLightEmissionImage
         self.areaLightImageScale = areaLightImageScale
+        self.areaLightBlackbodyTemperature = areaLightBlackbodyTemperature
+        self.areaLightBlackbodyScale = areaLightBlackbodyScale
     }
     
     public func bounds() -> Bounds3f {
@@ -122,7 +128,9 @@ public struct MeshPrimitive: Primitive {
                                                         shape: tri,
                                                         twoSided: areaLightTwoSided,
                                                         emissionImage: areaLightEmissionImage,
-                                                        imageScale: areaLightImageScale)
+                                                        imageScale: areaLightImageScale,
+                                                        blackbodyTemperature: areaLightBlackbodyTemperature,
+                                                        blackbodyScale: areaLightBlackbodyScale)
                 }
                 hit.si.insideMedium = insideMedium
                 hit.si.outsideMedium = outsideMedium

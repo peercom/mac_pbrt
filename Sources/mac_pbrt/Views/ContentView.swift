@@ -102,6 +102,7 @@ struct ContentView: View {
     @State private var previewSceneBounds: (min: simd_float3, max: simd_float3)?
     @State private var frameAllTrigger: UUID?
     @State private var cameraState: EditableCameraState?
+    @State private var cameraEdited: Bool = false
     @State private var lightStates: [EditableLightState]?
     @State private var editManager = SceneEditManager()
     @StateObject private var securityAccess = SecurityScopedAccessController()
@@ -347,7 +348,12 @@ struct ContentView: View {
             useACESToneMap = false
             pbrtPreviewToneMappingMigrationComplete = true
         }
-        guard !exposureMigrationV3Complete else { return }
+        if exposureMigrationV3Complete {
+            if !exposure.isFinite || exposure < 0.01 {
+                exposure = 1.0
+            }
+            return
+        }
         exposure = 1.0
         exposureMigrationV3Complete = true
     }
@@ -372,6 +378,7 @@ struct ContentView: View {
             resetDerivedSceneArtifacts()
             cachedParse = nil
             cameraState = nil
+            cameraEdited = false
             lightStates = nil
             renderedImage = nil
             latestImportReport = nil
@@ -408,6 +415,7 @@ struct ContentView: View {
             resetDerivedSceneArtifacts()
             cachedParse = nil
             cameraState = nil
+            cameraEdited = false
             lightStates = nil
             renderedImage = nil
             latestImportReport = nil
@@ -442,6 +450,7 @@ struct ContentView: View {
             resetDerivedSceneArtifacts()
             cachedParse = nil
             cameraState = nil
+            cameraEdited = false
             lightStates = nil
             renderedImage = nil
             latestImportReport = nil
@@ -500,6 +509,7 @@ struct ContentView: View {
                     self.width = parsedResolution.x
                     self.height = parsedResolution.y
                     self.cameraState = editableCam
+                    self.cameraEdited = false
                     self.lightStates = editableLights
                     self.sidebarTab = .assets
                     self.inspectorTab = .render
@@ -542,7 +552,7 @@ struct ContentView: View {
 
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let ext = url.pathExtension.lowercased()
-        let currentExposure = Float(exposure)
+        let currentExposure = previewExposureValue(exposure)
         let currentUseACES = useACESToneMap
 
         switch ext {
@@ -671,7 +681,7 @@ struct ContentView: View {
 
         let version = derivedContentVersion
         let sceneBox = SendableSceneBox(scene: cached.scene)
-        let cameraBox = SendableCameraBox(camera: cameraState?.reconstructCamera() ?? cached.camera)
+        let cameraBox = SendableCameraBox(camera: currentSceneCamera(from: cached))
         let sceneName = loadedSceneURL?.lastPathComponent ?? activeSceneName
 
         sceneGraphBuildTask = Task.detached(priority: .utility) { @Sendable in
@@ -687,6 +697,13 @@ struct ContentView: View {
         }
     }
 
+    private func currentSceneCamera(from cached: CachedParseResult) -> Camera {
+        if cameraEdited, let cameraState {
+            return cameraState.reconstructCamera()
+        }
+        return cached.camera
+    }
+
     private func schedulePreviewBuild(force: Bool) {
         guard let cached = cachedParse else { return }
         if !force && previewScene != nil { return }
@@ -696,7 +713,7 @@ struct ContentView: View {
 
         let version = derivedContentVersion
         let sceneBox = SendableSceneBox(scene: cached.scene)
-        let cameraBox = SendableCameraBox(camera: cameraState?.reconstructCamera() ?? cached.camera)
+        let cameraBox = SendableCameraBox(camera: currentSceneCamera(from: cached))
 
         previewBuildTask = Task.detached(priority: .utility) { @Sendable in
             let preview = buildPreviewScene(from: sceneBox.scene, camera: cameraBox.camera)
@@ -713,6 +730,7 @@ struct ContentView: View {
 
     private func handleCameraChange() {
         guard let _ = cachedParse, let state = cameraState else { return }
+        cameraEdited = true
         let beforeSnap = state.snapshot()
         editManager.beginContinuousEdit(name: "Camera Edit") { [weak state] in
             guard let state else { return }
@@ -788,6 +806,7 @@ struct ContentView: View {
 
     private func handleInteractiveCameraSync(eye: simd_float3, lookAt: simd_float3, up: simd_float3, fov: Float) {
         guard let state = cameraState else { return }
+        cameraEdited = true
         let beforeSnap = state.snapshot()
         editManager.beginContinuousEdit(name: "Camera Move") { [weak state] in
             guard let state else { return }
@@ -817,6 +836,14 @@ struct ContentView: View {
         }
     }
 
+    private func releasePreviewResourcesForRender() {
+        previewBuildTask?.cancel()
+        previewBuildTask = nil
+        previewScene = nil
+        previewCameraNode = nil
+        isPreviewLoading = false
+    }
+
     // MARK: - Render
 
     func startRender() {
@@ -833,6 +860,9 @@ struct ContentView: View {
         renderCancellation = cancellationToken
         isRendering = true
         showPreview = false
+        releasePreviewResourcesForRender()
+        renderedImage = nil
+        currentFilm = nil
         progress = 0
         renderStartTime = Date()
 
@@ -840,11 +870,13 @@ struct ContentView: View {
         let currentHeight = height
         let currentSamples = samples
         let currentDenoiserEnabled = denoiserEnabled
-        let currentExposure = Float(exposure)
+        let currentExposure = previewExposureValue(exposure)
         let currentUseACES = useACESToneMap
         let customSceneURL = loadedSceneURL
         let cached = cachedParse
-        let taskEditedCamera = cameraState.map { SendableCameraBox(camera: $0.reconstructCamera()) }
+        let taskEditedCamera = (cameraEdited && cameraState != nil)
+            ? SendableCameraBox(camera: cameraState!.reconstructCamera())
+            : nil
 
         Task.detached(priority: .userInitiated) { @Sendable in
             var scene: PBRTScene
@@ -1055,6 +1087,31 @@ struct ContentView: View {
                 return
             }
 
+            let summary = film.radianceSummary()
+            let diagnostics = """
+            resolution=\(resX)x\(resY)
+            samples=\(samplesPerPixel)
+            integrator=\(effectiveIntegratorName)
+            exposure=\(currentExposure)
+            useACES=\(currentUseACES)
+            min=\(summary.min.x),\(summary.min.y),\(summary.min.z)
+            max=\(summary.max.x),\(summary.max.y),\(summary.max.z)
+            avg=\(summary.avg.x),\(summary.avg.y),\(summary.avg.z)
+            nonZeroPixels=\(summary.nonZeroPixels)
+            weightedPixels=\(summary.weightedPixels)
+            """
+            try? diagnostics.write(to: URL(fileURLWithPath: "/tmp/mac_pbrt_gui_render_stats.txt"),
+                                   atomically: true,
+                                   encoding: .utf8)
+            if let hdrCGImage = film.makeHDRImage(),
+               let debugDest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: "/tmp/mac_pbrt_gui_last.exr") as CFURL,
+                                                               "com.ilm.openexr-image" as CFString,
+                                                               1,
+                                                               nil) {
+                CGImageDestinationAddImage(debugDest, hdrCGImage, nil)
+                CGImageDestinationFinalize(debugDest)
+            }
+
             let outPath = UserDefaults.standard.string(forKey: "cli_out") ?? "/tmp/output.png"
             let outExt = URL(fileURLWithPath: outPath).pathExtension.lowercased()
             if outExt == "exr" {
@@ -1222,6 +1279,11 @@ private func cameraFullResolution(_ camera: Camera) -> (x: Int, y: Int) {
     if let orthographic = camera as? OrthographicCamera { return orthographic.fullResolution }
     if let spherical = camera as? SphericalCamera { return spherical.fullResolution }
     return (x: 1280, y: 720)
+}
+
+private func previewExposureValue(_ exposure: Double) -> Float {
+    guard exposure.isFinite, exposure >= 0.01 else { return 1.0 }
+    return Float(exposure)
 }
 
 private func parseScene(url: URL, resolution: (x: Int, y: Int)?) throws -> (scene: PBRTScene, camera: Camera, resolution: (x: Int, y: Int), sceneSamples: Int?, importReport: ImportReport?, importSummary: GltfImportSummary?) {

@@ -10,13 +10,17 @@ public class SpotLight: Light {
     public let wLight: Vector3f
     public let cosTotalWidth: Float
     public let cosFalloffStart: Float
+    public let blackbodyTemperature: Float
+    public let blackbodyScale: Float
     private let pObjToWorld: Transform
     public let pWorldToObj: Transform
     
-    public init(pObjToWorld: Transform, I: Spectrumf, totalWidth: Float, falloffStart: Float) {
+    public init(pObjToWorld: Transform, I: Spectrumf, totalWidth: Float, falloffStart: Float, blackbodyTemperature: Float = 0, blackbodyScale: Float = 0) {
         self.pObjToWorld = pObjToWorld
         self.pWorldToObj = pObjToWorld.inverse()
         self.I = I
+        self.blackbodyTemperature = blackbodyTemperature
+        self.blackbodyScale = blackbodyScale
         self.pLight = pObjToWorld.apply(Point3f(0, 0, 0))
         self.wLight = pObjToWorld.apply(Vector3f(0, 0, 1)).normalized()
         self.cosTotalWidth = cos(totalWidth * Float.pi / 180.0)

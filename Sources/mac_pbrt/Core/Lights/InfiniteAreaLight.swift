@@ -16,11 +16,15 @@ public class InfiniteAreaLight: EnvironmentLight {
     
     // Optional environment map texture filename
     public let filename: String?
+    public let blackbodyTemperature: Float
+    public let blackbodyScale: Float
     
-    public init(lightToWorld: Transform, L: Spectrumf, nSamples: Int = 1, filename: String? = nil) {
+    public init(lightToWorld: Transform, L: Spectrumf, nSamples: Int = 1, filename: String? = nil, blackbodyTemperature: Float = 0, blackbodyScale: Float = 0) {
         self.lightToWorld = lightToWorld
         self.L = L
         self.filename = filename
+        self.blackbodyTemperature = blackbodyTemperature
+        self.blackbodyScale = blackbodyScale
     }
     
     public func unoccluded(scene: PBRTScene, p0: Interaction, p1: Interaction) -> Bool {
