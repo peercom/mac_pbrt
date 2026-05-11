@@ -1,0 +1,275 @@
+[MemoryTracker] Started — dumping every 10s
+Starting Headless CLI Render for: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/barcelona-pavilion/pavilion-night-320-tmp.pbrt
+Output Path: tmp/pavilion-night-320-mac-nodup.exr
+Import Debug: false
+Configured HaltonSampler with 16 samples per pixel.
+Configured Integrator 'bdpt' with max depth 5.
+[Light] type=infinite, isBlackbodyI=false, isBlackbodyL=false, scale=0.5
+makeMaterial called for type: 'matte'
+makeMaterial called for type: 'matte'
+makeMaterial called for type: 'matte'
+[MakeNamedMaterial] 'Material' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'None' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'black_glossy' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'candle_flame' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'concrete' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'concrete_Mies-BCN_M121.png' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'glass_architectural' type='dielectric'
+makeMaterial called for type: 'dielectric'
+[MakeNamedMaterial] 'grass' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'caulk' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'leather_white' type='measured'
+makeMaterial called for type: 'measured'
+  [Measured] Loaded 'cm_white_spec.bsdf': ndf=2×128, vndf=128×128, lum=32×32, phi=1, theta=8, isotropic=true, totalFloats=164352
+[MakeNamedMaterial] 'marble' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'marmol_verde' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'metal' type='conductor'
+makeMaterial called for type: 'conductor'
+[MakeNamedMaterial] 'pavet' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'pebbles.ground' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'water' type='dielectric'
+makeMaterial called for type: 'dielectric'
+[MakeNamedMaterial] 'wax' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'white_mat' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'wood' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'xref_betula_pendula_03mediumb.c4d/betula_pendula_lf_02_su_front' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+makeMaterial called for type: 'diffusetransmission'
+[MakeNamedMaterial] 'xref_betula_pendula_03mediumb.c4d/betula_pendula_lf_01_su_front' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+makeMaterial called for type: 'diffusetransmission'
+[MemoryTracker] No allocations tracked.
+[MakeNamedMaterial] 'xref_betula_pendula_03mediumb.c4d/betula_pendula_lf_03_su_front' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+makeMaterial called for type: 'diffusetransmission'
+makeMaterial called for type: 'coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'xref_tilia_tomentosa_02medium.c4d/tilia_tomentosa_lf_02_su_fr_front' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+makeMaterial called for type: 'diffusetransmission'
+[MakeNamedMaterial] 'xref_tilia_tomentosa_02medium.c4d/tilia_tomentosa_lf_01_su_fr_front' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+makeMaterial called for type: 'diffusetransmission'
+[Parser] cameraType is: 'perspective'
+Material dedup: 392 → 38 unique
+[WFI init] sensorSettings: name=cie1931, iso=250.0, wb=0.0
+[Memory Tracker] + ALLOCATED: WavefrontIntegrator
+[SENSOR DEBUG] imagingRatio=2.5, whiteBalance=0.0
+[SENSOR DEBUG] sourceWhite=none, outputWhite=SIMD2<Float>(0.3127, 0.329)
+[SENSOR DEBUG] baseRGBFromXYZ=simd_float3x3([[3.2409701, -0.96924376, 0.055630025], [-1.5373833, 1.8759676, -0.20397687], [-0.49861085, 0.041555084, 1.0569715]])
+[SENSOR DEBUG] outputMatrixRGBFromXYZ=simd_float3x3([[3.2409701, -0.96924376, 0.055630025], [-1.5373833, 1.8759676, -0.20397687], [-0.49861085, 0.041555084, 1.0569715]])
+[SENSOR DEBUG] outputMatrix (row-major)=[3.2409701, -1.5373833, -0.49861085, -0.96924376, 1.8759676, 0.041555084, 0.055630025, -0.20397687, 1.0569715]
+Using GPU BDPT Integrator
+Building Acceleration Structures & Tracing Rays...
+[GPU BDPT] Rendering requested bdpt on the Metal bidirectional path.
+[SPPM] Building geometry via WavefrontIntegrator...
+[Memory Tracker] - DEALLOCATED: WavefrontIntegrator
+[Memory Tracker] + ALLOCATED: WavefrontIntegrator
+[Texture] Optimization: max size=1024px
+GPU Bump Texture ImageIO fallback loaded: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/barcelona-pavilion/textures/Mies-BCN_M081bump.png
+GPU Texture Cache Block loaded Image: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/barcelona-pavilion/textures/Mies-BCN_M081.png
+  [GPU TEX] RGB scale: SIMD3<Float>(0.64, 0.64, 0.64) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU] CoatedDiffuse mat[0]: albedo=SIMD3<Float>(0.5, 0.5, 0.5), roughness=SIMD2<Float>(0.31622776, 0.31622776), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=1
+  [GPU MAT] mat[0] type=7 bumpScale=1.0 uvTransform=(1.0,1.0,0.0,0.0) texScale=SIMD3<Float>(0.64, 0.64, 0.64)
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+  [GPU] CoatedDiffuse mat[2]: albedo=SIMD3<Float>(0.02, 0.02, 0.02), roughness=SIMD2<Float>(0.10201961, 0.10201961), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=3
+GPU Texture Cache Block loaded Image: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/barcelona-pavilion/textures/Mies-BCN_M121.png
+  [GPU TEX] RGB scale: SIMD3<Float>(0.64, 0.64, 0.64) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU] CoatedDiffuse mat[3]: albedo=SIMD3<Float>(0.5, 0.5, 0.5), roughness=SIMD2<Float>(0.10201961, 0.10201961), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=4
+  [GPU MAT] mat[3] type=7 bumpScale=1.0 uvTransform=(1.0,1.0,0.0,0.0) texScale=SIMD3<Float>(0.64, 0.64, 0.64)
+  [GPU] Conductor mat[4]: eta=SIMD3<Float>(1.6575005, 0.8805265, 0.52113324), k=SIMD3<Float>(9.22403, 6.270372, 4.835953), R0=SIMD3<Float>(0.92804813, 0.9178114, 0.91889066), roughness=SIMD2<Float>(0.0, 0.0), spectral=56 samples
+  [GPU TEX] RGB scale: SIMD3<Float>(0.64, 0.64, 0.64) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU] CoatedDiffuse mat[5]: albedo=SIMD3<Float>(0.5, 0.5, 0.5), roughness=SIMD2<Float>(0.10201961, 0.10201961), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=4
+  [GPU MAT] mat[5] type=7 bumpScale=1.0 uvTransform=(1.0,1.0,0.0,0.0) texScale=SIMD3<Float>(0.64, 0.64, 0.64)
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+  [GPU] CoatedDiffuse mat[7]: albedo=SIMD3<Float>(0.64, 0.64, 0.64), roughness=SIMD2<Float>(0.10201961, 0.10201961), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=6
+GPU Texture Cache Block loaded Image: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/barcelona-pavilion/textures/rocks.png
+  [GPU] CoatedDiffuse mat[9]: albedo=SIMD3<Float>(0.5, 0.5, 0.5), roughness=SIMD2<Float>(0.10201961, 0.10201961), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=7
+[Texture] Downscaled 2400x1600 -> 1024x682 (14.6 -> 2.7 MB)
+GPU Texture Cache Block loaded Image: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/barcelona-pavilion/textures/wood.png
+  [GPU] CoatedDiffuse mat[10]: albedo=SIMD3<Float>(0.5, 0.5, 0.5), roughness=SIMD2<Float>(0.0, 0.0), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=8
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+[Texture] Downscaled 1500x600 -> 1024x409 (3.4 -> 1.6 MB)
+GPU Texture Cache Block loaded Image: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/barcelona-pavilion/textures/Mies-BCN_M11.png
+  [GPU] CoatedDiffuse mat[12]: albedo=SIMD3<Float>(0.5, 0.5, 0.5), roughness=SIMD2<Float>(0.03162278, 0.03162278), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=10
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+GPU Bump Texture ImageIO fallback loaded: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/barcelona-pavilion/textures/water-raindrop.png
+  [GPU] Bump scale from ScaleTexture: 0.005
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+  [GPU MAT] mat[14] type=2 bumpScale=0.005 uvTransform=(1.0,1.0,0.0,0.0) texScale=SIMD3<Float>(1.0, 1.0, 1.0)
+[Texture] Downscaled 2000x8192 -> 250x1024 (62.5 -> 1.0 MB)
+GPU Bump Texture loaded: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/barcelona-pavilion/../landscape/textures/Betula_pendula_tr_06_di3.png
+[Texture] Downscaled 2000x8192 -> 250x1024 (62.5 -> 1.0 MB)
+GPU Texture Cache Block loaded Image: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/barcelona-pavilion/../landscape/textures/Betula_pendula_tr_06_co2.png
+  [GPU] CoatedDiffuse mat[15]: albedo=SIMD3<Float>(0.5, 0.5, 0.5), roughness=SIMD2<Float>(0.83666, 0.83666), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=15
+  [GPU] CoatedDiffuse mat[16]: albedo=SIMD3<Float>(0.5, 0.5, 0.5), roughness=SIMD2<Float>(0.83666, 0.83666), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=15
+[Texture] Downscaled 512x2048 -> 256x1024 (4.0 -> 1.0 MB)
+GPU Bump Texture ImageIO fallback loaded: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/barcelona-pavilion/../landscape/textures/Betula_pendula_tr_03_di.png
+[Texture] Downscaled 512x2048 -> 256x1024 (4.0 -> 1.0 MB)
+GPU Texture Cache Block loaded Image: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/barcelona-pavilion/../landscape/textures/Betula_pendula_tr_03_co.png
+  [GPU] CoatedDiffuse mat[17]: albedo=SIMD3<Float>(0.5, 0.5, 0.5), roughness=SIMD2<Float>(0.8062258, 0.8062258), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=17
+  [GPU] CoatedDiffuse mat[18]: albedo=SIMD3<Float>(0.5, 0.5, 0.5), roughness=SIMD2<Float>(0.8062258, 0.8062258), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=17
+GPU Alpha Texture loaded: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/barcelona-pavilion/../landscape/textures/Betula_pendula_lf_01_su_co.png
+GPU Texture Cache Block loaded Image: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/barcelona-pavilion/../landscape/textures/Betula_pendula_lf_01_su_co.png
+GPU Alpha Texture loaded: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/barcelona-pavilion/../landscape/textures/Betula_pendula_lf_02_su_co.png
+GPU Texture Cache Block loaded Image: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/barcelona-pavilion/../landscape/textures/Betula_pendula_lf_02_su_co.png
+GPU Bump Texture loaded: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/barcelona-pavilion/../landscape/textures/Betula_pendula_br_01_co.png
+GPU Texture Cache Block loaded Image: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/barcelona-pavilion/../landscape/textures/Betula_pendula_br_01_co.png
+  [GPU] CoatedDiffuse mat[21]: albedo=SIMD3<Float>(0.5, 0.5, 0.5), roughness=SIMD2<Float>(0.8062258, 0.8062258), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=23
+GPU Alpha Texture loaded: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/barcelona-pavilion/../landscape/textures/Betula_pendula_lf_03_su_co.png
+GPU Texture Cache Block loaded Image: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/barcelona-pavilion/../landscape/textures/Betula_pendula_lf_03_su_co.png
+  [GPU] CoatedDiffuse mat[23]: albedo=SIMD3<Float>(0.5, 0.5, 0.5), roughness=SIMD2<Float>(0.8062258, 0.8062258), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=17
+[Instance] Processed new prototype: 9 sub-instances, +3948100 verts (~180.7 MB geometry), +12 textures. Total verts now: 4026387
+[Texture] Downscaled 1024x2048 -> 512x1024 (8.0 -> 2.0 MB)
+GPU Bump Texture loaded: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/barcelona-pavilion/../landscape/textures/Tilia_tomentosa_tr_02_di.png
+[Texture] Downscaled 1024x2048 -> 512x1024 (8.0 -> 2.0 MB)
+GPU Texture Cache Block loaded Image: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/barcelona-pavilion/../landscape/textures/Tilia_tomentosa_tr_02_co.png
+  [GPU] CoatedDiffuse mat[24]: albedo=SIMD3<Float>(0.5, 0.5, 0.5), roughness=SIMD2<Float>(0.8660254, 0.8660254), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=27
+GPU Alpha Texture loaded: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/barcelona-pavilion/../landscape/textures/Tilia_tomentosa_lf_01_su_co_fr.png
+GPU Texture Cache Block loaded Image: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/barcelona-pavilion/../landscape/textures/Tilia_tomentosa_lf_01_su_co_fr.png
+GPU Bump Texture loaded: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/barcelona-pavilion/../landscape/textures/Tilia_tomentosa_br_01_co.png
+GPU Texture Cache Block loaded Image: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/barcelona-pavilion/../landscape/textures/Tilia_tomentosa_br_01_co.png
+  [GPU] CoatedDiffuse mat[26]: albedo=SIMD3<Float>(0.5, 0.5, 0.5), roughness=SIMD2<Float>(0.8660254, 0.8660254), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=31
+GPU Alpha Texture loaded: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/barcelona-pavilion/../landscape/textures/Tilia_tomentosa_lf_02_su_co_fr.png
+GPU Texture Cache Block loaded Image: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/barcelona-pavilion/../landscape/textures/Tilia_tomentosa_lf_02_su_co_fr.png
+GPU Bump Texture loaded: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/barcelona-pavilion/../landscape/textures/Tilia_tomentosa_br_02_co.png
+GPU Texture Cache Block loaded Image: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/barcelona-pavilion/../landscape/textures/Tilia_tomentosa_br_02_co.png
+  [GPU] CoatedDiffuse mat[28]: albedo=SIMD3<Float>(0.5, 0.5, 0.5), roughness=SIMD2<Float>(0.84852815, 0.84852815), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=35
+[Instance] Processed new prototype: 5 sub-instances, +924799 verts (~42.3 MB geometry), +10 textures. Total verts now: 4952146
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+GPU Texture Cache Block loaded Image: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/barcelona-pavilion/textures/Mies-BCN_M01.png
+  [GPU] CoatedDiffuse mat[30]: albedo=SIMD3<Float>(0.5, 0.5, 0.5), roughness=SIMD2<Float>(0.03162278, 0.03162278), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=37
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+GPU Texture Cache Block loaded Image: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/barcelona-pavilion/textures/grass_mid_seamless.png
+  [GPU TEX] RGB scale: SIMD3<Float>(0.3, 0.3, 0.3) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU] CoatedDiffuse mat[32]: albedo=SIMD3<Float>(0.5, 0.5, 0.5), roughness=SIMD2<Float>(0.31622776, 0.31622776), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=39
+  [GPU MAT] mat[32] type=7 bumpScale=1.0 uvTransform=(1.0,1.0,0.0,0.0) texScale=SIMD3<Float>(0.3, 0.3, 0.3)
+
+[Memory Tracker] Primitive Collection Complete.
+[Memory Tracker] Vertices: 4978606 (56.98 MB)
+[Memory Tracker] Normals : 4978606 (56.98 MB)
+[Memory Tracker] Indices : 15953397 (60.86 MB)
+[Memory Tracker] UVs     : 4978606 (37.98 MB)
+[Memory Tracker] Instances: 392
+[Memory] Cleared MIPMap CPU cache (0 entries)
+[Memory Tracker] Allocating Metal Geometry Buffers...
+[GPU] Spectral conductor buffer: 56 wavelength samples, 672 bytes
+[Measured] Packed 1 BRDFs into 7.3 MB GPU buffer (1902571 floats)
+[Memory] Freed CPU vertices (57.0 MB), normals (57.0 MB), indices (60.9 MB), and UVs (38.0 MB)
+[Memory Tracker] Captured top-level instance acceleration structure and buffer
+[Memory Tracker] + ALLOCATED: IASDescriptorBuffer
+[WavefrontIntegrator] Loaded HDR Environment Map from CPU cache as rgba16Float. Size: 2048x2048, Max Lum: 4184.0, 32.0 MB
+[Memory] Freed CPU env map pixels (64.0 MB)
+[DEBUG] Infinite light GPU_Light.color = SIMD3<Float>(4.7316742e-05, 4.7316742e-05, 4.7316742e-05), envMapData = SIMD3<Float>(2048.0, 2048.0, 0.021285161), hasEnvMap = true
+[STRUCT DEBUG] Swift GPU_Light size=252 stride=256 alignment=16
+[STRUCT DEBUG] phi offset=144 cosTheta_o offset=148 cosTheta_e offset=152
+[STRUCT DEBUG] type offset=124 color offset=64 position offset=80 direction offset=96
+[STRUCT DEBUG] envMapSizeIntegral offset=128 twoSided offset=156
+[STRUCT DEBUG] phi from raw bytes at offset 144: 0.28974432
+[LIGHT VERIFY] light[0]: type=2 phi=0.28974432 cosTheta_o=1.0 cosTheta_e=-1.0 color=SIMD3<Float>(4.7316742e-05, 4.7316742e-05, 4.7316742e-05) pos=SIMD3<Float>(0.0, 0.0, 0.0) dir=SIMD3<Float>(0.0, 1.0, 0.0)
+[LIGHT VERIFY] light[1]: type=6 phi=0.017262863 cosTheta_o=0.0 cosTheta_e=0.0 color=SIMD3<Float>(0.071688086, 0.040901873, 0.018592086) pos=SIMD3<Float>(10.0, 4.0, 2.5) dir=SIMD3<Float>(-1.0, 1.509958e-07, 0.0)
+[LIGHT VERIFY] light[2]: type=6 phi=0.00043157153 cosTheta_o=0.0 cosTheta_e=0.0 color=SIMD3<Float>(0.007168808, 0.004090187, 0.0018592085) pos=SIMD3<Float>(12.0, 4.0, 5.5) dir=SIMD3<Float>(-1.0, 1.509958e-07, 0.0)
+[LIGHT VERIFY] light[3]: type=6 phi=0.001339682 cosTheta_o=0.0 cosTheta_e=0.0 color=SIMD3<Float>(0.9424254, 0.35079452, 0.063657634) pos=SIMD3<Float>(0.0, 1984.0, 0.0267364) dir=SIMD3<Float>(-7.2991924, 1.4573473, 4.229646)
+[WavefrontIntegrator] Built Stochastic LightBVH with 3975 nodes tracking 1988 total emitters.
+[WavefrontIntegrator] Scene resources built; skipped wavefront sample pass.
+[SPPM] Geometry built.
+[SPPM] Initial radius: 1.0
+[SPPM] Alpha: 1.0
+[SPPM] Seed: 0
+[SPPM] Photons/iteration: 217600
+[SPPM] Iterations: 16
+[SPPM] Resolution: 320x170 (54400 pixels)
+[SPPM] Starting render loop...
+┌─────────────────────────────────────────────────────────────────┐
+│ Memory Tracker Summary                                          │
+├──────────────────────────────┬──────────────┬────────────────────┤
+│ Type                         │   Count      │   Memory           │
+├──────────────────────────────┼──────────────┼────────────────────┤
+│ MTLBuffer.indices            │            1 │            60.9 MB │
+│ MTLBuffer.vertices           │            1 │            57.0 MB │
+│ MTLBuffer.normals            │            1 │            57.0 MB │
+│ SPPM.visiblePoints           │            1 │            53.1 MB │
+│ MTLBuffer.uvs                │            1 │            38.0 MB │
+│ MTLBuffer.envMapCDF          │            1 │            32.0 MB │
+│ MTLTexture.image             │           18 │            30.3 MB │
+│ MTLTexture.procedural        │            9 │             9.0 MB │
+│ MTLBuffer.measuredBRDF       │            1 │             7.3 MB │
+│ MTLTexture.alpha             │            5 │             3.0 MB │
+│ Film.pixels                  │            2 │             2.5 MB │
+│ MTLTexture.bump              │            8 │             2.3 MB │
+│ Marginal2D.CDF               │            2 │             1.1 MB │
+│ Film.weights                 │            2 │           425.0 KB │
+│ MTLBuffer.lightBVH           │            1 │           256.2 KB │
+│ MTLBuffer.emissiveTris       │            1 │           217.0 KB │
+│ MTLBuffer.instances          │            1 │            61.2 KB │
+│ BVH.nodes                    │            3 │            12.9 KB │
+│ MTLBuffer.materials          │            1 │            11.9 KB │
+│ MTLBuffer.lights             │            1 │             1.0 KB │
+│ MTLBuffer.media              │            1 │              240 B │
+│ SPPM.listNodePool            │            1 │                8 B │
+│ MTLBuffer.majorantGrid       │            1 │                4 B │
+│ SPPM.hashGrid                │            1 │                4 B │
+├──────────────────────────────┼──────────────┼────────────────────┤
+│ TOTAL                        │           65 │           354.2 MB │
+└──────────────────────────────┴──────────────┴────────────────────┘
+[SPPM] Iter 1: direct=SIMD3<Float>(0.055160005, 0.018921245, 0.009810258) photon=SIMD3<Float>(0.0, 0.0, 0.0) avgM=0.0 avgR=0.0 maxR=0.0 valid=0/0
+Render Progress: 6.2%
+[SPPM] Iteration 1/16 complete. BDPT photon-density pass disabled
+Render Progress: 12.5%
+[SPPM] Iteration 2/16 complete. BDPT photon-density pass disabled
+Render Progress: 18.8%
+[SPPM] Iteration 3/16 complete. BDPT photon-density pass disabled
+Render Progress: 25.0%
+[SPPM] Iteration 4/16 complete. BDPT photon-density pass disabled
+Render Progress: 31.2%
+[SPPM] Iteration 5/16 complete. BDPT photon-density pass disabled
+Render Progress: 37.5%
+[SPPM] Iteration 6/16 complete. BDPT photon-density pass disabled
+Render Progress: 43.8%
+[SPPM] Iteration 7/16 complete. BDPT photon-density pass disabled
+Render Progress: 50.0%
+[SPPM] Iteration 8/16 complete. BDPT photon-density pass disabled
+Render Progress: 56.2%
+[SPPM] Iteration 9/16 complete. BDPT photon-density pass disabled
+Render Progress: 62.5%
+[SPPM] Iteration 10/16 complete. BDPT photon-density pass disabled
+Render Progress: 68.8%
+[SPPM] Iteration 11/16 complete. BDPT photon-density pass disabled
+Render Progress: 75.0%
+[SPPM] Iteration 12/16 complete. BDPT photon-density pass disabled
+Render Progress: 81.2%
+[SPPM] Iteration 13/16 complete. BDPT photon-density pass disabled
+Render Progress: 87.5%
+[SPPM] Iteration 14/16 complete. BDPT photon-density pass disabled
+Render Progress: 93.8%
+[SPPM] Iteration 15/16 complete. BDPT photon-density pass disabled
+Render Progress: 100.0%
+[SPPM] Iteration 16/16 complete. BDPT photon-density pass disabled
+[SPPM] Render complete.
+Finished Render. Output saved to tmp/pavilion-night-320-mac-nodup.exr
+[Memory Tracker] - DEALLOCATED: WavefrontIntegrator
+[Memory Tracker] - DEALLOCATED: IASDescriptorBuffer

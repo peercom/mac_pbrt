@@ -63,6 +63,7 @@ typedef struct {
   int insideMediumIndex;
   int outsideMediumIndex;
   simd_float4x3 objectToWorld;
+  simd_float4x3 worldToObject;
 } GPU_InstanceData;
 
 typedef struct {

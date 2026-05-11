@@ -1,0 +1,253 @@
+[MemoryTracker] Started — dumping every 10s
+Starting Headless CLI Render for: /Users/holgervonameln/Projects/mac_pbrt/tmp/parity_micro/scaled_normal_micro.pbrt
+Output Path: tmp/parity_micro/mac_scaled_normal_micro_inverse_transpose_64spp.exr
+Import Debug: false
+Configured ZSobolSampler with 64 samples per pixel.
+Configured Integrator 'volpath' with max depth 2.
+[Light] type=point, isBlackbodyI=false, isBlackbodyL=false, scale=nil
+  [Point] pos=Point3<Float>(x: 2.0, y: -2.0, z: 4.0), I=SIMD3<Float>(0.0007570679, 0.0007570679, 0.0007570679)
+[MakeNamedMaterial] 'matte' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[Parser] cameraType is: 'perspective'
+[WFI init] sensorSettings: name=cie1931, iso=100.0, wb=0.0
+[Memory Tracker] + ALLOCATED: WavefrontIntegrator
+[SENSOR DEBUG] imagingRatio=1.0, whiteBalance=0.0
+[SENSOR DEBUG] sourceWhite=none, outputWhite=SIMD2<Float>(0.3127, 0.329)
+[SENSOR DEBUG] baseRGBFromXYZ=simd_float3x3([[3.2409701, -0.96924376, 0.055630025], [-1.5373833, 1.8759676, -0.20397687], [-0.49861085, 0.041555084, 1.0569715]])
+[SENSOR DEBUG] outputMatrixRGBFromXYZ=simd_float3x3([[3.2409701, -0.96924376, 0.055630025], [-1.5373833, 1.8759676, -0.20397687], [-0.49861085, 0.041555084, 1.0569715]])
+[SENSOR DEBUG] outputMatrix (row-major)=[3.2409701, -1.5373833, -0.49861085, -0.96924376, 1.8759676, 0.041555084, 0.055630025, -0.20397687, 1.0569715]
+Building Acceleration Structures & Tracing Rays...
+[Memory Tracker] - DEALLOCATED: WavefrontIntegrator
+[Memory Tracker] + ALLOCATED: WavefrontIntegrator
+[Texture] Optimization: max size=1024px
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+
+[Memory Tracker] Primitive Collection Complete.
+[Memory Tracker] Vertices: 4 (0.00 MB)
+[Memory Tracker] Normals : 4 (0.00 MB)
+[Memory Tracker] Indices : 6 (0.00 MB)
+[Memory Tracker] UVs     : 4 (0.00 MB)
+[Memory Tracker] Instances: 1
+[Memory] Cleared MIPMap CPU cache (0 entries)
+[Memory Tracker] Allocating Metal Geometry Buffers...
+[Memory] Freed CPU vertices (0.0 MB), normals (0.0 MB), indices (0.0 MB), and UVs (0.0 MB)
+[Memory Tracker] Captured top-level instance acceleration structure and buffer
+[Memory Tracker] + ALLOCATED: IASDescriptorBuffer
+[GPU_Light] Point: color=SIMD3<Float>(0.0007570679, 0.0007570679, 0.0007570679), pos=SIMD3<Float>(2.0, -2.0, 4.0)
+[STRUCT DEBUG] Swift GPU_Light size=252 stride=256 alignment=16
+[STRUCT DEBUG] phi offset=144 cosTheta_o offset=148 cosTheta_e offset=152
+[STRUCT DEBUG] type offset=124 color offset=64 position offset=80 direction offset=96
+[STRUCT DEBUG] envMapSizeIntegral offset=128 twoSided offset=156
+[STRUCT DEBUG] phi from raw bytes at offset 144: 0.009513595
+[LIGHT VERIFY] light[0]: type=0 phi=0.009513595 cosTheta_o=-1.0 cosTheta_e=0.0 color=SIMD3<Float>(0.0007570679, 0.0007570679, 0.0007570679) pos=SIMD3<Float>(2.0, -2.0, 4.0) dir=SIMD3<Float>(0.0, 0.0, 0.0)
+[WavefrontIntegrator] Built Stochastic LightBVH with 1 nodes tracking 1 total emitters.
+[Memory] Transient GPU buffers: 14 MB (128x128, shadow 4x)
+[RENDER] Starting 64 samples, 128x128, maxBounces=2
+[Debug] Sending GPU_Camera with type: 0 for sample 0
+[PIPELINE DEBUG] s=0 bounce=0: Active rays: 16384
+[PIPELINE DEBUG] gpuLightCount=1 shadowQueueCapacity=65536
+[PIPELINE DEBUG] Matte=3717 Mirror=0 Glass=0 Metal=0 Plastic=0 Hair=0 Total=3717
+[PIPELINE DEBUG] Shadow rays created: 0
+[PIPELINE DEBUG] Pixel[8192]: color=(0.071364395, 0.07399313, 0.14087373, 1.0)
+[PIPELINE DEBUG] Pixel[8193]: color=(0.061624754, 0.07852598, 0.066430636, 1.0)
+[PIPELINE DEBUG] Pixel[8194]: color=(0.06924305, 0.07305286, 0.1389152, 1.0)
+[SHADOW DEBUG] s=0 bounce=0: shadowRays=0
+[SHADE DEBUG] s=0 bounce=0: matteShadeReached=3717 lightCountNonzero=3717
+[GPU SPOT] spotThreads=0 falloffPositive=0 falloff>=1=0
+[SHADOW DEBUG] s=0 bounce=1: shadowRays=0
+[SHADE DEBUG] s=0 bounce=1: matteShadeReached=0 lightCountNonzero=0
+[DIAG] Sample 1: center[64,64] raw=(0.062555484, 0.070073396, 0.014137714, w=2.0) filmAccum=(0.062555484, 0.070073396, 0.014137714) avg=(0.062555484, 0.070073396, 0.014137714)
+GLOBAL INSTRUMENTATION [Sample 1]: Average Screen Brightness = 0.015138746 | PEAK BRIGHTNESS = 0.105833806 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 1.6%
+[DIAG] Sample 2: center[64,64] raw=(0.08208419, 0.06661301, 0.0672818, w=2.0) filmAccum=(0.14463967, 0.13668641, 0.08141951) avg=(0.072319835, 0.06834321, 0.040709756)
+GLOBAL INSTRUMENTATION [Sample 2]: Average Screen Brightness = 0.0151247205 | PEAK BRIGHTNESS = 0.10414908 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 3.1%
+[DIAG] Sample 3: center[64,64] raw=(0.055256538, 0.0665222, 0.08861483, w=2.0) filmAccum=(0.19989622, 0.20320863, 0.17003435) avg=(0.06663207, 0.06773621, 0.056678116)
+GLOBAL INSTRUMENTATION [Sample 3]: Average Screen Brightness = 0.015139022 | PEAK BRIGHTNESS = 0.10359397 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 4.7%
+[DIAG] Sample 4: center[64,64] raw=(0.0627921, 0.06459538, 0.121269934, w=2.0) filmAccum=(0.2626883, 0.267804, 0.2913043) avg=(0.06567208, 0.066951, 0.07282607)
+GLOBAL INSTRUMENTATION [Sample 4]: Average Screen Brightness = 0.015146088 | PEAK BRIGHTNESS = 0.102323554 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 6.2%
+[DIAG] Sample 5: center[64,64] raw=(0.083375916, 0.06802925, 0.049702648, w=2.0) filmAccum=(0.3460642, 0.33583325, 0.34100693) avg=(0.06921284, 0.06716665, 0.068201385)
+GLOBAL INSTRUMENTATION [Sample 5]: Average Screen Brightness = 0.015128764 | PEAK BRIGHTNESS = 0.10113407 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 7.8%
+[DIAG] Sample 6: center[64,64] raw=(0.067994624, 0.070083156, 0.014988, w=2.0) filmAccum=(0.41405883, 0.4059164, 0.35599494) avg=(0.0690098, 0.06765273, 0.05933249)
+GLOBAL INSTRUMENTATION [Sample 6]: Average Screen Brightness = 0.015132583 | PEAK BRIGHTNESS = 0.10182544 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 9.4%
+[DIAG] Sample 7: center[64,64] raw=(0.082195185, 0.066542454, 0.06550219, w=2.0) filmAccum=(0.49625403, 0.47245884, 0.42149714) avg=(0.07089343, 0.06749412, 0.060213875)
+GLOBAL INSTRUMENTATION [Sample 7]: Average Screen Brightness = 0.01511905 | PEAK BRIGHTNESS = 0.09804962 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 10.9%
+[DIAG] Sample 8: center[64,64] raw=(0.05690219, 0.070330344, 0.021181114, w=2.0) filmAccum=(0.5531562, 0.54278916, 0.44267824) avg=(0.069144525, 0.067848645, 0.05533478)
+GLOBAL INSTRUMENTATION [Sample 8]: Average Screen Brightness = 0.015122161 | PEAK BRIGHTNESS = 0.09663549 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 12.5%
+[DIAG] Sample 9: center[64,64] raw=(0.059575804, 0.0642263, 0.118168876, w=2.0) filmAccum=(0.612732, 0.6070155, 0.5608471) avg=(0.068081334, 0.067446165, 0.062316343)
+GLOBAL INSTRUMENTATION [Sample 9]: Average Screen Brightness = 0.0151181705 | PEAK BRIGHTNESS = 0.09736959 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 14.1%
+[DIAG] Sample 10: center[64,64] raw=(0.05412, 0.06596299, 0.081134096, w=2.0) filmAccum=(0.666852, 0.67297846, 0.6419812) avg=(0.0666852, 0.067297846, 0.06419812)
+GLOBAL INSTRUMENTATION [Sample 10]: Average Screen Brightness = 0.015111862 | PEAK BRIGHTNESS = 0.09802079 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 15.6%
+[DIAG] Sample 11: center[64,64] raw=(0.06568469, 0.06508994, 0.116612956, w=2.0) filmAccum=(0.7325367, 0.7380684, 0.75859416) avg=(0.06659424, 0.06709713, 0.0689631)
+GLOBAL INSTRUMENTATION [Sample 11]: Average Screen Brightness = 0.015117325 | PEAK BRIGHTNESS = 0.09836319 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 17.2%
+[DIAG] Sample 12: center[64,64] raw=(0.053018827, 0.068943575, 0.04477682, w=2.0) filmAccum=(0.7855555, 0.80701196, 0.80337095) avg=(0.065462954, 0.067251, 0.06694758)
+GLOBAL INSTRUMENTATION [Sample 12]: Average Screen Brightness = 0.01511488 | PEAK BRIGHTNESS = 0.0986892 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 18.8%
+[DIAG] Sample 13: center[64,64] raw=(0.0602298, 0.06312005, 0.120643504, w=2.0) filmAccum=(0.84578526, 0.870132, 0.92401445) avg=(0.06506041, 0.06693323, 0.07107803)
+GLOBAL INSTRUMENTATION [Sample 13]: Average Screen Brightness = 0.015117021 | PEAK BRIGHTNESS = 0.09908701 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 20.3%
+[DIAG] Sample 14: center[64,64] raw=(0.0580686, 0.06483795, 0.10963171, w=2.0) filmAccum=(0.90385383, 0.93496996, 1.0336461) avg=(0.06456099, 0.06678357, 0.07383186)
+GLOBAL INSTRUMENTATION [Sample 14]: Average Screen Brightness = 0.015114936 | PEAK BRIGHTNESS = 0.09862322 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 21.9%
+[DIAG] Sample 15: center[64,64] raw=(0.0774503, 0.069315545, 0.026361974, w=2.0) filmAccum=(0.9813041, 1.0042855, 1.060008) avg=(0.06542028, 0.06695236, 0.0706672)
+GLOBAL INSTRUMENTATION [Sample 15]: Average Screen Brightness = 0.015120892 | PEAK BRIGHTNESS = 0.09782336 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 23.4%
+[DIAG] Sample 16: center[64,64] raw=(0.07314314, 0.06675316, 0.10456346, w=2.0) filmAccum=(1.0544473, 1.0710386, 1.1645715) avg=(0.065902956, 0.06693991, 0.07278572)
+GLOBAL INSTRUMENTATION [Sample 16]: Average Screen Brightness = 0.015115801 | PEAK BRIGHTNESS = 0.09567016 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 25.0%
+[DIAG] Sample 17: center[64,64] raw=(0.07283454, 0.06604665, 0.1024307, w=2.0) filmAccum=(1.1272818, 1.1370852, 1.2670022) avg=(0.0663107, 0.066887364, 0.07452954)
+GLOBAL INSTRUMENTATION [Sample 17]: Average Screen Brightness = 0.015114152 | PEAK BRIGHTNESS = 0.09436074 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 26.6%
+[DIAG] Sample 18: center[64,64] raw=(0.076177835, 0.06672678, 0.097692676, w=2.0) filmAccum=(1.2034596, 1.203812, 1.364695) avg=(0.066858865, 0.066878445, 0.075816385)
+GLOBAL INSTRUMENTATION [Sample 18]: Average Screen Brightness = 0.0151120145 | PEAK BRIGHTNESS = 0.094318114 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 28.1%
+[DIAG] Sample 19: center[64,64] raw=(0.08220081, 0.06734687, 0.04693295, w=2.0) filmAccum=(1.2856604, 1.2711589, 1.4116279) avg=(0.06766634, 0.0669031, 0.074296206)
+GLOBAL INSTRUMENTATION [Sample 19]: Average Screen Brightness = 0.015111407 | PEAK BRIGHTNESS = 0.09324953 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 29.7%
+[DIAG] Sample 20: center[64,64] raw=(0.08384379, 0.06760358, 0.0611357, w=2.0) filmAccum=(1.3695042, 1.3387625, 1.4727635) avg=(0.06847521, 0.066938125, 0.07363818)
+GLOBAL INSTRUMENTATION [Sample 20]: Average Screen Brightness = 0.0151108205 | PEAK BRIGHTNESS = 0.09362332 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 31.2%
+[DIAG] Sample 21: center[64,64] raw=(0.07889217, 0.065950714, 0.083266005, w=2.0) filmAccum=(1.4483964, 1.4047133, 1.5560296) avg=(0.06897126, 0.06689111, 0.07409664)
+GLOBAL INSTRUMENTATION [Sample 21]: Average Screen Brightness = 0.015113072 | PEAK BRIGHTNESS = 0.09355522 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 32.8%
+[DIAG] Sample 22: center[64,64] raw=(0.08354639, 0.06771214, 0.05428267, w=2.0) filmAccum=(1.5319428, 1.4724255, 1.6103122) avg=(0.06963377, 0.06692843, 0.07319601)
+GLOBAL INSTRUMENTATION [Sample 22]: Average Screen Brightness = 0.015110493 | PEAK BRIGHTNESS = 0.0936234 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 34.4%
+[DIAG] Sample 23: center[64,64] raw=(0.078452446, 0.06921699, 0.028143266, w=2.0) filmAccum=(1.6103953, 1.5416424, 1.6384555) avg=(0.07001719, 0.067027934, 0.0712372)
+GLOBAL INSTRUMENTATION [Sample 23]: Average Screen Brightness = 0.015108566 | PEAK BRIGHTNESS = 0.09255198 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 35.9%
+[DIAG] Sample 24: center[64,64] raw=(0.053110417, 0.069104575, 0.044224434, w=2.0) filmAccum=(1.6635057, 1.610747, 1.6826799) avg=(0.06931274, 0.06711446, 0.07011166)
+GLOBAL INSTRUMENTATION [Sample 24]: Average Screen Brightness = 0.01510705 | PEAK BRIGHTNESS = 0.092387 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 37.5%
+[DIAG] Sample 25: center[64,64] raw=(0.053386446, 0.06764423, 0.06033522, w=2.0) filmAccum=(1.7168921, 1.6783912, 1.743015) avg=(0.06867568, 0.06713565, 0.0697206)
+GLOBAL INSTRUMENTATION [Sample 25]: Average Screen Brightness = 0.0151088415 | PEAK BRIGHTNESS = 0.0928179 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 39.1%
+[DIAG] Sample 26: center[64,64] raw=(0.06485466, 0.06965958, 0.013550203, w=2.0) filmAccum=(1.7817467, 1.7480508, 1.7565652) avg=(0.06852872, 0.06723272, 0.0675602)
+GLOBAL INSTRUMENTATION [Sample 26]: Average Screen Brightness = 0.015111864 | PEAK BRIGHTNESS = 0.092291616 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 40.6%
+[DIAG] Sample 27: center[64,64] raw=(0.078947864, 0.06696379, 0.08985697, w=2.0) filmAccum=(1.8606946, 1.8150146, 1.8464222) avg=(0.068914615, 0.06722277, 0.06838601)
+GLOBAL INSTRUMENTATION [Sample 27]: Average Screen Brightness = 0.015109636 | PEAK BRIGHTNESS = 0.09261033 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 42.2%
+[DIAG] Sample 28: center[64,64] raw=(0.053120498, 0.06821663, 0.053085238, w=2.0) filmAccum=(1.9138151, 1.8832313, 1.8995074) avg=(0.06835054, 0.06725826, 0.06783955)
+GLOBAL INSTRUMENTATION [Sample 28]: Average Screen Brightness = 0.015108426 | PEAK BRIGHTNESS = 0.092796616 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 43.8%
+[DIAG] Sample 29: center[64,64] raw=(0.071139246, 0.06560639, 0.10432685, w=2.0) filmAccum=(1.9849544, 1.9488376, 2.0038342) avg=(0.0684467, 0.0672013, 0.069097735)
+GLOBAL INSTRUMENTATION [Sample 29]: Average Screen Brightness = 0.015106622 | PEAK BRIGHTNESS = 0.09232664 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 45.3%
+[DIAG] Sample 30: center[64,64] raw=(0.054607213, 0.066105, 0.08604353, w=2.0) filmAccum=(2.0395615, 2.0149426, 2.0898778) avg=(0.067985386, 0.06716476, 0.06966259)
+GLOBAL INSTRUMENTATION [Sample 30]: Average Screen Brightness = 0.0151091805 | PEAK BRIGHTNESS = 0.09209496 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 46.9%
+[DIAG] Sample 31: center[64,64] raw=(0.07453064, 0.066544786, 0.10072444, w=2.0) filmAccum=(2.114092, 2.0814874, 2.1906023) avg=(0.06819652, 0.06714476, 0.07066459)
+GLOBAL INSTRUMENTATION [Sample 31]: Average Screen Brightness = 0.015107252 | PEAK BRIGHTNESS = 0.09208224 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 48.4%
+[DIAG] Sample 32: center[64,64] raw=(0.08289881, 0.066830166, 0.05990253, w=2.0) filmAccum=(2.196991, 2.1483176, 2.2505047) avg=(0.06865597, 0.067134924, 0.07032827)
+GLOBAL INSTRUMENTATION [Sample 32]: Average Screen Brightness = 0.0151042435 | PEAK BRIGHTNESS = 0.09236828 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 50.0%
+[DIAG] Sample 33: center[64,64] raw=(0.07458957, 0.06639884, 0.09999113, w=2.0) filmAccum=(2.2715805, 2.2147164, 2.3504958) avg=(0.06883577, 0.06711262, 0.07122715)
+GLOBAL INSTRUMENTATION [Sample 33]: Average Screen Brightness = 0.015103826 | PEAK BRIGHTNESS = 0.092744954 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 51.6%
+[DIAG] Sample 34: center[64,64] raw=(0.061345503, 0.06430291, 0.12291947, w=2.0) filmAccum=(2.332926, 2.2790194, 2.4734154) avg=(0.068615474, 0.06702998, 0.07274751)
+GLOBAL INSTRUMENTATION [Sample 34]: Average Screen Brightness = 0.01510499 | PEAK BRIGHTNESS = 0.09289697 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 53.1%
+[DIAG] Sample 35: center[64,64] raw=(0.0813875, 0.06909223, 0.035312943, w=2.0) filmAccum=(2.4143136, 2.3481116, 2.5087283) avg=(0.06898039, 0.0670889, 0.07167795)
+GLOBAL INSTRUMENTATION [Sample 35]: Average Screen Brightness = 0.015105059 | PEAK BRIGHTNESS = 0.09321765 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 54.7%
+[DIAG] Sample 36: center[64,64] raw=(0.06854086, 0.06598019, 0.11354235, w=2.0) filmAccum=(2.4828544, 2.4140918, 2.6222706) avg=(0.06896818, 0.06705811, 0.07284085)
+GLOBAL INSTRUMENTATION [Sample 36]: Average Screen Brightness = 0.015103962 | PEAK BRIGHTNESS = 0.09354446 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 56.2%
+[DIAG] Sample 37: center[64,64] raw=(0.06650109, 0.06548725, 0.11638294, w=2.0) filmAccum=(2.5493555, 2.479579, 2.7386534) avg=(0.0689015, 0.06701565, 0.07401766)
+GLOBAL INSTRUMENTATION [Sample 37]: Average Screen Brightness = 0.015104267 | PEAK BRIGHTNESS = 0.0933517 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 57.8%
+[DIAG] Sample 38: center[64,64] raw=(0.05411958, 0.06554134, 0.085044265, w=2.0) filmAccum=(2.603475, 2.5451202, 2.8236976) avg=(0.0685125, 0.066976845, 0.07430783)
+GLOBAL INSTRUMENTATION [Sample 38]: Average Screen Brightness = 0.01510367 | PEAK BRIGHTNESS = 0.09312301 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 59.4%
+[DIAG] Sample 39: center[64,64] raw=(0.055955302, 0.07020812, 0.023413401, w=2.0) filmAccum=(2.6594305, 2.6153283, 2.847111) avg=(0.06819052, 0.0670597, 0.073002845)
+GLOBAL INSTRUMENTATION [Sample 39]: Average Screen Brightness = 0.015103877 | PEAK BRIGHTNESS = 0.092324875 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 60.9%
+[DIAG] Sample 40: center[64,64] raw=(0.07601672, 0.06651361, 0.097142234, w=2.0) filmAccum=(2.7354472, 2.6818419, 2.9442532) avg=(0.06838618, 0.067046046, 0.07360633)
+GLOBAL INSTRUMENTATION [Sample 40]: Average Screen Brightness = 0.015106342 | PEAK BRIGHTNESS = 0.09262708 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 62.5%
+[DIAG] Sample 41: center[64,64] raw=(0.06345311, 0.064462185, 0.11908482, w=2.0) filmAccum=(2.7989004, 2.746304, 3.063338) avg=(0.06826586, 0.06698302, 0.07471556)
+GLOBAL INSTRUMENTATION [Sample 41]: Average Screen Brightness = 0.015107278 | PEAK BRIGHTNESS = 0.09192594 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 64.1%
+[DIAG] Sample 42: center[64,64] raw=(0.08161709, 0.06657571, 0.070920385, w=2.0) filmAccum=(2.8805175, 2.8128798, 3.1342585) avg=(0.06858375, 0.06697333, 0.0746252)
+GLOBAL INSTRUMENTATION [Sample 42]: Average Screen Brightness = 0.015108403 | PEAK BRIGHTNESS = 0.092201054 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 65.6%
+[DIAG] Sample 43: center[64,64] raw=(0.06697034, 0.06548855, 0.11526987, w=2.0) filmAccum=(2.9474878, 2.8783684, 3.2495284) avg=(0.06854623, 0.0669388, 0.07557043)
+GLOBAL INSTRUMENTATION [Sample 43]: Average Screen Brightness = 0.01510659 | PEAK BRIGHTNESS = 0.09247319 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 67.2%
+[DIAG] Sample 44: center[64,64] raw=(0.08242719, 0.06830426, 0.042667866, w=2.0) filmAccum=(3.029915, 2.9466727, 3.2921963) avg=(0.06886171, 0.066969834, 0.07482264)
+GLOBAL INSTRUMENTATION [Sample 44]: Average Screen Brightness = 0.015105673 | PEAK BRIGHTNESS = 0.09220177 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 68.8%
+[DIAG] Sample 45: center[64,64] raw=(0.068167776, 0.06976745, 0.015303488, w=2.0) filmAccum=(3.0980828, 3.0164402, 3.3074996) avg=(0.068846285, 0.067032, 0.07349999)
+GLOBAL INSTRUMENTATION [Sample 45]: Average Screen Brightness = 0.015105218 | PEAK BRIGHTNESS = 0.09168502 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 70.3%
+[DIAG] Sample 46: center[64,64] raw=(0.06181544, 0.0642888, 0.12253627, w=2.0) filmAccum=(3.1598983, 3.080729, 3.4300358) avg=(0.068693444, 0.06697237, 0.074566)
+GLOBAL INSTRUMENTATION [Sample 46]: Average Screen Brightness = 0.015104764 | PEAK BRIGHTNESS = 0.09197544 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 71.9%
+[DIAG] Sample 47: center[64,64] raw=(0.054510836, 0.06625414, 0.08357725, w=2.0) filmAccum=(3.214409, 3.1469831, 3.513613) avg=(0.06839168, 0.06695709, 0.074757725)
+GLOBAL INSTRUMENTATION [Sample 47]: Average Screen Brightness = 0.015103829 | PEAK BRIGHTNESS = 0.09156195 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 73.4%
+[DIAG] Sample 48: center[64,64] raw=(0.06160139, 0.06987538, 0.014237802, w=2.0) filmAccum=(3.2760105, 3.2168586, 3.5278509) avg=(0.06825022, 0.06701789, 0.07349689)
+GLOBAL INSTRUMENTATION [Sample 48]: Average Screen Brightness = 0.015101024 | PEAK BRIGHTNESS = 0.09137782 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 75.0%
+[DIAG] Sample 49: center[64,64] raw=(0.07019385, 0.06936948, 0.017378315, w=2.0) filmAccum=(3.3462043, 3.2862282, 3.5452292) avg=(0.06828988, 0.06706588, 0.07235162)
+GLOBAL INSTRUMENTATION [Sample 49]: Average Screen Brightness = 0.015098577 | PEAK BRIGHTNESS = 0.09077603 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 76.6%
+[DIAG] Sample 50: center[64,64] raw=(0.059122406, 0.06450467, 0.11555868, w=2.0) filmAccum=(3.4053266, 3.3507328, 3.6607878) avg=(0.06810653, 0.06701466, 0.07321575)
+GLOBAL INSTRUMENTATION [Sample 50]: Average Screen Brightness = 0.015099296 | PEAK BRIGHTNESS = 0.09033873 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 78.1%
+[DIAG] Sample 51: center[64,64] raw=(0.07653144, 0.06952201, 0.024605514, w=2.0) filmAccum=(3.481858, 3.4202547, 3.6853933) avg=(0.06827173, 0.067063816, 0.072262615)
+GLOBAL INSTRUMENTATION [Sample 51]: Average Screen Brightness = 0.015098131 | PEAK BRIGHTNESS = 0.09050908 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 79.7%
+[DIAG] Sample 52: center[64,64] raw=(0.083226256, 0.067367084, 0.05541815, w=2.0) filmAccum=(3.5650842, 3.4876218, 3.7408116) avg=(0.06855931, 0.06706965, 0.071938686)
+GLOBAL INSTRUMENTATION [Sample 52]: Average Screen Brightness = 0.01509822 | PEAK BRIGHTNESS = 0.09007156 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 81.2%
+[DIAG] Sample 53: center[64,64] raw=(0.070497304, 0.06990345, 0.017296946, w=2.0) filmAccum=(3.6355815, 3.5575252, 3.7581086) avg=(0.06859588, 0.067123115, 0.07090771)
+GLOBAL INSTRUMENTATION [Sample 53]: Average Screen Brightness = 0.015097163 | PEAK BRIGHTNESS = 0.090186246 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 82.8%
+[DIAG] Sample 54: center[64,64] raw=(0.082924195, 0.06784954, 0.04787121, w=2.0) filmAccum=(3.7185056, 3.6253748, 3.8059797) avg=(0.06886122, 0.06713657, 0.07048111)
+GLOBAL INSTRUMENTATION [Sample 54]: Average Screen Brightness = 0.015098375 | PEAK BRIGHTNESS = 0.090029694 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 84.4%
+[DIAG] Sample 55: center[64,64] raw=(0.057201087, 0.06502273, 0.10461361, w=2.0) filmAccum=(3.7757068, 3.6903975, 3.9105933) avg=(0.06864922, 0.06709813, 0.071101695)
+GLOBAL INSTRUMENTATION [Sample 55]: Average Screen Brightness = 0.01509816 | PEAK BRIGHTNESS = 0.08999067 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 85.9%
+[DIAG] Sample 56: center[64,64] raw=(0.08309033, 0.06698567, 0.06013318, w=2.0) filmAccum=(3.858797, 3.757383, 3.9707265) avg=(0.06890709, 0.06709613, 0.07090583)
+GLOBAL INSTRUMENTATION [Sample 56]: Average Screen Brightness = 0.015099063 | PEAK BRIGHTNESS = 0.090261675 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 87.5%
+[DIAG] Sample 57: center[64,64] raw=(0.05559246, 0.06596958, 0.09271349, w=2.0) filmAccum=(3.9143896, 3.8233526, 4.06344) avg=(0.0686735, 0.06707636, 0.07128842)
+GLOBAL INSTRUMENTATION [Sample 57]: Average Screen Brightness = 0.01509958 | PEAK BRIGHTNESS = 0.08984875 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 89.1%
+[DIAG] Sample 58: center[64,64] raw=(0.056762964, 0.06957633, 0.01978705, w=2.0) filmAccum=(3.9711525, 3.8929288, 4.0832267) avg=(0.068468146, 0.067119464, 0.07040046)
+GLOBAL INSTRUMENTATION [Sample 58]: Average Screen Brightness = 0.015098526 | PEAK BRIGHTNESS = 0.09009713 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 90.6%
+[DIAG] Sample 59: center[64,64] raw=(0.0800596, 0.06633225, 0.07965584, w=2.0) filmAccum=(4.0512123, 3.9592612, 4.1628823) avg=(0.06866462, 0.06710612, 0.070557326)
+GLOBAL INSTRUMENTATION [Sample 59]: Average Screen Brightness = 0.015097513 | PEAK BRIGHTNESS = 0.09001645 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 92.2%
+[DIAG] Sample 60: center[64,64] raw=(0.062016018, 0.06396514, 0.12141137, w=2.0) filmAccum=(4.1132283, 4.0232263, 4.2842937) avg=(0.068553805, 0.06705377, 0.0714049)
+GLOBAL INSTRUMENTATION [Sample 60]: Average Screen Brightness = 0.0150970835 | PEAK BRIGHTNESS = 0.09020648 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 93.8%
+[DIAG] Sample 61: center[64,64] raw=(0.081150785, 0.06895861, 0.034899194, w=2.0) filmAccum=(4.1943793, 4.092185, 4.319193) avg=(0.06876032, 0.067085, 0.07080644)
+GLOBAL INSTRUMENTATION [Sample 61]: Average Screen Brightness = 0.015097059 | PEAK BRIGHTNESS = 0.089978695 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 95.3%
+[DIAG] Sample 62: center[64,64] raw=(0.053198796, 0.06716257, 0.06188144, w=2.0) filmAccum=(4.247578, 4.1593475, 4.3810744) avg=(0.068509325, 0.06708625, 0.07066249)
+GLOBAL INSTRUMENTATION [Sample 62]: Average Screen Brightness = 0.015097969 | PEAK BRIGHTNESS = 0.089567505 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 96.9%
+[DIAG] Sample 63: center[64,64] raw=(0.054602783, 0.07023865, 0.028971266, w=2.0) filmAccum=(4.302181, 4.229586, 4.4100456) avg=(0.06828859, 0.06713629, 0.07000072)
+GLOBAL INSTRUMENTATION [Sample 63]: Average Screen Brightness = 0.015098483 | PEAK BRIGHTNESS = 0.08947158 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 98.4%
+[DIAG] Sample 64: center[64,64] raw=(0.07986401, 0.06596254, 0.0777661, w=2.0) filmAccum=(4.382045, 4.2955484, 4.4878116) avg=(0.06846945, 0.067117944, 0.070122056)
+GLOBAL INSTRUMENTATION [Sample 64]: Average Screen Brightness = 0.0151000805 | PEAK BRIGHTNESS = 0.089180626 | Pixels(Hot/Mid/Dark) = 0/0/16384
+Render Progress: 100.0%
+Finished Render. Output saved to tmp/parity_micro/mac_scaled_normal_micro_inverse_transpose_64spp.exr
+[Memory Tracker] - DEALLOCATED: WavefrontIntegrator
+[Memory Tracker] - DEALLOCATED: IASDescriptorBuffer

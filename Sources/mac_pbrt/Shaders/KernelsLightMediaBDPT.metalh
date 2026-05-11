@@ -38,19 +38,25 @@ inline float light_context_importance(float3 p,
 
     float3 pc = light.position;
     float boundsRadius = 0.0f;
+    float boundsDistanceClamp = 0.0f;
 
     bool triangleBackedAreaLight = (light.type == 6 && light.texIndex >= 0 && emissiveTriangleCount > 0u);
     if (triangleBackedAreaLight) {
         pc = light.direction; // centroid proxy
         boundsRadius = sqrt(max(0.0f, light.coneAngles.x) * M_1_PI_F);
+        boundsDistanceClamp = max(0.0f, light.position.z);
     } else if (light.type == 6) {
         boundsRadius = sqrt(max(0.0f, light.coneAngles.x) * M_1_PI_F);
+        boundsDistanceClamp = boundsRadius * 1.7320508075688772f;
     } else if (light.type == 3 || light.type == 5) {
         boundsRadius = 0.01f;
+        boundsDistanceClamp = boundsRadius * 1.7320508075688772f;
     }
 
     float distSq = max(distance_squared(p, pc), 1e-6f);
-    distSq = max(distSq, boundsRadius * boundsRadius);
+    // Match PBRT v4 LightBounds::Importance(): d2 is clamped by half the
+    // bounds diagonal length directly, not by the squared half diagonal.
+    distSq = max(distSq, boundsDistanceClamp);
 
     float3 wi = normalize(p - pc);
     
@@ -1427,12 +1433,101 @@ inline bool pbrt_sample_spherical_triangle(float3 p0,
     float b1 = clamp(dot(s, s1) * invDivisor, 0.0f, 1.0f);
     float b2 = clamp(dot(w, cross(s, e1)) * invDivisor, 0.0f, 1.0f);
     if (b1 + b2 > 1.0f) {
-        float invSum = 1.0f / max(b1 + b2, 1e-8f);
-        b1 *= invSum;
-        b2 *= invSum;
+        b1 /= max(b1 + b2, 1e-8f);
+        b2 /= max(b1 + b2, 1e-8f);
     }
     bary = float3(1.0f - b1 - b2, b1, b2);
     return true;
+}
+
+inline float2 pbrt_invert_spherical_triangle_sample(float3 p0,
+                                                     float3 p1,
+                                                     float3 p2,
+                                                     float3 refP,
+                                                     float3 w) {
+    float3 a = p0 - refP;
+    float3 b = p1 - refP;
+    float3 c = p2 - refP;
+    if (dot(a, a) <= 1e-20f || dot(b, b) <= 1e-20f || dot(c, c) <= 1e-20f) {
+        return float2(0.5f);
+    }
+    a = normalize(a);
+    b = normalize(b);
+    c = normalize(c);
+
+    float3 nAB = cross(a, b);
+    float3 nBC = cross(b, c);
+    float3 nCA = cross(c, a);
+    if (dot(nAB, nAB) <= 1e-20f || dot(nBC, nBC) <= 1e-20f || dot(nCA, nCA) <= 1e-20f) {
+        return float2(0.5f);
+    }
+    nAB = normalize(nAB);
+    nBC = normalize(nBC);
+    nCA = normalize(nCA);
+
+    float alpha = pbrt_angle_between(nAB, -nCA);
+    float beta = pbrt_angle_between(nBC, -nAB);
+    float gamma = pbrt_angle_between(nCA, -nBC);
+    float sphericalArea = alpha + beta + gamma - M_PI_F;
+    if (!(sphericalArea > 0.0f)) return float2(0.5f);
+
+    float3 cp = cross(cross(b, w), cross(c, a));
+    if (dot(cp, cp) <= 1e-20f) return float2(0.5f);
+    cp = normalize(cp);
+    if (dot(cp, a + c) < 0.0f) cp = -cp;
+
+    float u0 = 0.0f;
+    if (dot(a, cp) <= 0.99999847691f) {
+        float3 nCPB = cross(cp, b);
+        float3 nACP = cross(a, cp);
+        if (dot(nCPB, nCPB) <= 1e-20f || dot(nACP, nACP) <= 1e-20f) {
+            return float2(0.5f);
+        }
+        nCPB = normalize(nCPB);
+        nACP = normalize(nACP);
+        float Ap = alpha + pbrt_angle_between(nAB, nCPB) + pbrt_angle_between(nACP, -nCPB) - M_PI_F;
+        u0 = Ap / sphericalArea;
+    }
+
+    float denom = 1.0f - dot(cp, b);
+    float u1 = (abs(denom) > 1e-8f) ? ((1.0f - dot(w, b)) / denom) : 0.5f;
+    return clamp(float2(u0, u1), float2(0.0f), float2(1.0f));
+}
+
+inline float emissive_triangle_shape_pdf_from_context(GPU_EmissiveTriangle tri,
+                                                      float3 refP,
+                                                      float3 refN,
+                                                      float3 wi,
+                                                      float dist) {
+    if (tri.area <= 1e-8f || dist <= 1e-6f) return 0.0f;
+    float3 nLight = emissive_triangle_normal(tri);
+    float cosThetaLight = abs(dot(nLight, -wi));
+    if (cosThetaLight <= 1e-8f) return 0.0f;
+
+    float3 d0 = tri.p0 - refP;
+    float3 d1 = tri.p1 - refP;
+    float3 d2 = tri.p2 - refP;
+    float solidAngle = (dot(d0, d0) > 1e-20f && dot(d1, d1) > 1e-20f && dot(d2, d2) > 1e-20f)
+        ? pbrt_spherical_triangle_area(normalize(d0), normalize(d1), normalize(d2))
+        : 0.0f;
+    if (solidAngle < 3e-4f || solidAngle > 6.22f) {
+        return max(0.0f, dist * dist / max(cosThetaLight * tri.area, 1e-8f));
+    }
+
+    float pdf = 1.0f / max(solidAngle, 1e-8f);
+    if (dot(refN, refN) > 1e-8f) {
+        float3 wi0 = normalize(tri.p0 - refP);
+        float3 wi1 = normalize(tri.p1 - refP);
+        float3 wi2 = normalize(tri.p2 - refP);
+        float3 ns = normalize(refN);
+        float4 warpWeights = float4(max(0.01f, abs(dot(ns, wi1))),
+                                    max(0.01f, abs(dot(ns, wi1))),
+                                    max(0.01f, abs(dot(ns, wi0))),
+                                    max(0.01f, abs(dot(ns, wi2))));
+        float2 u = pbrt_invert_spherical_triangle_sample(tri.p0, tri.p1, tri.p2, refP, wi);
+        pdf *= pbrt_bilinear_pdf(u, warpWeights);
+    }
+    return max(0.0f, pdf);
 }
 
 inline void sample_emissive_triangle_for_light_area(thread RNG* rng,
@@ -1603,6 +1698,29 @@ inline void sample_emissive_triangle_for_light_area_with_metadata(thread RNG* rn
         p_light = max(0.0f, pA * dist * dist / max(cosThetaLight, 1e-8f));
     }
     Li = tri.emission;
+}
+
+inline void sample_emissive_triangle_for_light_area(thread RNG* rng,
+                                                    float3 hitP,
+                                                    float3 hitN,
+                                                    device GPU_EmissiveTriangle *emissiveTriangles,
+                                                    uint emissiveTriangleCount,
+                                                    uint start,
+                                                    uint end,
+                                                    float uPick,
+                                                    float2 uArea,
+                                                    thread float3& L,
+                                                    thread float3& Li,
+                                                    thread float& dist,
+                                                    thread float& p_light,
+                                                    thread float3& pLightOut,
+                                                    thread float3& nLightOut) {
+    float blackbodyTemperature;
+    float blackbodyScale;
+    sample_emissive_triangle_for_light_area_with_metadata(rng, hitP, hitN, emissiveTriangles,
+                                                          emissiveTriangleCount, start, end, uPick, uArea,
+                                                          L, Li, dist, p_light, pLightOut, nLightOut,
+                                                          blackbodyTemperature, blackbodyScale);
 }
 
 inline bool sample_emissive_triangle_index_for_light(device float *emissiveTriangleCDF,
@@ -1961,8 +2079,12 @@ inline float3 spawn_surface_ray_origin(float3 p, float3 geomN, float3 shadingN, 
         ng = float3(0.0f, 1.0f, 0.0f);
     }
     float side = (dot(w, ng) >= 0.0f) ? 1.0f : -1.0f;
-    float max_coord = max(max(abs(p.x), abs(p.y)), abs(p.z));
-    float epsilon = max(max_coord * 1e-5f, 5e-5f);
+    // PBRT offsets by Dot(Abs(n), pError) where triangle pError is gamma(7)
+    // times the barycentric position magnitude. We do not carry pError through
+    // the GPU pipeline yet, so estimate it from the world-space hit position.
+    constexpr float gamma7 = (7.0f * FLT_EPSILON) / (1.0f - 7.0f * FLT_EPSILON);
+    float epsilon = dot(abs(ng), abs(p)) * gamma7;
+    epsilon = max(epsilon, 5.0e-5f);
     return p + ng * (epsilon * side);
 }
 
@@ -2397,7 +2519,6 @@ inline float4 bdpt_connection_medium_transmittance(float3 origin,
                                                    device const float *majorantGridData,
                                                    array<texture3d<float>, 8> mediumTextures,
                                                    thread RNG *rng) {
-    (void)majorantGridData;
     if (mediumIndex < 0 || uint(mediumIndex) >= mediumSlotCount || distance <= 1e-6f) {
         return float4(1.0f);
     }
@@ -2415,28 +2536,116 @@ inline float4 bdpt_connection_medium_transmittance(float3 origin,
     float sigma_t_rgb_max = max(max(sigma_t.x, sigma_t.y), sigma_t.z);
     float sigma_t_sample_maj = max(0.0f, sigma_t_spectral[0]);
     float majorantSpectralScale = (sigma_t_rgb_max > 1e-8f) ? (sigma_t_sample_maj / sigma_t_rgb_max) : 0.0f;
-    float majorant = max(0.0f, medium.maxDensity * majorantSpectralScale);
+    float majorant = max(0.0f, medium.maxDensity * sigma_t_sample_maj);
     if (medium.type == 2) {
         majorant = max(0.0f, medium.maxDensity);
+        majorantSpectralScale = 1.0f;
     }
     if (!(majorant > 1e-8f) || !isfinite(majorant)) {
         return float4(1.0f);
     }
 
-    float4 Tr = float4(1.0f);
-    float t = 0.0f;
-    for (uint i = 0; i < 256; i++) {
-        t += -log(max(1e-8f, 1.0f - rand_float(rng))) / majorant;
-        if (t >= distance) break;
+    float3 oMed = (medium.worldToMedium * float4(origin, 1.0f)).xyz;
+    float3 dMed = (medium.worldToMedium * float4(direction, 0.0f)).xyz;
+    float tMin = 0.0f;
+    float tMaxClip = distance;
+    for (int ax = 0; ax < 3; ++ax) {
+        if (abs(dMed[ax]) > 1e-12f) {
+            float invD = 1.0f / dMed[ax];
+            float t0 = (0.0f - oMed[ax]) * invD;
+            float t1 = (1.0f - oMed[ax]) * invD;
+            if (t0 > t1) {
+                float tmp = t0; t0 = t1; t1 = tmp;
+            }
+            tMin = max(tMin, t0);
+            tMaxClip = min(tMaxClip, t1);
+        } else if (oMed[ax] < 0.0f || oMed[ax] > 1.0f) {
+            return float4(1.0f);
+        }
+    }
+    tMaxClip = min(tMaxClip, distance);
+    if (tMin >= tMaxClip) {
+        return float4(1.0f);
+    }
 
-        float3 pWorld = origin + direction * t;
-        float3 uvw = (medium.worldToMedium * float4(pWorld, 1.0f)).xyz;
-        float4 sigma_a_local = sample_medium_sigma_a_spectral(medium, uvw, lambda, rgb2specData, mediumTextures);
-        float4 sigma_s_local = sample_medium_sigma_s_spectral(medium, uvw, lambda, rgb2specData, mediumTextures);
-        float4 sigma_t_local = max(float4(0.0f), sigma_a_local + sigma_s_local);
-        Tr *= max(float4(0.0f), 1.0f - sigma_t_local / majorant);
-        if (all(Tr < float4(1e-6f))) {
-            return float4(0.0f);
+    float4 Tr = float4(1.0f);
+    int3 mRes = medium.majorantRes;
+    bool hasMajorantGrid = (majorantGridData && medium.majorantGridBufferOffset >= 0 &&
+                            mRes.x > 0 && mRes.y > 0 && mRes.z > 0);
+
+    if (hasMajorantGrid) {
+        int majOffset = medium.majorantGridBufferOffset / 4;
+        float3 fRes = float3(mRes);
+        float3 pEntry = oMed + dMed * tMin;
+        int3 voxel = clamp(int3(pEntry * fRes), int3(0), mRes - 1);
+        int3 step = int3(sign(dMed));
+        float3 tDelta;
+        float3 tNext;
+        for (int ax = 0; ax < 3; ++ax) {
+            if (abs(dMed[ax]) > 1e-12f) {
+                tDelta[ax] = abs(1.0f / (dMed[ax] * fRes[ax]));
+                float boundary = (step[ax] > 0) ? float(voxel[ax] + 1) / fRes[ax]
+                                                 : float(voxel[ax]) / fRes[ax];
+                tNext[ax] = (boundary - oMed[ax]) / dMed[ax];
+            } else {
+                tDelta[ax] = 1e30f;
+                tNext[ax] = 1e30f;
+            }
+        }
+
+        float tSegStart = tMin;
+        for (uint ddaIter = 0; ddaIter < 2048; ++ddaIter) {
+            if (any(voxel < int3(0)) || any(voxel >= mRes)) break;
+            if (all(Tr < float4(1e-6f))) return float4(0.0f);
+
+            float tSegEnd = min(min(tNext.x, min(tNext.y, tNext.z)), tMaxClip);
+            if (tSegEnd > tSegStart) {
+                float localMajorant = majorantGridData[majOffset + voxel.x + mRes.x * (voxel.y + mRes.y * voxel.z)] * majorantSpectralScale;
+                if (medium.type == 2) {
+                    localMajorant = majorantGridData[majOffset + voxel.x + mRes.x * (voxel.y + mRes.y * voxel.z)];
+                }
+                if (localMajorant > 1e-8f && isfinite(localMajorant)) {
+                    float t = tSegStart;
+                    for (uint i = 0; i < 256; ++i) {
+                        t += -log(max(1e-8f, 1.0f - rand_float(rng))) / localMajorant;
+                        if (t >= tSegEnd) break;
+
+                        float3 pWorld = origin + direction * t;
+                        float3 uvw = (medium.worldToMedium * float4(pWorld, 1.0f)).xyz;
+                        float4 sigma_a_local = sample_medium_sigma_a_spectral(medium, uvw, lambda, rgb2specData, mediumTextures);
+                        float4 sigma_s_local = sample_medium_sigma_s_spectral(medium, uvw, lambda, rgb2specData, mediumTextures);
+                        float4 sigma_t_local = max(float4(0.0f), sigma_a_local + sigma_s_local);
+                        Tr *= max(float4(0.0f), 1.0f - sigma_t_local / localMajorant);
+                        if (all(Tr < float4(1e-6f))) return float4(0.0f);
+                    }
+                }
+            }
+
+            tSegStart = tSegEnd;
+            if (tNext.x <= tNext.y && tNext.x <= tNext.z) {
+                voxel.x += step.x; tNext.x += tDelta.x;
+            } else if (tNext.y <= tNext.z) {
+                voxel.y += step.y; tNext.y += tDelta.y;
+            } else {
+                voxel.z += step.z; tNext.z += tDelta.z;
+            }
+            if (tSegStart >= tMaxClip) break;
+        }
+    } else {
+        float t = tMin;
+        for (uint i = 0; i < 1024; i++) {
+            t += -log(max(1e-8f, 1.0f - rand_float(rng))) / majorant;
+            if (t >= tMaxClip) break;
+
+            float3 pWorld = origin + direction * t;
+            float3 uvw = (medium.worldToMedium * float4(pWorld, 1.0f)).xyz;
+            float4 sigma_a_local = sample_medium_sigma_a_spectral(medium, uvw, lambda, rgb2specData, mediumTextures);
+            float4 sigma_s_local = sample_medium_sigma_s_spectral(medium, uvw, lambda, rgb2specData, mediumTextures);
+            float4 sigma_t_local = max(float4(0.0f), sigma_a_local + sigma_s_local);
+            Tr *= max(float4(0.0f), 1.0f - sigma_t_local / majorant);
+            if (all(Tr < float4(1e-6f))) {
+                return float4(0.0f);
+            }
         }
     }
     return Tr;

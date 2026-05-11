@@ -1,0 +1,23 @@
+LookAt 0 -4 1.6  0 0 0.6  0 0 1
+Camera "perspective" "float fov" [32]
+Film "rgb" "integer xresolution" [128] "integer yresolution" [128] "string filename" ["mirror_area_hit_micro.exr"]
+Sampler "zsobol" "integer pixelsamples" [64]
+Integrator "volpath" "integer maxdepth" [4]
+
+WorldBegin
+AttributeBegin
+    Translate 0 0 2.5
+    Rotate 180 1 0 0
+    AreaLightSource "diffuse" "rgb L" [10 8 6]
+    Shape "trianglemesh"
+        "point3 P" [-0.7 -0.7 0  0.7 -0.7 0  0.7 0.7 0  -0.7 0.7 0]
+        "integer indices" [0 1 2  0 2 3]
+AttributeEnd
+
+AttributeBegin
+    Translate 0 0 0.02
+    Material "conductor" "spectrum eta" [400 0.14 700 0.14] "spectrum k" [400 4.0 700 4.0] "float roughness" [0]
+    Shape "trianglemesh"
+        "point3 P" [-1.5 -1.2 0  1.5 -1.2 0  1.5 1.2 0  -1.5 1.2 0]
+        "integer indices" [0 1 2  0 2 3]
+AttributeEnd

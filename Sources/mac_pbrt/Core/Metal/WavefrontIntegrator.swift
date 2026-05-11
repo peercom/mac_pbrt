@@ -2917,13 +2917,9 @@ public class WavefrontIntegrator: Integrator {
 
             // Create instance data buffer
             let gpuInstanceData = gatheredInstances.map { inst -> GPU_InstanceData in
-                let m = inst.transform.m.toSIMD4x4()
-                let c0 = simd_float3(m.columns.0.x, m.columns.0.y, m.columns.0.z)
-                let c1 = simd_float3(m.columns.1.x, m.columns.1.y, m.columns.1.z)
-                let c2 = simd_float3(m.columns.2.x, m.columns.2.y, m.columns.2.z)
-                let c3 = simd_float3(m.columns.3.x, m.columns.3.y, m.columns.3.z)
-                let sub4x3 = simd_float4x3(c0, c1, c2, c3)
-                return GPU_InstanceData(vertexOffset: inst.vertexOffset, indexOffset: inst.indexOffset, materialIndex: inst.materialIndex, insideMediumIndex: inst.insideMediumIndex, outsideMediumIndex: inst.outsideMediumIndex, objectToWorld: sub4x3)
+                let objectToWorld = inst.transform.m.toSIMD4x4().toSIMD4x3()
+                let worldToObject = inst.transform.inverse().m.toSIMD4x4().toSIMD4x3()
+                return GPU_InstanceData(vertexOffset: inst.vertexOffset, indexOffset: inst.indexOffset, materialIndex: inst.materialIndex, insideMediumIndex: inst.insideMediumIndex, outsideMediumIndex: inst.outsideMediumIndex, objectToWorld: objectToWorld, worldToObject: worldToObject)
             }
             let instSize = gpuInstanceData.count * MemoryLayout<GPU_InstanceData>.stride
             self.instanceDataBuffer = context.device.makeBuffer(bytes: gpuInstanceData, length: instSize, options: .storageModeShared)
@@ -2950,6 +2946,8 @@ public class WavefrontIntegrator: Integrator {
             var emissiveEmitterBlackbodyScale: [Float] = []
             var emissiveEmitterRangeStart: [Int32] = []
             var emissiveEmitterRangeEnd: [Int32] = []
+            var emissiveEmitterBoundsMin: [simd_float3] = []
+            var emissiveEmitterBoundsMax: [simd_float3] = []
             var gpuEmissiveTriangles: [GPU_EmissiveTriangle] = []
             gpuEmissiveTriangles.reserveCapacity(1024)
             var emissivePrimitiveToLightIndex = [Int32](repeating: -1, count: allIndices.count / 3)
@@ -2964,6 +2962,10 @@ public class WavefrontIntegrator: Integrator {
 
                 // Skip analytic shapes for emissive triangle sampling
                 if (inst.vertexOffset & 0x8000_0000) != 0 { continue }
+                // PBRT keeps analytic diffuse area lights as one Light. When a
+                // sphere area light has been tessellated for intersection, don't
+                // also register its triangles as a second light sampler entry.
+                if inst.areaLightShapeType == 1 { continue }
 
                 let start = Int(inst.indexOffset)
                 let end = start + Int(inst.indexCount)
@@ -3031,6 +3033,12 @@ public class WavefrontIntegrator: Integrator {
                             emissiveEmitterBlackbodyScale.append(inst.areaLightBlackbodyScale)
                             emissiveEmitterRangeStart.append(-1)
                             emissiveEmitterRangeEnd.append(-1)
+                            emissiveEmitterBoundsMin.append(simd_float3(Float.greatestFiniteMagnitude,
+                                                                         Float.greatestFiniteMagnitude,
+                                                                         Float.greatestFiniteMagnitude))
+                            emissiveEmitterBoundsMax.append(simd_float3(-Float.greatestFiniteMagnitude,
+                                                                         -Float.greatestFiniteMagnitude,
+                                                                         -Float.greatestFiniteMagnitude))
                         }
                         let emissiveIndex = Int32(gpuEmissiveTriangles.count)
                         let twoSidedFlag: Float = inst.areaLightTwoSided ? 1.0 : 0.0
@@ -3045,6 +3053,8 @@ public class WavefrontIntegrator: Integrator {
                         emissiveEmitterTotalPower[slotIndex] += emission * area
                         emissiveEmitterCentroidWeighted[slotIndex] += ((p0 + p1 + p2) * (1.0 / 3.0)) * area
                         emissiveEmitterAvgNormal[slotIndex] += lightNormal * area
+                        emissiveEmitterBoundsMin[slotIndex] = min(emissiveEmitterBoundsMin[slotIndex], min(p0, min(p1, p2)))
+                        emissiveEmitterBoundsMax[slotIndex] = max(emissiveEmitterBoundsMax[slotIndex], max(p0, max(p1, p2)))
                         if globalPrim >= 0 && globalPrim < emissivePrimitiveToLightIndex.count {
                             emissivePrimitiveToLightIndex[globalPrim] = emissiveIndex
                         }
@@ -3381,12 +3391,20 @@ public class WavefrontIntegrator: Integrator {
                     }
                     let start = max(0, emissiveEmitterRangeStart[slot])
                     let end = max(start, emissiveEmitterRangeEnd[slot])
+                    let boundsMin = emissiveEmitterBoundsMin[slot]
+                    let boundsMax = emissiveEmitterBoundsMax[slot]
+                    let validBounds = boundsMin.x.isFinite && boundsMin.y.isFinite && boundsMin.z.isFinite
+                        && boundsMax.x.isFinite && boundsMax.y.isFinite && boundsMax.z.isFinite
+                    let boundsDiagClamp = validBounds
+                        ? max(0.0, length(boundsMax - boundsMin) * 0.5)
+                        : 0.0
                     gpuLights.append(
                         GPU_Light(
                             color: avgEmission,
                             // For synthetic emissive-triangle area lights:
-                            // position.x/y encode triangle index range [start, end).
-                            position: simd_float3(Float(start), Float(end), 0),
+                            // position.x/y encode triangle index range [start, end);
+                            // position.z stores PBRT LightBounds' diagonal-distance clamp.
+                            position: simd_float3(Float(start), Float(end), boundsDiagClamp),
                             // direction stores emitter centroid proxy for contextual PMF.
                             direction: centroid,
                             type: 6,
@@ -3433,46 +3451,6 @@ public class WavefrontIntegrator: Integrator {
                 }
                 @inline(__always) func maxComponent(_ c: simd_float3) -> Float {
                     max(1e-6, max(c.x, max(c.y, c.z)))
-                }
-                @inline(__always) func visibleWavelength(_ u: Float) -> Float {
-                    let uc = min(max(u, 1e-7), 0.9999999)
-                    return 538.0 - 138.888889 * atanh(0.85691062 - 1.82750197 * uc)
-                }
-                @inline(__always) func pbrtVisibleWavelength(_ u: Float) -> Float {
-                    538.0 - 138.888889 * atanh(0.85691062 - 1.82750197 * u)
-                }
-                @inline(__always) func visibleWavelengthPDF(_ lambda: Float) -> Float {
-                    guard lambda >= 360, lambda <= 830 else { return 0 }
-                    let x = 0.0072 * (lambda - 538.0)
-                    let c = cosh(x)
-                    return 0.0039398042 / max(1e-8, c * c)
-                }
-                @inline(__always) func normalizedBlackbody(_ lambdaNm: Float, temperature: Float) -> Float {
-                    let T = max(1.0, temperature)
-                    let c2: Float = 1.4387769e-2
-                    func radiance(_ nm: Float) -> Float {
-                        let lambdaM = nm * 1e-9
-                        let exponent = c2 / max(1e-12, lambdaM * T)
-                        return (1.0 / pow(lambdaM, 5)) / max(1e-20, exp(exponent) - 1.0)
-                    }
-                    let lambdaMaxNm = (2.8977721e-3 / T) * 1e9
-                    return radiance(lambdaNm) / max(radiance(lambdaMaxNm), 1e-20)
-                }
-                @inline(__always) func blackbodyPowerAverage(temperature: Float, scale: Float) -> Float {
-                    // Match pbrt-v4 PowerLightSampler: SampleVisible(0.5) wraps only
-                    // when u > 1. With pbrt's inverse-CDF constants, the u == 1
-                    // lane lands just above 830nm, gets PDF 0, and SafeDiv()
-                    // contributes 0 for that lane.
-                    let us: [Float] = [0.5, 0.75, 1.0, 0.25]
-                    var sum: Float = 0
-                    for u in us {
-                        let lambda = pbrtVisibleWavelength(u)
-                        let pdf = visibleWavelengthPDF(lambda)
-                        if pdf > 0 {
-                            sum += normalizedBlackbody(lambda, temperature: temperature) * scale / pdf
-                        }
-                    }
-                    return max(1e-6, sum * 0.25)
                 }
                 for i in gpuLights.indices {
                     var l = gpuLights[i]
@@ -3540,21 +3518,6 @@ public class WavefrontIntegrator: Integrator {
                 let lightBufSize = gpuLights.count * MemoryLayout<GPU_Light>.stride
                 self.lightBuffer = context.device.makeBuffer(bytes: gpuLights, length: lightBufSize, options: .storageModeShared)
                 MemoryTracker.shared.track("MTLBuffer.lights", bytes: lightBufSize)
-                // DEBUG: verify light data and struct layout
-                print("[STRUCT DEBUG] Swift GPU_Light size=\(MemoryLayout<GPU_Light>.size) stride=\(MemoryLayout<GPU_Light>.stride) alignment=\(MemoryLayout<GPU_Light>.alignment)")
-                print("[STRUCT DEBUG] phi offset=\(MemoryLayout<GPU_Light>.offset(of: \GPU_Light.phi)!) cosTheta_o offset=\(MemoryLayout<GPU_Light>.offset(of: \GPU_Light.cosTheta_o)!) cosTheta_e offset=\(MemoryLayout<GPU_Light>.offset(of: \GPU_Light.cosTheta_e)!)")
-                print("[STRUCT DEBUG] type offset=\(MemoryLayout<GPU_Light>.offset(of: \GPU_Light.type)!) color offset=\(MemoryLayout<GPU_Light>.offset(of: \GPU_Light.color)!) position offset=\(MemoryLayout<GPU_Light>.offset(of: \GPU_Light.position)!) direction offset=\(MemoryLayout<GPU_Light>.offset(of: \GPU_Light.direction)!)")
-                print("[STRUCT DEBUG] envMapSizeIntegral offset=\(MemoryLayout<GPU_Light>.offset(of: \GPU_Light.envMapSizeIntegral)!) twoSided offset=\(MemoryLayout<GPU_Light>.offset(of: \GPU_Light.twoSided)!)")
-                // Also dump raw bytes at phi offset to verify
-                if let phiOffset = MemoryLayout<GPU_Light>.offset(of: \GPU_Light.phi) {
-                    gpuLights.withUnsafeBytes { rawBuf in
-                        let phiFromRaw = rawBuf.load(fromByteOffset: phiOffset, as: Float.self)
-                        print("[STRUCT DEBUG] phi from raw bytes at offset \(phiOffset): \(phiFromRaw)")
-                    }
-                }
-                for (i, l) in gpuLights.enumerated() {
-                    print("[LIGHT VERIFY] light[\(i)]: type=\(l.type) phi=\(l.phi) cosTheta_o=\(l.cosTheta_o) cosTheta_e=\(l.cosTheta_e) color=\(l.color) pos=\(l.position) dir=\(l.direction)")
-                }
                 let sumW: Float = weights.reduce(0, +)
                 let rawLightPower = weights
                 if sumW <= 0 {

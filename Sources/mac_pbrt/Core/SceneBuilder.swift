@@ -505,6 +505,84 @@ public class SceneBuilder {
                                     mediumToWorld: mediumToWorld, worldToMedium: worldToMedium, scale: scale)
             namedMedia[name] = medium
             print("Registered Grid Medium: '\(name)' \(nx)x\(ny)x\(nz), scale=\(scale), maxDensity=\(medium.maxDensity)")
+        } else if type == "cloud" {
+            let sigma_a = (params["sigma_a"] as? Spectrumf) ?? Spectrumf(constant: 1.0)
+            let sigma_s = (params["sigma_s"] as? Spectrumf) ?? Spectrumf(constant: 1.0)
+            let g = (params["g"] as? Float) ?? 0.0
+            let densityScale = (params["density"] as? Float) ?? 1.0
+            let wispiness = (params["wispiness"] as? Float) ?? 1.0
+            let frequency = (params["frequency"] as? Float) ?? 5.0
+            let p0: Point3f = (params["p0"] as? Point3f) ?? Point3f(0, 0, 0)
+            let p1: Point3f = (params["p1"] as? Point3f) ?? Point3f(1, 1, 1)
+            let baseRes = max(16, min(256, (params["resolution"] as? Int) ?? 128))
+            let nx = max(1, Int(ceil(abs(p1.x - p0.x) * Float(baseRes))))
+            let ny = max(1, Int(ceil(abs(p1.y - p0.y) * Float(baseRes))))
+            let nz = max(1, Int(ceil(abs(p1.z - p0.z) * Float(baseRes))))
+
+            @inline(__always)
+            func cloudDNoise(_ p: Point3f) -> Vector3f {
+                let delta: Float = 0.01
+                let n = perlinNoise(p)
+                return Vector3f((perlinNoise(Point3f(p.x + delta, p.y, p.z)) - n) / delta,
+                                (perlinNoise(Point3f(p.x, p.y + delta, p.z)) - n) / delta,
+                                (perlinNoise(Point3f(p.x, p.y, p.z + delta)) - n) / delta)
+            }
+
+            @inline(__always)
+            func cloudDensity(_ p: Point3f) -> Float {
+                var pp = Point3f(p.x * frequency, p.y * frequency, p.z * frequency)
+                if wispiness > 0 {
+                    var vomega: Float = 0.05 * wispiness
+                    var vlambda: Float = 10
+                    for _ in 0..<2 {
+                        let dn = cloudDNoise(Point3f(pp.x * vlambda, pp.y * vlambda, pp.z * vlambda))
+                        pp = Point3f(pp.x + vomega * dn.x,
+                                     pp.y + vomega * dn.y,
+                                     pp.z + vomega * dn.z)
+                        vomega *= 0.5
+                        vlambda *= 1.99
+                    }
+                }
+
+                var d: Float = 0
+                var omega: Float = 0.5
+                var lambda: Float = 1
+                for _ in 0..<5 {
+                    d += omega * perlinNoise(pp.x * lambda, pp.y * lambda, pp.z * lambda)
+                    omega *= 0.5
+                    lambda *= 1.99
+                }
+
+                d = min(max((1 - p.y) * 4.5 * densityScale * d, 0), 1)
+                d += 2 * max(0, 0.5 - p.y)
+                return min(max(d, 0), 1)
+            }
+
+            var density = [Float](repeating: 0, count: nx * ny * nz)
+            for z in 0..<nz {
+                let fz = (Float(z) + 0.5) / Float(nz)
+                for y in 0..<ny {
+                    let fy = (Float(y) + 0.5) / Float(ny)
+                    for x in 0..<nx {
+                        let fx = (Float(x) + 0.5) / Float(nx)
+                        let p = Point3f(p0.x + (p1.x - p0.x) * fx,
+                                        p0.y + (p1.y - p0.y) * fy,
+                                        p0.z + (p1.z - p0.z) * fz)
+                        density[x + nx * (y + ny * z)] = cloudDensity(p)
+                    }
+                }
+            }
+
+            let ctm = state.graphicsState.currentTransform
+            let localToWorld = ctm * Transform.translate(Vector3f(p0.x, p0.y, p0.z))
+                                    * Transform.scale(p1.x - p0.x, p1.y - p0.y, p1.z - p0.z)
+            let medium = GridMedium(sigma_a: sigma_a, sigma_s: sigma_s, g: g,
+                                    densityGrid: density, nx: nx, ny: ny, nz: nz,
+                                    mediumToWorld: localToWorld.m.toSIMD4x4(),
+                                    worldToMedium: localToWorld.inverse().m.toSIMD4x4(),
+                                    scale: 1.0)
+            namedMedia[name] = medium
+            print("Registered Cloud Medium: '\(name)' \(nx)x\(ny)x\(nz), density=\(densityScale), wispiness=\(wispiness), frequency=\(frequency), maxDensity=\(medium.maxDensity)")
         } else if type == "rgbgrid" {
             let sigmaAParam = params["sigma_a"] as? [Spectrumf]
             let sigmaSParam = params["sigma_s"] as? [Spectrumf]

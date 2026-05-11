@@ -147,7 +147,7 @@ public class ImageInfiniteLight: EnvironmentLight {
                         let r = max(0.0, rawR)
                         let g = max(0.0, rawG)
                         let b = max(0.0, rawB)
-                        filter.append((r + g + b) / 3.0)
+                        filter.append(0.2126 * r + 0.7152 * g + 0.0722 * b)
                         self.imagePixels[y * width + x] = simd_float4(r, g, b, 1.0)
                     }
                 }
@@ -166,7 +166,7 @@ public class ImageInfiniteLight: EnvironmentLight {
                         let r = max(0.0, rawR)
                         let g = max(0.0, rawG)
                         let b = max(0.0, rawB)
-                        filter.append((r + g + b) / 3.0)
+                        filter.append(0.2126 * r + 0.7152 * g + 0.0722 * b)
                         self.imagePixels[y * width + x] = simd_float4(r, g, b, 1.0)
                     }
                 }
@@ -179,7 +179,7 @@ public class ImageInfiniteLight: EnvironmentLight {
                         let r = Float(bytePtr[idx]) / 255.0
                         let g = bytesPerPixel > 1 ? Float(bytePtr[idx+1]) / 255.0 : r
                         let b = bytesPerPixel > 2 ? Float(bytePtr[idx+2]) / 255.0 : r
-                        filter.append((r + g + b) / 3.0)
+                        filter.append(0.2126 * r + 0.7152 * g + 0.0722 * b)
                         self.imagePixels[y * width + x] = simd_float4(r, g, b, 1.0)
                     }
                 }

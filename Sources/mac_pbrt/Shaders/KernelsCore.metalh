@@ -5,6 +5,12 @@ inline bool instance_swaps_handedness(GPU_InstanceData inst) {
     return dot(c0, cross(c1, c2)) < 0.0f;
 }
 
+inline float3 transform_instance_normal(GPU_InstanceData inst, float3 n_obj) {
+    return normalize(float3(dot(inst.worldToObject[0].xyz, n_obj),
+                            dot(inst.worldToObject[1].xyz, n_obj),
+                            dot(inst.worldToObject[2].xyz, n_obj)));
+}
+
 inline float4 sample_texture_wrap(texture2d<float> tex, float2 uv, int wrapMode) {
     constexpr sampler repeatSampler(coord::normalized, filter::linear, address::repeat);
     constexpr sampler blackSampler(coord::normalized, filter::linear, address::clamp_to_zero);

@@ -1,0 +1,36 @@
+Command line invocation:
+    /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -project mac_pbrt.xcodeproj -scheme mac_pbrt -configuration Release -derivedDataPath build_derived build
+
+ComputePackagePrebuildTargetDependencyGraph
+
+Prepare packages
+
+CreateBuildRequest
+
+SendProjectDescription
+
+CreateBuildOperation
+
+ComputeTargetDependencyGraph
+note: Building targets in dependency order
+note: Target dependency graph (1 target)
+    Target 'mac_pbrt' in project 'mac_pbrt' (no dependencies)
+
+GatherProvisioningInputs
+
+CreateBuildDescription
+
+ClangStatCache /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang-stat-cache /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX26.4.sdk /Users/holgervonameln/Projects/mac_pbrt/build_derived/SDKStatCaches.noindex/macosx26.4-25E251-688ef53f1462e2c8f657fdc38a81448f30f9ca8789b706f8bd3fc906a70d770f.sdkstatcache
+    cd /Users/holgervonameln/Projects/mac_pbrt/mac_pbrt.xcodeproj
+    /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang-stat-cache /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX26.4.sdk -o /Users/holgervonameln/Projects/mac_pbrt/build_derived/SDKStatCaches.noindex/macosx26.4-25E251-688ef53f1462e2c8f657fdc38a81448f30f9ca8789b706f8bd3fc906a70d770f.sdkstatcache
+
+CompileMetalFile /Users/holgervonameln/Projects/mac_pbrt/Sources/mac_pbrt/Shaders/Kernels.metal (in target 'mac_pbrt' from project 'mac_pbrt')
+    cd /Users/holgervonameln/Projects/mac_pbrt
+    /var/run/com.apple.security.cryptexd/mnt/com.apple.MobileAsset.MetalToolchain-v17.5.188.0.lCvEND/Metal.xctoolchain/usr/bin/metal -c -target air64-apple-macos26.0 -I/Users/holgervonameln/Projects/mac_pbrt/build_derived/Build/Products/Release/include -F/Users/holgervonameln/Projects/mac_pbrt/build_derived/Build/Products/Release -isysroot /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX26.4.sdk -fmetal-math-mode\=fast -fmetal-math-fp32-functions\=fast -serialize-diagnostics /Users/holgervonameln/Projects/mac_pbrt/build_derived/Build/Intermediates.noindex/mac_pbrt.build/Release/mac_pbrt.build/Metal/Kernels.dia -o /Users/holgervonameln/Projects/mac_pbrt/build_derived/Build/Intermediates.noindex/mac_pbrt.build/Release/mac_pbrt.build/Metal/Kernels.air -MMD -MT dependencies -MF /Users/holgervonameln/Projects/mac_pbrt/build_derived/Build/Intermediates.noindex/mac_pbrt.build/Release/mac_pbrt.build/Metal/Kernels.dat /Users/holgervonameln/Projects/mac_pbrt/Sources/mac_pbrt/Shaders/Kernels.metal
+
+MetalLink /Users/holgervonameln/Projects/mac_pbrt/build_derived/Build/Products/Release/mac_pbrt.app/Contents/Resources/default.metallib (in target 'mac_pbrt' from project 'mac_pbrt')
+    cd /Users/holgervonameln/Projects/mac_pbrt
+    /var/run/com.apple.security.cryptexd/mnt/com.apple.MobileAsset.MetalToolchain-v17.5.188.0.lCvEND/Metal.xctoolchain/usr/bin/metal -target air64-apple-macos26.0 -o /Users/holgervonameln/Projects/mac_pbrt/build_derived/Build/Products/Release/mac_pbrt.app/Contents/Resources/default.metallib /Users/holgervonameln/Projects/mac_pbrt/build_derived/Build/Intermediates.noindex/mac_pbrt.build/Release/mac_pbrt.build/Metal/Kernels.air
+
+** BUILD SUCCEEDED **
+

@@ -474,28 +474,40 @@ kernel void handle_emissive_hits_queued(
             float cosThetaLight = emissive_triangle_cos_theta(tri, wi);
             if (cosThetaLight <= 0.0f) return;
 
-            float cdfHi = emissiveTriangleCDF[emissiveIndex];
-            float cdfLo = (emissiveIndex > 0) ? emissiveTriangleCDF[emissiveIndex - 1] : 0.0f;
-            float triPMF = max(0.0f, cdfHi - cdfLo);
-            float pA = triPMF / max(tri.area, 1e-8f);
-            float p_l = max(0.0f, pA * dist * dist / max(cosThetaLight, 1e-8f));
+            float p_l = 0.0f;
             int areaLightIndexInt = emissiveTriangleToAreaLightIndex[emissiveIndex];
             if (lightCount > 0u && areaLightIndexInt >= 0 && uint(areaLightIndexInt) < lightCount) {
                 uint areaLightIndex = uint(areaLightIndexInt);
+                GPU_Light areaLight = lights[areaLightIndex];
+                uint rangeStart = uint(max(0.0f, floor(areaLight.position.x + 0.5f)));
+                uint rangeEnd = uint(max(0.0f, floor(areaLight.position.y + 0.5f)));
+                if (rangeStart <= uint(emissiveIndex) && uint(emissiveIndex) < rangeEnd) {
+                    float totalArea = max(areaLight.coneAngles.x, 1e-8f);
+                    float triPMF = max(0.0f, tri.area / totalArea);
+                    p_l = triPMF * emissive_triangle_shape_pdf_from_context(tri, ray.prevSurfacePoint, ray.prevSurfaceNormal, wi, dist);
+                }
                 float3 ctxN = ray.prevSurfaceNormal;
                 float lightChoicePDF = (dot(ctxN, ctxN) > 1e-8f)
                     ? light_pmf_for_render_options(lightPMF, lightCount, lights, ray.prevSurfacePoint, normalize(ctxN), emissiveTriangleCount, areaLightIndex, ray.renderOptions)
                     : light_pmf_at(lightPMF, lightCount, areaLightIndex);
                 p_l *= lightChoicePDF;
+            } else {
+                float cdfHi = emissiveTriangleCDF[emissiveIndex];
+                float cdfLo = (emissiveIndex > 0) ? emissiveTriangleCDF[emissiveIndex - 1] : 0.0f;
+                float triPMF = max(0.0f, cdfHi - cdfLo);
+                float pA = triPMF / max(tri.area, 1e-8f);
+                p_l = max(0.0f, pA * dist * dist / max(cosThetaLight, 1e-8f));
             }
             float denom = max(1e-8f, spectrum_average(r_u + r_l * p_l));
             weight = 1.0f / denom;
         }
 
-        float4 emitLambda = sample_emissive_triangle_Le_spectral(emissiveTriangles[emissiveIndex],
-                                                                  emissionRGB,
-                                                                  ray.lambda.lambda,
-                                                                  rgb2specData);
+        float4 emitLambda = (emissiveIndex >= 0 && uint(emissiveIndex) < emissiveTriangleCount)
+            ? sample_emissive_triangle_Le_spectral(emissiveTriangles[emissiveIndex],
+                                                   emissionRGB,
+                                                   ray.lambda.lambda,
+                                                   rgb2specData)
+            : sample_rgb_illuminant_spectrum_runtime(emissionRGB, ray.lambda.lambda, rgb2specData);
         float4 contribLambda = ray.throughput.values * emitLambda * weight;
         float3 addedLight = clamp_max_component(spectral_packet_to_rgb(contribLambda, ray.lambda.lambda, ray.lambda.pdf, rgb2specData), rgb2specData);
         if (!isnan(addedLight.x) && !isinf(addedLight.x) &&
@@ -867,8 +879,8 @@ kernel void process_medium_rays_queued(
                                     uint rangeStart = uint(max(0.0f, floor(l.position.x + 0.5f)));
                                     uint rangeEnd = uint(max(0.0f, floor(l.position.y + 0.5f)));
                                     if (rangeStart < rangeEnd && rangeEnd <= emissiveTriangleCount) {
-                                        sample_emissive_triangle_for_light(&rng_local, p, emissiveTriangles,
-                                            emissiveTriangleCDF, emissiveTriangleCount,
+                                        sample_emissive_triangle_for_light_area(&rng_local, p, float3(0.0f), emissiveTriangles,
+                                            emissiveTriangleCount,
                                             rangeStart, rangeEnd, uPick,
                                             float2(rand_float(&rng_local), rand_float(&rng_local)),
                                             L_dir, Li, lightDist, p_light, pLightOut, nLightOut);
@@ -1253,8 +1265,8 @@ kernel void process_medium_rays_queued(
                     uint rangeStart = uint(max(0.0f, floor(l.position.x + 0.5f)));
                     uint rangeEnd = uint(max(0.0f, floor(l.position.y + 0.5f)));
                     if (rangeStart < rangeEnd && rangeEnd <= emissiveTriangleCount) {
-                        sample_emissive_triangle_for_light(&rng_local, p, emissiveTriangles,
-                            emissiveTriangleCDF, emissiveTriangleCount,
+                        sample_emissive_triangle_for_light_area(&rng_local, p, float3(0.0f), emissiveTriangles,
+                            emissiveTriangleCount,
                             rangeStart, rangeEnd, uPick,
                             float2(rand_float(&rng_local), rand_float(&rng_local)),
                             L_dir, Li, lightDist, p_light, pLightOut, nLightOut);
@@ -1595,9 +1607,7 @@ kernel void shade_surface_mirror(
         float len_n_obj = length(n_obj);
         if (len_n_obj > 0.0f) n_obj /= len_n_obj;
         else n_obj = float3(0, 1, 0);
-
-        float3x3 normalMatrix = float3x3(inst.objectToWorld[0].xyz, inst.objectToWorld[1].xyz, inst.objectToWorld[2].xyz);
-        n = normalize(normalMatrix * n_obj);
+        n = transform_instance_normal(inst, n_obj);
         if (length(n) < 0.1f || isnan(n.x)) { n = geom_n; }
         if (dot(n, geom_n) < 0.0f) { n = -n; }
 
@@ -1606,7 +1616,7 @@ kernel void shade_surface_mirror(
         n = material_shading_normal(mat_tmp, hit_uv, p0, p1, p2, uv0, uv1, uv2, n, geom_n, textures);
     }
     rays[index].prevSurfacePoint = hit.p;
-    rays[index].prevSurfaceNormal = geom_n;
+    rays[index].prevSurfaceNormal = n;
 
     // Shading
     GPU_Material mat = materials[matIdx];
@@ -1772,9 +1782,7 @@ kernel void shade_surface_glass(
         float len_n_obj = length(n_obj);
         if (len_n_obj > 0.0f) n_obj /= len_n_obj;
         else n_obj = float3(0, 1, 0);
-
-        float3x3 normalMatrix = float3x3(inst.objectToWorld[0].xyz, inst.objectToWorld[1].xyz, inst.objectToWorld[2].xyz);
-        n = normalize(normalMatrix * n_obj);
+        n = transform_instance_normal(inst, n_obj);
         if (length(n) < 0.1f || isnan(n.x)) { n = geom_n; }
         if (dot(n, geom_n) < 0.0f) { n = -n; }
 
@@ -1783,7 +1791,7 @@ kernel void shade_surface_glass(
         n = material_shading_normal(mat_tmp, hit_uv, p0, p1, p2, uv0, uv1, uv2, n, geom_n, textures);
     }
     rays[index].prevSurfacePoint = hit.p;
-    rays[index].prevSurfaceNormal = geom_n;
+    rays[index].prevSurfaceNormal = n;
 
     // Shading
     GPU_Material mat = materials[matIdx];
@@ -1874,9 +1882,9 @@ kernel void shade_surface_glass(
                     if (is_null_texture(envMap)) {
                         continue;
                     }
-                    sample_infinite_light(&rng_dl, n, light, envMap, envMapMarginalCDF, envMapConditionalCDF, hit.p, L, Li, dist, p_light_infinite);
+                    sample_infinite_light(&rng_dl, n, light, envMap, envMapMarginalCDF, envMapConditionalCDF, lightCtxP, L, Li, dist, p_light_infinite);
                 } else if (light.type == 0) {
-                    float3 toLight = light.position - hit.p;
+                    float3 toLight = light.position - lightCtxP;
                     dist = length(toLight);
                     L = toLight / dist;
                     Li = light.color / (dist * dist);
@@ -1891,16 +1899,16 @@ kernel void shade_surface_glass(
                         uint rangeStart = uint(max(0.0f, floor(light.position.x + 0.5f)));
                         uint rangeEnd = uint(max(0.0f, floor(light.position.y + 0.5f)));
                         if (rangeStart < rangeEnd && rangeEnd <= emissiveTriangleCount) {
-                            sample_emissive_triangle_for_light(&rng_dl, hit.p, emissiveTriangles,
-                                                               emissiveTriangleCDF, emissiveTriangleCount,
+                            sample_emissive_triangle_for_light_area(&rng_dl, lightCtxP, n, emissiveTriangles,
+                                                               emissiveTriangleCount,
                                                                rangeStart, rangeEnd, uPick,
                                                                float2(rand_float(&rng_dl), rand_float(&rng_dl)),
                                                                L, Li, dist, p_light_area, lightPoint, lightNormal);
                         } else {
-                            sample_emissive_triangle(&rng_dl, hit.p, emissiveTriangles, emissiveTriangleCDF, emissiveTriangleCount, uPick, L, Li, dist, p_light_area, lightPoint, lightNormal);
+                            sample_emissive_triangle(&rng_dl, lightCtxP, emissiveTriangles, emissiveTriangleCDF, emissiveTriangleCount, uPick, L, Li, dist, p_light_area, lightPoint, lightNormal);
                         }
                     } else {
-                        sample_area_light(&rng_dl, hit.p, light, L, Li, dist, p_light_area, lightPoint, lightNormal);
+                        sample_area_light(&rng_dl, lightCtxP, light, L, Li, dist, p_light_area, lightPoint, lightNormal);
                     }
                     hasLightEndpoint = true;
                 } else if (light.type == 1) {
@@ -1908,7 +1916,7 @@ kernel void shade_surface_glass(
                     Li = light.color;
                     dist = infinite_light_shadow_distance(light);
                 } else if (light.type == 3) {
-                    float3 toLight = light.position - hit.p;
+                    float3 toLight = light.position - lightCtxP;
                     dist = length(toLight);
                     L = toLight / dist;
                     float3 wLocal = normalize((light.worldToLight * float4(-L, 0.0f)).xyz);
@@ -1926,7 +1934,7 @@ kernel void shade_surface_glass(
                     lightNormal = -L;
                     hasLightEndpoint = true;
                 } else if (light.type == 4) {
-                    float3 toLight = light.position - hit.p;
+                    float3 toLight = light.position - lightCtxP;
                     dist = length(toLight);
                     L = toLight / dist;
                     float3 localDir = normalize((light.worldToLight * float4(-L, 0)).xyz);
@@ -1944,7 +1952,7 @@ kernel void shade_surface_glass(
                     lightNormal = -L;
                     hasLightEndpoint = true;
                 } else if (light.type == 5) {
-                    float3 toLight = light.position - hit.p;
+                    float3 toLight = light.position - lightCtxP;
                     dist = length(toLight);
                     L = toLight / dist;
                     float3 localDir = normalize((light.worldToLight * float4(-L, 0)).xyz);
@@ -2422,9 +2430,7 @@ kernel void shade_surface_metal(
         float len_n_obj = length(n_obj);
         if (len_n_obj > 0.0f) n_obj /= len_n_obj;
         else n_obj = float3(0, 1, 0);
-
-        float3x3 normalMatrix = float3x3(inst.objectToWorld[0].xyz, inst.objectToWorld[1].xyz, inst.objectToWorld[2].xyz);
-        n = normalize(normalMatrix * n_obj);
+        n = transform_instance_normal(inst, n_obj);
         if (length(n) < 0.1f || isnan(n.x)) { n = geom_n; }
         if (dot(n, geom_n) < 0.0f) { n = -n; }
 
@@ -2433,7 +2439,7 @@ kernel void shade_surface_metal(
         n = material_shading_normal(mat_tmp, hit_uv, p0, p1, p2, uv0, uv1, uv2, n, geom_n, textures);
     }
     rays[index].prevSurfacePoint = hit.p;
-    rays[index].prevSurfaceNormal = geom_n;
+    rays[index].prevSurfaceNormal = n;
 
     // Shading
     GPU_Material mat = materials[matIdx];
@@ -2516,9 +2522,9 @@ kernel void shade_surface_metal(
                 if (is_null_texture(envMap)) {
                     continue;
                 }
-                sample_infinite_light(&rng_dl, n, light, envMap, envMapMarginalCDF, envMapConditionalCDF, hit.p, L, Li, dist, p_light_infinite);
+                sample_infinite_light(&rng_dl, n, light, envMap, envMapMarginalCDF, envMapConditionalCDF, lightCtxP, L, Li, dist, p_light_infinite);
             } else if (light.type == 0) {
-                float3 toLight = light.position - hit.p;
+                float3 toLight = light.position - lightCtxP;
                 dist = length(toLight);
                 L = toLight / dist;
                 Li = light.color / (dist * dist);
@@ -2531,16 +2537,16 @@ kernel void shade_surface_metal(
                     uint rangeStart = uint(max(0.0f, floor(light.position.x + 0.5f)));
                     uint rangeEnd = uint(max(0.0f, floor(light.position.y + 0.5f)));
                     if (rangeStart < rangeEnd && rangeEnd <= emissiveTriangleCount) {
-                        sample_emissive_triangle_for_light(&rng_dl, hit.p, emissiveTriangles,
-                                                           emissiveTriangleCDF, emissiveTriangleCount,
+                        sample_emissive_triangle_for_light_area(&rng_dl, lightCtxP, n, emissiveTriangles,
+                                                           emissiveTriangleCount,
                                                            rangeStart, rangeEnd, uPick,
                                                            float2(rand_float(&rng_dl), rand_float(&rng_dl)),
                                                            L, Li, dist, p_light_area, lightPoint, lightNormal);
                     } else {
-                        sample_emissive_triangle(&rng_dl, hit.p, emissiveTriangles, emissiveTriangleCDF, emissiveTriangleCount, uPick, L, Li, dist, p_light_area, lightPoint, lightNormal);
+                        sample_emissive_triangle(&rng_dl, lightCtxP, emissiveTriangles, emissiveTriangleCDF, emissiveTriangleCount, uPick, L, Li, dist, p_light_area, lightPoint, lightNormal);
                     }
                 } else {
-                    sample_area_light(&rng_dl, hit.p, light, L, Li, dist, p_light_area, lightPoint, lightNormal);
+                    sample_area_light(&rng_dl, lightCtxP, light, L, Li, dist, p_light_area, lightPoint, lightNormal);
                 }
                 hasLightEndpoint = true;
             } else if (light.type == 1) { // Distant
@@ -2548,7 +2554,7 @@ kernel void shade_surface_metal(
                 Li = light.color;
                 dist = infinite_light_shadow_distance(light);
             } else if (light.type == 3) { // Spot
-                float3 toLight = light.position - hit.p;
+                float3 toLight = light.position - lightCtxP;
                 dist = length(toLight);
                 L = toLight / dist;
                 float3 wLocal = normalize((light.worldToLight * float4(-L, 0.0f)).xyz);
@@ -2566,7 +2572,7 @@ kernel void shade_surface_metal(
                 lightNormal = -L;
                 hasLightEndpoint = true;
             } else if (light.type == 4) { // Goniometric
-                float3 toLight = light.position - hit.p;
+                float3 toLight = light.position - lightCtxP;
                 dist = length(toLight);
                 L = toLight / dist;
                 float3 localDir = normalize((light.worldToLight * float4(-L, 0)).xyz);
@@ -2584,7 +2590,7 @@ kernel void shade_surface_metal(
                 lightNormal = -L;
                 hasLightEndpoint = true;
             } else if (light.type == 5) { // Projection
-                float3 toLight = light.position - hit.p;
+                float3 toLight = light.position - lightCtxP;
                 dist = length(toLight);
                 L = toLight / dist;
                 float3 localDir = normalize((light.worldToLight * float4(-L, 0)).xyz);
@@ -2701,7 +2707,7 @@ kernel void shade_surface_metal(
                 float3 Li_emit;
                 float dist_emit;
                 float p_light_emit;
-                sample_emissive_triangle(&rng_dl, hit.p, emissiveTriangles, emissiveTriangleCDF, emissiveTriangleCount, uPick, L_emit, Li_emit, dist_emit, p_light_emit);
+                sample_emissive_triangle(&rng_dl, lightCtxP, emissiveTriangles, emissiveTriangleCDF, emissiveTriangleCount, uPick, L_emit, Li_emit, dist_emit, p_light_emit);
                 if (p_light_emit > 0.0f && (Li_emit.x > 0.0f || Li_emit.y > 0.0f || Li_emit.z > 0.0f)) {
                     float3 wi = L_emit;
                     float3 wi_l = float3(dot(wi, ss), dot(wi, ts), dot(wi, n));
@@ -2923,9 +2929,7 @@ kernel void shade_surface_metal(
         float len_n_obj = length(n_obj);
         if (len_n_obj > 0.0f) n_obj /= len_n_obj;
         else n_obj = float3(0, 1, 0);
-
-        float3x3 normalMatrix = float3x3(inst.objectToWorld[0].xyz, inst.objectToWorld[1].xyz, inst.objectToWorld[2].xyz);
-        n = normalize(normalMatrix * n_obj);
+        n = transform_instance_normal(inst, n_obj);
         if (length(n) < 0.1f || isnan(n.x)) { n = geom_n; }
         if (dot(n, geom_n) < 0.0f) { n = -n; }
 
@@ -2934,7 +2938,7 @@ kernel void shade_surface_metal(
         n = material_shading_normal(mat_tmp, hit_uv, p0, p1, p2, uv0, uv1, uv2, n, geom_n, textures);
     }
     rays[index].prevSurfacePoint = hit.p;
-    rays[index].prevSurfaceNormal = geom_n;
+    rays[index].prevSurfaceNormal = n;
 
     // Shading
     GPU_Material mat = materials[matIdx];
@@ -3032,9 +3036,9 @@ kernel void shade_surface_metal(
                 if (is_null_texture(envMap)) {
                     continue;
                 }
-                sample_infinite_light(&rng_dl, n, light, envMap, envMapMarginalCDF, envMapConditionalCDF, hit.p, L, Li, dist, p_light_infinite);
+                sample_infinite_light(&rng_dl, n, light, envMap, envMapMarginalCDF, envMapConditionalCDF, lightCtxP, L, Li, dist, p_light_infinite);
             } else if (light.type == 0) {
-                float3 toLight = light.position - hit.p;
+                float3 toLight = light.position - lightCtxP;
                 dist = length(toLight);
                 L = toLight / dist;
                 Li = light.color / (dist * dist);
@@ -3047,16 +3051,16 @@ kernel void shade_surface_metal(
                     uint rangeStart = uint(max(0.0f, floor(light.position.x + 0.5f)));
                     uint rangeEnd = uint(max(0.0f, floor(light.position.y + 0.5f)));
                     if (rangeStart < rangeEnd && rangeEnd <= emissiveTriangleCount) {
-                        sample_emissive_triangle_for_light(&rng_dl, hit.p, emissiveTriangles,
-                                                           emissiveTriangleCDF, emissiveTriangleCount,
+                        sample_emissive_triangle_for_light_area(&rng_dl, lightCtxP, n, emissiveTriangles,
+                                                           emissiveTriangleCount,
                                                            rangeStart, rangeEnd, uPick,
                                                            float2(rand_float(&rng_dl), rand_float(&rng_dl)),
                                                            L, Li, dist, p_light_area, lightPoint, lightNormal);
                     } else {
-                        sample_emissive_triangle(&rng_dl, hit.p, emissiveTriangles, emissiveTriangleCDF, emissiveTriangleCount, uPick, L, Li, dist, p_light_area, lightPoint, lightNormal);
+                        sample_emissive_triangle(&rng_dl, lightCtxP, emissiveTriangles, emissiveTriangleCDF, emissiveTriangleCount, uPick, L, Li, dist, p_light_area, lightPoint, lightNormal);
                     }
                 } else {
-                    sample_area_light(&rng_dl, hit.p, light, L, Li, dist, p_light_area, lightPoint, lightNormal);
+                    sample_area_light(&rng_dl, lightCtxP, light, L, Li, dist, p_light_area, lightPoint, lightNormal);
                 }
                 hasLightEndpoint = true;
             } else if (light.type == 1) { // Distant
@@ -3064,7 +3068,7 @@ kernel void shade_surface_metal(
                 Li = light.color;
                 dist = infinite_light_shadow_distance(light);
             } else if (light.type == 3) { // Spot
-                float3 toLight = light.position - hit.p;
+                float3 toLight = light.position - lightCtxP;
                 dist = length(toLight);
                 L = toLight / dist;
                 float3 wLocal = normalize((light.worldToLight * float4(-L, 0.0f)).xyz);
@@ -3082,7 +3086,7 @@ kernel void shade_surface_metal(
                 lightNormal = -L;
                 hasLightEndpoint = true;
             } else if (light.type == 4) { // Goniometric
-                float3 toLight = light.position - hit.p;
+                float3 toLight = light.position - lightCtxP;
                 dist = length(toLight);
                 L = toLight / dist;
                 float3 localDir = normalize((light.worldToLight * float4(-L, 0)).xyz);
@@ -3100,7 +3104,7 @@ kernel void shade_surface_metal(
                 lightNormal = -L;
                 hasLightEndpoint = true;
             } else if (light.type == 5) { // Projection
-                float3 toLight = light.position - hit.p;
+                float3 toLight = light.position - lightCtxP;
                 dist = length(toLight);
                 L = toLight / dist;
                 float3 localDir = normalize((light.worldToLight * float4(-L, 0)).xyz);
@@ -3265,7 +3269,7 @@ kernel void shade_surface_metal(
                 float3 Li_emit;
                 float dist_emit;
                 float p_light_emit;
-                sample_emissive_triangle(&rng_dl, hit.p, emissiveTriangles, emissiveTriangleCDF, emissiveTriangleCount, uPick, L_emit, Li_emit, dist_emit, p_light_emit);
+                sample_emissive_triangle(&rng_dl, lightCtxP, emissiveTriangles, emissiveTriangleCDF, emissiveTriangleCount, uPick, L_emit, Li_emit, dist_emit, p_light_emit);
                 if (p_light_emit > 0.0f && (Li_emit.x > 0.0f || Li_emit.y > 0.0f || Li_emit.z > 0.0f)) {
                     float3 wi = L_emit;
                     float3 wi_l = float3(dot(wi, ss), dot(wi, ts), dot(wi, nShade));
@@ -3583,9 +3587,7 @@ kernel void shade_surface_hair(
         float len_n_obj = length(n_obj);
         if (len_n_obj > 0.0f) n_obj /= len_n_obj;
         else n_obj = float3(0, 1, 0);
-
-        float3x3 normalMatrix = float3x3(inst.objectToWorld[0].xyz, inst.objectToWorld[1].xyz, inst.objectToWorld[2].xyz);
-        n = normalize(normalMatrix * n_obj);
+        n = transform_instance_normal(inst, n_obj);
         if (length(n) < 0.1f || isnan(n.x)) { n = geom_n; }
         if (dot(n, geom_n) < 0.0f) { n = -n; }
 
@@ -3594,7 +3596,7 @@ kernel void shade_surface_hair(
         n = material_shading_normal(mat_tmp, hit_uv, p0, p1, p2, uv0, uv1, uv2, n, geom_n, textures);
     }
     rays[index].prevSurfacePoint = hit.p;
-    rays[index].prevSurfaceNormal = geom_n;
+    rays[index].prevSurfaceNormal = n;
 
     // Shading
     GPU_Material mat = materials[matIdx];
@@ -3664,9 +3666,9 @@ kernel void shade_surface_hair(
                 if (is_null_texture(envMap)) {
                     continue;
                 }
-                sample_infinite_light(&rng_dl, n, light, envMap, envMapMarginalCDF, envMapConditionalCDF, hit.p, L, Li, dist, p_light_infinite);
+                sample_infinite_light(&rng_dl, n, light, envMap, envMapMarginalCDF, envMapConditionalCDF, lightCtxP, L, Li, dist, p_light_infinite);
             } else if (light.type == 0) {
-                float3 toLight = light.position - hit.p;
+                float3 toLight = light.position - lightCtxP;
                 dist = length(toLight);
                 L = toLight / dist;
                 Li = light.color / (dist * dist);
@@ -3676,16 +3678,16 @@ kernel void shade_surface_hair(
                     uint rangeStart = uint(max(0.0f, floor(light.position.x + 0.5f)));
                     uint rangeEnd = uint(max(0.0f, floor(light.position.y + 0.5f)));
                     if (rangeStart < rangeEnd && rangeEnd <= emissiveTriangleCount) {
-                        sample_emissive_triangle_for_light(&rng_dl, hit.p, emissiveTriangles,
-                                                           emissiveTriangleCDF, emissiveTriangleCount,
+                        sample_emissive_triangle_for_light_area(&rng_dl, lightCtxP, n, emissiveTriangles,
+                                                           emissiveTriangleCount,
                                                            rangeStart, rangeEnd, uPick,
                                                            float2(rand_float(&rng_dl), rand_float(&rng_dl)),
                                                            L, Li, dist, p_light_area, lightPoint, lightNormal);
                     } else {
-                        sample_emissive_triangle(&rng_dl, hit.p, emissiveTriangles, emissiveTriangleCDF, emissiveTriangleCount, uPick, L, Li, dist, p_light_area, lightPoint, lightNormal);
+                        sample_emissive_triangle(&rng_dl, lightCtxP, emissiveTriangles, emissiveTriangleCDF, emissiveTriangleCount, uPick, L, Li, dist, p_light_area, lightPoint, lightNormal);
                     }
                 } else {
-                    sample_area_light(&rng_dl, hit.p, light, L, Li, dist, p_light_area, lightPoint, lightNormal);
+                    sample_area_light(&rng_dl, lightCtxP, light, L, Li, dist, p_light_area, lightPoint, lightNormal);
                 }
                 hasLightEndpoint = true;
             } else if (light.type == 1) {
@@ -3693,7 +3695,7 @@ kernel void shade_surface_hair(
                 Li = light.color;
                 dist = infinite_light_shadow_distance(light);
             } else if (light.type == 3) {
-                float3 toLight = light.position - hit.p;
+                float3 toLight = light.position - lightCtxP;
                 dist = length(toLight);
                 L = toLight / dist;
                 float3 wLocal = normalize((light.worldToLight * float4(-L, 0.0f)).xyz);
@@ -3711,7 +3713,7 @@ kernel void shade_surface_hair(
                 lightNormal = -L;
                 hasLightEndpoint = true;
             } else if (light.type == 4) {
-                float3 toLight = light.position - hit.p;
+                float3 toLight = light.position - lightCtxP;
                 dist = length(toLight);
                 L = toLight / dist;
                 float3 localDir = normalize((light.worldToLight * float4(-L, 0.0f)).xyz);
@@ -3729,7 +3731,7 @@ kernel void shade_surface_hair(
                 lightNormal = -L;
                 hasLightEndpoint = true;
             } else if (light.type == 5) {
-                float3 toLight = light.position - hit.p;
+                float3 toLight = light.position - lightCtxP;
                 dist = length(toLight);
                 L = toLight / dist;
                 float3 localDir = normalize((light.worldToLight * float4(-L, 0.0f)).xyz);
@@ -3756,7 +3758,7 @@ kernel void shade_surface_hair(
                 lightNormal = -L;
                 hasLightEndpoint = true;
             } else {
-                float3 toLight = light.position - hit.p;
+                float3 toLight = light.position - lightCtxP;
                 dist = length(toLight);
                 L = toLight / max(dist, 1e-6f);
                 Li = light.color / max(dist * dist, 1e-6f);
@@ -3996,9 +3998,7 @@ kernel void shade_surface_matte(
         float len_n_obj = length(n_obj);
         if (len_n_obj > 0.0f) n_obj /= len_n_obj;
         else n_obj = float3(0, 1, 0);
-
-        float3x3 normalMatrix = float3x3(inst.objectToWorld[0].xyz, inst.objectToWorld[1].xyz, inst.objectToWorld[2].xyz);
-        n = normalize(normalMatrix * n_obj);
+        n = transform_instance_normal(inst, n_obj);
         if (length(n) < 0.1f || isnan(n.x)) { n = geom_n; }
         if (dot(n, geom_n) < 0.0f) { n = -n; }
         // Face-forward: ensure geometric normal faces the incoming ray
@@ -4009,7 +4009,7 @@ kernel void shade_surface_matte(
         n = material_shading_normal(mat_tmp, hit_uv, p0, p1, p2, uv0, uv1, uv2, n, geom_n, textures);
     }
     rays[index].prevSurfacePoint = hit.p;
-    rays[index].prevSurfaceNormal = geom_n;
+    rays[index].prevSurfaceNormal = n;
 
     // Shading
     GPU_Material mat = materials[matIdx];
@@ -4082,9 +4082,9 @@ kernel void shade_surface_matte(
                 if (is_null_texture(envMap)) {
                     continue;
                 }
-                sample_infinite_light(&rng_dl, n, light, envMap, envMapMarginalCDF, envMapConditionalCDF, hit.p, L, Li, dist, p_light_infinite);
+                sample_infinite_light(&rng_dl, n, light, envMap, envMapMarginalCDF, envMapConditionalCDF, lightCtxP, L, Li, dist, p_light_infinite);
             } else if (light.type == 0) { // Point
-                float3 toLight = light.position - hit.p;
+                float3 toLight = light.position - lightCtxP;
                 dist = length(toLight);
                 L = toLight / dist;
                 Li = light.color / (dist * dist);
@@ -4097,16 +4097,16 @@ kernel void shade_surface_matte(
                     uint rangeStart = uint(max(0.0f, floor(light.position.x + 0.5f)));
                     uint rangeEnd = uint(max(0.0f, floor(light.position.y + 0.5f)));
                     if (rangeStart < rangeEnd && rangeEnd <= emissiveTriangleCount) {
-                        sample_emissive_triangle_for_light(&rng_dl, hit.p, emissiveTriangles,
-                                                           emissiveTriangleCDF, emissiveTriangleCount,
+                        sample_emissive_triangle_for_light_area(&rng_dl, lightCtxP, n, emissiveTriangles,
+                                                           emissiveTriangleCount,
                                                            rangeStart, rangeEnd, uPick,
                                                            float2(rand_float(&rng_dl), rand_float(&rng_dl)),
                                                            L, Li, dist, p_light_area, lightPoint, lightNormal);
                     } else {
-                        sample_emissive_triangle(&rng_dl, hit.p, emissiveTriangles, emissiveTriangleCDF, emissiveTriangleCount, uPick, L, Li, dist, p_light_area, lightPoint, lightNormal);
+                        sample_emissive_triangle(&rng_dl, lightCtxP, emissiveTriangles, emissiveTriangleCDF, emissiveTriangleCount, uPick, L, Li, dist, p_light_area, lightPoint, lightNormal);
                     }
                 } else {
-                    sample_area_light(&rng_dl, hit.p, light, L, Li, dist, p_light_area, lightPoint, lightNormal);
+                    sample_area_light(&rng_dl, lightCtxP, light, L, Li, dist, p_light_area, lightPoint, lightNormal);
                 }
                 hasLightEndpoint = true;
             } else if (light.type == 1) { // Distant
@@ -4114,7 +4114,7 @@ kernel void shade_surface_matte(
                 Li = light.color;
                 dist = infinite_light_shadow_distance(light);
             } else if (light.type == 3) { // Spot
-                float3 toLight = light.position - hit.p;
+                float3 toLight = light.position - lightCtxP;
                 dist = length(toLight);
                 L = toLight / dist;
 
@@ -4145,7 +4145,7 @@ kernel void shade_surface_matte(
                 lightNormal = -L;
                 hasLightEndpoint = true;
             } else if (light.type == 4) { // Goniometric
-                float3 toLight = light.position - hit.p;
+                float3 toLight = light.position - lightCtxP;
                 dist = length(toLight);
                 L = toLight / dist;
                 
@@ -4167,7 +4167,7 @@ kernel void shade_surface_matte(
                 lightNormal = -L;
                 hasLightEndpoint = true;
             } else if (light.type == 5) { // Projection
-                float3 toLight = light.position - hit.p;
+                float3 toLight = light.position - lightCtxP;
                 dist = length(toLight);
                 L = toLight / dist;
                 
@@ -4313,7 +4313,7 @@ kernel void shade_surface_matte(
                 float3 Li_emit;
                 float dist_emit;
                 float p_light_emit;
-                sample_emissive_triangle(&rng_dl, hit.p, emissiveTriangles, emissiveTriangleCDF, emissiveTriangleCount, uPick, L_emit, Li_emit, dist_emit, p_light_emit);
+                sample_emissive_triangle(&rng_dl, lightCtxP, emissiveTriangles, emissiveTriangleCDF, emissiveTriangleCount, uPick, L_emit, Li_emit, dist_emit, p_light_emit);
                 
                 if (p_light_emit > 0.0f && (Li_emit.x > 0.0f || Li_emit.y > 0.0f || Li_emit.z > 0.0f)) {
                     float cosTheta = max(0.0f, dot(n, L_emit));
@@ -5141,8 +5141,7 @@ kernel void sppm_generate_visible_points(
                     float3 cp = cross(lp1 - lp0, lp2 - lp0);
                     nObj = dot(cp, cp) > 0.0f ? normalize(cp) : float3(0.0f, 1.0f, 0.0f);
                 }
-                float3x3 normalMatrix = float3x3(inst.objectToWorld[0].xyz, inst.objectToWorld[1].xyz, inst.objectToWorld[2].xyz);
-                hitN = normalize(normalMatrix * nObj);
+                hitN = transform_instance_normal(inst, nObj);
                 float2 uv0 = uvs[inst.vertexOffset + i0];
                 float2 uv1 = uvs[inst.vertexOffset + i1];
                 float2 uv2 = uvs[inst.vertexOffset + i2];
@@ -5364,10 +5363,12 @@ kernel void sppm_generate_visible_points(
                     li = sample_light_index_from_pmf(lightPMF, lightCount, uLight);
                     pChoice = light_pmf_at(lightPMF, lightCount, li);
                 } else {
-                    sample_light_index_contextual(lightPMF, lightCount, lights, hitP, hitN,
+                    float3 lightCtxPForChoice = spawn_surface_ray_origin(hitP, geomN, hitN, -direction);
+                    sample_light_index_contextual(lightPMF, lightCount, lights, lightCtxPForChoice, hitN,
                                                   emissiveTriangleCount, uLight, li, pChoice);
                 }
                 GPU_Light light = lights[li];
+                float3 lightCtxP = spawn_surface_ray_origin(hitP, geomN, hitN, -direction);
 
                 float3 L_dir = float3(0.0f);
                 float3 Li = float3(0.0f);
@@ -5377,12 +5378,13 @@ kernel void sppm_generate_visible_points(
                 float sampledLightBlackbodyScale = 0.0f;
                 float3 lightPoint = float3(0.0f);
                 float3 lightNormal = float3(0.0f, 1.0f, 0.0f);
+                bool hasLightEndpoint = false;
                 float sampledLightToCameraPdfArea = 0.0f;
                 float sampledCameraToLightPdfAreaFactor = 0.0f;
                 float sampledLightOriginPdfArea = 0.0f;
 
 	                if (light.type == 0) { // point
-	                    float3 toLight = light.position - hitP;
+	                    float3 toLight = light.position - lightCtxP;
 	                    lightDist = length(toLight);
 	                    L_dir = toLight / lightDist;
 	                    Li = light.color / (lightDist * lightDist);
@@ -5409,12 +5411,12 @@ kernel void sppm_generate_visible_points(
                             float2(bdpt_ld_sample(iterationIndex, pixelIndex, lightSampleDim + 4u, camera.rngSeed),
                                    bdpt_ld_sample(iterationIndex, pixelIndex, lightSampleDim + 5u, camera.rngSeed)),
                             hitN, light, envMap, envMapMarginalCDF, envMapConditionalCDF,
-                            hitP, L_dir, Li, lightDist, p_light);
+                            lightCtxP, L_dir, Li, lightDist, p_light);
                     } else {
-                        sample_infinite_light(&rng, hitN, light, envMap, envMapMarginalCDF, envMapConditionalCDF, hitP, L_dir, Li, lightDist, p_light);
+                        sample_infinite_light(&rng, hitN, light, envMap, envMapMarginalCDF, envMapConditionalCDF, lightCtxP, L_dir, Li, lightDist, p_light);
                     }
                 } else if (light.type == 3) { // spot
-                    float3 toLight = light.position - hitP;
+                    float3 toLight = light.position - lightCtxP;
                     lightDist = length(toLight);
                     L_dir = toLight / lightDist;
                     float3 wLocal = normalize((light.worldToLight * float4(-L_dir, 0.0f)).xyz);
@@ -5441,9 +5443,10 @@ kernel void sppm_generate_visible_points(
                             ? float2(bdpt_ld_sample(iterationIndex, pixelIndex, lightSampleDim + 2u, camera.rngSeed),
                                      bdpt_ld_sample(iterationIndex, pixelIndex, lightSampleDim + 3u, camera.rngSeed))
                             : float2(rand_float(&rng), rand_float(&rng));
-                        sample_area_light_with_uv(&rng, hitP, light, areaSample, true,
+                        sample_area_light_with_uv(&rng, lightCtxP, light, areaSample, true,
                                                   L_dir, Li, lightDist, p_light,
                                                   lightPoint, lightNormal);
+                        hasLightEndpoint = true;
                         sampledLightBlackbodyTemperature = light.portalV0.x;
                         sampledLightBlackbodyScale = light.portalV0.y;
                         float cosLightEndpoint = dot(lightNormal, -L_dir);
@@ -5472,9 +5475,10 @@ kernel void sppm_generate_visible_points(
 	                                ? float2(bdpt_ld_sample(iterationIndex, pixelIndex, lightSampleDim + 2u, camera.rngSeed),
 	                                         bdpt_ld_sample(iterationIndex, pixelIndex, lightSampleDim + 3u, camera.rngSeed))
 	                                : float2(rand_float(&rng), rand_float(&rng));
-	                            sample_area_light_with_uv(&rng, hitP, sphereLight, sphereSample, true,
+	                            sample_area_light_with_uv(&rng, lightCtxP, sphereLight, sphereSample, true,
 	                                                      L_dir, Li, lightDist, p_light,
 	                                                      lightPoint, lightNormal);
+                            hasLightEndpoint = true;
                             GPU_EmissiveTriangle firstTri = emissiveTriangles[rangeStart];
                             sampledLightBlackbodyTemperature = firstTri.blackbodyTemperature;
                             sampledLightBlackbodyScale = firstTri.blackbodyScale;
@@ -5492,15 +5496,16 @@ kernel void sppm_generate_visible_points(
 	                                                                max(lightDist * lightDist, 1e-8f);
 	                            sampledLightOriginPdfArea = pChoice / max(light.coneAngles.x, 1e-8f);
 	                        } else if (rangeStart < rangeEnd && rangeEnd <= emissiveTriangleCount) {
-                            sample_emissive_triangle_for_light_area_with_metadata(&rng, hitP, hitN, emissiveTriangles,
+                            sample_emissive_triangle_for_light_area_with_metadata(&rng, lightCtxP, hitN, emissiveTriangles,
                                                                                   emissiveTriangleCount,
                                                                                   rangeStart, rangeEnd, uPick,
                                                                                   bdptCameraContinuation
                                                                                       ? float2(bdpt_ld_sample(iterationIndex, pixelIndex, lightSampleDim + 2u, camera.rngSeed),
                                                                                                bdpt_ld_sample(iterationIndex, pixelIndex, lightSampleDim + 3u, camera.rngSeed))
-                                                                                      : float2(rand_float(&rng), rand_float(&rng)),
+                                                                                  : float2(rand_float(&rng), rand_float(&rng)),
                                                                                   L_dir, Li, lightDist, p_light, lightPoint, lightNormal,
                                                                                   sampledLightBlackbodyTemperature, sampledLightBlackbodyScale);
+                            hasLightEndpoint = true;
                             float cosLightEndpoint = emissiveTriangleCount > 0 ? dot(lightNormal, -L_dir) : 0.0f;
                             float lightDirPdf = light.twoSided
                                                 ? abs(cosLightEndpoint) * (0.5f / M_PI_F)
@@ -5522,9 +5527,10 @@ kernel void sppm_generate_visible_points(
 	                            ? float2(bdpt_ld_sample(iterationIndex, pixelIndex, lightSampleDim + 2u, camera.rngSeed),
 	                                     bdpt_ld_sample(iterationIndex, pixelIndex, lightSampleDim + 3u, camera.rngSeed))
 	                            : float2(rand_float(&rng), rand_float(&rng));
-	                        sample_area_light_with_uv(&rng, hitP, light, areaSample, true,
+	                        sample_area_light_with_uv(&rng, lightCtxP, light, areaSample, true,
 	                                                  L_dir, Li, lightDist, p_light,
 	                                                  lightPoint, lightNormal);
+                            hasLightEndpoint = true;
 	                        float cosLightEndpoint = dot(lightNormal, -L_dir);
 	                        float lightDirPdf = light.twoSided
 	                                            ? abs(cosLightEndpoint) * (0.5f / M_PI_F)
@@ -5545,10 +5551,16 @@ kernel void sppm_generate_visible_points(
                     float cosTheta = dot(hitN, L_dir);
                     if (cosTheta > 0.0f || (mat.type == 11 && abs(cosTheta) > 1e-7f)) {
                         raytracing::ray shadowRay;
-                        shadowRay.origin = hitP + ((cosTheta >= 0.0f) ? hitN : -hitN) * 1e-4f;
-                        shadowRay.direction = L_dir;
+                        float3 shadowOrigin;
+                        float3 shadowDirection;
+                        float shadowMaxDistance;
+                        setup_shadow_segment(hitP, geomN, hitN, L_dir, lightDist,
+                                             hasLightEndpoint, lightPoint, lightNormal,
+                                             shadowOrigin, shadowDirection, shadowMaxDistance);
+                        shadowRay.origin = shadowOrigin;
+                        shadowRay.direction = shadowDirection;
                         shadowRay.min_distance = 0.0f;
-                        shadowRay.max_distance = lightDist - 2e-4f;
+                        shadowRay.max_distance = shadowMaxDistance;
 
                         if (sppm_shadow_unoccluded_alpha_glass(shadowRay, accel, instanceData, materials, indices, uvs,
                                                                analyticShapes, numAnalyticShapes, textures)) {
@@ -5700,7 +5712,7 @@ kernel void sppm_generate_visible_points(
                     }
                 }
 
-                origin = hitP + wi_world * 1e-4f;
+                origin = spawn_surface_ray_origin(hitP, geomN, hitN, wi_world);
                 direction = wi_world;
                 continue;
             }
@@ -5731,7 +5743,8 @@ kernel void sppm_generate_visible_points(
                 float uLight = rand_float(&rng);
                 uint li = 0u;
                 float pChoice = 1.0f;
-                sample_light_index_contextual(lightPMF, lightCount, lights, hitP, hitN,
+                float3 lightCtxP = spawn_surface_ray_origin(hitP, geomN, hitN, -direction);
+                sample_light_index_contextual(lightPMF, lightCount, lights, lightCtxP, hitN,
                                               emissiveTriangleCount, uLight, li, pChoice);
                 GPU_Light light = lights[li];
 
@@ -5743,9 +5756,10 @@ kernel void sppm_generate_visible_points(
                 float sampledLightBlackbodyScale = 0.0f;
                 float3 lightPoint = float3(0.0f);
                 float3 lightNormal = float3(0.0f, 1.0f, 0.0f);
+                bool hasLightEndpoint = false;
 
                 if (light.type == 0) {
-                    float3 toLight = light.position - hitP;
+                    float3 toLight = light.position - lightCtxP;
                     lightDist = length(toLight);
                     L_dir = toLight / max(lightDist, 1e-8f);
                     Li = light.color / max(lightDist * lightDist, 1e-8f);
@@ -5757,9 +5771,9 @@ kernel void sppm_generate_visible_points(
                     p_light = 1.0f;
                 } else if (light.type == 2) {
                     sample_infinite_light(&rng, hitN, light, envMap, envMapMarginalCDF, envMapConditionalCDF,
-                                          hitP, L_dir, Li, lightDist, p_light);
+                                          lightCtxP, L_dir, Li, lightDist, p_light);
                 } else if (light.type == 3) {
-                    float3 toLight = light.position - hitP;
+                    float3 toLight = light.position - lightCtxP;
                     lightDist = length(toLight);
                     L_dir = toLight / max(lightDist, 1e-8f);
                     float3 wLocal = normalize((light.worldToLight * float4(-L_dir, 0.0f)).xyz);
@@ -5775,10 +5789,11 @@ kernel void sppm_generate_visible_points(
                     p_light = 1.0f;
                 } else if (light.type == 6) {
                     if (light.texIndex < 0) {
-                        sample_area_light_with_uv(&rng, hitP, light,
+                        sample_area_light_with_uv(&rng, lightCtxP, light,
                                                   float2(rand_float(&rng), rand_float(&rng)), true,
                                                   L_dir, Li, lightDist, p_light,
                                                   lightPoint, lightNormal);
+                        hasLightEndpoint = true;
                         sampledLightBlackbodyTemperature = light.portalV0.x;
                         sampledLightBlackbodyScale = light.portalV0.y;
                     } else if (emissiveTriangleCount > 0) {
@@ -5787,25 +5802,27 @@ kernel void sppm_generate_visible_points(
                         if (round(light.coneAngles.y) == 1.0f && rangeStart < rangeEnd && rangeEnd <= emissiveTriangleCount) {
                             GPU_Light sphereLight = light;
                             sphereLight.position = light.direction;
-                            sample_area_light_with_uv(&rng, hitP, sphereLight,
+                            sample_area_light_with_uv(&rng, lightCtxP, sphereLight,
                                                       float2(rand_float(&rng), rand_float(&rng)), true,
                                                       L_dir, Li, lightDist, p_light,
                                                       lightPoint, lightNormal);
+                            hasLightEndpoint = true;
                             GPU_EmissiveTriangle firstTri = emissiveTriangles[rangeStart];
                             sampledLightBlackbodyTemperature = firstTri.blackbodyTemperature;
                             sampledLightBlackbodyScale = firstTri.blackbodyScale;
                         } else if (rangeStart < rangeEnd && rangeEnd <= emissiveTriangleCount) {
-                            sample_emissive_triangle_for_light_area_with_metadata(&rng, hitP, hitN, emissiveTriangles,
+                            sample_emissive_triangle_for_light_area_with_metadata(&rng, lightCtxP, hitN, emissiveTriangles,
                                                                                   emissiveTriangleCount,
                                                                                   rangeStart, rangeEnd, rand_float(&rng),
                                                                                   float2(rand_float(&rng), rand_float(&rng)),
                                                                                   L_dir, Li, lightDist, p_light, lightPoint, lightNormal,
                                                                                   sampledLightBlackbodyTemperature, sampledLightBlackbodyScale);
+                            hasLightEndpoint = true;
                         }
                     } else {
-                        float3 lightPoint, lightNormal;
-                        sample_area_light(&rng, hitP, light, L_dir, Li, lightDist, p_light,
+                        sample_area_light(&rng, lightCtxP, light, L_dir, Li, lightDist, p_light,
                                           lightPoint, lightNormal);
+                        hasLightEndpoint = true;
                     }
                 }
 
@@ -5813,10 +5830,16 @@ kernel void sppm_generate_visible_points(
                     float cosTheta = dot(hitN, L_dir);
                     if (cosTheta > 0.0f || (mat.type == 11 && abs(cosTheta) > 1e-7f)) {
                         raytracing::ray shadowRay;
-                        shadowRay.origin = hitP + ((cosTheta >= 0.0f) ? hitN : -hitN) * 1e-4f;
-                        shadowRay.direction = L_dir;
+                        float3 shadowOrigin;
+                        float3 shadowDirection;
+                        float shadowMaxDistance;
+                        setup_shadow_segment(hitP, geomN, hitN, L_dir, lightDist,
+                                             hasLightEndpoint, lightPoint, lightNormal,
+                                             shadowOrigin, shadowDirection, shadowMaxDistance);
+                        shadowRay.origin = shadowOrigin;
+                        shadowRay.direction = shadowDirection;
                         shadowRay.min_distance = 0.0f;
-                        shadowRay.max_distance = lightDist - 2e-4f;
+                        shadowRay.max_distance = shadowMaxDistance;
 
                         if (sppm_shadow_unoccluded_alpha_glass(shadowRay, accel, instanceData, materials, indices, uvs,
                                                                analyticShapes, numAnalyticShapes, textures)) {
@@ -5865,7 +5888,7 @@ kernel void sppm_generate_visible_points(
             previousCameraVertexN = geomN;
             previousCameraVertexOnSurface = true;
             previousCameraVertexDelta = isSpec;
-            origin = hitP + wi_world * 1e-4f;
+            origin = spawn_surface_ray_origin(hitP, geomN, hitN, wi_world);
             direction = wi_world;
             continue;
         }
@@ -5909,7 +5932,7 @@ kernel void sppm_generate_visible_points(
             // Update spectral path throughput on the shared SPPM wavelength packet.
             throughput *= f_over_pdf;
 
-            origin = hitP + wi_world * 1e-4f;
+            origin = spawn_surface_ray_origin(hitP, geomN, hitN, wi_world);
             direction = normalize(wi_world);
         } else {
             break; // Unknown material type
@@ -6102,10 +6125,10 @@ kernel void bdpt_connect_visible_points(
         float3 tangent = abs(areaNormal.x) > 0.9f ? normalize(cross(float3(0, 1, 0), areaNormal)) : normalize(cross(float3(1, 0, 0), areaNormal));
         float3 bitangent = cross(areaNormal, tangent);
         dir = normalize(localDir.x * tangent + localDir.y * bitangent + localDir.z * areaNormal);
-        origin += areaNormal * 1e-4f;
         power = light.color;
         emissionAbsCos = max(0.0f, dot(areaNormal, dir));
         if (emissionAbsCos <= 1e-8f) return;
+        origin = spawn_surface_ray_origin(origin, areaNormal, areaNormal, dir);
         initialDirPdf = sidePdfScale * emissionAbsCos / M_PI_F;
         float initialAreaPdf = 1.0f / area;
         emitPdf = initialAreaPdf * initialDirPdf;
@@ -6143,10 +6166,10 @@ kernel void bdpt_connect_visible_points(
             float3 tangent = abs(nLight.x) > 0.9f ? normalize(cross(float3(0, 1, 0), nLight)) : normalize(cross(float3(1, 0, 0), nLight));
             float3 bitangent = cross(nLight, tangent);
             dir = normalize(localDir.x * tangent + localDir.y * bitangent + localDir.z * nLight);
-            origin += nLight * 1e-4f;
             power = firstTri.emission;
             emissionAbsCos = max(0.0f, dot(nLight, dir));
             if (emissionAbsCos <= 1e-8f) return;
+            origin = spawn_surface_ray_origin(origin, nLight, nLight, dir);
             initialDirPdf = sidePdfScale * emissionAbsCos / M_PI_F;
             float initialAreaPdf = 1.0f / area;
             emitPdf = initialAreaPdf * initialDirPdf;
@@ -6185,10 +6208,10 @@ kernel void bdpt_connect_visible_points(
         float3 tangent = abs(triN.x) > 0.9f ? normalize(cross(float3(0, 1, 0), triN)) : normalize(cross(float3(1, 0, 0), triN));
         float3 bitangent = cross(triN, tangent);
         dir = normalize(localDir.x * tangent + localDir.y * bitangent + localDir.z * triN);
-        origin += triN * 1e-4f;
         power = tri.emission;
         emissionAbsCos = max(0.0f, dot(triN, dir));
         if (emissionAbsCos <= 1e-8f) return;
+        origin = spawn_surface_ray_origin(origin, triN, triN, dir);
         initialDirPdf = sidePdfScale * emissionAbsCos / M_PI_F;
         float initialAreaPdf = 1.0f / max(totalLightArea, 1e-8f);
         emitPdf = initialAreaPdf * initialDirPdf;
@@ -6455,8 +6478,7 @@ kernel void bdpt_connect_visible_points(
                 float3 cpObj = cross(lp1 - lp0, lp2 - lp0);
                 nObj = dot(cpObj, cpObj) > 0.0f ? normalize(cpObj) : float3(0.0f, 1.0f, 0.0f);
             }
-            float3x3 normalMatrix = float3x3(inst.objectToWorld[0].xyz, inst.objectToWorld[1].xyz, inst.objectToWorld[2].xyz);
-            hitN = normalize(normalMatrix * nObj);
+            hitN = transform_instance_normal(inst, nObj);
             if (length(hitN) < 0.1f || isnan(hitN.x)) hitN = hitNg;
             if (dot(hitN, hitNg) < 0.0f) hitN = -hitN;
             float2 uv0 = uvs[inst.vertexOffset + i0];
@@ -6502,10 +6524,16 @@ kernel void bdpt_connect_visible_points(
                     bool lightSideOK = cosLight > 0.0f || (mat.type == 11 && abs(cosLight) > 1e-7f);
                     if (lightSideOK && (cameraMedium || abs(cosCamera) > 1e-7f)) {
                         raytracing::ray shadowRay;
-                        shadowRay.origin = hitP + ((cosLight >= 0.0f) ? hitN : -hitN) * 1e-4f;
-                        shadowRay.direction = wiLightWorld;
+                        float3 shadowOrigin;
+                        float3 shadowDirection;
+                        float shadowMaxDistance;
+                        setup_shadow_segment(hitP, hitNg, hitN, wiLightWorld, dist,
+                                             !cameraMedium, vp.position, vp.geomNormal,
+                                             shadowOrigin, shadowDirection, shadowMaxDistance);
+                        shadowRay.origin = shadowOrigin;
+                        shadowRay.direction = shadowDirection;
                         shadowRay.min_distance = 0.0f;
-                        shadowRay.max_distance = dist - 2e-4f;
+                        shadowRay.max_distance = shadowMaxDistance;
                         if (sppm_shadow_unoccluded_alpha_glass(shadowRay, accel, instanceData, materials, indices_buf, uvs,
                                                                analyticShapes, numAnalyticShapes, textures)) {
                             float3 lightTangent = abs(hitN.x) > 0.9f ? normalize(cross(float3(0, 1, 0), hitN)) : normalize(cross(float3(1, 0, 0), hitN));
@@ -6619,7 +6647,7 @@ kernel void bdpt_connect_visible_points(
                         bool lensSideOK = cosLens > 0.0f || (mat.type == 11 && abs(cosLens) > 1e-7f);
                         if (lensSideOK && perspective_camera_importance_factor(camera, -wiLensWorld, lensDist2, cameraImportance)) {
                             raytracing::ray cameraRay;
-                            cameraRay.origin = hitP + ((cosLens >= 0.0f) ? hitN : -hitN) * 1e-4f;
+                            cameraRay.origin = spawn_surface_ray_origin(hitP, hitNg, hitN, wiLensWorld);
                             cameraRay.direction = wiLensWorld;
                             cameraRay.min_distance = 0.0f;
                             cameraRay.max_distance = lensDist - 2e-4f;
@@ -6733,7 +6761,7 @@ kernel void bdpt_connect_visible_points(
                                                                      inst.insideMediumIndex, inst.outsideMediumIndex);
             }
         }
-        origin = hitP + wiWorld * 1e-4f;
+        origin = spawn_surface_ray_origin(hitP, hitNg, hitN, wiWorld);
         dir = wiWorld;
     }
 }
@@ -6949,8 +6977,8 @@ kernel void sppm_trace_photons(
                 tangent = normalize(cross(float3(1, 0, 0), triN));
             }
             bitangent = cross(triN, tangent);
-            photonDir = localDir.x * tangent + localDir.y * bitangent + localDir.z * triN;
-            photonOrigin += triN * sideSign * 1e-4f;
+            photonDir = normalize(localDir.x * tangent + localDir.y * bitangent + localDir.z * triN);
+            photonOrigin = spawn_surface_ray_origin(photonOrigin, triN, triN, photonDir);
             // Le = emission (raw radiance). Cosine-weighted sampling: pdfDir = cosθ/π,
             // AbsCosTheta = cosθ → these cancel. pdfPos = triPdf / area.
             // beta = emission / (pChoice * triPdf/area * cosθ/π) * cosθ
@@ -7275,8 +7303,7 @@ kernel void sppm_trace_photons(
                     float3 cp = cross(lp1 - lp0, lp2 - lp0);
                     nObj = dot(cp, cp) > 0.0f ? normalize(cp) : float3(0.0f, 1.0f, 0.0f);
                 }
-                float3x3 normalMatrix = float3x3(inst.objectToWorld[0].xyz, inst.objectToWorld[1].xyz, inst.objectToWorld[2].xyz);
-                hitN = normalize(normalMatrix * nObj);
+                hitN = transform_instance_normal(inst, nObj);
                 float2 uv0 = uvs[inst.vertexOffset + i0];
                 float2 uv1 = uvs[inst.vertexOffset + i1];
                 float2 uv2 = uvs[inst.vertexOffset + i2];
@@ -7419,7 +7446,7 @@ kernel void sppm_trace_photons(
 
         // Transform wi back to world
         float3 wi_world = wi_local.x * tangent + wi_local.y * bitangent + wi_local.z * hitN;
-        origin = hitP + wi_world * 1e-4f;
+        origin = spawn_surface_ray_origin(hitP, geomN, hitN, wi_world);
         dir = normalize(wi_world);
     }
 }
