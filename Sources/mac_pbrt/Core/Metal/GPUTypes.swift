@@ -69,7 +69,7 @@ public struct GPU_Medium {
     public var pad2: Int32            // RGB sigma_s texture index for type 2, otherwise unused
     public var leTexIndex: Int32       // RGB Le texture index for emissive rgbgrid, otherwise -1
     public var leScale: Float          // RGBGrid Lescale
-    public var pad3: simd_float2
+    public var pad3: simd_float2       // x/y: bit-cast spectral medium offset/count, or 0
     public var le: simd_float3         // Constant homogeneous medium Le
     public var pad4: Float
     public var temperatureTexIndex: Int32 // Grid/NanoVDB temperature texture, otherwise -1

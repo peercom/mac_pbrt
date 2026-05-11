@@ -1,6 +1,6 @@
 # PBRT v4 Feature Parity Status & Roadmap
 
-> **Last updated:** 2026-05-06
+> **Last updated:** 2026-05-11
 >
 > Comprehensive catalog of which PBRT v4 features mac\_pbrt implements, which are
 > stubbed or missing, and a prioritized roadmap toward full feature parity.
@@ -19,7 +19,8 @@
 8. [Media](#8-media)
 9. [Film & Filters](#9-film--filters)
 10. [Other Features](#10-other-features)
-11. [Implementation Roadmap](#11-implementation-roadmap)
+11. [Source-Level Audit Snapshot](#11-source-level-audit-snapshot)
+12. [Implementation Roadmap](#12-implementation-roadmap)
 
 ---
 
@@ -40,6 +41,12 @@ Recently improved high-impact items:
 
 1. Image infinite light domain/orientation/sampling: GPU texture upload and CDF upload now share PBRT's unflipped equal-area image domain.
 2. LDR preview versus radiometric HDR output semantics: unstored app preferences now default the LDR preview to ACES while HDR export stays linear/metric.
+
+Full source-factory comparison update, May 11, 2026:
+
+1. PBRT-v4 integrator factory names include `function`, `simplevolpath`, and `randomwalk`; these were under-counted in the previous feature table.
+2. `cloud` media is implemented in `SceneBuilder` as a dense procedural grid approximation and should no longer be listed as missing.
+3. The local PBRT-v4 `Shape::Create()` factory does not register `nurbs`; mac_pbrt's NURBS tessellation path is a compatibility extension, not a PBRT-v4 core-shape parity item.
 
 ---
 
@@ -96,7 +103,7 @@ Recently improved high-impact items:
 | `bilinearmesh` | Implemented | Tessellated to triangles |
 | `curve` | Implemented | Bezier curves, tessellated; area and light sampling use the tessellated surface approximation |
 | `loopsubdiv` | Implemented | Tessellated at scene build time in object space; honors `ReverseOrientation` |
-| `nurbs` | Partial | Tessellated to triangle mesh at scene build time; supports non-rational `P`, `P` + `weights`, `point3 Pw` fallback, and PBRT `point4 Pw` homogeneous control points |
+| `nurbs` (compatibility extension) | Partial | Not registered by the local PBRT-v4 `Shape::Create()` factory; mac_pbrt tessellates it to triangles at scene build time for legacy/import compatibility. Supports non-rational `P`, `P` + `weights`, `point3 Pw` fallback, and `point4 Pw` homogeneous control points |
 
 **Legacy compatibility shapes:** `cone`, `paraboloid`, and `hyperboloid` are supported by `SceneBuilder`, tessellated to triangles, and participate in tessellated area-light sampling, but the local PBRT-v4 reference source does not register those names in `Shape::Create()`. They should not be counted as PBRT-v4 shape parity.
 
@@ -138,16 +145,18 @@ Recently improved high-impact items:
 
 | PBRT v4 Integrator | Status | Notes |
 |---|---|---|
-| `volpath` (GPU wavefront) | Implemented | Full 15-kernel wavefront path tracer with volumetric support |
-| `path` / `volpath` (CPU) | **Minimal** | `SamplerIntegrator` does direct lighting + specular bounces only; no full path tracing |
+| `path` / `volpath` | Implemented with caveat | App/runtime routes these to the primary GPU wavefront renderer. The older CPU `SamplerIntegrator` remains minimal and only does direct lighting + specular bounces |
+| `simplevolpath` | Mapped to GPU wavefront | No dedicated PBRT `SimpleVolPathIntegrator`; accepted scenes run through the native GPU wavefront volumetric path |
 | `ambientocclusion` | **CPU implementation** | Dedicated CPU AO integrator with PBRT-style `cossample` and `maxdistance`; returns white visibility weighted by cosine or uniform hemisphere sampling |
 | `simplepath` | **CPU implementation** | Dedicated CPU SimplePath integrator with PBRT-style `samplelights` and `samplebsdf` toggles, direct light sampling without MIS, emissive/infinite-light handling for specular or no-light-sampling paths, and uniform fallback direction sampling when BSDF sampling is disabled |
 | `bdpt` | **GPU implementation with caveat** | Requested `bdpt` now routes through `GPUBDPTIntegrator`, a Metal bidirectional path with camera visible points, medium boundary tracking, spectral transport, GPU light-path connections, and an explicit visible-point/light-subpath connection pass with shadow rays, geometry terms, light-subpath medium sampling, HG phase connections for medium camera vertices, and spectral medium transmittance on explicit BDPT connections. The BDPT path no longer mixes in SPPM photon-density splats. Visible-point direct lighting and explicit light-subpath launch now use PBRT-style global power light selection for requested BDPT, visible-point NEE clamps after sampled-light PDF weighting and applies light-vs-BSDF MIS for non-delta area/image-infinite samples, requested BDPT stores camera visible-point slots per pixel/depth so later non-specular surface and medium vertices get both NEE/connection coverage and phase-sampled camera continuation, explicit GPU connections now obey PBRT's `s + t - 2 <= maxDepth` strategy bound, requested BDPT applies PBRT-style film `maxcomponentvalue` clamping to the full per-iteration pixel sample before progressive accumulation, camera paths that hit mesh emitters apply PBRT-style emission MIS, visible points carry camera-path PDF metadata for future endpoint-aware MIS, and requested BDPT samples wavelengths per camera sample rather than inheriting SPPM's shared per-iteration wavelength packet. The GPU light-subpath launch now covers point, distant, spot, image-infinite, area, and fallback infinite/other lights, with spot emission/evaluation aligned to PBRT's local +z cone convention; image infinite lights launch from HDR environment-map importance samples, and compact mesh-emitter area lights launch from their own triangle ranges with PBRT-style area-uniform shape sampling, matching area PDFs, and PBRT-style `SampleLe()` cosine throughput rather than power-sampling triangles inside the selected emitter. The CPU BDPT implementation remains in source as a reference/fallback aid. Remaining non-parity is exact PBRT endpoint `SampleLe`/`PDF_Le`, camera importance/PDF splats, exact null-collision connection PDF bookkeeping, boundary-aware shadow transmittance through arbitrary medium interfaces, and full multi-strategy BDPT MIS weighting |
 | `mlt` | **Mapped to SPPM** | Metropolis light transport is not implemented; app maps requested `mlt` to GPU SPPM |
 | `lightpath` | **Mapped to GPU BDPT** | Light tracing integrator is not source-identical yet; app maps requested `lightpath` to GPU BDPT because it already launches light subpaths and connects them to camera vertices. Remaining gap is PBRT's exact light-tracing camera-splat estimator |
 | `sppm` | Implemented with caveat | GPU stochastic progressive photon mapping exists; `seed` is preserved, omitted `radius`/`photonsperiteration` now follow PBRT defaults, and distant/fallback-infinite photon launches use scene world bounds. Infinite-light photon launch samples environment-map radiance, but light/photon sampling and estimator validation are not fully PBRT-reference-equivalent |
+| `randomwalk` | Missing / mapped to wavefront | No dedicated PBRT `RandomWalkIntegrator`; accepted scenes fall through to the native GPU wavefront path rather than PBRT's random-walk estimator |
+| `function` | Missing | PBRT's diagnostic function integrator is not implemented |
 
-**Summary:** GPU wavefront path, GPU BDPT, and GPU SPPM are the primary renderers. Requested `ambientocclusion` and `simplepath` still run through dedicated CPU integrators. True PBRT-equivalent MLT and source-identical LightPath are still absent.
+**Summary:** GPU wavefront path, GPU BDPT, and GPU SPPM are the primary renderers. Requested `ambientocclusion` and `simplepath` still run through dedicated CPU integrators. True PBRT-equivalent MLT, source-identical LightPath, `function`, and `randomwalk` are still absent; `simplevolpath` is accepted but mapped to the native GPU wavefront volumetric path.
 
 ---
 
@@ -181,9 +190,9 @@ Recently improved high-impact items:
 | `uniformgrid` | Implemented with caveat | `GridMedium` → 3D texture + null-collision delta tracking; fallback grid scatter events now spawn phase-scattered continuation rays instead of dropping paths; constant `Le`, scalar/grid `Lescale`, and `temperature` blackbody emission are parsed, serialized, uploaded, and sampled. GPU medium kernels bind eight 3D medium-grid textures, enough for common multi-grid/emissive-volume scenes. Exact PBRT photometric normalization/emission estimator parity remains a caveat |
 | `rgbgrid` | Partial | Parser, scene builder, Loom, GPU upload, wavefront medium sampling, and GPU SPPM visible-point/photon scattering support RGB-varying `sigma_a`/`sigma_s` grids plus PBRT `Le`/`Lescale` emission-grid data. Wavefront and SPPM share the eight-slot 3D medium-grid binding. GPU emission is accumulated at sampled real medium events; exact PBRT absorption/null-event estimator parity is still a caveat |
 | `nanovdb` | Partial | Parser/loader path exists for NanoVDB-style grids, but PBRT-equivalent sparse NanoVDB feature coverage remains incomplete |
-| `cloud` | **Missing** | Cloud medium (PBRT v4 extension) |
+| `cloud` | Implemented with caveat | Parser/build path generates a dense procedural `GridMedium` from PBRT-style cloud parameters (`density`, `wispiness`, `frequency`, `p0`/`p1`, `resolution`). This is functional but not source-identical PBRT `CloudMedium` sampling/noise/storage behavior |
 
-**Summary:** Homogeneous, scalar grid, and RGB grid media work on the GPU wavefront medium path with a dedicated medium queue for active rays, including escaped-ray medium segments; scalar and RGB grids also scatter in GPU SPPM. Homogeneous, uniform-grid, and RGB-grid `Le`/`Lescale` emission data plus uniform-grid temperature emission are parsed/uploaded, serialized in `.loom` v2, and contribute at sampled real medium events in wavefront/SPPM. Medium grid binding now supports eight 3D texture slots; scenes exceeding that print a warning and still need an argument-buffer/texture-table follow-up. Finite queued surface direct-light shadows now attenuate through the current homogeneous medium. Full PBRT `MediumScatterWorkItem` parity is still incomplete for exact MIS/PDF bookkeeping, heterogeneous shadow transmittance, medium-emission estimator equivalence, and boundary-aware medium shadow traversal across every volumetric path.
+**Summary:** Homogeneous, scalar grid, RGB grid, and cloud-derived dense grids work on the GPU wavefront medium path with a dedicated medium queue for active rays, including escaped-ray medium segments; scalar and RGB grids also scatter in GPU SPPM. Homogeneous, uniform-grid, and RGB-grid `Le`/`Lescale` emission data plus uniform-grid temperature emission are parsed/uploaded, serialized in `.loom` v2, and contribute at sampled real medium events in wavefront/SPPM. Medium grid binding now supports eight 3D texture slots; scenes exceeding that print a warning and still need an argument-buffer/texture-table follow-up. Finite queued surface direct-light shadows now attenuate through the current homogeneous medium. Full PBRT `MediumScatterWorkItem` parity is still incomplete for exact MIS/PDF bookkeeping, heterogeneous shadow transmittance, medium-emission estimator equivalence, and boundary-aware medium shadow traversal across every volumetric path.
 
 ---
 
@@ -242,7 +251,24 @@ All five PBRT v4 filters are implemented. PBRT `Filter` directives and legacy `P
 
 ---
 
-## 11. Implementation Roadmap
+## 11. Source-Level Audit Snapshot
+
+The May 11, 2026 refresh compared the local PBRT-v4 factories under `pbrt-v4/src/pbrt` against mac_pbrt parser/build/runtime code under `Sources/mac_pbrt`.
+
+| Subsystem | Local PBRT-v4 factory names | mac_pbrt source-level result |
+|---|---|---|
+| Materials | `diffuse`, `coateddiffuse`, `coatedconductor`, `diffusetransmission`, `dielectric`, `thindielectric`, `hair`, `conductor`, `measured`, `subsurface`, `mix`, `interface`/`none` | All names accepted. Major caveats remain exact `mix` combined-BSDF evaluation and PBRT BSSRDF subsurface |
+| Lights | `point`, `spot`, `goniometric`, `projection`, `distant`, `infinite`; area `diffuse` | All names accepted. Remaining caveats are portal/infinite-light estimator parity and exact mesh-emitter/image-emission sampling in every GPU path |
+| Shapes | `sphere`, `cylinder`, `disk`, `bilinearmesh`, `curve`, `trianglemesh`, `plymesh`, `loopsubdiv` | All names accepted. `bilinearmesh`, `curve`, and `loopsubdiv` are tessellated/native-mesh approximations; PBRT PLY displacement tessellation is missing. `nurbs`, `cone`, `paraboloid`, and `hyperboloid` are compatibility extensions rather than local PBRT-v4 factory names |
+| Cameras | `perspective`, `orthographic`, `realistic`, `spherical` | `perspective`, `orthographic`, and `spherical` implemented. `realistic` parses but falls back to perspective with aperture/focus carry-over |
+| Samplers | `zsobol`, `paddedsobol`, `halton`, `sobol`, `pmj02bn`, `independent`, `stratified` | All names accepted; CPU implementations exist, while GPU wavefront still uses native sample generation and simplified scrambling/table behavior |
+| Integrators | `path`, `function`, `simplepath`, `lightpath`, `simplevolpath`, `volpath`, `bdpt`, `mlt`, `ambientocclusion`, `randomwalk`, `sppm` | Primary GPU wavefront covers `path`/`volpath` style rendering; dedicated CPU AO/simplepath; GPU BDPT and SPPM. `lightpath` maps to BDPT, `mlt` maps to SPPM, `simplevolpath` falls through to wavefront, `randomwalk` falls through to wavefront, and `function` is absent |
+| Textures | Float: `constant`, `scale`, `mix`, `directionmix`, `bilerp`, `imagemap`, `checkerboard`, `dots`, `fbm`, `wrinkled`, `windy`, `ptex`; Spectrum: `constant`, `scale`, `mix`, `directionmix`, `bilerp`, `imagemap`, `checkerboard`, `dots`, `marble`, `ptex` | All non-Ptex names accepted in their PBRT float/spectrum domains. `ptex` remains missing |
+| Media | `homogeneous`, `uniformgrid`, `rgbgrid`, `cloud`, `nanovdb` | All names accepted. `cloud` is a generated dense grid; `nanovdb` densifies loaded data; grid/RGB-grid paths are functional but not exact PBRT medium queue/emission/transmittance parity |
+| Filters | `box`, `gaussian`, `mitchell`, `sinc`, `triangle` | All names accepted via `Filter` and legacy `PixelFilter` |
+| Film | `rgb`, `gbuffer`, `spectral` | Core RGB output implemented, spectral transport implemented internally, but PBRT `spectral` film buckets and `gbuffer` film output are missing |
+
+## 12. Implementation Roadmap
 
 ### Tier 1 — High Impact, Low-Medium Effort
 
@@ -276,6 +302,7 @@ Needed for specialized scenes; significant implementation work.
 |---|---|---|---|
 | Medium emission estimator parity | Medium | Medium | Homogeneous, uniform-grid, and RGB-grid PBRT `Le`/`Lescale` data now work in GPU wavefront and SPPM paths, including uniform-grid temperature blackbody emission. Remaining work is matching PBRT's exact absorption/null-event emission estimator, photometric normalization, and validation scenes. |
 | NanoVDB volumes | Medium | High | Requires NanoVDB C library integration, 3D sparse texture upload, and grid traversal in Metal shaders. |
+| Cloud medium parity | Medium | Medium | PBRT `cloud` now maps to a dense generated `GridMedium`; remaining work is source-identical CloudMedium noise/storage/sampling behavior and validation scenes. |
 | Realistic camera | Low | High | Lens-element tracing with exit-pupil sampling. Entirely new camera model. |
 | True PBRT subsurface scattering | Low | Very High | Dedicated BSSRDF/probe-ray queues and reference random-walk behavior. Current layered approximation is not exact. |
 | True displacement mapping | Low | High | Requires adaptive tessellation driven by displacement texture. Increases geometry substantially. |
@@ -289,6 +316,7 @@ Academic interest or specialized use cases. Not needed for scene compatibility.
 |---|---|---|---|
 | PBRT-exact BDPT endpoint/media parity | Low | High | GPU BDPT is now wired for requested `bdpt`, uses the Metal camera/light/medium traversal stack, and includes an explicit visible-point/light-subpath connection kernel with medium-event sampling, HG phase evaluation for medium vertices, homogeneous Beer transmittance, grid/RGB-grid ratio-tracked transmittance on explicit connections, and point/distant/spot/image-infinite/area/fallback-infinite light-subpath launches. The requested-BDPT path skips SPPM photon-density accumulation so low-sample previews are no longer polluted by sparse photon splats, image infinite lights launch from HDR environment-map importance samples, visible-point direct lighting and explicit light-subpath selection use PBRT-style global power light selection, visible-point NEE clamps after sampled-light PDF weighting and applies light-vs-BSDF MIS for non-delta area/image-infinite samples, requested BDPT stores per-depth camera visible points so later-bounce vertices receive NEE and explicit light-subpath connections, explicit GPU connections obey PBRT's `s + t - 2 <= maxDepth` strategy bound, camera paths that hit mesh emitters apply PBRT-style emission MIS, visible points carry camera-path PDF metadata for future endpoint-aware MIS and explicit connections use a local light-vs-camera MIS proxy and reject near-coincident vertices to avoid singular geometry fireflies, and compact mesh-emitter light launches now use per-emitter triangle ranges with area-uniform PBRT shape PDFs and PBRT-style light-emission cosine throughput. Remaining work is exact endpoint importance/PDFs/splats, full `SampleLe`/`PDF_Le` coverage, exact null-collision connection PDF bookkeeping, boundary-aware transmittance through arbitrary medium interfaces, and PBRT's exact BDPT MIS strategy. |
 | MLT integrator | Low | Very High | Metropolis light transport — inherently sequential. |
+| Function/randomwalk integrators | Low | Medium | PBRT's diagnostic `function` and `randomwalk` integrators are still absent; `randomwalk` currently falls through to the native wavefront renderer if requested. |
 | SPPM parity pass | Low | High | GPU SPPM exists with PBRT `seed`, default radius/photon count, and scene-bound distant/fallback-infinite photon launch; remaining work is PBRT-equivalent light/photon sampling, remaining parameter coverage, and regression validation. |
 | ~~`pmj02bn` sampler~~ | ~~Low~~ | ~~Medium~~ | **Done with caveat.** Scene declarations now use a deterministic PMJ-style sampler instead of independent fallback; exact PBRT precomputed PMJ02BN table parity remains a caveat. |
 | ~~`paddedsobol` sampler~~ | ~~Low~~ | ~~Medium~~ | **Done with caveat.** Scene declarations now use Sobol-backed samplers instead of independent fallback; exact PBRT Owen scrambling remains a caveat. |
@@ -308,12 +336,12 @@ Academic interest or specialized use cases. Not needed for scene compatibility.
 | Shapes | 8 + 1 extension | 1 partial | 0 PBRT-v4 names | ~90% |
 | Cameras | 3 + DoF | — | 1 | ~80% |
 | Samplers | 7 | — | 0 | 100%* |
-| Integrators | 2 GPU + 3 CPU | 2 mapped | 0 | ~62% |
+| Integrators | 6 names | 4 mapped | 1 | ~55% |
 | Textures | 12 | — | 1 | ~92% |
-| Media | 2 | 2 partial | 1 | ~62% |
+| Media | 2 | 3 partial | 0 | ~68% |
 | Filters | 5 | — | 0 | 100% |
 | Film | Core + crop window + metadata | — | 2 | ~75% |
 
-**Overall estimated feature parity: ~81%** of PBRT v4 features that matter for rendering standard scenes.
+**Overall estimated feature parity: ~80%** of PBRT v4 features that matter for rendering standard scenes.
 `*` Sampler names are covered, but exact PBRT Owen scrambling and PMJ02BN precomputed-table parity remain caveats.
-The remaining largest gaps are PBRT-exact BDPT endpoint/media parity, true MLT/LightPath, PBRT-equivalent SPPM validation, true BSSRDF subsurface, medium-emission estimator parity, cloud media, full boundary-aware medium queue parity, and missing realistic camera/texture/film variants.
+The remaining largest gaps are PBRT-exact BDPT endpoint/media parity, true MLT/LightPath, PBRT-equivalent SPPM validation, true BSSRDF subsurface, medium-emission estimator parity, full boundary-aware medium queue parity, Ptex, `function`/`randomwalk`, and missing realistic camera/film variants.

@@ -2601,6 +2601,8 @@ public class WavefrontIntegrator: Integrator {
         // Clear trackers from previous render to prevent accumulation
         memoryTrackers.removeAll(keepingCapacity: true)
         memoryTrackers.append(DeallocationTracker("WavefrontIntegrator"))
+        spectralConductorData.removeAll(keepingCapacity: true)
+        spectralConductorBuffer = nil
         let res = film.fullResolution
         let nPixels = res.x * res.y
         let worldBounds = scene.worldBound()
@@ -2611,6 +2613,34 @@ public class WavefrontIntegrator: Integrator {
         var gpuMedia: [GPU_Medium] = []
         var densityTextures: [MTLTexture] = []
         var allMajorantData: [Float] = []  // Concatenated majorant grids for all grid media
+        func packMediumSpectralData(sigmaA: Spectrumf, sigmaS: Spectrumf) -> simd_float2 {
+            guard let aPairsRaw = sigmaA.spectralPairs, let sPairsRaw = sigmaS.spectralPairs else {
+                return .zero
+            }
+            let aCount = aPairsRaw.count / 2
+            let sCount = sPairsRaw.count / 2
+            guard aCount > 0, sCount > 0 else { return .zero }
+
+            var sPairs: [(w: Float, v: Float)] = []
+            sPairs.reserveCapacity(sCount)
+            for i in 0..<sCount {
+                sPairs.append((w: sPairsRaw[i * 2], v: sPairsRaw[i * 2 + 1]))
+            }
+
+            let offset = Int32(spectralConductorData.count)
+            for i in 0..<aCount {
+                let lambda = aPairsRaw[i * 2]
+                let sigmaAValue = aPairsRaw[i * 2 + 1]
+                let sigmaSValue = Spectrumf.interpolatePairs(sPairs, wavelength: lambda)
+                spectralConductorData.append(lambda)
+                spectralConductorData.append(sigmaAValue)
+                spectralConductorData.append(sigmaSValue)
+            }
+            return simd_float2(
+                Float(bitPattern: UInt32(bitPattern: offset)),
+                Float(bitPattern: UInt32(bitPattern: Int32(aCount)))
+            )
+        }
         gpuMedia.reserveCapacity(sortedMediaNames.count)
         for (slot, name) in sortedMediaNames.enumerated() {
             guard let medium = scene.namedMedia[name] else { continue }
@@ -2624,6 +2654,7 @@ public class WavefrontIntegrator: Integrator {
                 m.densityTexIndex = -1
                 m.le = hm.le.toSIMD3()
                 m.leScale = hm.leScale
+                m.pad3 = packMediumSpectralData(sigmaA: hm.sigma_a, sigmaS: hm.sigma_s)
                 m.maxDensity = 0
                 m.scale = 1.0
                 m.worldToMedium = matrix_identity_float4x4
@@ -2689,6 +2720,7 @@ public class WavefrontIntegrator: Integrator {
                 var m = GPU_Medium()
                 m.sigma_a = gm.sigma_a.toSIMD3()
                 m.sigma_s = gm.sigma_s.toSIMD3()
+                m.pad3 = packMediumSpectralData(sigmaA: gm.sigma_a, sigmaS: gm.sigma_s)
                 m.le = gm.le.toSIMD3()
                 m.leScale = gm.leScale
                 m.leTexIndex = leTexIndex
@@ -4006,6 +4038,7 @@ public class WavefrontIntegrator: Integrator {
                     processMediumEncoder.setBuffer(majorantGridBuffer, offset: 0, index: 27)
                     processMediumEncoder.setBuffer(pixelBuffer, offset: 0, index: 28)
                     processMediumEncoder.setBytes(&sampleIdx, length: MemoryLayout<UInt32>.size, index: 29)
+                    processMediumEncoder.setBuffer(self.spectralConductorBuffer ?? mediumDebugCountBuffer, offset: 0, index: 30)
 
                     let mediumThreads = MTLSize(width: nPixels, height: 1, depth: 1)
                     let mediumTgWidth = max(1, min(processMediumThreadsPerThreadgroupWidth, nPixels))

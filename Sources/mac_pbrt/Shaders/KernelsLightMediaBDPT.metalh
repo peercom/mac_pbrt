@@ -349,6 +349,35 @@ inline float4 sample_medium_texture(int texIndex,
     return mediumTextures[texIndex].sample(linearSampler, uvw);
 }
 
+inline float2 interpolate_medium_spectral_coefficients(device const float *spectralData,
+                                                        int offset,
+                                                        int count,
+                                                        float wavelength) {
+    if (!spectralData || offset < 0 || count <= 0) return float2(-1.0f);
+    if (count == 1) return float2(spectralData[offset + 1], spectralData[offset + 2]);
+    if (wavelength <= spectralData[offset]) return float2(spectralData[offset + 1], spectralData[offset + 2]);
+    int last = offset + (count - 1) * 3;
+    if (wavelength >= spectralData[last]) return float2(spectralData[last + 1], spectralData[last + 2]);
+
+    int lo = 0;
+    int hi = count - 1;
+    while (hi - lo > 1) {
+        int mid = (lo + hi) >> 1;
+        if (wavelength < spectralData[offset + mid * 3]) hi = mid;
+        else lo = mid;
+    }
+
+    int a = offset + lo * 3;
+    int b = offset + hi * 3;
+    float t = clamp((wavelength - spectralData[a]) / max(1e-6f, spectralData[b] - spectralData[a]), 0.0f, 1.0f);
+    return float2(mix(spectralData[a + 1], spectralData[b + 1], t),
+                  mix(spectralData[a + 2], spectralData[b + 2], t));
+}
+
+inline bool medium_has_raw_spectral_coefficients(GPU_Medium medium) {
+    return as_type<int>(medium.pad3.x) >= 0 && as_type<int>(medium.pad3.y) > 0;
+}
+
 inline float4 sample_medium_sigma_a_spectral(GPU_Medium medium,
                                              float3 uvw,
                                              float4 lambda,
@@ -362,6 +391,24 @@ inline float4 sample_medium_sigma_a_spectral(GPU_Medium medium,
     return sample_rgb_unbounded_spectrum_runtime(max(medium.sigma_a, float3(0.0f)), lambda, rgb2specData) * density;
 }
 
+inline float4 sample_medium_sigma_a_spectral(GPU_Medium medium,
+                                             float3 uvw,
+                                             float4 lambda,
+                                             device const float *rgb2specData,
+                                             array<texture3d<float>, 8> mediumTextures,
+                                             device const float *spectralData) {
+    if (medium.type != 2 && medium_has_raw_spectral_coefficients(medium) && spectralData) {
+        float density = (medium.type == 0) ? 1.0f : sample_medium_texture(medium.densityTexIndex, uvw, mediumTextures).r * medium.scale;
+        int offset = as_type<int>(medium.pad3.x);
+        int count = as_type<int>(medium.pad3.y);
+        return float4(interpolate_medium_spectral_coefficients(spectralData, offset, count, lambda.x).x,
+                      interpolate_medium_spectral_coefficients(spectralData, offset, count, lambda.y).x,
+                      interpolate_medium_spectral_coefficients(spectralData, offset, count, lambda.z).x,
+                      interpolate_medium_spectral_coefficients(spectralData, offset, count, lambda.w).x) * density;
+    }
+    return sample_medium_sigma_a_spectral(medium, uvw, lambda, rgb2specData, mediumTextures);
+}
+
 inline float4 sample_medium_sigma_s_spectral(GPU_Medium medium,
                                              float3 uvw,
                                              float4 lambda,
@@ -373,6 +420,24 @@ inline float4 sample_medium_sigma_s_spectral(GPU_Medium medium,
     }
     float density = sample_medium_texture(medium.densityTexIndex, uvw, mediumTextures).r * medium.scale;
     return sample_rgb_unbounded_spectrum_runtime(max(medium.sigma_s, float3(0.0f)), lambda, rgb2specData) * density;
+}
+
+inline float4 sample_medium_sigma_s_spectral(GPU_Medium medium,
+                                             float3 uvw,
+                                             float4 lambda,
+                                             device const float *rgb2specData,
+                                             array<texture3d<float>, 8> mediumTextures,
+                                             device const float *spectralData) {
+    if (medium.type != 2 && medium_has_raw_spectral_coefficients(medium) && spectralData) {
+        float density = (medium.type == 0) ? 1.0f : sample_medium_texture(medium.densityTexIndex, uvw, mediumTextures).r * medium.scale;
+        int offset = as_type<int>(medium.pad3.x);
+        int count = as_type<int>(medium.pad3.y);
+        return float4(interpolate_medium_spectral_coefficients(spectralData, offset, count, lambda.x).y,
+                      interpolate_medium_spectral_coefficients(spectralData, offset, count, lambda.y).y,
+                      interpolate_medium_spectral_coefficients(spectralData, offset, count, lambda.z).y,
+                      interpolate_medium_spectral_coefficients(spectralData, offset, count, lambda.w).y) * density;
+    }
+    return sample_medium_sigma_s_spectral(medium, uvw, lambda, rgb2specData, mediumTextures);
 }
 
 inline float blackbody_radiance_nm(float lambdaNm, float temperature) {

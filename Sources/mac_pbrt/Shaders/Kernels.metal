@@ -641,6 +641,7 @@ kernel void process_medium_rays_queued(
     device const float *majorantGridData [[buffer(27)]],
     device GPU_FilmPixel *pixels [[buffer(28)]],
     constant uint &sampleIndex [[buffer(29)]],
+    device const float *spectralMediumData [[buffer(30)]],
     uint tid [[thread_position_in_grid]]
 ) {
     uint count = atomic_load_explicit(&mediumRayCount[0], memory_order_relaxed);
@@ -667,8 +668,12 @@ kernel void process_medium_rays_queued(
     float3 sigma_a = max(medium.sigma_a, float3(0.0f));
     float3 sigma_s = max(medium.sigma_s, float3(0.0f));
     float3 sigma_t = sigma_a + sigma_s;
-    float4 sigma_a_spectral = sample_rgb_unbounded_spectrum_runtime(sigma_a, ray.lambda.lambda, rgb2specData);
-    float4 sigma_s_spectral = sample_rgb_unbounded_spectrum_runtime(sigma_s, ray.lambda.lambda, rgb2specData);
+    float4 sigma_a_spectral = medium_has_raw_spectral_coefficients(medium)
+        ? sample_medium_sigma_a_spectral(medium, float3(0.0f), ray.lambda.lambda, rgb2specData, mediumTextures, spectralMediumData)
+        : sample_rgb_unbounded_spectrum_runtime(sigma_a, ray.lambda.lambda, rgb2specData);
+    float4 sigma_s_spectral = medium_has_raw_spectral_coefficients(medium)
+        ? sample_medium_sigma_s_spectral(medium, float3(0.0f), ray.lambda.lambda, rgb2specData, mediumTextures, spectralMediumData)
+        : sample_rgb_unbounded_spectrum_runtime(sigma_s, ray.lambda.lambda, rgb2specData);
     float4 sigma_t_spectral = sigma_a_spectral + sigma_s_spectral;
 
     // Debug counters: [0] = total processed, [1] = type0, [2] = type1,
@@ -809,9 +814,9 @@ kernel void process_medium_rays_queued(
                     float3 uvw = (medium.worldToMedium * float4(pWorld, 1.0f)).xyz;
 
                     float4 sigma_a_local_spectral = sample_medium_sigma_a_spectral(medium, uvw, ray.lambda.lambda, rgb2specData,
-                                                                                   mediumTextures);
+                                                                                   mediumTextures, spectralMediumData);
                     float4 sigma_s_local_spectral = sample_medium_sigma_s_spectral(medium, uvw, ray.lambda.lambda, rgb2specData,
-                                                                                   mediumTextures);
+                                                                                   mediumTextures, spectralMediumData);
                     float4 sigma_t_local_spectral = sigma_a_local_spectral + sigma_s_local_spectral;
                     float p_real = clamp(sigma_t_local_spectral[0] / max(localMajorant, 1e-8f), 0.0f, 1.0f);
 
@@ -1109,9 +1114,9 @@ kernel void process_medium_rays_queued(
                 float3 uvw = (medium.worldToMedium * float4(pWorld, 1.0f)).xyz;
 
                 float4 sigma_a_local_spectral = sample_medium_sigma_a_spectral(medium, uvw, ray.lambda.lambda, rgb2specData,
-                                                                               mediumTextures);
+                                                                               mediumTextures, spectralMediumData);
                 float4 sigma_s_local_spectral = sample_medium_sigma_s_spectral(medium, uvw, ray.lambda.lambda, rgb2specData,
-                                                                               mediumTextures);
+                                                                               mediumTextures, spectralMediumData);
                 float4 sigma_t_local_spectral = sigma_a_local_spectral + sigma_s_local_spectral;
                 float p_real = clamp(sigma_t_local_spectral[0] / max(majorant, 1e-8f), 0.0f, 1.0f);
 
