@@ -3479,20 +3479,22 @@ public class WavefrontIntegrator: Integrator {
                     let avg = averageComponent(l.color)
                     var w = avg
                     
-                    if l.type != 6 {
-                        // Default bounding cone: axis is arbitrary, full sphere emission
-                        l.cosTheta_o = 1.0
-                        l.cosTheta_e = -1.0  // emit in all directions (overridden per light type below)
-                    }
-
                     switch l.type {
                     case 0: // PointLight::Phi ~ 4*pi*I
                         w = (4.0 * pi) * avg
+                        // PBRT PointLight::Bounds uses an arbitrary axis with a
+                        // full-sphere direction cone and pi/2 emission cutoff.
+                        l.cosTheta_o = -1.0
+                        l.cosTheta_e = 0.0
                     case 1: // DistantLight::Phi ~ pi*R^2*L
                         w = pi * radius2 * avg
+                        l.cosTheta_o = 1.0
+                        l.cosTheta_e = -1.0
                     case 2: // InfiniteLight::Phi ~ 4*pi*pi*R^2*L with map integral scale when available
                         let envIntegral = max(1e-6, l.envMapSizeIntegral.z)
                         w = 4.0 * pi * pi * radius2 * avg * envIntegral
+                        l.cosTheta_o = 1.0
+                        l.cosTheta_e = -1.0
                     case 3: // SpotLight::Phi from cone falloff integral
                         let cosTotalWidth = l.coneAngles.x
                         let cosFalloffStart = l.coneAngles.y
@@ -3510,6 +3512,8 @@ public class WavefrontIntegrator: Integrator {
                         l.cosTheta_e = cosThetaE
                     case 4: // Goniometric light (point-like base)
                         w = (4.0 * pi) * avg
+                        l.cosTheta_o = -1.0
+                        l.cosTheta_e = 0.0
                     case 5: // Projection light (cone-like approximation)
                         let t = max(0.0, l.coneAngles.x)
                         let cosTheta = 1.0 / sqrt(max(1e-6, 1.0 + 2.0 * t * t))
@@ -3525,6 +3529,8 @@ public class WavefrontIntegrator: Integrator {
                         l.cosTheta_e = 0.0
                     default:
                         w = avg
+                        l.cosTheta_o = 1.0
+                        l.cosTheta_e = -1.0
                     }
                     l.phi = w
                     weights[i] = max(1e-6, w)

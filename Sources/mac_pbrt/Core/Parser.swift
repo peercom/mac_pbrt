@@ -399,7 +399,9 @@ public class PBRTParser {
                 print("Warning: Camera 'realistic' requested; using perspective fallback with parsed aperture/focus settings.")
             }
             state.cameraTransform = state.graphicsState.currentTransform
-            state.namedCoordinateSystems["camera"] = state.cameraTransform
+            // PBRT stores the named "camera" coordinate system as worldFromCamera.
+            // cameraTransform is the CTM at the Camera directive (cameraFromWorld).
+            state.namedCoordinateSystems["camera"] = state.cameraTransform.inverse()
             if let fov = cameraParams["fov"] as? Float {
                 state.fov = fov
             }
@@ -750,7 +752,7 @@ public class PBRTParser {
             if name == "world" {
                 state.resetTransform()
             } else if name == "camera" {
-                state.setTransform(state.cameraTransform)
+                state.setTransform(state.cameraTransform.inverse())
             } else if let transform = state.namedCoordinateSystems[name] {
                 state.setTransform(transform)
             } else {

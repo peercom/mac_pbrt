@@ -393,7 +393,8 @@ kernel void handle_escaped_rays_queued(
             float denom = max(1e-8f, spectrum_average(r_u + r_l * p_l));
             Le /= denom;
         }
-        missRadianceLambda += ray.throughput.values * sample_rgb_illuminant_spectrum_runtime(Le, ray.lambda.lambda, rgb2specData);
+        float4 leLambda = sample_light_Li_spectrum(light, Le, ray.lambda.lambda, rgb2specData);
+        missRadianceLambda += ray.throughput.values * leLambda;
     }
 
     // PBRT-parity behavior: no infinite light -> black.
@@ -491,7 +492,10 @@ kernel void handle_emissive_hits_queued(
             weight = 1.0f / denom;
         }
 
-        float4 emitLambda = sample_rgb_illuminant_spectrum_runtime(emissionRGB, ray.lambda.lambda, rgb2specData);
+        float4 emitLambda = sample_emissive_triangle_Le_spectral(emissiveTriangles[emissiveIndex],
+                                                                  emissionRGB,
+                                                                  ray.lambda.lambda,
+                                                                  rgb2specData);
         float4 contribLambda = ray.throughput.values * emitLambda * weight;
         float3 addedLight = clamp_max_component(spectral_packet_to_rgb(contribLambda, ray.lambda.lambda, ray.lambda.pdf, rgb2specData), rgb2specData);
         if (!isnan(addedLight.x) && !isinf(addedLight.x) &&
@@ -1985,9 +1989,10 @@ kernel void shade_surface_glass(
                 float bsdfPDF = useMIS ? p_bsdf_dl : 0.0f;
                 float lightPDFForMIS = max(lightPDF, 1e-8f);
                 float bsdfPDFForMIS = max(bsdfPDF, 0.0f);
-                float directDenomMIS = pbrt_direct_lighting_denominator(lightPDFForMIS, bsdfPDFForMIS, useMIS);
-                float4 r_u_shadow = float4(0.0f);
-                float4 r_l_shadow = float4(directDenomMIS);
+                float4 prevRUForShadow = max(ray.prevRU, float4(0.0f));
+                float4 r_u_shadow = prevRUForShadow * bsdfPDFForMIS;
+                float4 r_l_shadow = prevRUForShadow * lightPDFForMIS;
+                float directDenomMIS = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
 
                 float4 f_dl_spectral = sample_rgb_unbounded_spectrum_runtime(f_dl, ray.lambda.lambda, rgb2specData);
                 float4 fCosSpectral = f_dl_spectral * absCosTheta(wi_l_dl);
@@ -2633,9 +2638,10 @@ kernel void shade_surface_metal(
                     float bsdfPDF = useMIS ? p_spec : 0.0f;
                     float lightPDFForMIS = max(lightPDF, 1e-8f);
                     float bsdfPDFForMIS = max(bsdfPDF, 0.0f);
-                    float directDenomMIS = pbrt_direct_lighting_denominator(lightPDFForMIS, bsdfPDFForMIS, useMIS);
-                    float4 r_u_shadow = float4(0.0f);
-                    float4 r_l_shadow = float4(directDenomMIS);
+                    float4 prevRUForShadow = max(ray.prevRU, float4(0.0f));
+                    float4 r_u_shadow = prevRUForShadow * bsdfPDFForMIS;
+                    float4 r_l_shadow = prevRUForShadow * lightPDFForMIS;
+                    float directDenomMIS = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
                     float4 fCosWeightedSpectral = f_light * cosTheta;
                     float3 unoccluded = spectral_direct_estimate_light_spectral_f(ray.throughput.values, ray.lambda.lambda, ray.lambda.pdf, light, Li, fCosWeightedSpectral, rgb2specData);
 
@@ -3187,9 +3193,10 @@ kernel void shade_surface_metal(
                 }
                 float lightPDFForMIS = max(lightPDF, 1e-8f);
                 float bsdfPDFForMIS = max(bsdfPDF, 0.0f);
-                float directDenomMIS = pbrt_direct_lighting_denominator(lightPDFForMIS, bsdfPDFForMIS, useMIS);
-                float4 r_u_shadow = float4(0.0f);
-                float4 r_l_shadow = float4(directDenomMIS);
+                float4 prevRUForShadow = max(ray.prevRU, float4(0.0f));
+                float4 r_u_shadow = prevRUForShadow * bsdfPDFForMIS;
+                float4 r_l_shadow = prevRUForShadow * lightPDFForMIS;
+                float directDenomMIS = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
                 float3 unoccluded;
                 if (mat.type == 8) {
                     float4 f_diffuse_spectral_conductor = sample_rgb_unbounded_spectrum_runtime(f_diffuse, ray.lambda.lambda, rgb2specData);
@@ -3770,9 +3777,10 @@ kernel void shade_surface_hair(
             float bsdfPDF = useMIS ? hairPDF : 0.0f;
             float lightPDFForMIS = max(lightPDF, 1e-8f);
             float bsdfPDFForMIS = max(bsdfPDF, 0.0f);
-            float directDenomMIS = pbrt_direct_lighting_denominator(lightPDFForMIS, bsdfPDFForMIS, useMIS);
-            float4 r_u_shadow = float4(0.0f);
-            float4 r_l_shadow = float4(directDenomMIS);
+            float4 prevRUForShadow = max(ray.prevRU, float4(0.0f));
+            float4 r_u_shadow = prevRUForShadow * bsdfPDFForMIS;
+            float4 r_l_shadow = prevRUForShadow * lightPDFForMIS;
+            float directDenomMIS = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
             float4 f_hair_spectral = sample_rgb_unbounded_spectrum_runtime(f_hair, ray.lambda.lambda, rgb2specData);
             float4 fCosSpectral = f_hair_spectral * abs(wi_l_dl.z);
             float3 unoccluded = spectral_direct_estimate_light_spectral_f(ray.throughput.values, ray.lambda.lambda, ray.lambda.pdf, light, Li, fCosSpectral, rgb2specData);
@@ -4222,9 +4230,10 @@ kernel void shade_surface_matte(
                     bsdfPDFForMIS = 0.0f;
                 }
             }
-            float directDenomMIS = pbrt_direct_lighting_denominator(lightPDFForMIS, bsdfPDFForMIS, useMIS);
-            float4 r_u_shadow = float4(0.0f);
-            float4 r_l_shadow = float4(directDenomMIS);
+            float4 prevRUForShadow = max(ray.prevRU, float4(0.0f));
+            float4 r_u_shadow = prevRUForShadow * bsdfPDFForMIS;
+            float4 r_l_shadow = prevRUForShadow * lightPDFForMIS;
+            float directDenomMIS = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
             float4 fCosSpectral = bsdfColorSpectral * (cosTheta * (1.0f / M_PI_F));
             float3 unoccluded = spectral_direct_estimate_light_spectral_f(ray.throughput.values, ray.lambda.lambda, ray.lambda.pdf, light, Li, fCosSpectral, rgb2specData);
 

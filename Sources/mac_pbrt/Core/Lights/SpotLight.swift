@@ -43,7 +43,7 @@ public class SpotLight: Light {
             falloff = 1.0
         } else {
             let d = (cosTheta - cosTotalWidth) / (cosFalloffStart - cosTotalWidth)
-            falloff = (d * d) * (d * d)
+            falloff = d * d * (3.0 - 2.0 * d)
         }
         
         let intensity = I * (falloff / distSq)

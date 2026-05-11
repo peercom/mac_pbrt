@@ -237,7 +237,14 @@ inline BSDFSampleLayered bottom_conductor_sample_f(float3 wo, float2 u,
 // ----------------------------------------------------
 
 inline float layered_bxdf_pdf(float3 wo, float3 wi, float thickness, float3 albedo, float g, int maxDepth, int nSamples, float eta, float3 diffuseR, float alphax, float alphay, thread RNG *rng) {
-    bool enteredTop = (wo.z > 0.0f);
+    // pbrt-v4's CoatedDiffuse/CoatedConductor instantiate LayeredBxDF with
+    // twoSided=true: directions below the surface are flipped so evaluation
+    // always enters through the top dielectric layer.
+    if (wo.z < 0.0f) {
+        wo = -wo;
+        wi = -wi;
+    }
+    bool enteredTop = true;
     float pdfSum = 0.0f;
     bool sameHemisphere = (wo.z * wi.z > 0.0f);
     
@@ -306,14 +313,19 @@ inline float layered_bxdf_pdf(float3 wo, float3 wi, float thickness, float3 albe
 }
 
 inline float3 layered_bxdf_sample_f(float3 wo, thread float3* wi_out, thread float* pdf_out, float thickness, float3 albedo, float g, int maxDepth, int nSamples, float eta, float3 diffuseR, float alphax, float alphay, thread RNG *rng) {
-    bool enteredTop = (wo.z > 0.0f);
+    bool flipWi = false;
+    if (wo.z < 0.0f) {
+        wo = -wo;
+        flipWi = true;
+    }
+    bool enteredTop = true;
     BSDFSampleLayered bs;
     if (enteredTop) bs = top_sample_f(wo, rand_float(rng), float2(rand_float(rng), rand_float(rng)), eta, alphax, alphay);
     else bs = bottom_sample_f(wo, float2(rand_float(rng), rand_float(rng)), diffuseR);
     
     if (!bs.valid || bs.pdf == 0.0f) return float3(0.0f);
     if (bs.isReflection) {
-        *wi_out = bs.wi;
+        *wi_out = flipWi ? -bs.wi : bs.wi;
         *pdf_out = bs.pdf; // It will be corrected by MIS caller if needed, wait, Layered relies on exact PDF here.
         float3 f_eval = bs.f;
         // PBRT: f = bs.f * AbsCosTheta. Note: BSDFSample returns un-cos-weighted f.
@@ -373,7 +385,7 @@ inline float3 layered_bxdf_sample_f(float3 wo, thread float3* wi_out, thread flo
         w = intf.wi;
         
         if (intf.isTransmission) {
-            *wi_out = w;
+            *wi_out = flipWi ? -w : w;
             *pdf_out = pdf;
             // PBRT v4 LayeredBxDF::Sample_f returns the accumulated walk throughput
             // directly (without dividing by AbsCosTheta). The caller multiplies by
@@ -388,7 +400,11 @@ inline float3 layered_bxdf_sample_f(float3 wo, thread float3* wi_out, thread flo
 
 inline float3 layered_bxdf_f(float3 wo, float3 wi, float thickness, float3 albedo, float g, int maxDepth, int nSamples, float eta, float3 diffuseR, float alphax, float alphay, thread RNG *rng) {
     float3 f = float3(0.0f);
-    bool enteredTop = (wo.z > 0.0f);
+    if (wo.z < 0.0f) {
+        wo = -wo;
+        wi = -wi;
+    }
+    bool enteredTop = true;
     bool sameHemi = (wo.z * wi.z > 0.0f);
     float exitZ = (sameHemi ^ enteredTop) ? 0.0f : thickness;
     
@@ -489,7 +505,11 @@ inline float3 layered_bxdf_f(float3 wo, float3 wi, float thickness, float3 albed
 
 inline float4 layered_bxdf_f_spectral(float3 wo, float3 wi, float thickness, float4 coatAlb_s, float g, int maxDepth, int nSamples, float eta, float4 diffuseR_s, float alphax, float alphay, thread RNG *rng) {
     float4 f = float4(0.0f);
-    bool enteredTop = (wo.z > 0.0f);
+    if (wo.z < 0.0f) {
+        wo = -wo;
+        wi = -wi;
+    }
+    bool enteredTop = true;
     bool sameHemi = (wo.z * wi.z > 0.0f);
     float exitZ = (sameHemi ^ enteredTop) ? 0.0f : thickness;
 
@@ -601,7 +621,12 @@ inline float4 layered_bxdf_f_spectral(float3 wo, float3 wi, float thickness, flo
 }
 
 inline float4 layered_bxdf_sample_f_spectral(float3 wo, thread float3* wi_out, thread float* pdf_out, float thickness, float4 coatAlb_s, float g, int maxDepth, int nSamples, float eta, float4 diffuseR_s, float alphax, float alphay, thread RNG *rng) {
-    bool enteredTop = (wo.z > 0.0f);
+    bool flipWi = false;
+    if (wo.z < 0.0f) {
+        wo = -wo;
+        flipWi = true;
+    }
+    bool enteredTop = true;
     BSDFSampleLayered bs;
     float4 bs_f_s;
     if (enteredTop) {
@@ -614,7 +639,7 @@ inline float4 layered_bxdf_sample_f_spectral(float3 wo, thread float3* wi_out, t
 
     if (!bs.valid || bs.pdf == 0.0f) return float4(0.0f);
     if (bs.isReflection) {
-        *wi_out = bs.wi;
+        *wi_out = flipWi ? -bs.wi : bs.wi;
         *pdf_out = bs.pdf;
         return bs_f_s;
     }
@@ -674,7 +699,7 @@ inline float4 layered_bxdf_sample_f_spectral(float3 wo, thread float3* wi_out, t
         w = intf.wi;
 
         if (intf.isTransmission) {
-            *wi_out = w;
+            *wi_out = flipWi ? -w : w;
             *pdf_out = pdf;
             return f;
         }
@@ -693,7 +718,11 @@ inline float4 layered_bxdf_sample_f_spectral(float3 wo, thread float3* wi_out, t
 // ----------------------------------------------------
 
 inline float layered_bxdf_pdf_conductor(float3 wo, float3 wi, float thickness, float3 albedo, float g, int maxDepth, int nSamples, float eta, float3 cEta, float3 cK, float condAlphax, float condAlphay, float alphax, float alphay, thread RNG *rng) {
-    bool enteredTop = (wo.z > 0.0f);
+    if (wo.z < 0.0f) {
+        wo = -wo;
+        wi = -wi;
+    }
+    bool enteredTop = true;
     float pdfSum = 0.0f;
     bool sameHemisphere = (wo.z * wi.z > 0.0f);
 
@@ -758,14 +787,19 @@ inline float layered_bxdf_pdf_conductor(float3 wo, float3 wi, float thickness, f
 }
 
 inline float3 layered_bxdf_sample_f_conductor(float3 wo, thread float3* wi_out, thread float* pdf_out, float thickness, float3 albedo, float g, int maxDepth, int nSamples, float eta, float3 cEta, float3 cK, float condAlphax, float condAlphay, float alphax, float alphay, thread RNG *rng) {
-    bool enteredTop = (wo.z > 0.0f);
+    bool flipWi = false;
+    if (wo.z < 0.0f) {
+        wo = -wo;
+        flipWi = true;
+    }
+    bool enteredTop = true;
     BSDFSampleLayered bs;
     if (enteredTop) bs = top_sample_f(wo, rand_float(rng), float2(rand_float(rng), rand_float(rng)), eta, alphax, alphay);
     else bs = bottom_conductor_sample_f(wo, float2(rand_float(rng), rand_float(rng)), cEta, cK, condAlphax, condAlphay);
 
     if (!bs.valid || bs.pdf == 0.0f) return float3(0.0f);
     if (bs.isReflection) {
-        *wi_out = bs.wi;
+        *wi_out = flipWi ? -bs.wi : bs.wi;
         *pdf_out = bs.pdf;
         return bs.f;
     }
@@ -819,7 +853,7 @@ inline float3 layered_bxdf_sample_f_conductor(float3 wo, thread float3* wi_out, 
         w = intf.wi;
 
         if (intf.isTransmission) {
-            *wi_out = w;
+            *wi_out = flipWi ? -w : w;
             *pdf_out = pdf;
             // PBRT v4: return accumulated throughput directly, caller applies exit cosine.
             return f;
@@ -832,7 +866,11 @@ inline float3 layered_bxdf_sample_f_conductor(float3 wo, thread float3* wi_out, 
 
 inline float3 layered_bxdf_f_conductor(float3 wo, float3 wi, float thickness, float3 albedo, float g, int maxDepth, int nSamples, float eta, float3 cEta, float3 cK, float condAlphax, float condAlphay, float alphax, float alphay, thread RNG *rng) {
     float3 f = float3(0.0f);
-    bool enteredTop = (wo.z > 0.0f);
+    if (wo.z < 0.0f) {
+        wo = -wo;
+        wi = -wi;
+    }
+    bool enteredTop = true;
     bool sameHemi = (wo.z * wi.z > 0.0f);
     float exitZ = (sameHemi ^ enteredTop) ? 0.0f : thickness;
 

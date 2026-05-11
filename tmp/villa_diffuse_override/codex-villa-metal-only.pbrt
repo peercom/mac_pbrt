@@ -1,0 +1,32 @@
+# pbrt v2.0 Scene File
+# Exported by pbrtBlend Blender Exporter
+Scale -1 1 1
+# account for fixed lookat bug...
+LookAt 12.950244 7.380909 3.851503
+    13.920773 7.146704 3.79473
+    0.055187 -0.013328 0.998387
+Camera "perspective"
+    "float fov" [ 47 ]
+Film "rgb"
+    "string filename" [ "villa-lights-on-250x111-codex.exr" ]
+    "float iso" [ 160 ]
+    "integer yresolution" [ 111 ]
+    "integer xresolution" [ 250 ]
+    "float whitebalance" 5000
+Sampler "halton"
+    "integer pixelsamples" [ 16 ]
+
+
+WorldBegin
+# metal lamp
+LightSource "spot"
+    "float scale" [30]
+    "blackbody I" [ 4000 ]
+    "point3 to" [ 16.786858 8.159492 3.1 ]
+    "point3 from" [ 16.801588 8.158092 4.187272 ]
+    "float conedeltaangle" [ 20 ]
+    "float coneangle" [ 50 ]
+
+
+Include "materials.pbrt"
+Include "geometry.pbrt"

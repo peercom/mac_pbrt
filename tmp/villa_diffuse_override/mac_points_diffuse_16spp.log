@@ -1,0 +1,435 @@
+[MemoryTracker] Started — dumping every 10s
+Starting Headless CLI Render for: /Users/holgervonameln/Projects/mac_pbrt/tmp/villa_diffuse_override/codex-villa-points-only.pbrt
+Output Path: /Users/holgervonameln/Projects/mac_pbrt/tmp/villa_diffuse_override/mac_points_diffuse_16spp.exr
+Import Debug: false
+Configured HaltonSampler with 16 samples per pixel.
+[Light] type=point, isBlackbodyI=true, isBlackbodyL=false, scale=2.0
+  [Point] pos=Point3<Float>(x: 23.565807, y: 2.462955, z: 4.35), I=SIMD3<Float>(0.000221001, 0.0001444578, 8.339287e-05)
+[Light] type=point, isBlackbodyI=true, isBlackbodyL=false, scale=2.0
+  [Point] pos=Point3<Float>(x: 0.0, y: 0.0, z: 0.0), I=SIMD3<Float>(0.000221001, 0.0001444578, 8.339287e-05)
+[MakeNamedMaterial] 'Menuiseries' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'Verre' type='thindielectric'
+makeMaterial called for type: 'thindielectric'
+[MakeNamedMaterial] 'livroom-table' type='dielectric'
+makeMaterial called for type: 'dielectric'
+[MakeNamedMaterial] 'INOX' type='conductor'
+makeMaterial called for type: 'conductor'
+[MakeNamedMaterial] 'Beton' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'grass_patch' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'Ossature' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'BornesLumTables' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'LameTerrasse' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'CAOUTCHOUC' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'METAL_BLANC' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'MATELAS' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'BornesLum' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'PlastiqueLampe.001' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'Verre.001' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'CaoutchoucLampe' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'PlastiqueLampe' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'Inox' type='conductor'
+makeMaterial called for type: 'conductor'
+[MakeNamedMaterial] 'LaqueBlanche' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'Inox.003' type='conductor'
+makeMaterial called for type: 'conductor'
+[MakeNamedMaterial] 'Clay' type='diffusetransmission'
+makeMaterial called for type: 'diffusetransmission'
+[MakeNamedMaterial] 'Inox.002' type='conductor'
+makeMaterial called for type: 'conductor'
+[MakeNamedMaterial] 'Cuir' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'AssiseLem' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'MetalRough' type='conductor'
+makeMaterial called for type: 'conductor'
+[MakeNamedMaterial] 'Inox.001' type='conductor'
+makeMaterial called for type: 'conductor'
+[MakeNamedMaterial] 'Aluminium' type='conductor'
+makeMaterial called for type: 'conductor'
+[MakeNamedMaterial] 'CaoutchoucNoir' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'leave1.001' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'leave2' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'leave1' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'bark.005' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'bark.004' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'bark.002' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'bark.006' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'bark.001' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'bark.003' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'bark' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'SStoit' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'StoreFicelle' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'LameStore' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'Zinc' type='conductor'
+makeMaterial called for type: 'conductor'
+[MakeNamedMaterial] 'Eau' type='dielectric'
+makeMaterial called for type: 'dielectric'
+[MakeNamedMaterial] 'Plafond' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'FrontCol' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'Bardage' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'MurBlanc' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'Parquet' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'blinds' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'MurGris' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'LaqueNoire' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'Toit' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'Liner' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'TapisCuisine' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'LaqueBlanche.001' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'LaqueBlanche.004' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'LaqueBlanche.005' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'Livres.001' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'Livres.002' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'Livres2.001' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'Livres2.002' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'Livres2.003' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'PhoneBase' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'PhoneBase.001' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'PhoneKeys' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'PhoneScreen' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'PhoneShell' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'TV' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+┌─────────────────────────────────────────────────────────────────┐
+│ Memory Tracker Summary                                          │
+├──────────────────────────────┬──────────────┬────────────────────┤
+│ Type                         │   Count      │   Memory           │
+├──────────────────────────────┼──────────────┼────────────────────┤
+│ BVH.nodes                    │            6 │             1.5 KB │
+├──────────────────────────────┼──────────────┼────────────────────┤
+│ TOTAL                        │            6 │             1.5 KB │
+└──────────────────────────────┴──────────────┴────────────────────┘
+[Parser] cameraType is: 'perspective'
+Material dedup: 568 → 44 unique
+[WFI init] sensorSettings: name=cie1931, iso=160.0, wb=5000.0
+[Memory Tracker] + ALLOCATED: WavefrontIntegrator
+[SENSOR DEBUG] imagingRatio=1.6, whiteBalance=5000.0
+[SENSOR DEBUG] sourceWhite=SIMD2<Float>(0.345741, 0.35866615), outputWhite=SIMD2<Float>(0.3127, 0.329)
+[SENSOR DEBUG] baseRGBFromXYZ=simd_float3x3([[3.2409701, -0.96924376, 0.055630025], [-1.5373833, 1.8759676, -0.20397687], [-0.49861085, 0.041555084, 1.0569715]])
+[SENSOR DEBUG] outputMatrixRGBFromXYZ=simd_float3x3([[3.1342337, -0.97863543, 0.07200357], [-1.6168158, 1.9158423, -0.22906616], [-0.49077526, 0.033399854, 1.407104]])
+[SENSOR DEBUG] outputMatrix (row-major)=[3.1342337, -1.6168158, -0.49077526, -0.97863543, 1.9158423, 0.033399854, 0.07200357, -0.22906616, 1.407104]
+Building Acceleration Structures & Tracing Rays...
+[Memory Tracker] - DEALLOCATED: WavefrontIntegrator
+[Memory Tracker] + ALLOCATED: WavefrontIntegrator
+[Texture] Optimization: max size=1024px
+MIPMap: Loading texture from /Users/holgervonameln/Projects/mac_pbrt/tmp/villa_diffuse_override/textures/bark02.png
+MIPMap: Successfully loaded 600x800 texture.
+[TextureCache] Baked procedural float texture 256x256 as r8Unorm (64 KB)
+MIPMap: Loaded texture from cache: /Users/holgervonameln/Projects/mac_pbrt/tmp/villa_diffuse_override/textures/bark02.png
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+  [GPU TEX] RGB scale: SIMD3<Float>(0.8, 0.8, 0.8) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU MAT] mat[0] type=0 bumpScale=1.0 uvTransform=(1.0,1.0,0.0,0.0) texScale=SIMD3<Float>(0.8, 0.8, 0.8)
+MIPMap: Loaded texture from cache: /Users/holgervonameln/Projects/mac_pbrt/tmp/villa_diffuse_override/textures/bark02.png
+[TextureCache] Baked procedural float texture 256x256 as r8Unorm (64 KB)
+MIPMap: Loaded texture from cache: /Users/holgervonameln/Projects/mac_pbrt/tmp/villa_diffuse_override/textures/bark02.png
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+  [GPU TEX] RGB scale: SIMD3<Float>(0.8, 0.8, 0.8) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU MAT] mat[1] type=0 bumpScale=1.0 uvTransform=(1.0,1.0,0.0,0.0) texScale=SIMD3<Float>(0.8, 0.8, 0.8)
+MIPMap: Loaded texture from cache: /Users/holgervonameln/Projects/mac_pbrt/tmp/villa_diffuse_override/textures/bark02.png
+[TextureCache] Baked procedural float texture 256x256 as r8Unorm (64 KB)
+MIPMap: Loaded texture from cache: /Users/holgervonameln/Projects/mac_pbrt/tmp/villa_diffuse_override/textures/bark02.png
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+  [GPU TEX] RGB scale: SIMD3<Float>(0.8, 0.8, 0.8) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU MAT] mat[2] type=0 bumpScale=1.0 uvTransform=(1.0,1.0,0.0,0.0) texScale=SIMD3<Float>(0.8, 0.8, 0.8)
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+MIPMap: Loaded texture from cache: /Users/holgervonameln/Projects/mac_pbrt/tmp/villa_diffuse_override/textures/bark02.png
+[TextureCache] Baked procedural float texture 256x256 as r8Unorm (64 KB)
+MIPMap: Loaded texture from cache: /Users/holgervonameln/Projects/mac_pbrt/tmp/villa_diffuse_override/textures/bark02.png
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+  [GPU TEX] RGB scale: SIMD3<Float>(0.8, 0.8, 0.8) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU MAT] mat[4] type=0 bumpScale=1.0 uvTransform=(1.0,1.0,0.0,0.0) texScale=SIMD3<Float>(0.8, 0.8, 0.8)
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+MIPMap: Loaded texture from cache: /Users/holgervonameln/Projects/mac_pbrt/tmp/villa_diffuse_override/textures/bark02.png
+[TextureCache] Baked procedural float texture 256x256 as r8Unorm (64 KB)
+MIPMap: Loaded texture from cache: /Users/holgervonameln/Projects/mac_pbrt/tmp/villa_diffuse_override/textures/bark02.png
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+  [GPU TEX] RGB scale: SIMD3<Float>(0.8, 0.8, 0.8) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU MAT] mat[6] type=0 bumpScale=1.0 uvTransform=(1.0,1.0,0.0,0.0) texScale=SIMD3<Float>(0.8, 0.8, 0.8)
+GPU Alpha Texture loaded: /Users/holgervonameln/Projects/mac_pbrt/tmp/villa_diffuse_override/textures/oak.png
+GPU Texture Cache Block loaded Image: /Users/holgervonameln/Projects/mac_pbrt/tmp/villa_diffuse_override/textures/oak.png
+  [GPU TEX] mapping=0 UV transform: scale=(1.0, -1.0) offset=(0.0, 0.0) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU TEX] RGB scale: SIMD3<Float>(0.8, 0.8, 0.8) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU MAT] mat[7] type=0 bumpScale=1.0 uvTransform=(1.0,-1.0,0.0,0.0) texScale=SIMD3<Float>(0.8, 0.8, 0.8)
+MIPMap: Loaded texture from cache: /Users/holgervonameln/Projects/mac_pbrt/tmp/villa_diffuse_override/textures/bark02.png
+[TextureCache] Baked procedural float texture 256x256 as r8Unorm (64 KB)
+MIPMap: Loaded texture from cache: /Users/holgervonameln/Projects/mac_pbrt/tmp/villa_diffuse_override/textures/bark02.png
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+  [GPU TEX] RGB scale: SIMD3<Float>(0.8, 0.8, 0.8) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU MAT] mat[8] type=0 bumpScale=1.0 uvTransform=(1.0,1.0,0.0,0.0) texScale=SIMD3<Float>(0.8, 0.8, 0.8)
+MIPMap: Loading texture from /Users/holgervonameln/Projects/mac_pbrt/tmp/villa_diffuse_override/textures/oak.png
+MIPMap: Successfully loaded 600x747 texture.
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+  [GPU TEX] RGB scale: SIMD3<Float>(0.8, 0.8, 0.8) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU MAT] mat[9] type=0 bumpScale=1.0 uvTransform=(1.0,1.0,0.0,0.0) texScale=SIMD3<Float>(0.8, 0.8, 0.8)
+MIPMap: Loaded texture from cache: /Users/holgervonameln/Projects/mac_pbrt/tmp/villa_diffuse_override/textures/bark02.png
+[TextureCache] Baked procedural float texture 256x256 as r8Unorm (64 KB)
+MIPMap: Loaded texture from cache: /Users/holgervonameln/Projects/mac_pbrt/tmp/villa_diffuse_override/textures/bark02.png
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+  [GPU TEX] RGB scale: SIMD3<Float>(0.8, 0.8, 0.8) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU MAT] mat[10] type=0 bumpScale=1.0 uvTransform=(1.0,1.0,0.0,0.0) texScale=SIMD3<Float>(0.8, 0.8, 0.8)
+  [GPU TEX] mapping=0 UV transform: scale=(1.0, -1.0) offset=(0.0, 0.0) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU TEX] RGB scale: SIMD3<Float>(0.8, 0.8, 0.8) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU MAT] mat[11] type=0 bumpScale=1.0 uvTransform=(1.0,-1.0,0.0,0.0) texScale=SIMD3<Float>(0.8, 0.8, 0.8)
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+  [GPU] Conductor mat[13]: eta=SIMD3<Float>(0.15526475, 0.11673736, 0.13834727), k=SIMD3<Float>(4.828441, 3.1226974, 2.1465092), R0=SIMD3<Float>(0.9748033, 0.9575437, 0.9062582), roughness=SIMD2<Float>(0.0, 0.0), spectral=56 samples
+GPU Texture Cache Block loaded Image: /Users/holgervonameln/Projects/mac_pbrt/tmp/villa_diffuse_override/textures/grass.png
+  [GPU TEX] mapping=0 UV transform: scale=(1.0, -1.0) offset=(0.0, 0.0) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU TEX] RGB scale: SIMD3<Float>(0.8, 0.8, 0.8) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU MAT] mat[14] type=0 bumpScale=1.0 uvTransform=(1.0,-1.0,0.0,0.0) texScale=SIMD3<Float>(0.8, 0.8, 0.8)
+[Instance] Processed new prototype: 1 sub-instances, +41419 verts (~1.9 MB geometry), +1 textures. Total verts now: 270870
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+[Instance] Processed new prototype: 4 sub-instances, +228 verts (~0.0 MB geometry), +1 textures. Total verts now: 294850
+  [GPU] Conductor mat[19]: eta=SIMD3<Float>(0.064050466, 0.046415996, 0.038175676), k=SIMD3<Float>(2.1042624, 1.3491313, 0.91302574), R0=SIMD3<Float>(0.95392156, 0.9363104, 0.9201105), roughness=SIMD2<Float>(0.0, 0.0), spectral=15 samples
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+[Texture] Downscaled 3800x3800 -> 1023x1023 (55.1 -> 4.0 MB)
+GPU Texture Cache Block loaded Image: /Users/holgervonameln/Projects/mac_pbrt/tmp/villa_diffuse_override/textures/boards+02_d100.png
+  [GPU TEX] RGB scale: SIMD3<Float>(0.2, 0.2, 0.2) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU MAT] mat[21] type=0 bumpScale=1.0 uvTransform=(1.0,1.0,0.0,0.0) texScale=SIMD3<Float>(0.2, 0.2, 0.2)
+[Instance] Processed new prototype: 4 sub-instances, +2197 verts (~0.1 MB geometry), +0 textures. Total verts now: 307665
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+[TextureCache] Baked procedural float texture 256x256 as r8Unorm (64 KB)
+  [GPU] Bump scale from ScaleTexture: 0.75
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+  [GPU MAT] mat[23] type=2 bumpScale=0.75 uvTransform=(1.0,1.0,0.0,0.0) texScale=SIMD3<Float>(1.0, 1.0, 1.0)
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+[Instance] Processed new prototype: 2 sub-instances, +2317 verts (~0.1 MB geometry), +0 textures. Total verts now: 319477
+[Texture] Downscaled 3800x3800 -> 1023x1023 (55.1 -> 4.0 MB)
+GPU Bump Texture loaded: /Users/holgervonameln/Projects/mac_pbrt/tmp/villa_diffuse_override/textures/boards+02_b030.png
+  [GPU] Bump scale from ScaleTexture: 0.1
+  [GPU TEX] mapping=0 UV transform: scale=(4.0, 4.0) offset=(0.0, 0.0) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU TEX] RGB scale: SIMD3<Float>(0.15, 0.15, 0.15) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU MAT] mat[25] type=0 bumpScale=0.1 uvTransform=(4.0,4.0,0.0,0.0) texScale=SIMD3<Float>(0.15, 0.15, 0.15)
+[TextureCache] Baked procedural float texture 256x256 as r8Unorm (64 KB)
+  [GPU] Bump scale from ScaleTexture: 0.005
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+  [GPU MAT] mat[26] type=0 bumpScale=0.005 uvTransform=(1.0,1.0,0.0,0.0) texScale=SIMD3<Float>(1.0, 1.0, 1.0)
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+[Texture] Downscaled 1280x960 -> 1024x768 (4.7 -> 3.0 MB)
+GPU Texture Cache Block loaded Image: /Users/holgervonameln/Projects/mac_pbrt/tmp/villa_diffuse_override/textures/carpet002.png
+  [GPU TEX] mapping=0 UV transform: scale=(1.0, -1.0) offset=(0.0, 0.0) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU TEX] RGB scale: SIMD3<Float>(0.8, 0.8, 0.8) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU MAT] mat[28] type=0 bumpScale=1.0 uvTransform=(1.0,-1.0,0.0,0.0) texScale=SIMD3<Float>(0.8, 0.8, 0.8)
+GPU Alpha Texture loaded: /Users/holgervonameln/Projects/mac_pbrt/tmp/villa_diffuse_override/textures/biblio.png
+[Texture] Downscaled 2046x2048 -> 1023x1024 (16.0 -> 4.0 MB)
+GPU Texture Cache Block loaded Image: /Users/holgervonameln/Projects/mac_pbrt/tmp/villa_diffuse_override/textures/biblio.png
+  [GPU TEX] mapping=0 UV transform: scale=(1.0, -1.0) offset=(0.0, 0.0) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU TEX] RGB scale: SIMD3<Float>(0.8, 0.8, 0.8) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU MAT] mat[29] type=0 bumpScale=1.0 uvTransform=(1.0,-1.0,0.0,0.0) texScale=SIMD3<Float>(0.8, 0.8, 0.8)
+GPU Alpha Texture loaded: /Users/holgervonameln/Projects/mac_pbrt/tmp/villa_diffuse_override/textures/biblio2.png
+[Texture] Downscaled 2048x2048 -> 1024x1024 (16.0 -> 4.0 MB)
+GPU Texture Cache Block loaded Image: /Users/holgervonameln/Projects/mac_pbrt/tmp/villa_diffuse_override/textures/biblio2.png
+  [GPU TEX] mapping=0 UV transform: scale=(1.0, -1.0) offset=(0.0, 0.0) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU TEX] RGB scale: SIMD3<Float>(0.8, 0.8, 0.8) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU MAT] mat[30] type=0 bumpScale=1.0 uvTransform=(1.0,-1.0,0.0,0.0) texScale=SIMD3<Float>(0.8, 0.8, 0.8)
+[Instance] Processed new prototype: 4 sub-instances, +1901 verts (~0.1 MB geometry), +0 textures. Total verts now: 645664
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+[Instance] Processed new prototype: 4 sub-instances, +228 verts (~0.0 MB geometry), +0 textures. Total verts now: 781542
+[Instance] Processed new prototype: 4 sub-instances, +2161 verts (~0.1 MB geometry), +0 textures. Total verts now: 783703
+  [GPU] Conductor mat[34]: eta=SIMD3<Float>(1.6575005, 0.8805265, 0.52113324), k=SIMD3<Float>(9.22403, 6.270372, 4.835953), R0=SIMD3<Float>(0.92804813, 0.9178114, 0.91889066), roughness=SIMD2<Float>(0.0, 0.0), spectral=56 samples
+  [GPU TEX] mapping=0 UV transform: scale=(1.0, -1.0) offset=(0.0, 0.0) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU TEX] RGB scale: SIMD3<Float>(0.8, 0.8, 0.8) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU MAT] mat[35] type=0 bumpScale=1.0 uvTransform=(1.0,-1.0,0.0,0.0) texScale=SIMD3<Float>(0.8, 0.8, 0.8)
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+GPU Alpha Texture loaded: /Users/holgervonameln/Projects/mac_pbrt/tmp/villa_diffuse_override/textures/BeoCom.png
+GPU Texture Cache Block loaded Image: /Users/holgervonameln/Projects/mac_pbrt/tmp/villa_diffuse_override/textures/BeoCom.png
+  [GPU TEX] mapping=3 UV transform: scale=(1.0, 1.0) offset=(0.0, 0.0) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU TEX] RGB scale: SIMD3<Float>(0.8, 0.8, 0.8) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU MAT] mat[38] type=0 bumpScale=1.0 uvTransform=(1.0,1.0,0.0,0.0) texScale=SIMD3<Float>(0.8, 0.8, 0.8)
+  [GPU TEX] mapping=3 UV transform: scale=(1.0, 1.0) offset=(0.0, 0.0) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU TEX] RGB scale: SIMD3<Float>(0.8, 0.8, 0.8) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU MAT] mat[39] type=0 bumpScale=1.0 uvTransform=(1.0,1.0,0.0,0.0) texScale=SIMD3<Float>(0.8, 0.8, 0.8)
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+  [GPU TEX] mapping=0 UV transform: scale=(1.0, -1.0) offset=(0.0, 0.0) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU TEX] RGB scale: SIMD3<Float>(0.8, 0.8, 0.8) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU MAT] mat[41] type=0 bumpScale=1.0 uvTransform=(1.0,-1.0,0.0,0.0) texScale=SIMD3<Float>(0.8, 0.8, 0.8)
+  [GPU TEX] mapping=0 UV transform: scale=(1.0, -1.0) offset=(0.0, 0.0) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU TEX] RGB scale: SIMD3<Float>(0.8, 0.8, 0.8) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU MAT] mat[42] type=0 bumpScale=1.0 uvTransform=(1.0,-1.0,0.0,0.0) texScale=SIMD3<Float>(0.8, 0.8, 0.8)
+GPU Texture Cache Block loaded Image: /Users/holgervonameln/Projects/mac_pbrt/tmp/villa_diffuse_override/textures/LampMask.png
+  [GPU TEX] mapping=0 UV transform: scale=(1.0, -1.0) offset=(0.0, 0.0) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU TEX] RGB scale: SIMD3<Float>(0.8, 0.8, 0.8) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU MAT] mat[43] type=0 bumpScale=1.0 uvTransform=(1.0,-1.0,0.0,0.0) texScale=SIMD3<Float>(0.8, 0.8, 0.8)
+
+[Memory Tracker] Primitive Collection Complete.
+[Memory Tracker] Vertices: 1618640 (18.52 MB)
+[Memory Tracker] Normals : 1618640 (18.52 MB)
+[Memory Tracker] Indices : 7759797 (29.60 MB)
+[Memory Tracker] UVs     : 1618640 (12.35 MB)
+[Memory Tracker] Instances: 568
+[Memory] Cleared MIPMap CPU cache (2 entries)
+[Memory Tracker] Allocating Metal Geometry Buffers...
+[GPU] Spectral conductor buffer: 127 wavelength samples, 1524 bytes
+[Memory] Freed CPU vertices (18.5 MB), normals (18.5 MB), indices (29.6 MB), and UVs (12.3 MB)
+[Memory Tracker] Captured top-level instance acceleration structure and buffer
+[Memory Tracker] + ALLOCATED: IASDescriptorBuffer
+[GPU_Light] Point: color=SIMD3<Float>(0.000221001, 0.0001444578, 8.339287e-05), pos=SIMD3<Float>(23.565807, 2.462955, 4.35)
+[GPU_Light] Point: color=SIMD3<Float>(0.000221001, 0.0001444578, 8.339287e-05), pos=SIMD3<Float>(0.0, 0.0, 0.0)
+[STRUCT DEBUG] Swift GPU_Light size=252 stride=256 alignment=16
+[STRUCT DEBUG] phi offset=144 cosTheta_o offset=148 cosTheta_e offset=152
+[STRUCT DEBUG] type offset=124 color offset=64 position offset=80 direction offset=96
+[STRUCT DEBUG] envMapSizeIntegral offset=128 twoSided offset=156
+[STRUCT DEBUG] phi from raw bytes at offset 144: 0.0018801453
+[LIGHT VERIFY] light[0]: type=0 phi=0.0018801453 cosTheta_o=1.0 cosTheta_e=-1.0 color=SIMD3<Float>(0.000221001, 0.0001444578, 8.339287e-05) pos=SIMD3<Float>(23.565807, 2.462955, 4.35) dir=SIMD3<Float>(0.0, 0.0, 0.0)
+[LIGHT VERIFY] light[1]: type=0 phi=0.0018801453 cosTheta_o=1.0 cosTheta_e=-1.0 color=SIMD3<Float>(0.000221001, 0.0001444578, 8.339287e-05) pos=SIMD3<Float>(0.0, 0.0, 0.0) dir=SIMD3<Float>(0.0, 0.0, 0.0)
+[WavefrontIntegrator] Built Stochastic LightBVH with 3 nodes tracking 2 total emitters.
+[Memory] Transient GPU buffers: 24 MB (250x111, shadow 4x)
+[RENDER] Starting 16 samples, 250x111, maxBounces=5
+[Debug] Sending GPU_Camera with type: 0 for sample 0
+[PIPELINE DEBUG] s=0 bounce=0: Active rays: 27750
+[PIPELINE DEBUG] gpuLightCount=2 shadowQueueCapacity=111000
+[PIPELINE DEBUG] Matte=22121 Mirror=0 Glass=5342 Metal=267 Plastic=0 Hair=0 Total=27730
+[PIPELINE DEBUG] Shadow rays created: 0
+[PIPELINE DEBUG] Pixel[13875]: color=(0.0, 0.0, 0.0, 1.0)
+[PIPELINE DEBUG] Pixel[13876]: color=(0.0, 0.0, 0.0, 1.0)
+[PIPELINE DEBUG] Pixel[13877]: color=(0.0, 0.0, 0.0, 1.0)
+[SHADOW DEBUG] s=0 bounce=0: shadowRays=0
+[SHADE DEBUG] s=0 bounce=0: matteShadeReached=22121 lightCountNonzero=22121
+[GPU SPOT] spotThreads=0 falloffPositive=0 falloff>=1=0
+[SHADOW DEBUG] s=0 bounce=1: shadowRays=0
+[SHADE DEBUG] s=0 bounce=1: matteShadeReached=20937 lightCountNonzero=20937
+[SHADOW DEBUG] s=0 bounce=2: shadowRays=0
+[SHADE DEBUG] s=0 bounce=2: matteShadeReached=5311 lightCountNonzero=5311
+[SHADOW DEBUG] s=0 bounce=3: shadowRays=0
+[SHADE DEBUG] s=0 bounce=3: matteShadeReached=1662 lightCountNonzero=1662
+[SHADOW DEBUG] s=0 bounce=4: shadowRays=0
+[SHADE DEBUG] s=0 bounce=4: matteShadeReached=1312 lightCountNonzero=1312
+[DIAG] Sample 1: center[125,55] raw=(0.0, 0.0, 0.0, w=2.0) filmAccum=(0.0, 0.0, 0.0) avg=(0.0, 0.0, 0.0)
+GLOBAL INSTRUMENTATION [Sample 1]: Average Screen Brightness = 0.0020615677 | PEAK BRIGHTNESS = 9.962821 | Pixels(Hot/Mid/Dark) = 9/15/27726
+Render Progress: 6.2%
+[DIAG] Sample 2: center[125,55] raw=(0.0, 0.0, 0.0, w=2.0) filmAccum=(0.0, 0.0, 0.0) avg=(0.0, 0.0, 0.0)
+GLOBAL INSTRUMENTATION [Sample 2]: Average Screen Brightness = 0.0016070826 | PEAK BRIGHTNESS = 5.995148 | Pixels(Hot/Mid/Dark) = 9/12/27729
+Render Progress: 12.5%
+[DIAG] Sample 3: center[125,55] raw=(0.0, 0.0, 0.0, w=2.0) filmAccum=(0.0, 0.0, 0.0) avg=(0.0, 0.0, 0.0)
+GLOBAL INSTRUMENTATION [Sample 3]: Average Screen Brightness = 0.0014484016 | PEAK BRIGHTNESS = 3.9967659 | Pixels(Hot/Mid/Dark) = 9/14/27727
+Render Progress: 18.8%
+[DIAG] Sample 4: center[125,55] raw=(0.0006435054, 0.000106425774, 1.4584835e-05, w=2.0) filmAccum=(0.0006435054, 0.000106425774, 1.4584835e-05) avg=(0.00016087636, 2.6606443e-05, 3.6462088e-06)
+GLOBAL INSTRUMENTATION [Sample 4]: Average Screen Brightness = 0.0015395004 | PEAK BRIGHTNESS = 5.5812554 | Pixels(Hot/Mid/Dark) = 8/18/27724
+Render Progress: 25.0%
+[DIAG] Sample 5: center[125,55] raw=(0.0, 0.0, 0.0, w=2.0) filmAccum=(0.0006435054, 0.000106425774, 1.4584835e-05) avg=(0.00012870108, 2.1285156e-05, 2.916967e-06)
+GLOBAL INSTRUMENTATION [Sample 5]: Average Screen Brightness = 0.0015345605 | PEAK BRIGHTNESS = 6.7606697 | Pixels(Hot/Mid/Dark) = 9/17/27724
+Render Progress: 31.2%
+[DIAG] Sample 6: center[125,55] raw=(0.0, 0.0, 0.0, w=2.0) filmAccum=(0.0006435054, 0.000106425774, 1.4584835e-05) avg=(0.000107250904, 1.773763e-05, 2.4308058e-06)
+GLOBAL INSTRUMENTATION [Sample 6]: Average Screen Brightness = 0.0014435032 | PEAK BRIGHTNESS = 5.6338916 | Pixels(Hot/Mid/Dark) = 9/16/27725
+Render Progress: 37.5%
+[DIAG] Sample 7: center[125,55] raw=(0.0, 0.0, 0.0, w=2.0) filmAccum=(0.0006435054, 0.000106425774, 1.4584835e-05) avg=(9.1929345e-05, 1.5203682e-05, 2.083548e-06)
+GLOBAL INSTRUMENTATION [Sample 7]: Average Screen Brightness = 0.0014391425 | PEAK BRIGHTNESS = 4.82905 | Pixels(Hot/Mid/Dark) = 9/21/27720
+Render Progress: 43.8%
+[DIAG] Sample 8: center[125,55] raw=(0.0, 0.0, 0.0, w=2.0) filmAccum=(0.0006435054, 0.000106425774, 1.4584835e-05) avg=(8.043818e-05, 1.3303222e-05, 1.8231044e-06)
+GLOBAL INSTRUMENTATION [Sample 8]: Average Screen Brightness = 0.0016116472 | PEAK BRIGHTNESS = 4.956158 | Pixels(Hot/Mid/Dark) = 10/19/27721
+Render Progress: 50.0%
+[DIAG] Sample 9: center[125,55] raw=(0.00044885135, 0.00032828967, 6.0875034e-05, w=2.0) filmAccum=(0.0010923567, 0.00043471545, 7.545987e-05) avg=(0.00012137297, 4.8301717e-05, 8.384431e-06)
+GLOBAL INSTRUMENTATION [Sample 9]: Average Screen Brightness = 0.001605393 | PEAK BRIGHTNESS = 4.405474 | Pixels(Hot/Mid/Dark) = 11/18/27721
+Render Progress: 56.2%
+[DIAG] Sample 10: center[125,55] raw=(0.0, 0.0, 0.0, w=2.0) filmAccum=(0.0010923567, 0.00043471545, 7.545987e-05) avg=(0.000109235676, 4.3471544e-05, 7.5459875e-06)
+GLOBAL INSTRUMENTATION [Sample 10]: Average Screen Brightness = 0.0015956908 | PEAK BRIGHTNESS = 4.4681196 | Pixels(Hot/Mid/Dark) = 10/20/27720
+Render Progress: 62.5%
+[DIAG] Sample 11: center[125,55] raw=(0.0006029598, 0.00035916903, 0.00013250236, w=3.0) filmAccum=(0.0016953165, 0.0007938845, 0.00020796224) avg=(0.00015411968, 7.217132e-05, 1.8905657e-05)
+GLOBAL INSTRUMENTATION [Sample 11]: Average Screen Brightness = 0.0015493634 | PEAK BRIGHTNESS = 4.0619273 | Pixels(Hot/Mid/Dark) = 11/19/27720
+Render Progress: 68.8%
+[DIAG] Sample 12: center[125,55] raw=(0.0019226761, 0.002003178, 0.0026034354, w=2.0) filmAccum=(0.0036179926, 0.0027970625, 0.0028113977) avg=(0.00030149939, 0.00023308855, 0.00023428314)
+GLOBAL INSTRUMENTATION [Sample 12]: Average Screen Brightness = 0.0015078041 | PEAK BRIGHTNESS = 3.7234333 | Pixels(Hot/Mid/Dark) = 11/20/27719
+Render Progress: 75.0%
+[DIAG] Sample 13: center[125,55] raw=(0.0, 0.0, 0.0, w=2.0) filmAccum=(0.0036179926, 0.0027970625, 0.0028113977) avg=(0.00027830712, 0.00021515865, 0.00021626135)
+GLOBAL INSTRUMENTATION [Sample 13]: Average Screen Brightness = 0.0016242475 | PEAK BRIGHTNESS = 3.515868 | Pixels(Hot/Mid/Dark) = 12/20/27718
+Render Progress: 81.2%
+[DIAG] Sample 14: center[125,55] raw=(0.00039377873, 0.00023046021, 0.00016027507, w=2.0) filmAccum=(0.004011771, 0.0030275227, 0.0029716727) avg=(0.0002865551, 0.00021625162, 0.00021226234)
+GLOBAL INSTRUMENTATION [Sample 14]: Average Screen Brightness = 0.0016124155 | PEAK BRIGHTNESS = 3.5723903 | Pixels(Hot/Mid/Dark) = 11/20/27719
+Render Progress: 87.5%
+[DIAG] Sample 15: center[125,55] raw=(0.0007499398, 0.0003285452, 9.46636e-05, w=2.0) filmAccum=(0.0047617108, 0.003356068, 0.0030663363) avg=(0.00031744738, 0.00022373786, 0.00020442242)
+GLOBAL INSTRUMENTATION [Sample 15]: Average Screen Brightness = 0.00162541 | PEAK BRIGHTNESS = 3.3342307 | Pixels(Hot/Mid/Dark) = 12/22/27716
+Render Progress: 93.8%
+[DIAG] Sample 16: center[125,55] raw=(0.0, 0.0, 0.0, w=2.0) filmAccum=(0.0047617108, 0.003356068, 0.0030663363) avg=(0.00029760692, 0.00020975425, 0.00019164602)
+GLOBAL INSTRUMENTATION [Sample 16]: Average Screen Brightness = 0.0015936417 | PEAK BRIGHTNESS = 3.1258411 | Pixels(Hot/Mid/Dark) = 12/20/27718
+Render Progress: 100.0%
+Finished Render. Output saved to /Users/holgervonameln/Projects/mac_pbrt/tmp/villa_diffuse_override/mac_points_diffuse_16spp.exr
+[Memory Tracker] - DEALLOCATED: WavefrontIntegrator
+[Memory Tracker] - DEALLOCATED: IASDescriptorBuffer

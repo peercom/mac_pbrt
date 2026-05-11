@@ -1,0 +1,628 @@
+[MemoryTracker] Started — dumping every 10s
+Starting Headless CLI Render for: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/villa/codex-villa-points-only.pbrt
+Output Path: /Users/holgervonameln/Projects/mac_pbrt/tmp/villa_light_groups/mac_points_fixed_64spp.exr
+Import Debug: false
+Configured HaltonSampler with 16 samples per pixel.
+[Light] type=point, isBlackbodyI=true, isBlackbodyL=false, scale=2.0
+  [Point] pos=Point3<Float>(x: 23.565807, y: 2.462955, z: 4.35), I=SIMD3<Float>(0.000221001, 0.0001444578, 8.339287e-05)
+[Light] type=point, isBlackbodyI=true, isBlackbodyL=false, scale=2.0
+  [Point] pos=Point3<Float>(x: 21.317902, y: 2.461441, z: 4.35), I=SIMD3<Float>(0.000221001, 0.0001444578, 8.339287e-05)
+[MakeNamedMaterial] 'Menuiseries' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'Verre' type='thindielectric'
+makeMaterial called for type: 'thindielectric'
+[MakeNamedMaterial] 'livroom-table' type='dielectric'
+makeMaterial called for type: 'dielectric'
+[MakeNamedMaterial] 'INOX' type='conductor'
+makeMaterial called for type: 'conductor'
+[MakeNamedMaterial] 'Beton' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'grass_patch' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'Ossature' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'BornesLumTables' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'LameTerrasse' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'CAOUTCHOUC' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'METAL_BLANC' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'MATELAS' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'BornesLum' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'PlastiqueLampe.001' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'Verre.001' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'CaoutchoucLampe' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'PlastiqueLampe' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'Inox' type='conductor'
+makeMaterial called for type: 'conductor'
+[MakeNamedMaterial] 'LaqueBlanche' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'Inox.003' type='conductor'
+makeMaterial called for type: 'conductor'
+[MakeNamedMaterial] 'Clay' type='diffusetransmission'
+makeMaterial called for type: 'diffusetransmission'
+[MakeNamedMaterial] 'Inox.002' type='conductor'
+makeMaterial called for type: 'conductor'
+[MakeNamedMaterial] 'Cuir' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'AssiseLem' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'MetalRough' type='conductor'
+makeMaterial called for type: 'conductor'
+[MakeNamedMaterial] 'Inox.001' type='conductor'
+makeMaterial called for type: 'conductor'
+[MakeNamedMaterial] 'Aluminium' type='conductor'
+makeMaterial called for type: 'conductor'
+[MakeNamedMaterial] 'CaoutchoucNoir' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'leave1.001' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'leave2' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'leave1' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'bark.005' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'bark.004' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'bark.002' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'bark.006' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'bark.001' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'bark.003' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'bark' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'SStoit' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'StoreFicelle' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'LameStore' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'Zinc' type='conductor'
+makeMaterial called for type: 'conductor'
+[MakeNamedMaterial] 'Eau' type='dielectric'
+makeMaterial called for type: 'dielectric'
+[MakeNamedMaterial] 'Plafond' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'FrontCol' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'Bardage' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'MurBlanc' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'Parquet' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'blinds' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'MurGris' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'LaqueNoire' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'Toit' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'Liner' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'TapisCuisine' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'LaqueBlanche.001' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'LaqueBlanche.004' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'LaqueBlanche.005' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'Livres.001' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'Livres.002' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'Livres2.001' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'Livres2.002' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'Livres2.003' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'PhoneBase' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'PhoneBase.001' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'PhoneKeys' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'PhoneScreen' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'PhoneShell' type='coateddiffuse'
+makeMaterial called for type: 'coateddiffuse'
+[MakeNamedMaterial] 'TV' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Memory Tracker] SceneBuilder holds 0 primitives so far...
+[Parser] cameraType is: 'perspective'
+Material dedup: 568 → 53 unique
+[WFI init] sensorSettings: name=cie1931, iso=160.0, wb=5000.0
+[Memory Tracker] + ALLOCATED: WavefrontIntegrator
+[SENSOR DEBUG] imagingRatio=1.6, whiteBalance=5000.0
+[SENSOR DEBUG] sourceWhite=SIMD2<Float>(0.345741, 0.35866615), outputWhite=SIMD2<Float>(0.3127, 0.329)
+[SENSOR DEBUG] baseRGBFromXYZ=simd_float3x3([[3.2409701, -0.96924376, 0.055630025], [-1.5373833, 1.8759676, -0.20397687], [-0.49861085, 0.041555084, 1.0569715]])
+[SENSOR DEBUG] outputMatrixRGBFromXYZ=simd_float3x3([[3.1342337, -0.97863543, 0.07200357], [-1.6168158, 1.9158423, -0.22906616], [-0.49077526, 0.033399854, 1.407104]])
+[SENSOR DEBUG] outputMatrix (row-major)=[3.1342337, -1.6168158, -0.49077526, -0.97863543, 1.9158423, 0.033399854, 0.07200357, -0.22906616, 1.407104]
+Building Acceleration Structures & Tracing Rays...
+[Memory Tracker] - DEALLOCATED: WavefrontIntegrator
+[Memory Tracker] + ALLOCATED: WavefrontIntegrator
+[Texture] Optimization: max size=1024px
+MIPMap: Loading texture from /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/villa/textures/bark02.png
+MIPMap: Successfully loaded 600x800 texture.
+[TextureCache] Baked procedural float texture 256x256 as r8Unorm (64 KB)
+MIPMap: Loaded texture from cache: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/villa/textures/bark02.png
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+  [GPU TEX] RGB scale: SIMD3<Float>(0.8, 0.8, 0.8) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU MAT] mat[0] type=0 bumpScale=1.0 uvTransform=(1.0,1.0,0.0,0.0) texScale=SIMD3<Float>(0.8, 0.8, 0.8)
+MIPMap: Loaded texture from cache: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/villa/textures/bark02.png
+[TextureCache] Baked procedural float texture 256x256 as r8Unorm (64 KB)
+MIPMap: Loaded texture from cache: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/villa/textures/bark02.png
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+  [GPU TEX] RGB scale: SIMD3<Float>(0.8, 0.8, 0.8) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU MAT] mat[1] type=0 bumpScale=1.0 uvTransform=(1.0,1.0,0.0,0.0) texScale=SIMD3<Float>(0.8, 0.8, 0.8)
+MIPMap: Loaded texture from cache: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/villa/textures/bark02.png
+[TextureCache] Baked procedural float texture 256x256 as r8Unorm (64 KB)
+MIPMap: Loaded texture from cache: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/villa/textures/bark02.png
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+  [GPU TEX] RGB scale: SIMD3<Float>(0.8, 0.8, 0.8) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU MAT] mat[2] type=0 bumpScale=1.0 uvTransform=(1.0,1.0,0.0,0.0) texScale=SIMD3<Float>(0.8, 0.8, 0.8)
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+  [GPU] CoatedDiffuse mat[3]: albedo=SIMD3<Float>(0.612066, 0.612066, 0.612066), roughness=SIMD2<Float>(1.4142135, 1.4142135), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=6
+MIPMap: Loaded texture from cache: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/villa/textures/bark02.png
+[TextureCache] Baked procedural float texture 256x256 as r8Unorm (64 KB)
+MIPMap: Loaded texture from cache: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/villa/textures/bark02.png
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+  [GPU TEX] RGB scale: SIMD3<Float>(0.8, 0.8, 0.8) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU MAT] mat[4] type=0 bumpScale=1.0 uvTransform=(1.0,1.0,0.0,0.0) texScale=SIMD3<Float>(0.8, 0.8, 0.8)
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+  [GPU] CoatedDiffuse mat[5]: albedo=SIMD3<Float>(0.081532, 0.081532, 0.081532), roughness=SIMD2<Float>(0.5, 0.5), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=9
+MIPMap: Loaded texture from cache: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/villa/textures/bark02.png
+[TextureCache] Baked procedural float texture 256x256 as r8Unorm (64 KB)
+MIPMap: Loaded texture from cache: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/villa/textures/bark02.png
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+  [GPU TEX] RGB scale: SIMD3<Float>(0.8, 0.8, 0.8) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU MAT] mat[6] type=0 bumpScale=1.0 uvTransform=(1.0,1.0,0.0,0.0) texScale=SIMD3<Float>(0.8, 0.8, 0.8)
+GPU Alpha Texture loaded: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/villa/textures/oak.png
+GPU Texture Cache Block loaded Image: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/villa/textures/oak.png
+  [GPU TEX] mapping=0 UV transform: scale=(1.0, -1.0) offset=(0.0, 0.0) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU TEX] RGB scale: SIMD3<Float>(0.8, 0.8, 0.8) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU MAT] mat[7] type=0 bumpScale=1.0 uvTransform=(1.0,-1.0,0.0,0.0) texScale=SIMD3<Float>(0.8, 0.8, 0.8)
+MIPMap: Loaded texture from cache: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/villa/textures/bark02.png
+[TextureCache] Baked procedural float texture 256x256 as r8Unorm (64 KB)
+MIPMap: Loaded texture from cache: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/villa/textures/bark02.png
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+  [GPU TEX] RGB scale: SIMD3<Float>(0.8, 0.8, 0.8) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU MAT] mat[8] type=0 bumpScale=1.0 uvTransform=(1.0,1.0,0.0,0.0) texScale=SIMD3<Float>(0.8, 0.8, 0.8)
+MIPMap: Loading texture from /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/villa/textures/oak.png
+MIPMap: Successfully loaded 600x747 texture.
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+  [GPU TEX] RGB scale: SIMD3<Float>(0.8, 0.8, 0.8) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU MAT] mat[9] type=0 bumpScale=1.0 uvTransform=(1.0,1.0,0.0,0.0) texScale=SIMD3<Float>(0.8, 0.8, 0.8)
+MIPMap: Loaded texture from cache: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/villa/textures/bark02.png
+[TextureCache] Baked procedural float texture 256x256 as r8Unorm (64 KB)
+MIPMap: Loaded texture from cache: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/villa/textures/bark02.png
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+  [GPU TEX] RGB scale: SIMD3<Float>(0.8, 0.8, 0.8) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU MAT] mat[10] type=0 bumpScale=1.0 uvTransform=(1.0,1.0,0.0,0.0) texScale=SIMD3<Float>(0.8, 0.8, 0.8)
+  [GPU TEX] mapping=0 UV transform: scale=(1.0, -1.0) offset=(0.0, 0.0) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU TEX] RGB scale: SIMD3<Float>(0.8, 0.8, 0.8) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU MAT] mat[11] type=0 bumpScale=1.0 uvTransform=(1.0,-1.0,0.0,0.0) texScale=SIMD3<Float>(0.8, 0.8, 0.8)
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+  [GPU] CoatedDiffuse mat[12]: albedo=SIMD3<Float>(0.374624, 0.374624, 0.374624), roughness=SIMD2<Float>(0.38729835, 0.38729835), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=19
+  [GPU] Conductor mat[13]: eta=SIMD3<Float>(0.15526475, 0.11673736, 0.13834727), k=SIMD3<Float>(4.828441, 3.1226974, 2.1465092), R0=SIMD3<Float>(0.9748033, 0.9575437, 0.9062582), roughness=SIMD2<Float>(0.1, 0.1), spectral=56 samples
+GPU Texture Cache Block loaded Image: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/villa/textures/grass.png
+  [GPU TEX] mapping=0 UV transform: scale=(1.0, -1.0) offset=(0.0, 0.0) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU TEX] RGB scale: SIMD3<Float>(0.8, 0.8, 0.8) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU] CoatedDiffuse mat[14]: albedo=SIMD3<Float>(0.5, 0.5, 0.5), roughness=SIMD2<Float>(0.5, 0.5), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=20
+  [GPU MAT] mat[14] type=7 bumpScale=1.0 uvTransform=(1.0,-1.0,0.0,0.0) texScale=SIMD3<Float>(0.8, 0.8, 0.8)
+[Instance] Processed new prototype: 1 sub-instances, +41419 verts (~1.9 MB geometry), +1 textures. Total verts now: 270870
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+  [GPU] CoatedDiffuse mat[16]: albedo=SIMD3<Float>(0.043298, 0.043298, 0.043298), roughness=SIMD2<Float>(0.2236068, 0.2236068), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=21
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+  [GPU] CoatedDiffuse mat[17]: albedo=SIMD3<Float>(0.034505, 0.034505, 0.034505), roughness=SIMD2<Float>(0.38729835, 0.38729835), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=22
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+  [GPU] CoatedDiffuse mat[18]: albedo=SIMD3<Float>(0.13914, 0.136157, 0.13914), roughness=SIMD2<Float>(0.2236068, 0.2236068), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=23
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+  [GPU] CoatedDiffuse mat[19]: albedo=SIMD3<Float>(0.374624, 0.374624, 0.374624), roughness=SIMD2<Float>(0.2236068, 0.2236068), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=24
+[Instance] Processed new prototype: 4 sub-instances, +228 verts (~0.0 MB geometry), +2 textures. Total verts now: 294850
+  [GPU] Conductor mat[20]: eta=SIMD3<Float>(0.064050466, 0.046415996, 0.038175676), k=SIMD3<Float>(2.1042624, 1.3491313, 0.91302574), R0=SIMD3<Float>(0.95392156, 0.9363104, 0.9201105), roughness=SIMD2<Float>(0.1, 0.1), spectral=15 samples
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+  [GPU] CoatedDiffuse mat[21]: albedo=SIMD3<Float>(0.198944, 0.133209, 0.081532), roughness=SIMD2<Float>(0.38729835, 0.38729835), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=25
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+  [GPU] CoatedDiffuse mat[22]: albedo=SIMD3<Float>(0.198944, 0.133209, 0.081532), roughness=SIMD2<Float>(0.2236068, 0.2236068), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=26
+┌─────────────────────────────────────────────────────────────────┐
+│ Memory Tracker Summary                                          │
+├──────────────────────────────┬──────────────┬────────────────────┤
+│ Type                         │   Count      │   Memory           │
+├──────────────────────────────┼──────────────┼────────────────────┤
+│ MTLTexture.procedural        │           17 │            17.0 MB │
+│ MTLTexture.image             │            2 │             2.0 MB │
+│ Film.pixels                  │            1 │           650.4 KB │
+│ MTLTexture.alpha             │            1 │           437.7 KB │
+│ Film.weights                 │            1 │           108.4 KB │
+│ BVH.nodes                    │            7 │            38.5 KB │
+├──────────────────────────────┼──────────────┼────────────────────┤
+│ TOTAL                        │           29 │            20.2 MB │
+└──────────────────────────────┴──────────────┴────────────────────┘
+[Texture] Downscaled 3800x3800 -> 1023x1023 (55.1 -> 4.0 MB)
+GPU Texture Cache Block loaded Image: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/villa/textures/boards+02_d100.png
+  [GPU TEX] RGB scale: SIMD3<Float>(0.2, 0.2, 0.2) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU MAT] mat[23] type=0 bumpScale=1.0 uvTransform=(1.0,1.0,0.0,0.0) texScale=SIMD3<Float>(0.2, 0.2, 0.2)
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+  [GPU] CoatedDiffuse mat[24]: albedo=SIMD3<Float>(0.374624, 0.374624, 0.374624), roughness=SIMD2<Float>(0.31622776, 0.31622776), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=28
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+  [GPU] CoatedDiffuse mat[25]: albedo=SIMD3<Float>(0.374624, 0.374624, 0.374624), roughness=SIMD2<Float>(0.14142135, 0.14142135), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=29
+[Instance] Processed new prototype: 4 sub-instances, +2197 verts (~0.1 MB geometry), +2 textures. Total verts now: 307665
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+  [GPU] CoatedDiffuse mat[26]: albedo=SIMD3<Float>(0.04, 0.04, 0.05), roughness=SIMD2<Float>(0.2236068, 0.2236068), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=30
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+  [GPU] CoatedDiffuse mat[27]: albedo=SIMD3<Float>(0.081532, 0.081532, 0.081532), roughness=SIMD2<Float>(0.2236068, 0.2236068), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=31
+[TextureCache] Baked procedural float texture 256x256 as r8Unorm (64 KB)
+  [GPU] Bump scale from ScaleTexture: 0.75
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+  [GPU MAT] mat[28] type=2 bumpScale=0.75 uvTransform=(1.0,1.0,0.0,0.0) texScale=SIMD3<Float>(1.0, 1.0, 1.0)
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+  [GPU] CoatedDiffuse mat[29]: albedo=SIMD3<Float>(0.237251, 0.237251, 0.229295), roughness=SIMD2<Float>(0.2236068, 0.2236068), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=34
+[Instance] Processed new prototype: 2 sub-instances, +2317 verts (~0.1 MB geometry), +0 textures. Total verts now: 319477
+[Texture] Downscaled 3800x3800 -> 1023x1023 (55.1 -> 4.0 MB)
+GPU Bump Texture loaded: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/villa/textures/boards+02_b030.png
+  [GPU] Bump scale from ScaleTexture: 0.1
+  [GPU TEX] mapping=0 UV transform: scale=(4.0, 4.0) offset=(0.0, 0.0) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU TEX] RGB scale: SIMD3<Float>(0.15, 0.15, 0.15) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU] CoatedDiffuse mat[30]: albedo=SIMD3<Float>(0.5, 0.5, 0.5), roughness=SIMD2<Float>(0.14142135, 0.14142135), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=27
+  [GPU MAT] mat[30] type=7 bumpScale=0.1 uvTransform=(4.0,4.0,0.0,0.0) texScale=SIMD3<Float>(0.15, 0.15, 0.15)
+[GPU Texture Cache] Memory pressure received but render is active — skipping eviction.
+[TextureCache] Baked procedural float texture 256x256 as r8Unorm (64 KB)
+  [GPU] Bump scale from ScaleTexture: 0.005
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+  [GPU] CoatedDiffuse mat[31]: albedo=SIMD3<Float>(0.8, 0.8, 0.8), roughness=SIMD2<Float>(0.14142135, 0.14142135), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=37
+  [GPU MAT] mat[31] type=7 bumpScale=0.005 uvTransform=(1.0,1.0,0.0,0.0) texScale=SIMD3<Float>(1.0, 1.0, 1.0)
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+[Texture] Downscaled 1280x960 -> 1024x768 (4.7 -> 3.0 MB)
+GPU Texture Cache Block loaded Image: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/villa/textures/carpet002.png
+  [GPU TEX] mapping=0 UV transform: scale=(1.0, -1.0) offset=(0.0, 0.0) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU TEX] RGB scale: SIMD3<Float>(0.8, 0.8, 0.8) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU] CoatedDiffuse mat[33]: albedo=SIMD3<Float>(0.5, 0.5, 0.5), roughness=SIMD2<Float>(0.5477226, 0.5477226), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=39
+  [GPU MAT] mat[33] type=7 bumpScale=1.0 uvTransform=(1.0,-1.0,0.0,0.0) texScale=SIMD3<Float>(0.8, 0.8, 0.8)
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+  [GPU] CoatedDiffuse mat[34]: albedo=SIMD3<Float>(0.612066, 0.612066, 0.612066), roughness=SIMD2<Float>(0.1, 0.1), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=40
+GPU Alpha Texture loaded: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/villa/textures/biblio.png
+[Texture] Downscaled 2046x2048 -> 1023x1024 (16.0 -> 4.0 MB)
+GPU Texture Cache Block loaded Image: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/villa/textures/biblio.png
+  [GPU TEX] mapping=0 UV transform: scale=(1.0, -1.0) offset=(0.0, 0.0) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU TEX] RGB scale: SIMD3<Float>(0.8, 0.8, 0.8) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU] CoatedDiffuse mat[35]: albedo=SIMD3<Float>(0.5, 0.5, 0.5), roughness=SIMD2<Float>(0.06324556, 0.06324556), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=42
+  [GPU MAT] mat[35] type=7 bumpScale=1.0 uvTransform=(1.0,-1.0,0.0,0.0) texScale=SIMD3<Float>(0.8, 0.8, 0.8)
+GPU Alpha Texture loaded: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/villa/textures/biblio2.png
+[Texture] Downscaled 2048x2048 -> 1024x1024 (16.0 -> 4.0 MB)
+GPU Texture Cache Block loaded Image: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/villa/textures/biblio2.png
+  [GPU TEX] mapping=0 UV transform: scale=(1.0, -1.0) offset=(0.0, 0.0) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU TEX] RGB scale: SIMD3<Float>(0.8, 0.8, 0.8) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU] CoatedDiffuse mat[36]: albedo=SIMD3<Float>(0.5, 0.5, 0.5), roughness=SIMD2<Float>(0.06324556, 0.06324556), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=44
+  [GPU MAT] mat[36] type=7 bumpScale=1.0 uvTransform=(1.0,-1.0,0.0,0.0) texScale=SIMD3<Float>(0.8, 0.8, 0.8)
+[Instance] Processed new prototype: 4 sub-instances, +1901 verts (~0.1 MB geometry), +0 textures. Total verts now: 645664
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+  [GPU] CoatedDiffuse mat[37]: albedo=SIMD3<Float>(0.874624, 0.874624, 0.874624), roughness=SIMD2<Float>(0.14142135, 0.14142135), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=45
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+  [GPU] CoatedDiffuse mat[38]: albedo=SIMD3<Float>(0.02, 0.02, 0.02), roughness=SIMD2<Float>(0.1, 0.1), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=46
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+[Instance] Processed new prototype: 4 sub-instances, +228 verts (~0.0 MB geometry), +0 textures. Total verts now: 781542
+[Instance] Processed new prototype: 4 sub-instances, +2161 verts (~0.1 MB geometry), +0 textures. Total verts now: 783703
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+  [GPU] CoatedDiffuse mat[40]: albedo=SIMD3<Float>(0.374624, 0.374624, 0.374624), roughness=SIMD2<Float>(0.5, 0.5), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=49
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+  [GPU] CoatedDiffuse mat[41]: albedo=SIMD3<Float>(0.374624, 0.374624, 0.374624), roughness=SIMD2<Float>(0.4472136, 0.4472136), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=50
+  [GPU] Conductor mat[42]: eta=SIMD3<Float>(1.6575005, 0.8805265, 0.52113324), k=SIMD3<Float>(9.22403, 6.270372, 4.835953), R0=SIMD3<Float>(0.92804813, 0.9178114, 0.91889066), roughness=SIMD2<Float>(0.070710674, 0.070710674), spectral=56 samples
+  [GPU TEX] mapping=0 UV transform: scale=(1.0, -1.0) offset=(0.0, 0.0) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU TEX] RGB scale: SIMD3<Float>(0.8, 0.8, 0.8) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU] CoatedDiffuse mat[43]: albedo=SIMD3<Float>(0.5, 0.5, 0.5), roughness=SIMD2<Float>(0.06324556, 0.06324556), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=44
+  [GPU MAT] mat[43] type=7 bumpScale=1.0 uvTransform=(1.0,-1.0,0.0,0.0) texScale=SIMD3<Float>(0.8, 0.8, 0.8)
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+  [GPU] CoatedDiffuse mat[44]: albedo=SIMD3<Float>(0.374624, 0.198944, 0.0), roughness=SIMD2<Float>(0.15811388, 0.15811388), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=51
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+  [GPU] CoatedDiffuse mat[45]: albedo=SIMD3<Float>(0.003862, 0.003862, 0.003862), roughness=SIMD2<Float>(0.1, 0.1), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=52
+GPU Alpha Texture loaded: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/villa/textures/BeoCom.png
+GPU Texture Cache Block loaded Image: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/villa/textures/BeoCom.png
+  [GPU TEX] mapping=3 UV transform: scale=(1.0, 1.0) offset=(0.0, 0.0) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU TEX] RGB scale: SIMD3<Float>(0.8, 0.8, 0.8) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU] CoatedDiffuse mat[46]: albedo=SIMD3<Float>(0.5, 0.5, 0.5), roughness=SIMD2<Float>(0.15811388, 0.15811388), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=54
+  [GPU MAT] mat[46] type=7 bumpScale=1.0 uvTransform=(1.0,1.0,0.0,0.0) texScale=SIMD3<Float>(0.8, 0.8, 0.8)
+  [GPU TEX] mapping=3 UV transform: scale=(1.0, 1.0) offset=(0.0, 0.0) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU TEX] RGB scale: SIMD3<Float>(0.8, 0.8, 0.8) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU] CoatedDiffuse mat[47]: albedo=SIMD3<Float>(0.5, 0.5, 0.5), roughness=SIMD2<Float>(0.15811388, 0.15811388), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=54
+  [GPU MAT] mat[47] type=7 bumpScale=1.0 uvTransform=(1.0,1.0,0.0,0.0) texScale=SIMD3<Float>(0.8, 0.8, 0.8)
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+  [GPU TEX] mapping=0 UV transform: scale=(1.0, -1.0) offset=(0.0, 0.0) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU TEX] RGB scale: SIMD3<Float>(0.8, 0.8, 0.8) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU] CoatedDiffuse mat[49]: albedo=SIMD3<Float>(0.5, 0.5, 0.5), roughness=SIMD2<Float>(0.06324556, 0.06324556), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=44
+  [GPU MAT] mat[49] type=7 bumpScale=1.0 uvTransform=(1.0,-1.0,0.0,0.0) texScale=SIMD3<Float>(0.8, 0.8, 0.8)
+  [GPU TEX] mapping=0 UV transform: scale=(1.0, -1.0) offset=(0.0, 0.0) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU TEX] RGB scale: SIMD3<Float>(0.8, 0.8, 0.8) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU] CoatedDiffuse mat[50]: albedo=SIMD3<Float>(0.5, 0.5, 0.5), roughness=SIMD2<Float>(0.06324556, 0.06324556), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=42
+  [GPU MAT] mat[50] type=7 bumpScale=1.0 uvTransform=(1.0,-1.0,0.0,0.0) texScale=SIMD3<Float>(0.8, 0.8, 0.8)
+GPU Texture Cache Block loaded Image: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/villa/textures/LampMask.png
+  [GPU TEX] mapping=0 UV transform: scale=(1.0, -1.0) offset=(0.0, 0.0) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU TEX] RGB scale: SIMD3<Float>(0.8, 0.8, 0.8) for tex type ScaleTexture<SampledSpectrum<Float>>
+  [GPU] CoatedDiffuse mat[51]: albedo=SIMD3<Float>(0.5, 0.5, 0.5), roughness=SIMD2<Float>(0.0, 0.0), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=56
+  [GPU MAT] mat[51] type=7 bumpScale=1.0 uvTransform=(1.0,-1.0,0.0,0.0) texScale=SIMD3<Float>(0.8, 0.8, 0.8)
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+  [GPU] CoatedDiffuse mat[52]: albedo=SIMD3<Float>(0.374624, 0.374624, 0.374624), roughness=SIMD2<Float>(0.0, 0.0), eta=SIMD3<Float>(1.5, 1.5, 1.5), coatAlbedo=SIMD3<Float>(0.0, 0.0, 0.0), thickness=0.01, g=0.0, maxDepth=10.0, nSamples=1.0, texIdx=57
+
+[Memory Tracker] Primitive Collection Complete.
+[Memory Tracker] Vertices: 1618640 (18.52 MB)
+[Memory Tracker] Normals : 1618640 (18.52 MB)
+[Memory Tracker] Indices : 7759797 (29.60 MB)
+[Memory Tracker] UVs     : 1618640 (12.35 MB)
+[Memory Tracker] Instances: 568
+[Memory] Cleared MIPMap CPU cache (2 entries)
+[Memory Tracker] Allocating Metal Geometry Buffers...
+[GPU] Spectral conductor buffer: 127 wavelength samples, 1524 bytes
+[Memory] Freed CPU vertices (18.5 MB), normals (18.5 MB), indices (29.6 MB), and UVs (12.3 MB)
+[Memory Tracker] Captured top-level instance acceleration structure and buffer
+[Memory Tracker] + ALLOCATED: IASDescriptorBuffer
+[GPU_Light] Point: color=SIMD3<Float>(0.000221001, 0.0001444578, 8.339287e-05), pos=SIMD3<Float>(23.565807, 2.462955, 4.35)
+[GPU_Light] Point: color=SIMD3<Float>(0.000221001, 0.0001444578, 8.339287e-05), pos=SIMD3<Float>(21.317902, 2.461441, 4.35)
+[STRUCT DEBUG] Swift GPU_Light size=252 stride=256 alignment=16
+[STRUCT DEBUG] phi offset=144 cosTheta_o offset=148 cosTheta_e offset=152
+[STRUCT DEBUG] type offset=124 color offset=64 position offset=80 direction offset=96
+[STRUCT DEBUG] envMapSizeIntegral offset=128 twoSided offset=156
+[STRUCT DEBUG] phi from raw bytes at offset 144: 0.0018801453
+[LIGHT VERIFY] light[0]: type=0 phi=0.0018801453 cosTheta_o=1.0 cosTheta_e=-1.0 color=SIMD3<Float>(0.000221001, 0.0001444578, 8.339287e-05) pos=SIMD3<Float>(23.565807, 2.462955, 4.35) dir=SIMD3<Float>(0.0, 0.0, 0.0)
+[LIGHT VERIFY] light[1]: type=0 phi=0.0018801453 cosTheta_o=1.0 cosTheta_e=-1.0 color=SIMD3<Float>(0.000221001, 0.0001444578, 8.339287e-05) pos=SIMD3<Float>(21.317902, 2.461441, 4.35) dir=SIMD3<Float>(0.0, 0.0, 0.0)
+[WavefrontIntegrator] Built Stochastic LightBVH with 3 nodes tracking 2 total emitters.
+[Memory] Transient GPU buffers: 24 MB (250x111, shadow 4x)
+[RENDER] Starting 64 samples, 250x111, maxBounces=5
+[Debug] Sending GPU_Camera with type: 0 for sample 0
+[PIPELINE DEBUG] s=0 bounce=0: Active rays: 27750
+[PIPELINE DEBUG] gpuLightCount=2 shadowQueueCapacity=111000
+[PIPELINE DEBUG] Matte=184 Mirror=0 Glass=5342 Metal=267 Plastic=21937 Hair=0 Total=27730
+[PIPELINE DEBUG] Shadow rays created: 0
+[PIPELINE DEBUG] Pixel[13875]: color=(0.0, 0.0, 0.0, 1.0)
+[PIPELINE DEBUG] Pixel[13876]: color=(0.0, 0.0, 0.0, 1.0)
+[PIPELINE DEBUG] Pixel[13877]: color=(0.0, 0.0, 0.0, 1.0)
+[SHADOW DEBUG] s=0 bounce=0: shadowRays=0
+[SHADE DEBUG] s=0 bounce=0: matteShadeReached=184 lightCountNonzero=184
+[GPU SPOT] spotThreads=0 falloffPositive=0 falloff>=1=0
+[SHADOW DEBUG] s=0 bounce=1: shadowRays=0
+[SHADE DEBUG] s=0 bounce=1: matteShadeReached=212 lightCountNonzero=212
+[SHADOW DEBUG] s=0 bounce=2: shadowRays=0
+[SHADE DEBUG] s=0 bounce=2: matteShadeReached=10 lightCountNonzero=10
+[SHADOW DEBUG] s=0 bounce=3: shadowRays=0
+[SHADE DEBUG] s=0 bounce=3: matteShadeReached=8 lightCountNonzero=8
+[SHADOW DEBUG] s=0 bounce=4: shadowRays=0
+[SHADE DEBUG] s=0 bounce=4: matteShadeReached=2 lightCountNonzero=2
+[DIAG] Sample 1: center[125,55] raw=(0.0, 0.0, 0.0, w=2.0) filmAccum=(0.0, 0.0, 0.0) avg=(0.0, 0.0, 0.0)
+GLOBAL INSTRUMENTATION [Sample 1]: Average Screen Brightness = 0.0037858689 | PEAK BRIGHTNESS = 9.590904 | Pixels(Hot/Mid/Dark) = 9/52/27689
+Render Progress: 1.6%
+[DIAG] Sample 2: center[125,55] raw=(0.021951433, 0.017507136, 0.021785282, w=1.0) filmAccum=(0.021951433, 0.017507136, 0.021785282) avg=(0.010975717, 0.008753568, 0.010892641)
+GLOBAL INSTRUMENTATION [Sample 2]: Average Screen Brightness = 0.0034749766 | PEAK BRIGHTNESS = 4.883414 | Pixels(Hot/Mid/Dark) = 14/43/27693
+Render Progress: 3.1%
+[DIAG] Sample 3: center[125,55] raw=(0.01048071, 0.010477715, 0.005525115, w=2.0) filmAccum=(0.032432143, 0.02798485, 0.027310397) avg=(0.010810714, 0.009328283, 0.009103466)
+GLOBAL INSTRUMENTATION [Sample 3]: Average Screen Brightness = 0.0033399644 | PEAK BRIGHTNESS = 3.3511007 | Pixels(Hot/Mid/Dark) = 15/40/27695
+Render Progress: 4.7%
+[DIAG] Sample 4: center[125,55] raw=(0.032887064, 0.032466173, 0.041693415, w=2.0) filmAccum=(0.06531921, 0.060451023, 0.06900381) avg=(0.016329803, 0.015112756, 0.017250953)
+GLOBAL INSTRUMENTATION [Sample 4]: Average Screen Brightness = 0.0034736053 | PEAK BRIGHTNESS = 5.6446624 | Pixels(Hot/Mid/Dark) = 13/46/27691
+Render Progress: 6.2%
+[DIAG] Sample 5: center[125,55] raw=(0.019016271, 0.019617533, 0.025452785, w=1.0) filmAccum=(0.08433548, 0.08006856, 0.0944566) avg=(0.016867097, 0.016013712, 0.01889132)
+GLOBAL INSTRUMENTATION [Sample 5]: Average Screen Brightness = 0.0036900647 | PEAK BRIGHTNESS = 5.9816794 | Pixels(Hot/Mid/Dark) = 16/46/27688
+Render Progress: 7.8%
+[DIAG] Sample 6: center[125,55] raw=(0.0, 0.0, 0.0, w=2.0) filmAccum=(0.08433548, 0.08006856, 0.0944566) avg=(0.014055914, 0.01334476, 0.015742766)
+GLOBAL INSTRUMENTATION [Sample 6]: Average Screen Brightness = 0.0036498508 | PEAK BRIGHTNESS = 6.7219872 | Pixels(Hot/Mid/Dark) = 17/44/27689
+Render Progress: 9.4%
+[DIAG] Sample 7: center[125,55] raw=(0.0, 0.0, 0.0, w=1.0) filmAccum=(0.08433548, 0.08006856, 0.0944566) avg=(0.012047926, 0.011438365, 0.0134938)
+GLOBAL INSTRUMENTATION [Sample 7]: Average Screen Brightness = 0.0035402002 | PEAK BRIGHTNESS = 5.7617035 | Pixels(Hot/Mid/Dark) = 17/48/27685
+Render Progress: 10.9%
+[DIAG] Sample 8: center[125,55] raw=(0.0, 0.0, 0.0, w=1.0) filmAccum=(0.08433548, 0.08006856, 0.0944566) avg=(0.010541935, 0.01000857, 0.011807075)
+GLOBAL INSTRUMENTATION [Sample 8]: Average Screen Brightness = 0.0036701541 | PEAK BRIGHTNESS = 5.8086243 | Pixels(Hot/Mid/Dark) = 19/51/27680
+Render Progress: 12.5%
+[DIAG] Sample 9: center[125,55] raw=(0.0, 0.0, 0.0, w=2.0) filmAccum=(0.08433548, 0.08006856, 0.0944566) avg=(0.009370609, 0.008896506, 0.0104951775)
+GLOBAL INSTRUMENTATION [Sample 9]: Average Screen Brightness = 0.003610981 | PEAK BRIGHTNESS = 5.163222 | Pixels(Hot/Mid/Dark) = 19/49/27682
+Render Progress: 14.1%
+[DIAG] Sample 10: center[125,55] raw=(0.0, 0.0, 0.0, w=1.0) filmAccum=(0.08433548, 0.08006856, 0.0944566) avg=(0.008433549, 0.008006856, 0.00944566)
+GLOBAL INSTRUMENTATION [Sample 10]: Average Screen Brightness = 0.0036492448 | PEAK BRIGHTNESS = 5.387671 | Pixels(Hot/Mid/Dark) = 17/55/27678
+Render Progress: 15.6%
+[DIAG] Sample 11: center[125,55] raw=(0.0, 0.0, 0.0, w=1.0) filmAccum=(0.08433548, 0.08006856, 0.0944566) avg=(0.007666862, 0.0072789597, 0.008586964)
+GLOBAL INSTRUMENTATION [Sample 11]: Average Screen Brightness = 0.0035795136 | PEAK BRIGHTNESS = 4.897883 | Pixels(Hot/Mid/Dark) = 13/63/27674
+Render Progress: 17.2%
+[DIAG] Sample 12: center[125,55] raw=(0.0, 0.0, 0.0, w=1.0) filmAccum=(0.08433548, 0.08006856, 0.0944566) avg=(0.007027957, 0.00667238, 0.007871383)
+GLOBAL INSTRUMENTATION [Sample 12]: Average Screen Brightness = 0.0035112267 | PEAK BRIGHTNESS = 4.489726 | Pixels(Hot/Mid/Dark) = 14/60/27676
+Render Progress: 18.8%
+[DIAG] Sample 13: center[125,55] raw=(0.026772138, 0.016931798, 0.0047274358, w=1.0) filmAccum=(0.11110762, 0.09700036, 0.099184036) avg=(0.00854674, 0.007461566, 0.007629541)
+GLOBAL INSTRUMENTATION [Sample 13]: Average Screen Brightness = 0.0035159953 | PEAK BRIGHTNESS = 4.2853394 | Pixels(Hot/Mid/Dark) = 13/56/27681
+Render Progress: 20.3%
+[DIAG] Sample 14: center[125,55] raw=(0.0, 0.0, 0.0, w=1.0) filmAccum=(0.11110762, 0.09700036, 0.099184036) avg=(0.007936259, 0.006928597, 0.007084574)
+GLOBAL INSTRUMENTATION [Sample 14]: Average Screen Brightness = 0.00352511 | PEAK BRIGHTNESS = 4.0617027 | Pixels(Hot/Mid/Dark) = 13/59/27678
+Render Progress: 21.9%
+[DIAG] Sample 15: center[125,55] raw=(0.03421235, 0.019952584, 0.008504711, w=2.0) filmAccum=(0.14531997, 0.11695294, 0.10768875) avg=(0.009687998, 0.0077968626, 0.00717925)
+GLOBAL INSTRUMENTATION [Sample 15]: Average Screen Brightness = 0.0035176273 | PEAK BRIGHTNESS = 3.97743 | Pixels(Hot/Mid/Dark) = 12/63/27675
+Render Progress: 23.4%
+[DIAG] Sample 16: center[125,55] raw=(0.0, 0.0, 0.0, w=1.0) filmAccum=(0.14531997, 0.11695294, 0.10768875) avg=(0.009082498, 0.007309559, 0.0067305467)
+GLOBAL INSTRUMENTATION [Sample 16]: Average Screen Brightness = 0.0034578457 | PEAK BRIGHTNESS = 3.7288406 | Pixels(Hot/Mid/Dark) = 12/59/27679
+Render Progress: 25.0%
+[DIAG] Sample 17: center[125,55] raw=(0.0, 0.0, 0.0, w=2.0) filmAccum=(0.14531997, 0.11695294, 0.10768875) avg=(0.008548234, 0.006879585, 0.006334632)
+GLOBAL INSTRUMENTATION [Sample 17]: Average Screen Brightness = 0.0033962529 | PEAK BRIGHTNESS = 3.7186882 | Pixels(Hot/Mid/Dark) = 12/60/27678
+Render Progress: 26.6%
+[DIAG] Sample 18: center[125,55] raw=(0.0, 0.0, 0.0, w=1.0) filmAccum=(0.14531997, 0.11695294, 0.10768875) avg=(0.008073332, 0.0064973854, 0.005982708)
+GLOBAL INSTRUMENTATION [Sample 18]: Average Screen Brightness = 0.003535997 | PEAK BRIGHTNESS = 3.6478646 | Pixels(Hot/Mid/Dark) = 13/61/27676
+Render Progress: 28.1%
+[DIAG] Sample 19: center[125,55] raw=(0.015422492, 0.0104242675, 0.011874695, w=1.0) filmAccum=(0.16074246, 0.12737721, 0.119563445) avg=(0.00846013, 0.0067040636, 0.006292813)
+GLOBAL INSTRUMENTATION [Sample 19]: Average Screen Brightness = 0.0035048674 | PEAK BRIGHTNESS = 3.965721 | Pixels(Hot/Mid/Dark) = 12/66/27672
+Render Progress: 29.7%
+[DIAG] Sample 20: center[125,55] raw=(0.0, 0.0, 0.0, w=2.0) filmAccum=(0.16074246, 0.12737721, 0.119563445) avg=(0.008037123, 0.0063688606, 0.005978172)
+GLOBAL INSTRUMENTATION [Sample 20]: Average Screen Brightness = 0.0034908697 | PEAK BRIGHTNESS = 4.0100207 | Pixels(Hot/Mid/Dark) = 12/64/27674
+Render Progress: 31.2%
+[DIAG] Sample 21: center[125,55] raw=(0.0, 0.0, 0.0, w=1.0) filmAccum=(0.16074246, 0.12737721, 0.119563445) avg=(0.007654403, 0.0060655815, 0.0056934976)
+GLOBAL INSTRUMENTATION [Sample 21]: Average Screen Brightness = 0.00348151 | PEAK BRIGHTNESS = 4.2363667 | Pixels(Hot/Mid/Dark) = 12/65/27673
+Render Progress: 32.8%
+[DIAG] Sample 22: center[125,55] raw=(0.0, 0.0, 0.0, w=3.0) filmAccum=(0.16074246, 0.12737721, 0.119563445) avg=(0.0073064757, 0.005789873, 0.005434702)
+GLOBAL INSTRUMENTATION [Sample 22]: Average Screen Brightness = 0.0034598212 | PEAK BRIGHTNESS = 4.0438046 | Pixels(Hot/Mid/Dark) = 12/66/27672
+Render Progress: 34.4%
+[DIAG] Sample 23: center[125,55] raw=(0.019515028, 0.018084133, 0.005527248, w=1.0) filmAccum=(0.18025748, 0.14546135, 0.12509069) avg=(0.007837282, 0.0063244067, 0.0054387255)
+GLOBAL INSTRUMENTATION [Sample 23]: Average Screen Brightness = 0.003448622 | PEAK BRIGHTNESS = 3.867987 | Pixels(Hot/Mid/Dark) = 12/65/27673
+Render Progress: 35.9%
+[DIAG] Sample 24: center[125,55] raw=(0.028523006, 0.016358444, 0.009530287, w=2.0) filmAccum=(0.2087805, 0.1618198, 0.13462098) avg=(0.008699187, 0.006742492, 0.0056092073)
+GLOBAL INSTRUMENTATION [Sample 24]: Average Screen Brightness = 0.0034569316 | PEAK BRIGHTNESS = 3.7068207 | Pixels(Hot/Mid/Dark) = 12/66/27672
+Render Progress: 37.5%
+[DIAG] Sample 25: center[125,55] raw=(0.0, 0.0, 0.0, w=1.0) filmAccum=(0.2087805, 0.1618198, 0.13462098) avg=(0.00835122, 0.006472792, 0.005384839)
+GLOBAL INSTRUMENTATION [Sample 25]: Average Screen Brightness = 0.0034126104 | PEAK BRIGHTNESS = 3.5585477 | Pixels(Hot/Mid/Dark) = 11/66/27673
+Render Progress: 39.1%
+[DIAG] Sample 26: center[125,55] raw=(0.030626815, 0.01858227, 0.006220187, w=1.0) filmAccum=(0.23940732, 0.18040207, 0.14084117) avg=(0.009207973, 0.0069385413, 0.005416968)
+GLOBAL INSTRUMENTATION [Sample 26]: Average Screen Brightness = 0.0034059337 | PEAK BRIGHTNESS = 3.4216807 | Pixels(Hot/Mid/Dark) = 11/67/27672
+Render Progress: 40.6%
+[DIAG] Sample 27: center[125,55] raw=(0.0, 0.0, 0.0, w=1.0) filmAccum=(0.23940732, 0.18040207, 0.14084117) avg=(0.008866938, 0.006681558, 0.0052163396)
+GLOBAL INSTRUMENTATION [Sample 27]: Average Screen Brightness = 0.003412708 | PEAK BRIGHTNESS = 3.4558852 | Pixels(Hot/Mid/Dark) = 11/64/27675
+Render Progress: 42.2%
+[DIAG] Sample 28: center[125,55] raw=(0.0, 0.0, 0.0, w=1.0) filmAccum=(0.23940732, 0.18040207, 0.14084117) avg=(0.008550261, 0.006442931, 0.005030042)
+GLOBAL INSTRUMENTATION [Sample 28]: Average Screen Brightness = 0.0033870998 | PEAK BRIGHTNESS = 3.3324606 | Pixels(Hot/Mid/Dark) = 11/65/27674
+Render Progress: 43.8%
+[DIAG] Sample 29: center[125,55] raw=(0.0, 0.0, 0.0, w=1.0) filmAccum=(0.23940732, 0.18040207, 0.14084117) avg=(0.008255425, 0.006220761, 0.004856592)
+GLOBAL INSTRUMENTATION [Sample 29]: Average Screen Brightness = 0.0033821657 | PEAK BRIGHTNESS = 3.5365193 | Pixels(Hot/Mid/Dark) = 9/67/27674
+Render Progress: 45.3%
+[DIAG] Sample 30: center[125,55] raw=(0.0, 0.0, 0.0, w=1.0) filmAccum=(0.23940732, 0.18040207, 0.14084117) avg=(0.007980244, 0.0060134022, 0.004694706)
+GLOBAL INSTRUMENTATION [Sample 30]: Average Screen Brightness = 0.0033575473 | PEAK BRIGHTNESS = 3.5308201 | Pixels(Hot/Mid/Dark) = 9/64/27677
+Render Progress: 46.9%
+[DIAG] Sample 31: center[125,55] raw=(0.0, 0.0, 0.0, w=2.0) filmAccum=(0.23940732, 0.18040207, 0.14084117) avg=(0.0077228164, 0.0058194217, 0.0045432635)
+GLOBAL INSTRUMENTATION [Sample 31]: Average Screen Brightness = 0.0033825792 | PEAK BRIGHTNESS = 3.496032 | Pixels(Hot/Mid/Dark) = 9/67/27674
+Render Progress: 48.4%
+[DIAG] Sample 32: center[125,55] raw=(0.0, 0.0, 0.0, w=1.0) filmAccum=(0.23940732, 0.18040207, 0.14084117) avg=(0.0074814786, 0.0056375647, 0.0044012866)
+GLOBAL INSTRUMENTATION [Sample 32]: Average Screen Brightness = 0.0033792115 | PEAK BRIGHTNESS = 3.3867815 | Pixels(Hot/Mid/Dark) = 10/64/27676
+Render Progress: 50.0%
+[DIAG] Sample 33: center[125,55] raw=(0.024351815, 0.018394848, 0.0033161917, w=2.0) filmAccum=(0.26375914, 0.19879691, 0.14415736) avg=(0.007992701, 0.006024149, 0.004368405)
+GLOBAL INSTRUMENTATION [Sample 33]: Average Screen Brightness = 0.0033644142 | PEAK BRIGHTNESS = 3.2841518 | Pixels(Hot/Mid/Dark) = 10/65/27675
+Render Progress: 51.6%
+[DIAG] Sample 34: center[125,55] raw=(0.0, 0.0, 0.0, w=1.0) filmAccum=(0.26375914, 0.19879691, 0.14415736) avg=(0.007757622, 0.005846968, 0.0042399224)
+GLOBAL INSTRUMENTATION [Sample 34]: Average Screen Brightness = 0.003376886 | PEAK BRIGHTNESS = 3.1875591 | Pixels(Hot/Mid/Dark) = 9/66/27675
+Render Progress: 53.1%
+[DIAG] Sample 35: center[125,55] raw=(0.0, 0.0, 0.0, w=1.0) filmAccum=(0.26375914, 0.19879691, 0.14415736) avg=(0.0075359754, 0.005679912, 0.004118782)
+GLOBAL INSTRUMENTATION [Sample 35]: Average Screen Brightness = 0.003458581 | PEAK BRIGHTNESS = 3.1893206 | Pixels(Hot/Mid/Dark) = 10/64/27676
+Render Progress: 54.7%
+[DIAG] Sample 36: center[125,55] raw=(0.0, 0.0, 0.0, w=2.0) filmAccum=(0.26375914, 0.19879691, 0.14415736) avg=(0.0073266425, 0.0055221366, 0.0040043714)
+GLOBAL INSTRUMENTATION [Sample 36]: Average Screen Brightness = 0.003468363 | PEAK BRIGHTNESS = 3.2936375 | Pixels(Hot/Mid/Dark) = 10/64/27676
+Render Progress: 56.2%
+[DIAG] Sample 37: center[125,55] raw=(0.0, 0.0, 0.0, w=2.0) filmAccum=(0.26375914, 0.19879691, 0.14415736) avg=(0.007128625, 0.0053728893, 0.003896145)
+GLOBAL INSTRUMENTATION [Sample 37]: Average Screen Brightness = 0.0034793867 | PEAK BRIGHTNESS = 3.3690479 | Pixels(Hot/Mid/Dark) = 10/63/27677
+Render Progress: 57.8%
+[DIAG] Sample 38: center[125,55] raw=(0.0, 0.0, 0.0, w=1.0) filmAccum=(0.26375914, 0.19879691, 0.14415736) avg=(0.00694103, 0.005231498, 0.003793615)
+GLOBAL INSTRUMENTATION [Sample 38]: Average Screen Brightness = 0.0034763892 | PEAK BRIGHTNESS = 3.2803886 | Pixels(Hot/Mid/Dark) = 10/60/27680
+Render Progress: 59.4%
+[DIAG] Sample 39: center[125,55] raw=(0.0, 0.0, 0.0, w=2.0) filmAccum=(0.26375914, 0.19879691, 0.14415736) avg=(0.006763055, 0.0050973566, 0.0036963427)
+GLOBAL INSTRUMENTATION [Sample 39]: Average Screen Brightness = 0.003484196 | PEAK BRIGHTNESS = 3.3945513 | Pixels(Hot/Mid/Dark) = 10/61/27679
+Render Progress: 60.9%
+[DIAG] Sample 40: center[125,55] raw=(0.0, 0.0, 0.0, w=2.0) filmAccum=(0.26375914, 0.19879691, 0.14415736) avg=(0.0065939785, 0.004969923, 0.003603934)
+GLOBAL INSTRUMENTATION [Sample 40]: Average Screen Brightness = 0.0034995568 | PEAK BRIGHTNESS = 3.3884132 | Pixels(Hot/Mid/Dark) = 10/62/27678
+Render Progress: 62.5%
+[DIAG] Sample 41: center[125,55] raw=(0.03195619, 0.018622003, 0.013837669, w=2.0) filmAccum=(0.29571533, 0.21741891, 0.15799503) avg=(0.007212569, 0.0053029004, 0.0038535374)
+GLOBAL INSTRUMENTATION [Sample 41]: Average Screen Brightness = 0.00348618 | PEAK BRIGHTNESS = 3.323744 | Pixels(Hot/Mid/Dark) = 11/63/27676
+Render Progress: 64.1%
+[DIAG] Sample 42: center[125,55] raw=(0.0, 0.0, 0.0, w=1.0) filmAccum=(0.29571533, 0.21741891, 0.15799503) avg=(0.007040841, 0.0051766406, 0.0037617865)
+GLOBAL INSTRUMENTATION [Sample 42]: Average Screen Brightness = 0.0034737627 | PEAK BRIGHTNESS = 3.2446072 | Pixels(Hot/Mid/Dark) = 11/63/27676
+Render Progress: 65.6%
+[DIAG] Sample 43: center[125,55] raw=(0.0, 0.0, 0.0, w=1.0) filmAccum=(0.29571533, 0.21741891, 0.15799503) avg=(0.0068771006, 0.0050562536, 0.003674303)
+GLOBAL INSTRUMENTATION [Sample 43]: Average Screen Brightness = 0.0034580564 | PEAK BRIGHTNESS = 3.2813141 | Pixels(Hot/Mid/Dark) = 11/63/27676
+Render Progress: 67.2%
+[DIAG] Sample 44: center[125,55] raw=(0.0, 0.0, 0.0, w=2.0) filmAccum=(0.29571533, 0.21741891, 0.15799503) avg=(0.006720803, 0.0049413387, 0.0035907961)
+GLOBAL INSTRUMENTATION [Sample 44]: Average Screen Brightness = 0.0034623095 | PEAK BRIGHTNESS = 3.341424 | Pixels(Hot/Mid/Dark) = 12/61/27677
+Render Progress: 68.8%
+[DIAG] Sample 45: center[125,55] raw=(0.0, 0.0, 0.0, w=1.0) filmAccum=(0.29571533, 0.21741891, 0.15799503) avg=(0.0065714517, 0.004831531, 0.0035110007)
+GLOBAL INSTRUMENTATION [Sample 45]: Average Screen Brightness = 0.0035154042 | PEAK BRIGHTNESS = 3.3138711 | Pixels(Hot/Mid/Dark) = 13/60/27677
+Render Progress: 70.3%
+[DIAG] Sample 46: center[125,55] raw=(0.024207596, 0.01936566, 0.003440109, w=1.0) filmAccum=(0.31992292, 0.23678458, 0.16143514) avg=(0.006954846, 0.0051474907, 0.0035094596)
+GLOBAL INSTRUMENTATION [Sample 46]: Average Screen Brightness = 0.0035361045 | PEAK BRIGHTNESS = 3.5009472 | Pixels(Hot/Mid/Dark) = 14/57/27679
+Render Progress: 71.9%
+[DIAG] Sample 47: center[125,55] raw=(0.02524516, 0.020385353, 0.0036588558, w=2.0) filmAccum=(0.34516808, 0.25716993, 0.165094) avg=(0.007344002, 0.005471701, 0.0035126384)
+GLOBAL INSTRUMENTATION [Sample 47]: Average Screen Brightness = 0.0035216494 | PEAK BRIGHTNESS = 3.4812412 | Pixels(Hot/Mid/Dark) = 14/59/27677
+Render Progress: 73.4%
+[DIAG] Sample 48: center[125,55] raw=(0.00047736973, 0.00037805116, 6.676817e-05, w=2.0) filmAccum=(0.34564546, 0.25754797, 0.16516078) avg=(0.007200947, 0.0053655826, 0.0034408495)
+GLOBAL INSTRUMENTATION [Sample 48]: Average Screen Brightness = 0.0035106703 | PEAK BRIGHTNESS = 3.6300747 | Pixels(Hot/Mid/Dark) = 14/58/27678
+Render Progress: 75.0%
+[DIAG] Sample 49: center[125,55] raw=(0.0, 0.0, 0.0, w=2.0) filmAccum=(0.34564546, 0.25754797, 0.16516078) avg=(0.007053989, 0.005256081, 0.003370628)
+GLOBAL INSTRUMENTATION [Sample 49]: Average Screen Brightness = 0.00350382 | PEAK BRIGHTNESS = 3.6996126 | Pixels(Hot/Mid/Dark) = 14/56/27680
+Render Progress: 76.6%
+[DIAG] Sample 50: center[125,55] raw=(0.0, 0.0, 0.0, w=1.0) filmAccum=(0.34564546, 0.25754797, 0.16516078) avg=(0.006912909, 0.0051509594, 0.0033032156)
+GLOBAL INSTRUMENTATION [Sample 50]: Average Screen Brightness = 0.003484088 | PEAK BRIGHTNESS = 3.6256201 | Pixels(Hot/Mid/Dark) = 14/56/27680
+Render Progress: 78.1%
+[DIAG] Sample 51: center[125,55] raw=(0.0, 0.0, 0.0, w=2.0) filmAccum=(0.34564546, 0.25754797, 0.16516078) avg=(0.006777362, 0.00504996, 0.0032384465)
+GLOBAL INSTRUMENTATION [Sample 51]: Average Screen Brightness = 0.003481 | PEAK BRIGHTNESS = 3.55453 | Pixels(Hot/Mid/Dark) = 14/53/27683
+Render Progress: 79.7%
+[DIAG] Sample 52: center[125,55] raw=(0.0012476748, 0.00076767005, 0.00024059319, w=2.0) filmAccum=(0.34689313, 0.25831565, 0.16540137) avg=(0.0066710217, 0.0049676085, 0.0031807956)
+GLOBAL INSTRUMENTATION [Sample 52]: Average Screen Brightness = 0.003466415 | PEAK BRIGHTNESS = 3.597419 | Pixels(Hot/Mid/Dark) = 14/54/27682
+Render Progress: 81.2%
+[DIAG] Sample 53: center[125,55] raw=(0.02942966, 0.016881628, 0.009189226, w=2.0) filmAccum=(0.3763228, 0.27519727, 0.17459059) avg=(0.0071004303, 0.0051924014, 0.003294162)
+GLOBAL INSTRUMENTATION [Sample 53]: Average Screen Brightness = 0.0034466232 | PEAK BRIGHTNESS = 3.5472367 | Pixels(Hot/Mid/Dark) = 14/53/27683
+Render Progress: 82.8%
+[DIAG] Sample 54: center[125,55] raw=(0.0, 0.0, 0.0, w=1.0) filmAccum=(0.3763228, 0.27519727, 0.17459059) avg=(0.006968941, 0.0050962456, 0.003233159)
+GLOBAL INSTRUMENTATION [Sample 54]: Average Screen Brightness = 0.0034477275 | PEAK BRIGHTNESS = 3.525596 | Pixels(Hot/Mid/Dark) = 14/52/27684
+Render Progress: 84.4%
+[DIAG] Sample 55: center[125,55] raw=(0.0, 0.0, 0.0, w=2.0) filmAccum=(0.3763228, 0.27519727, 0.17459059) avg=(0.006842233, 0.005003587, 0.0031743743)
+GLOBAL INSTRUMENTATION [Sample 55]: Average Screen Brightness = 0.0034749154 | PEAK BRIGHTNESS = 4.109589 | Pixels(Hot/Mid/Dark) = 13/52/27685
+Render Progress: 85.9%
+[DIAG] Sample 56: center[125,55] raw=(0.0, 0.0, 0.0, w=1.0) filmAccum=(0.3763228, 0.27519727, 0.17459059) avg=(0.0067200502, 0.0049142367, 0.0031176892)
+GLOBAL INSTRUMENTATION [Sample 56]: Average Screen Brightness = 0.0034587276 | PEAK BRIGHTNESS = 4.0786757 | Pixels(Hot/Mid/Dark) = 13/52/27685
+Render Progress: 87.5%
+[DIAG] Sample 57: center[125,55] raw=(0.0002795547, 0.00021870525, 0.00027082246, w=2.0) filmAccum=(0.37660235, 0.275416, 0.17486142) avg=(0.006607059, 0.0048318594, 0.0030677442)
+GLOBAL INSTRUMENTATION [Sample 57]: Average Screen Brightness = 0.0034373656 | PEAK BRIGHTNESS = 4.0247054 | Pixels(Hot/Mid/Dark) = 13/52/27685
+Render Progress: 89.1%
+[DIAG] Sample 58: center[125,55] raw=(0.0, 0.0, 0.0, w=2.0) filmAccum=(0.37660235, 0.275416, 0.17486142) avg=(0.006493144, 0.0047485516, 0.003014852)
+GLOBAL INSTRUMENTATION [Sample 58]: Average Screen Brightness = 0.0034351323 | PEAK BRIGHTNESS = 4.0909233 | Pixels(Hot/Mid/Dark) = 13/52/27685
+Render Progress: 90.6%
+[DIAG] Sample 59: center[125,55] raw=(0.0, 0.0, 0.0, w=2.0) filmAccum=(0.37660235, 0.275416, 0.17486142) avg=(0.0063830907, 0.0046680677, 0.0029637527)
+GLOBAL INSTRUMENTATION [Sample 59]: Average Screen Brightness = 0.0034372555 | PEAK BRIGHTNESS = 4.039016 | Pixels(Hot/Mid/Dark) = 13/52/27685
+Render Progress: 92.2%
+[DIAG] Sample 60: center[125,55] raw=(0.0, 0.0, 0.0, w=1.0) filmAccum=(0.37660235, 0.275416, 0.17486142) avg=(0.006276706, 0.0045902664, 0.002914357)
+GLOBAL INSTRUMENTATION [Sample 60]: Average Screen Brightness = 0.0034489424 | PEAK BRIGHTNESS = 4.032783 | Pixels(Hot/Mid/Dark) = 13/52/27685
+Render Progress: 93.8%
+[DIAG] Sample 61: center[125,55] raw=(0.01147064, 0.009229233, 0.01151189, w=1.0) filmAccum=(0.388073, 0.28464523, 0.18637331) avg=(0.0063618524, 0.0046663154, 0.0030553)
+GLOBAL INSTRUMENTATION [Sample 61]: Average Screen Brightness = 0.0034584173 | PEAK BRIGHTNESS = 4.1137567 | Pixels(Hot/Mid/Dark) = 14/50/27686
+Render Progress: 95.3%
+[DIAG] Sample 62: center[125,55] raw=(0.0, 0.0, 0.0, w=1.0) filmAccum=(0.388073, 0.28464523, 0.18637331) avg=(0.006259242, 0.004591052, 0.003006021)
+GLOBAL INSTRUMENTATION [Sample 62]: Average Screen Brightness = 0.0034590962 | PEAK BRIGHTNESS = 4.0474057 | Pixels(Hot/Mid/Dark) = 13/51/27686
+Render Progress: 96.9%
+[DIAG] Sample 63: center[125,55] raw=(0.0, 0.0, 0.0, w=1.0) filmAccum=(0.388073, 0.28464523, 0.18637331) avg=(0.006159889, 0.0045181783, 0.0029583066)
+GLOBAL INSTRUMENTATION [Sample 63]: Average Screen Brightness = 0.0034777268 | PEAK BRIGHTNESS = 4.1154265 | Pixels(Hot/Mid/Dark) = 13/53/27684
+Render Progress: 98.4%
+[DIAG] Sample 64: center[125,55] raw=(0.0, 0.0, 0.0, w=1.0) filmAccum=(0.388073, 0.28464523, 0.18637331) avg=(0.0060636406, 0.0044475817, 0.002912083)
+GLOBAL INSTRUMENTATION [Sample 64]: Average Screen Brightness = 0.0034875537 | PEAK BRIGHTNESS = 4.1310244 | Pixels(Hot/Mid/Dark) = 13/53/27684
+Render Progress: 100.0%
+Finished Render. Output saved to /Users/holgervonameln/Projects/mac_pbrt/tmp/villa_light_groups/mac_points_fixed_64spp.exr
+[Memory Tracker] - DEALLOCATED: WavefrontIntegrator
+[Memory Tracker] - DEALLOCATED: IASDescriptorBuffer

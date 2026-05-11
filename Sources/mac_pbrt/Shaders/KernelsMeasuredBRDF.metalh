@@ -754,8 +754,7 @@ kernel void shade_surface_measured(
             float falloff = 0.0f;
             if (cosThetaLight >= light.coneAngles.y) falloff = 1.0f;
             else if (cosThetaLight > light.coneAngles.x && light.coneAngles.x != light.coneAngles.y) {
-                float d = (cosThetaLight - light.coneAngles.x) / (light.coneAngles.y - light.coneAngles.x);
-                falloff = d * d * d * d;
+                falloff = pbrt_smooth_step(cosThetaLight, light.coneAngles.x, light.coneAngles.y);
             }
             Li = (light.color * falloff) / (dist * dist);
             lightPoint = light.position; lightNormal = -L; hasLightEndpoint = true;
@@ -814,9 +813,10 @@ kernel void shade_surface_measured(
         float bsdf_pdf = useMIS ? measured_brdf_pdf(wo_local, wi_local, brdf, measuredBRDFData) : 0.0f;
         float lightPDFForMIS = max(lightPDF_val, 1e-8f);
         float bsdfPDFForMIS = max(bsdf_pdf, 0.0f);
-        float directDenomMIS = pbrt_direct_lighting_denominator(lightPDFForMIS, bsdfPDFForMIS, useMIS);
-        float4 r_u_shadow = float4(0.0f);
-        float4 r_l_shadow = float4(directDenomMIS);
+        float4 prevRUForShadow = max(ray.prevRU, float4(0.0f));
+        float4 r_u_shadow = prevRUForShadow * bsdfPDFForMIS;
+        float4 r_l_shadow = prevRUForShadow * lightPDFForMIS;
+        float directDenomMIS = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
 
         float3 unoccluded = spectral_direct_estimate_light_spectral_f(ray.throughput.values, ray.lambda.lambda, ray.lambda.pdf, light, Li, fCosSpectral, rgb2specData);
 
