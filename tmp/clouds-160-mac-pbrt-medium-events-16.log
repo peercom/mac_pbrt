@@ -1,0 +1,129 @@
+[MemoryTracker] Started — dumping every 10s
+Starting Headless CLI Render for: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/full scenes/clouds/clouds-160-tmp.pbrt
+Output Path: tmp/clouds-160-mac-pbrt-medium-events-16.exr
+Import Debug: false
+Configured Integrator 'volpath' with max depth 50.
+[Light] type=infinite, isBlackbodyI=false, isBlackbodyL=false, scale=8.0
+Registered Cloud Medium: 'c' 128x128x128, density=2.0, wispiness=1.0, frequency=5.0, homogeneousMajorant=true, maxDensity=1.0
+Set MediumInterface: inside 'c', outside 'c'
+makeMaterial called for type: ''
+[Parser] cameraType is: 'perspective'
+[WFI init] sensorSettings: name=nikon_d850, iso=100.0, wb=5000.0
+[Memory Tracker] + ALLOCATED: WavefrontIntegrator
+[SENSOR] Computed XYZFromSensorRGB projection matrix: simd_float3x3([[1.9183574, 0.83507043, 0.23495944], [0.30529705, 1.2528208, -0.51915455], [0.19618377, -0.29759777, 2.3531182]])
+[SENSOR] Using ColorChecker projection matrix for sensor 'nikon_d850'
+[SENSOR] projMatrix=simd_float3x3([[1.9183574, 0.83507043, 0.23495944], [0.30529705, 1.2528208, -0.51915455], [0.19618377, -0.29759777, 2.3531182]])
+[SENSOR] xyzFromSensorRGB (with WB)=simd_float3x3([[1.8288358, 0.79407007, 0.31948668], [0.22991705, 1.2455393, -0.7135763], [0.3437622, -0.2563814, 3.1429021]])
+[SENSOR DEBUG] imagingRatio=1.0, whiteBalance=5000.0
+[SENSOR DEBUG] sourceWhite=SIMD2<Float>(0.345741, 0.35866615), outputWhite=SIMD2<Float>(0.3127, 0.329)
+[SENSOR DEBUG] baseRGBFromXYZ=simd_float3x3([[3.2409701, -0.96924376, 0.055630025], [-1.5373833, 1.8759676, -0.20397687], [-0.49861085, 0.041555084, 1.0569715]])
+[SENSOR DEBUG] outputMatrixRGBFromXYZ=simd_float3x3([[4.547113, -0.26966172, 0.27745458], [-0.8139202, 2.0840929, -0.9955008], [-0.058805674, -0.683549, 3.3933775]])
+[SENSOR DEBUG] outputMatrix (row-major)=[4.547113, -0.8139202, -0.058805674, -0.26966172, 2.0840929, -0.683549, 0.27745458, -0.9955008, 3.3933775]
+Building Acceleration Structures & Tracing Rays...
+[Memory Tracker] - DEALLOCATED: WavefrontIntegrator
+[Memory Tracker] + ALLOCATED: WavefrontIntegrator
+[GridMedium] 'c': 128x128x128, majorant grid 16x16x16, homogeneousMajorant=true
+  sigma_a=SIMD3<Float>(0.012048944, 0.009483364, 0.009090539), sigma_s=SIMD3<Float>(12.048948, 9.4833765, 9.090537), g=0.0
+  maxDensity=1.0, scale=1.0, texIndex=0
+  worldToMedium col0=SIMD4<Float>(1.0, 0.0, 0.0, 0.0)
+  worldToMedium col1=SIMD4<Float>(0.0, 1.0, 0.0, 0.0)
+  worldToMedium col2=SIMD4<Float>(0.0, 0.0, 1.0, 0.0)
+  worldToMedium col3=SIMD4<Float>(0.0, 0.0, 0.0, 1.0)
+  GPU_Medium type=1, densityTexIdx=0
+  MemoryLayout<GPU_Medium>.size=228, stride=240
+[Texture] Optimization: max size=1024px
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+
+[Memory Tracker] Primitive Collection Complete.
+[Memory Tracker] Vertices: 1089 (0.01 MB)
+[Memory Tracker] Normals : 1089 (0.01 MB)
+[Memory Tracker] Indices : 6144 (0.02 MB)
+[Memory Tracker] UVs     : 1089 (0.01 MB)
+[Memory Tracker] Instances: 1
+[Memory] Cleared MIPMap CPU cache (0 entries)
+[Memory Tracker] Allocating Metal Geometry Buffers...
+[GPU] Spectral conductor buffer: 2 wavelength samples, 24 bytes
+[Memory] Freed CPU vertices (0.0 MB), normals (0.0 MB), indices (0.0 MB), and UVs (0.0 MB)
+[Memory Tracker] Captured top-level instance acceleration structure and buffer
+[Memory Tracker] + ALLOCATED: IASDescriptorBuffer
+[WavefrontIntegrator] Loaded HDR Environment Map from CPU cache as rgba16Float. Size: 2048x2048, Max Lum: 10668.197, 32.0 MB
+[Memory] Freed CPU env map pixels (64.0 MB)
+[DEBUG] Infinite light GPU_Light.color = SIMD3<Float>(0.0007570679, 0.0007570679, 0.0007570679), envMapData = SIMD3<Float>(2048.0, 2048.0, 0.08357761), hasEnvMap = true
+[WavefrontIntegrator] Built Stochastic LightBVH with 1 nodes tracking 1 total emitters.
+[MajorantGrid] Buffer: 4096 floats (16384 bytes)
+[Memory] Transient GPU buffers: 13 MB (160x90, shadow 4x)
+[RENDER] Starting 16 samples, 160x90, maxBounces=50
+[Debug] Sending GPU_Camera with type: 0 for sample 0
+[PIPELINE DEBUG] s=0 bounce=0: Active rays: 14400
+[PIPELINE DEBUG] gpuLightCount=1 shadowQueueCapacity=57600
+[PIPELINE DEBUG] Matte=0 Mirror=0 Glass=14400 Metal=0 Plastic=0 Hair=0 Total=14400
+[PIPELINE DEBUG] Shadow rays created: 0
+[PIPELINE DEBUG] Pixel[7200]: color=(0.0, 0.0, 0.0, 0.0)
+[PIPELINE DEBUG] Pixel[7201]: color=(0.0, 0.0, 0.0, 0.0)
+[PIPELINE DEBUG] Pixel[7202]: color=(0.0, 0.0, 0.0, 0.0)
+[SHADOW DEBUG] s=0 bounce=0: shadowRays=0
+[SHADE DEBUG] s=0 bounce=0: matteShadeReached=0 lightCountNonzero=0
+[GPU SPOT] spotThreads=0 falloffPositive=0 falloff>=1=0
+[SHADOW DEBUG] s=0 bounce=1: shadowRays=6160
+[MediumDebug] s=0 bounce=1: total=14400 homog=0 grid=14400 scatter=6160 pass=8226 majZero=0
+[SHADE DEBUG] s=0 bounce=1: matteShadeReached=0 lightCountNonzero=0
+[SHADOW DEBUG] s=0 bounce=2: shadowRays=1859
+[MediumDebug] s=0 bounce=2: total=14053 homog=0 grid=14053 scatter=1859 pass=12192 majZero=0
+[SHADE DEBUG] s=0 bounce=2: matteShadeReached=0 lightCountNonzero=0
+[SHADOW DEBUG] s=0 bounce=3: shadowRays=623
+[MediumDebug] s=0 bounce=3: total=6074 homog=0 grid=6074 scatter=623 pass=5450 majZero=0
+[SHADE DEBUG] s=0 bounce=3: matteShadeReached=0 lightCountNonzero=0
+[SHADOW DEBUG] s=0 bounce=4: shadowRays=208
+[MediumDebug] s=0 bounce=4: total=1843 homog=0 grid=1843 scatter=208 pass=1634 majZero=0
+[SHADE DEBUG] s=0 bounce=4: matteShadeReached=0 lightCountNonzero=0
+[DIAG] Sample 1: center[80,45] raw=(0.8713725, 1.6403868, 1.6928333, w=2.0) filmAccum=(0.8713725, 1.6403868, 1.6928333) avg=(0.8713725, 1.6403868, 1.6928333)
+GLOBAL INSTRUMENTATION [Sample 1]: Average Screen Brightness = 0.72795635 | PEAK BRIGHTNESS = 12.387874 | Pixels(Hot/Mid/Dark) = 2658/10992/750
+Render Progress: 6.2%
+[DIAG] Sample 2: center[80,45] raw=(0.14686711, 0.28201255, 0.5826799, w=1.0) filmAccum=(1.0182396, 1.9223994, 2.2755132) avg=(0.5091198, 0.9611997, 1.1377566)
+GLOBAL INSTRUMENTATION [Sample 2]: Average Screen Brightness = 0.73083776 | PEAK BRIGHTNESS = 9.676474 | Pixels(Hot/Mid/Dark) = 2555/11272/573
+Render Progress: 12.5%
+[DIAG] Sample 3: center[80,45] raw=(0.1468041, 0.2822106, 0.58258474, w=1.0) filmAccum=(1.1650437, 2.2046099, 2.858098) avg=(0.3883479, 0.73486996, 0.95269936)
+GLOBAL INSTRUMENTATION [Sample 3]: Average Screen Brightness = 2.4437356 | PEAK BRIGHTNESS = 24715.604 | Pixels(Hot/Mid/Dark) = 2464/11682/254
+Render Progress: 18.8%
+[DIAG] Sample 4: center[80,45] raw=(0.22854818, 0.2420528, 0.5494605, w=1.0) filmAccum=(1.3935919, 2.4466627, 3.4075584) avg=(0.34839797, 0.61166567, 0.8518896)
+GLOBAL INSTRUMENTATION [Sample 4]: Average Screen Brightness = 4.4912024 | PEAK BRIGHTNESS = 19280.186 | Pixels(Hot/Mid/Dark) = 2384/11931/85
+Render Progress: 25.0%
+[DIAG] Sample 5: center[80,45] raw=(0.65842634, 0.5778488, 1.0172567, w=2.0) filmAccum=(2.0520182, 3.0245113, 4.424815) avg=(0.41040364, 0.60490227, 0.88496304)
+GLOBAL INSTRUMENTATION [Sample 5]: Average Screen Brightness = 3.7391744 | PEAK BRIGHTNESS = 15424.348 | Pixels(Hot/Mid/Dark) = 2384/11992/24
+Render Progress: 31.2%
+[DIAG] Sample 6: center[80,45] raw=(1.4423506, 1.2761198, 2.240932, w=2.0) filmAccum=(3.4943688, 4.300631, 6.665747) avg=(0.5823948, 0.71677184, 1.1109579)
+GLOBAL INSTRUMENTATION [Sample 6]: Average Screen Brightness = 3.2367396 | PEAK BRIGHTNESS = 12853.69 | Pixels(Hot/Mid/Dark) = 2423/11967/10
+Render Progress: 37.5%
+[DIAG] Sample 7: center[80,45] raw=(0.22853358, 0.24193686, 0.54934394, w=1.0) filmAccum=(3.7229023, 4.5425677, 7.215091) avg=(0.5318432, 0.64893824, 1.0307273)
+GLOBAL INSTRUMENTATION [Sample 7]: Average Screen Brightness = 2.8763857 | PEAK BRIGHTNESS = 11017.507 | Pixels(Hot/Mid/Dark) = 2454/11943/3
+Render Progress: 43.8%
+[DIAG] Sample 8: center[80,45] raw=(0.27012035, 0.1557171, 0.7374504, w=1.0) filmAccum=(3.9930227, 4.6982846, 7.952542) avg=(0.49912784, 0.5872856, 0.9940677)
+GLOBAL INSTRUMENTATION [Sample 8]: Average Screen Brightness = 2.6076517 | PEAK BRIGHTNESS = 9640.347 | Pixels(Hot/Mid/Dark) = 2521/11878/1
+Render Progress: 50.0%
+[DIAG] Sample 9: center[80,45] raw=(0.27012035, 0.15571713, 0.73745036, w=1.0) filmAccum=(4.263143, 4.854002, 8.689992) avg=(0.47368255, 0.5393336, 0.96555465)
+GLOBAL INSTRUMENTATION [Sample 9]: Average Screen Brightness = 2.397154 | PEAK BRIGHTNESS = 8569.435 | Pixels(Hot/Mid/Dark) = 2528/11872/0
+Render Progress: 56.2%
+[DIAG] Sample 10: center[80,45] raw=(0.6797536, 0.43052715, 0.6519293, w=2.0) filmAccum=(4.942897, 5.284529, 9.341921) avg=(0.4942897, 0.52845293, 0.93419206)
+GLOBAL INSTRUMENTATION [Sample 10]: Average Screen Brightness = 2.2298365 | PEAK BRIGHTNESS = 7712.4937 | Pixels(Hot/Mid/Dark) = 2557/11842/1
+Render Progress: 62.5%
+[DIAG] Sample 11: center[80,45] raw=(0.2700455, 0.15558696, 0.7374116, w=1.0) filmAccum=(5.212942, 5.440116, 10.079332) avg=(0.47390383, 0.49455598, 0.9163029)
+GLOBAL INSTRUMENTATION [Sample 11]: Average Screen Brightness = 2.0935276 | PEAK BRIGHTNESS = 7011.395 | Pixels(Hot/Mid/Dark) = 2552/11848/0
+Render Progress: 68.8%
+[DIAG] Sample 12: center[80,45] raw=(0.118829936, 0.3635239, 0.22050719, w=1.0) filmAccum=(5.331772, 5.80364, 10.29984) avg=(0.44431433, 0.48363665, 0.85832)
+GLOBAL INSTRUMENTATION [Sample 12]: Average Screen Brightness = 1.9777489 | PEAK BRIGHTNESS = 6427.223 | Pixels(Hot/Mid/Dark) = 2529/11871/0
+Render Progress: 75.0%
+[DIAG] Sample 13: center[80,45] raw=(0.11874898, 0.36368853, 0.22055776, w=1.0) filmAccum=(5.450521, 6.1673284, 10.520398) avg=(0.41927084, 0.47440988, 0.8092614)
+GLOBAL INSTRUMENTATION [Sample 13]: Average Screen Brightness = 2.2872508 | PEAK BRIGHTNESS = 5932.862 | Pixels(Hot/Mid/Dark) = 2539/11861/0
+Render Progress: 81.2%
+[DIAG] Sample 14: center[80,45] raw=(0.21196112, 0.6225461, 0.35731754, w=2.0) filmAccum=(5.6624823, 6.7898746, 10.877716) avg=(0.40446302, 0.48499104, 0.77697974)
+GLOBAL INSTRUMENTATION [Sample 14]: Average Screen Brightness = 2.6378157 | PEAK BRIGHTNESS = 6663.6133 | Pixels(Hot/Mid/Dark) = 2514/11886/0
+Render Progress: 87.5%
+[DIAG] Sample 15: center[80,45] raw=(0.11882959, 0.36352408, 0.22050698, w=1.0) filmAccum=(5.781312, 7.1533985, 11.098223) avg=(0.3854208, 0.47689325, 0.7398815)
+GLOBAL INSTRUMENTATION [Sample 15]: Average Screen Brightness = 3.3960564 | PEAK BRIGHTNESS = 6703.4688 | Pixels(Hot/Mid/Dark) = 2491/11909/0
+Render Progress: 93.8%
+[DIAG] Sample 16: center[80,45] raw=(0.0, 0.0, 0.0, w=2.0) filmAccum=(5.781312, 7.1533985, 11.098223) avg=(0.361332, 0.4470874, 0.6936389)
+GLOBAL INSTRUMENTATION [Sample 16]: Average Screen Brightness = 3.2289712 | PEAK BRIGHTNESS = 6284.5215 | Pixels(Hot/Mid/Dark) = 2412/11988/0
+Render Progress: 100.0%
+Finished Render. Output saved to tmp/clouds-160-mac-pbrt-medium-events-16.exr
+[Memory Tracker] - DEALLOCATED: WavefrontIntegrator
+[Memory Tracker] - DEALLOCATED: IASDescriptorBuffer

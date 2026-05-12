@@ -1,5 +1,8 @@
 import Foundation
 import simd
+import Darwin
+import CoreGraphics
+import ImageIO
 
 public protocol Integrator {
     func render(scene: PBRTScene, progress: ((Double) -> Void)?, shouldCancel: (() -> Bool)?)
@@ -122,7 +125,11 @@ public final class SimplePathIntegrator: Integrator {
             if depth == maxDepth { break }
             depth += 1
 
-            guard let bsdf = hit.si.bsdf else { break }
+            guard let bsdf = hit.si.bsdf else {
+                specularBounce = true
+                ray = hit.si.base.spawnRay(d: ray.d)
+                continue
+            }
 
             if sampleLights {
                 L = L + beta * sampleDirectLight(scene: scene, si: hit.si, bsdf: bsdf, wo: wo)
@@ -234,6 +241,348 @@ public final class SimplePathIntegrator: Integrator {
     }
 }
 
+public final class RandomWalkIntegrator: Integrator {
+    private let delegate: SimplePathIntegrator
+
+    public init(camera: Camera,
+                sampler: Sampler,
+                film: Film,
+                maxDepth: Int) {
+        // PBRT's randomwalk estimator follows BSDF/phase samples recursively and
+        // does not estimate direct lighting with next-event sampling.  Reuse the
+        // existing CPU BSDF walk with explicit light sampling disabled so scenes
+        // requesting Integrator "randomwalk" no longer silently route to GPU
+        // wavefront direct-light estimators.
+        self.delegate = SimplePathIntegrator(camera: camera,
+                                             sampler: sampler,
+                                             film: film,
+                                             maxDepth: maxDepth,
+                                             sampleLights: false,
+                                             sampleBSDF: true)
+    }
+
+    public func render(scene: PBRTScene,
+                       progress: ((Double) -> Void)? = nil,
+                       shouldCancel: (() -> Bool)? = nil) {
+        delegate.render(scene: scene, progress: progress, shouldCancel: shouldCancel)
+    }
+}
+
+public final class FunctionIntegrator: Integrator {
+    private let sampler: Sampler
+    private let film: Film
+    private let settings: FunctionIntegratorSettings
+    private let defaultOutputFilename: String?
+
+    public init(sampler: Sampler,
+                film: Film,
+                settings: FunctionIntegratorSettings,
+                defaultOutputFilename: String? = nil) {
+        self.sampler = sampler
+        self.film = film
+        self.settings = settings
+        self.defaultOutputFilename = defaultOutputFilename
+    }
+
+    public func render(scene: PBRTScene,
+                       progress: ((Double) -> Void)? = nil,
+                       shouldCancel: (() -> Bool)? = nil) {
+        if sampler is SobolSampler {
+            fatalError("\"sobol\" sampler should be replaced with \"paddedsobol\" for the \"function\" integrator.")
+        }
+
+        let width = film.fullResolution.x
+        let height = film.fullResolution.y
+        let rasterOffset = film.sampleBoundsMin
+        let totalPixels = max(1, width * height)
+        let spp = max(1, sampler.samplesPerPixel)
+        var sums = [Double](repeating: 0.0, count: totalPixels)
+        var takenSamples = 0
+        var report = ""
+        let reportsEverySample = !(sampler is PaddedSobolSampler) &&
+                                 !(sampler is SobolSampler) &&
+                                 !(sampler is ZSobolSampler) &&
+                                 !(sampler is HaltonSampler)
+
+        writeReferenceImageIfRequested(width: width, height: height)
+
+        for sampleIndex in 0..<spp {
+            if shouldCancel?() == true {
+                progress?(Double(sampleIndex) / Double(spp))
+                return
+            }
+
+            let currentSampleCount = sampleIndex + 1
+            let shouldTakeSample = shouldSampleFunctionAt(sampleCount: currentSampleCount)
+            if !shouldTakeSample {
+                progress?(Double(currentSampleCount) / Double(spp))
+                continue
+            }
+
+            takenSamples += 1
+            if sampler is StratifiedSampler {
+                for y in 0..<height {
+                    if shouldCancel?() == true {
+                        progress?(Double(sampleIndex) / Double(spp))
+                        return
+                    }
+                    for x in 0..<width {
+                        sums[y * width + x] = stratifiedFunctionEstimate(pixelX: x + rasterOffset.x,
+                                                                          pixelY: y + rasterOffset.y,
+                                                                          sampleCount: currentSampleCount,
+                                                                          takenSamples: takenSamples)
+                    }
+                }
+            } else {
+                for y in 0..<height {
+                    if shouldCancel?() == true {
+                        progress?(Double(sampleIndex) / Double(spp))
+                        return
+                    }
+
+                    for x in 0..<width {
+                        let u: (x: Float, y: Float)
+                        if sampler is HaltonSampler {
+                            // PBRT's FunctionIntegrator bypasses the generic
+                            // Halton pixel sampler and evaluates dimensions 0/1
+                            // directly for its diagnostic MSE sequence.
+                            u = (x: functionRadicalInverse(base: 2, index: UInt64(sampleIndex)),
+                                 y: functionRadicalInverse(base: 3, index: UInt64(sampleIndex)))
+                        } else {
+                            sampler.startPixel(p: (x + rasterOffset.x, y + rasterOffset.y))
+                            sampler.startNextSample(sampleIndex: sampleIndex)
+                            u = sampler.get2D()
+                        }
+                        let value = evaluateFunction(settings.functionName, u)
+                        sums[y * width + x] += Double(value)
+                    }
+                }
+            }
+
+            let shouldReport = reportsEverySample || shouldReportFunctionSample(sampleCount: currentSampleCount)
+            if shouldReport {
+                let mse = functionMSE(sums: sums, takenSamples: takenSamples)
+                report += "\(currentSampleCount) \(String(format: "%.6f", mse))\n"
+            }
+            progress?(Double(currentSampleCount) / Double(spp))
+        }
+
+        let divisor = Double(max(1, takenSamples))
+        for y in 0..<height {
+            for x in 0..<width {
+                let estimate = Float(sums[y * width + x] / divisor)
+                film.setPixel(x: x, y: y, L: Spectrumf(constant: estimate))
+            }
+        }
+
+        writeMSEReport(report)
+        progress?(1.0)
+    }
+
+    private func evaluateFunction(_ name: String, _ p: (x: Float, y: Float)) -> Float {
+        switch name.lowercased() {
+        case "diagonal":
+            return (p.x + p.y < 1.0) ? 2.0 : 0.0
+        case "disk":
+            let dx = p.x - 0.5
+            let dy = p.y - 0.5
+            return dx * dx + dy * dy < 0.25 ? Float(4.0 / Double.pi) : 0.0
+        case "checkerboard":
+            let ix = Int(floor(p.x * 10.0))
+            let iy = Int(floor(p.y * 10.0))
+            return ((ix & 1) ^ (iy & 1)) != 0 ? 2.0 : 0.0
+        case "rotatedcheckerboard":
+            let angle = Float.pi / 4.0
+            let ca = cos(angle)
+            let sa = sin(angle)
+            let qx = 10.0 + p.x * ca - p.y * sa
+            let qy = 10.0 + p.x * sa + p.y * ca
+            return evaluateFunction("checkerboard", (x: qx, y: qy)) / 1.0000687
+        case "gaussian":
+            let mu = 0.5
+            let sigma = 0.25
+            let nrm = gaussianIntegral(0.0, 1.0, mu, sigma)
+            let denom = max(1e-12, nrm * nrm)
+            return Float(gaussian(Double(p.x), mu, sigma) * gaussian(Double(p.y), mu, sigma) / denom)
+        case "step":
+            return p.x < 0.5 ? 2.0 : 0.0
+        default:
+            fatalError("\(name): function for FunctionIntegrator unknown")
+        }
+    }
+
+    private func gaussian(_ x: Double, _ mu: Double, _ sigma: Double) -> Double {
+        1.0 / sqrt(2.0 * Double.pi * sigma * sigma) *
+        exp(-((x - mu) * (x - mu)) / (2.0 * sigma * sigma))
+    }
+
+    private func gaussianIntegral(_ x0: Double, _ x1: Double, _ mu: Double, _ sigma: Double) -> Double {
+        let sigmaRoot2 = sigma * sqrt(2.0)
+        return 0.5 * (Darwin.erf((mu - x0) / sigmaRoot2) - Darwin.erf((mu - x1) / sigmaRoot2))
+    }
+
+    private func stratifiedFunctionEstimate(pixelX: Int,
+                                            pixelY: Int,
+                                            sampleCount: Int,
+                                            takenSamples: Int) -> Double {
+        var factor = max(1, Int(Double(sampleCount).squareRoot()))
+        while factor > 1 && sampleCount % factor != 0 {
+            factor -= 1
+        }
+        let nx = factor
+        let ny = max(1, sampleCount / factor)
+        var rng = FunctionImageRNG(seed: UInt64(UInt32(truncatingIfNeeded: pixelX)) << 32 ^
+                                         UInt64(UInt32(truncatingIfNeeded: pixelY)) ^
+                                         UInt64(UInt32(truncatingIfNeeded: sampleCount)) &* 0x9e3779b97f4a7c15)
+        var value: Float = 0
+        for ix in 0..<nx {
+            for iy in 0..<ny {
+                let u = (Float(ix) + rng.uniform()) / Float(nx)
+                let v = (Float(iy) + rng.uniform()) / Float(ny)
+                value += evaluateFunction(settings.functionName, (x: u, y: v))
+            }
+        }
+        return Double(value) * Double(max(1, takenSamples)) / Double(max(1, nx * ny))
+    }
+
+    private func shouldSampleFunctionAt(sampleCount: Int) -> Bool {
+        guard settings.skipBad, sampler is StratifiedSampler else { return true }
+        let root = Int(Double(sampleCount).squareRoot())
+        return root * root == sampleCount
+    }
+
+    private func shouldReportFunctionSample(sampleCount: Int) -> Bool {
+        guard settings.skipBad else { return true }
+        if sampler is PaddedSobolSampler || sampler is SobolSampler || sampler is ZSobolSampler {
+            return sampleCount > 0 && (sampleCount & (sampleCount - 1)) == 0
+        }
+        if sampler is HaltonSampler {
+            var n = sampleCount
+            var twos = 0
+            var threes = 0
+            while n % 2 == 0 {
+                n /= 2
+                twos += 1
+            }
+            while n % 3 == 0 {
+                n /= 3
+                threes += 1
+            }
+            return n == 1 && twos == threes
+        }
+        return true
+    }
+
+    private func functionRadicalInverse(base: UInt64, index: UInt64) -> Float {
+        guard base > 1 else { return 0 }
+        let invBase = Float(1.0) / Float(base)
+        var invBaseM = Float(1.0)
+        var reversedDigits: UInt64 = 0
+        var value = index
+        let limit = UInt64.max / base - base
+        while value > 0 && reversedDigits < limit {
+            let next = value / base
+            let digit = value - next * base
+            reversedDigits = reversedDigits * base + digit
+            invBaseM *= invBase
+            value = next
+        }
+        return min(Float(reversedDigits) * invBaseM, 0.99999994)
+    }
+
+    private func functionMSE(sums: [Double], takenSamples: Int) -> Double {
+        let divisor = Double(max(1, takenSamples))
+        var sumSE = 0.0
+        for v in sums {
+            let estimate = v / divisor
+            sumSE += (estimate - 1.0) * (estimate - 1.0)
+        }
+        return sumSE / Double(max(1, sums.count))
+    }
+
+    private func writeMSEReport(_ text: String) {
+        let filename = !settings.filename.isEmpty ? settings.filename :
+                       (defaultOutputFilename?.isEmpty == false ? defaultOutputFilename! : "\(settings.functionName)-mse.txt")
+        try? text.write(to: URL(fileURLWithPath: filename), atomically: true, encoding: .utf8)
+    }
+
+    private func writeReferenceImageIfRequested(width: Int, height: Int) {
+        guard !settings.imageFilename.isEmpty, width > 0, height > 0 else { return }
+        var rng = FunctionImageRNG(seed: 0x1234abcd)
+        let nSamples = 256
+        var pixelData = Data(capacity: width * height * 4 * MemoryLayout<Float32>.size)
+
+        for y in 0..<height {
+            for x in 0..<width {
+                var sum: Float = 0
+                for _ in 0..<nSamples {
+                    let u = (Float(x) + rng.uniform()) / Float(width)
+                    let v = (Float(y) + rng.uniform()) / Float(height)
+                    sum += evaluateFunction(settings.functionName, (x: u, y: v))
+                }
+                let value = sum / Float(nSamples)
+                var r = value
+                var g = value
+                var b = value
+                var a: Float32 = 1.0
+                withUnsafeBytes(of: &r) { pixelData.append(contentsOf: $0) }
+                withUnsafeBytes(of: &g) { pixelData.append(contentsOf: $0) }
+                withUnsafeBytes(of: &b) { pixelData.append(contentsOf: $0) }
+                withUnsafeBytes(of: &a) { pixelData.append(contentsOf: $0) }
+            }
+        }
+
+        let colorSpace = CGColorSpace(name: CGColorSpace.linearSRGB) ?? CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGBitmapInfo.floatComponents.rawValue |
+                         CGImageAlphaInfo.premultipliedLast.rawValue |
+                         CGBitmapInfo.byteOrder32Little.rawValue
+        guard let provider = CGDataProvider(data: pixelData as CFData),
+              let image = CGImage(width: width,
+                                  height: height,
+                                  bitsPerComponent: 32,
+                                  bitsPerPixel: 128,
+                                  bytesPerRow: width * 16,
+                                  space: colorSpace,
+                                  bitmapInfo: CGBitmapInfo(rawValue: bitmapInfo),
+                                  provider: provider,
+                                  decode: nil,
+                                  shouldInterpolate: false,
+                                  intent: .defaultIntent) else {
+            return
+        }
+
+        let url = URL(fileURLWithPath: settings.imageFilename)
+        let ext = url.pathExtension.lowercased()
+        let type: CFString = ext == "exr" ? "com.ilm.openexr-image" as CFString :
+                             ext == "hdr" ? "com.radiance" as CFString :
+                             "public.png" as CFString
+        guard let dest = CGImageDestinationCreateWithURL(url as CFURL, type, 1, nil) else { return }
+        CGImageDestinationAddImage(dest, image, nil)
+        CGImageDestinationFinalize(dest)
+    }
+}
+
+private struct FunctionImageRNG {
+    private var state: UInt64
+
+    init(seed: UInt64) {
+        self.state = FunctionImageRNG.mix(seed)
+    }
+
+    mutating func uniform() -> Float {
+        state = state &* 6364136223846793005 &+ 1442695040888963407
+        let bits = UInt32(truncatingIfNeeded: state >> 32)
+        return min(Float(bits) / 4_294_967_296.0, 0.99999994)
+    }
+
+    private static func mix(_ value: UInt64) -> UInt64 {
+        var z = value
+        z = (z ^ (z >> 30)) &* 0xbf58476d1ce4e5b9
+        z = (z ^ (z >> 27)) &* 0x94d049bb133111eb
+        return z ^ (z >> 31)
+    }
+}
+
 public final class AmbientOcclusionIntegrator: Integrator {
     private let camera: Camera
     private let sampler: Sampler
@@ -292,10 +641,20 @@ public final class AmbientOcclusionIntegrator: Integrator {
         progress?(1.0)
     }
 
-    private func li(scene: PBRTScene, ray: Ray) -> Spectrumf {
-        guard let hit = scene.intersect(ray: ray), hit.si.bsdf != nil else {
-            return Spectrumf(constant: 0)
+    private func li(scene: PBRTScene, ray startRay: Ray) -> Spectrumf {
+        var ray = startRay
+        var hit: (tHit: Float, si: SurfaceInteraction)?
+        for _ in 0..<64 {
+            guard let candidate = scene.intersect(ray: ray) else {
+                return Spectrumf(constant: 0)
+            }
+            if candidate.si.bsdf != nil {
+                hit = candidate
+                break
+            }
+            ray = candidate.si.base.spawnRay(d: ray.d)
         }
+        guard let hit else { return Spectrumf(constant: 0) }
 
         let n = faceForward(hit.si.base.n.toVector().normalized(), -ray.d)
         let u = sampler.get2D()
@@ -314,8 +673,8 @@ public final class AmbientOcclusionIntegrator: Integrator {
         let cosTerm = max(0, wi.dot(n))
         if cosTerm <= 0 { return Spectrumf(constant: 0) }
 
-        let shadowOrigin = hit.si.base.p + n * 0.5
-        let shadowRay = Ray(o: shadowOrigin, d: wi, tMax: maxDistance, time: hit.si.base.time)
+        var shadowRay = hit.si.base.spawnRay(d: wi)
+        shadowRay.tMax = maxDistance
         if scene.intersect(ray: shadowRay) != nil {
             return Spectrumf(constant: 0)
         }

@@ -5,6 +5,15 @@ enum SidebarTab: String, CaseIterable {
     case cameras = "Cameras"
     case lights = "Lights"
     case assets = "Assets"
+
+    var symbolName: String {
+        switch self {
+        case .scene: return "list.bullet.indent"
+        case .cameras: return "camera"
+        case .lights: return "light.max"
+        case .assets: return "shippingbox"
+        }
+    }
 }
 
 struct LeftSidebar: View {
@@ -20,19 +29,10 @@ struct LeftSidebar: View {
             // Tab bar
             HStack(spacing: 0) {
                 ForEach(SidebarTab.allCases, id: \.self) { tab in
-                    Button {
-                        selectedTab = tab
-                    } label: {
-                        Text(tab.rawValue)
-                            .font(.system(size: 11, weight: selectedTab == tab ? .semibold : .regular))
-                            .foregroundStyle(selectedTab == tab ? RayLoomColors.accentBlue : RayLoomColors.textSecondary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6)
-                            .background(
-                                selectedTab == tab ? RayLoomColors.accentBlue.opacity(0.1) : Color.clear
-                            )
-                    }
-                    .buttonStyle(.plain)
+                    PanelTabButton(title: tab.rawValue,
+                                   systemImage: tab.symbolName,
+                                   value: tab,
+                                   selection: $selectedTab)
                 }
             }
             .background(RayLoomColors.panelBackground)

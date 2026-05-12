@@ -1,0 +1,28 @@
+[MemoryTracker] Started — dumping every 10s
+Starting Headless CLI Render for: /Users/holgervonameln/Projects/mac_pbrt/tmp/function-smoke.pbrt
+Output Path: tmp/function-smoke.png
+Import Debug: false
+Configured Function Integrator: function=checkerboard, filename=tmp/function-smoke-mse.txt, imageFilename=, skipBad=true
+Configured Integrator 'function' with max depth 5.
+Configured IndependentSampler with 4 samples per pixel.
+[Parser] cameraType is: 'perspective'
+Using Function Integrator
+Building Acceleration Structures & Tracing Rays...
+Render Progress: 6.2%
+Render Progress: 12.5%
+Render Progress: 18.8%
+Render Progress: 25.0%
+Render Progress: 31.2%
+Render Progress: 37.5%
+Render Progress: 43.8%
+Render Progress: 50.0%
+Render Progress: 56.2%
+Render Progress: 62.5%
+Render Progress: 68.8%
+Render Progress: 75.0%
+Render Progress: 81.2%
+Render Progress: 87.5%
+Render Progress: 93.8%
+Render Progress: 100.0%
+Render Progress: 100.0%
+Finished Render. Output saved to tmp/function-smoke.png

@@ -26,10 +26,23 @@ public struct FilmSettings {
     public var filename: String
     public var diagonal: Float
 
+    public var normalizedTypeName: String {
+        typeName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    public var usesRGBOutputFallback: Bool {
+        normalizedTypeName != "rgb"
+    }
+
+    public var rgbOutputFallbackWarning: String? {
+        guard usesRGBOutputFallback else { return nil }
+        return "Film \"\(normalizedTypeName)\" requested; mac_pbrt currently writes RGB film output. PBRT spectral film buckets and G-buffer AOVs are not emitted."
+    }
+
     public init(typeName: String = "rgb",
                 filename: String = "pbrt.exr",
                 diagonal: Float = 35.0) {
-        self.typeName = typeName.lowercased()
+        self.typeName = typeName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         self.filename = filename
         self.diagonal = diagonal
     }
@@ -141,6 +154,32 @@ public struct RenderOptions {
     }
 }
 
+public struct FunctionIntegratorSettings {
+    public static let supportedFunctionNames: Set<String> = [
+        "step",
+        "diagonal",
+        "disk",
+        "checkerboard",
+        "rotatedcheckerboard",
+        "gaussian"
+    ]
+
+    public var functionName: String
+    public var filename: String
+    public var imageFilename: String
+    public var skipBad: Bool
+
+    public init(functionName: String = "step",
+                filename: String = "",
+                imageFilename: String = "",
+                skipBad: Bool = true) {
+        self.functionName = functionName
+        self.filename = filename
+        self.imageFilename = imageFilename
+        self.skipBad = skipBad
+    }
+}
+
 public class PBRTScene {
     public let aggregate: Primitive
     public var lights: [Light]
@@ -158,6 +197,7 @@ public class PBRTScene {
     public let sppmSettings: SPPMSettings
     public let simplePathSettings: SimplePathSettings
     public let aoSettings: AOSettings
+    public let functionSettings: FunctionIntegratorSettings
     public let renderOptions: RenderOptions
 
     public init(aggregate: Primitive,
@@ -174,6 +214,7 @@ public class PBRTScene {
                 sppmSettings: SPPMSettings = SPPMSettings(),
                 simplePathSettings: SimplePathSettings = SimplePathSettings(),
                 aoSettings: AOSettings = AOSettings(),
+                functionSettings: FunctionIntegratorSettings = FunctionIntegratorSettings(),
                 renderOptions: RenderOptions = RenderOptions()) {
         self.aggregate = aggregate
         self.lights = lights
@@ -189,6 +230,7 @@ public class PBRTScene {
         self.sppmSettings = sppmSettings
         self.simplePathSettings = simplePathSettings
         self.aoSettings = aoSettings
+        self.functionSettings = functionSettings
         self.renderOptions = renderOptions
 
         var infLights: [EnvironmentLight] = []

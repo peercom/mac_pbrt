@@ -1,0 +1,93 @@
+[MemoryTracker] Started — dumping every 10s
+Starting Headless CLI Render for: /Users/holgervonameln/Projects/mac_pbrt/tmp/volcaustic-128.pbrt
+Output Path: tmp/volcaustic-mac-128.png
+Import Debug: false
+Configured Integrator 'bdpt' with max depth 7.
+Configured IndependentSampler with 4 samples per pixel.
+Configured TriangleFilter with radius [1.0, 1.0]
+Registered Medium: 'gas' of type 'homogeneous'
+[MakeNamedMaterial] 'LeftWall' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'RightWall' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'Floor' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'Ceiling' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'BackWall' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'FrontWall' type='interface'
+[MakeNamedMaterial] 'Sphere' type='dielectric'
+makeMaterial called for type: 'dielectric'
+[MakeNamedMaterial] 'Light' type='diffuse'
+makeMaterial called for type: 'diffuse'
+Set MediumInterface: inside 'gas', outside 'gas'
+Set MediumInterface: inside '', outside 'gas'
+Set MediumInterface: inside '', outside 'gas'
+[Parser] cameraType is: 'perspective'
+Material dedup: 7 → 5 unique
+[WFI init] sensorSettings: name=cie1931, iso=100.0, wb=0.0
+[Memory Tracker] + ALLOCATED: WavefrontIntegrator
+[SENSOR DEBUG] imagingRatio=1.0, whiteBalance=0.0
+[SENSOR DEBUG] sourceWhite=none, outputWhite=SIMD2<Float>(0.3127, 0.329)
+[SENSOR DEBUG] baseRGBFromXYZ=simd_float3x3([[3.2409701, -0.96924376, 0.055630025], [-1.5373833, 1.8759676, -0.20397687], [-0.49861085, 0.041555084, 1.0569715]])
+[SENSOR DEBUG] outputMatrixRGBFromXYZ=simd_float3x3([[3.2409701, -0.96924376, 0.055630025], [-1.5373833, 1.8759676, -0.20397687], [-0.49861085, 0.041555084, 1.0569715]])
+[SENSOR DEBUG] outputMatrix (row-major)=[3.2409701, -1.5373833, -0.49861085, -0.96924376, 1.8759676, 0.041555084, 0.055630025, -0.20397687, 1.0569715]
+┌─────────────────────────────────────────────────────────────────┐
+│ Memory Tracker Summary                                          │
+├──────────────────────────────┬──────────────┬────────────────────┤
+│ Type                         │   Count      │   Memory           │
+├──────────────────────────────┼──────────────┼────────────────────┤
+│ Film.pixels                  │            2 │           768.0 KB │
+│ Film.weights                 │            2 │           128.0 KB │
+│ BVH.nodes                    │            1 │              600 B │
+├──────────────────────────────┼──────────────┼────────────────────┤
+│ TOTAL                        │            5 │           896.6 KB │
+└──────────────────────────────┴──────────────┴────────────────────┘
+Using GPU BDPT Integrator
+Building Acceleration Structures & Tracing Rays...
+[GPU BDPT] Rendering requested bdpt on the Metal bidirectional path.
+[SPPM] Building geometry via WavefrontIntegrator...
+[Memory Tracker] - DEALLOCATED: WavefrontIntegrator
+[Memory Tracker] + ALLOCATED: WavefrontIntegrator
+[Texture] Optimization: max size=1024px
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+
+[Memory Tracker] Primitive Collection Complete.
+[Memory Tracker] Vertices: 1117 (0.01 MB)
+[Memory Tracker] Normals : 1117 (0.01 MB)
+[Memory Tracker] Indices : 6186 (0.02 MB)
+[Memory Tracker] UVs     : 1117 (0.01 MB)
+[Memory Tracker] Instances: 8
+[Memory] Cleared MIPMap CPU cache (0 entries)
+[Memory Tracker] Allocating Metal Geometry Buffers...
+[Memory] Freed CPU vertices (0.0 MB), normals (0.0 MB), indices (0.0 MB), and UVs (0.0 MB)
+[Memory Tracker] Captured top-level instance acceleration structure and buffer
+[Memory Tracker] + ALLOCATED: IASDescriptorBuffer
+[WavefrontIntegrator] Built Stochastic LightBVH with 5 nodes tracking 3 total emitters.
+[WavefrontIntegrator] Scene resources built; skipped wavefront sample pass.
+[SPPM] Geometry built.
+[SPPM] Initial radius: 1.0
+[SPPM] Alpha: 1.0
+[SPPM] Seed: 0
+[SPPM] Photons/iteration: 65536
+[SPPM] Iterations: 4
+[SPPM] Resolution: 128x128 (16384 pixels)
+[SPPM] Starting render loop...
+[SPPM] Iter 1: direct=SIMD3<Float>(0.0, 0.0, 0.0) photon=SIMD3<Float>(0.0, 0.0, 0.0) avgM=0.0 avgR=0.0 maxR=0.0 valid=0/0
+Render Progress: 25.0%
+[SPPM] Iteration 1/4 complete. BDPT photon-density pass disabled
+Render Progress: 50.0%
+[SPPM] Iteration 2/4 complete. BDPT photon-density pass disabled
+Render Progress: 75.0%
+[SPPM] Iteration 3/4 complete. BDPT photon-density pass disabled
+Render Progress: 100.0%
+[SPPM] Iteration 4/4 complete. BDPT photon-density pass disabled
+[SPPM] Render complete.
+Finished Render. Output saved to tmp/volcaustic-mac-128.png
+[Memory Tracker] - DEALLOCATED: WavefrontIntegrator
+[Memory Tracker] - DEALLOCATED: IASDescriptorBuffer

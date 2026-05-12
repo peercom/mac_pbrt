@@ -1,2 +1,0 @@
-Target dependency graph (1 target)
-Target 'mac_pbrt' in project 'mac_pbrt' (no dependencies)

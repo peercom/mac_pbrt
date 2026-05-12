@@ -1072,6 +1072,46 @@ final class TextureTests: XCTestCase {
         XCTAssertNotNil(MaterialNormalMapStore.texture(for: material))
     }
 
+    func testInlineMaterialDisplacementFloatIsAttachedAsBumpTexture() {
+        let scene = """
+        MakeNamedMaterial "mat"
+            "string type" ["matte"]
+            "float displacement" [0.125]
+        WorldBegin
+        WorldEnd
+        """
+        let parser = PBRTParser(lexer: PBRTLexer(string: scene))
+        guard let parsed = parser.parse(),
+              let material = parsed.scene.namedMaterials["mat"],
+              let displacement = material.displacement else {
+            XCTFail("Expected inline displacement to attach a float texture")
+            return
+        }
+
+        let si = makeSurfaceInteraction(u: 0.5, v: 0.5)
+        XCTAssertEqual(displacement.evaluate(si: si), 0.125, accuracy: 1e-6)
+    }
+
+    func testInlineMaterialBumpMapFloatIsAttachedAsBumpTexture() {
+        let scene = """
+        MakeNamedMaterial "mat"
+            "string type" ["matte"]
+            "float bumpmap" [0.25]
+        WorldBegin
+        WorldEnd
+        """
+        let parser = PBRTParser(lexer: PBRTLexer(string: scene))
+        guard let parsed = parser.parse(),
+              let material = parsed.scene.namedMaterials["mat"],
+              let displacement = material.displacement else {
+            XCTFail("Expected inline bumpmap to attach a float texture")
+            return
+        }
+
+        let si = makeSurfaceInteraction(u: 0.5, v: 0.5)
+        XCTAssertEqual(displacement.evaluate(si: si), 0.25, accuracy: 1e-6)
+    }
+
     func testDiffuseTransmissionDefaultsMatchReference() {
         let builder = SceneBuilder(state: ParserState())
         guard let material = builder.makeMaterial(type: "diffusetransmission", params: [:]) as? DiffuseTransmissionMaterial else {

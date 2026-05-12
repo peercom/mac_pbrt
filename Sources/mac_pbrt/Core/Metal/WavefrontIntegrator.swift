@@ -166,7 +166,9 @@ public class DeallocationTracker {
 public class WavefrontIntegrator: Integrator {
     private static let rgb2specScaleCount = 64
     private static let rgb2specCoeffCount = 3 * 64 * 64 * 64 * 3
-    private static let sensorParamBase = rgb2specScaleCount + rgb2specCoeffCount
+    private static let rgb2specTableStride = rgb2specScaleCount + rgb2specCoeffCount
+    private static let rgb2specTableCount = 2
+    private static let sensorParamBase = rgb2specTableStride * rgb2specTableCount
     private static let sensorMaxComponentOffset = 14
     private static let maxMaterialTextureSlots = 127
 
@@ -211,6 +213,7 @@ public class WavefrontIntegrator: Integrator {
     private let handleEscapedRaysPipeline: MTLComputePipelineState
     private let handleEmissiveHitsPipeline: MTLComputePipelineState
     private let compactSurfaceHitsPipeline: MTLComputePipelineState
+    private let continueNullBoundaryHitsPipeline: MTLComputePipelineState
     private let compactMediumRaysPipeline: MTLComputePipelineState
     private let processMediumRaysPipeline: MTLComputePipelineState
     private let traceShadowRaysPipeline: MTLComputePipelineState
@@ -350,7 +353,7 @@ public class WavefrontIntegrator: Integrator {
         self.sampler = sampler
         self.film = film
         self.maxDepth = maxDepth
-        self.tessellateSpheres = UserDefaults.standard.object(forKey: "tessellateSpheres") as? Bool ?? true
+        self.tessellateSpheres = UserDefaults.standard.object(forKey: "tessellateSpheres") as? Bool ?? false
         self.tessellateCylinders = UserDefaults.standard.bool(forKey: "tessellateCylinders")
         self.tessellateDisks = UserDefaults.standard.bool(forKey: "tessellateDisks")
         do {
@@ -367,6 +370,7 @@ public class WavefrontIntegrator: Integrator {
         let escapedPipeline: MTLComputePipelineState
         let emissivePipeline: MTLComputePipelineState
         let compactHitsPipeline: MTLComputePipelineState
+        let nullBoundaryPipeline: MTLComputePipelineState
         let compactMediumPipeline: MTLComputePipelineState
         let processMediumPipeline: MTLComputePipelineState
         let traceShadowPipeline: MTLComputePipelineState
@@ -390,6 +394,7 @@ public class WavefrontIntegrator: Integrator {
             escapedPipeline = try context.makeComputePipelineState(functionName: "handle_escaped_rays_queued")
             emissivePipeline = try context.makeComputePipelineState(functionName: "handle_emissive_hits_queued")
             compactHitsPipeline = try context.makeComputePipelineState(functionName: "compact_surface_hits")
+            nullBoundaryPipeline = try context.makeComputePipelineState(functionName: "continue_null_boundary_hits")
             compactMediumPipeline = try context.makeComputePipelineState(functionName: "compact_medium_rays")
             processMediumPipeline = try context.makeComputePipelineState(functionName: "process_medium_rays_queued")
             traceShadowPipeline = try context.makeComputePipelineState(functionName: "trace_shadow_rays_queued")
@@ -409,6 +414,7 @@ public class WavefrontIntegrator: Integrator {
         self.handleEscapedRaysPipeline = escapedPipeline
         self.handleEmissiveHitsPipeline = emissivePipeline
         self.compactSurfaceHitsPipeline = compactHitsPipeline
+        self.continueNullBoundaryHitsPipeline = nullBoundaryPipeline
         self.compactMediumRaysPipeline = compactMediumPipeline
         self.processMediumRaysPipeline = processMediumPipeline
         self.traceShadowRaysPipeline = traceShadowPipeline
@@ -442,7 +448,7 @@ public class WavefrontIntegrator: Integrator {
     }
 
     static func daylightWhitePointXY(temperature: Float) -> simd_float2 {
-        let t = max(4000.0, min(25000.0, temperature))
+        let t = max(4000.0, min(25000.0, temperature * (1.4388 / 1.4380)))
         let x: Float
         if t <= 7000.0 {
             x = Float((-4.6070e9 / pow(Double(t), 3.0)) +
@@ -457,6 +463,94 @@ public class WavefrontIntegrator: Integrator {
         }
         let y = (-3.0 * x * x) + (2.87 * x) - 0.275
         return simd_float2(x, y)
+    }
+
+    static func daylightSpectrumSamples(temperature: Float) -> [Float] {
+        let cieS0: [Float] = [
+            0.040000,3.020000,6.000000,17.800000,29.600000,42.450000,55.300000,
+            56.300000,57.300000,59.550000,61.800000,61.650000,61.500000,65.150000,
+            68.800000,66.100000,63.400000,64.600000,65.800000,80.300000,94.800000,
+            99.800000,104.800000,105.350000,105.900000,101.350000,96.800000,105.350000,
+            113.900000,119.750000,125.600000,125.550000,125.500000,123.400000,121.300000,
+            121.300000,121.300000,117.400000,113.500000,113.300000,113.100000,111.950000,
+            110.800000,108.650000,106.500000,107.650000,108.800000,107.050000,105.300000,
+            104.850000,104.400000,102.200000,100.000000,98.000000,96.000000,95.550000,
+            95.100000,92.100000,89.100000,89.800000,90.500000,90.400000,90.300000,
+            89.350000,88.400000,86.200000,84.000000,84.550000,85.100000,83.500000,
+            81.900000,82.250000,82.600000,83.750000,84.900000,83.100000,81.300000,
+            76.600000,71.900000,73.100000,74.300000,75.350000,76.400000,69.850000,
+            63.300000,67.500000,71.700000,74.350000,77.000000,71.100000,65.200000,
+            56.450000,47.700000,58.150000,68.600000,66.800000,65.000000,65.500000,
+            66.000000,63.500000,61.000000,57.150000,53.300000,56.100000,58.900000,
+            60.400000,61.900000
+        ]
+        let cieS1: [Float] = [
+            0.020000,2.260000,4.500000,13.450000,22.400000,32.200000,42.000000,
+            41.300000,40.600000,41.100000,41.600000,39.800000,38.000000,40.200000,
+            42.400000,40.450000,38.500000,36.750000,35.000000,39.200000,43.400000,
+            44.850000,46.300000,45.100000,43.900000,40.500000,37.100000,36.900000,
+            36.700000,36.300000,35.900000,34.250000,32.600000,30.250000,27.900000,
+            26.100000,24.300000,22.200000,20.100000,18.150000,16.200000,14.700000,
+            13.200000,10.900000,8.600000,7.350000,6.100000,5.150000,4.200000,
+            3.050000,1.900000,0.950000,-0.000000,-0.800000,-1.600000,-2.550000,
+            -3.500000,-3.500000,-3.500000,-4.650000,-5.800000,-6.500000,-7.200000,
+            -7.900000,-8.600000,-9.050000,-9.500000,-10.200000,-10.900000,-10.800000,
+            -10.700000,-11.350000,-12.000000,-13.000000,-14.000000,-13.800000,-13.600000,
+            -12.800000,-12.000000,-12.650000,-13.300000,-13.100000,-12.900000,-11.750000,
+            -10.600000,-11.100000,-11.600000,-11.900000,-12.200000,-11.200000,-10.200000,
+            -9.000000,-7.800000,-9.500000,-11.200000,-10.800000,-10.400000,-10.500000,
+            -10.600000,-10.150000,-9.700000,-9.000000,-8.300000,-8.800000,-9.300000,
+            -9.550000,-9.800000
+        ]
+        let cieS2: [Float] = [
+            0.000000,1.000000,2.000000,3.000000,4.000000,6.250000,8.500000,
+            8.150000,7.800000,7.250000,6.700000,6.000000,5.300000,5.700000,
+            6.100000,4.550000,3.000000,2.100000,1.200000,0.050000,-1.100000,
+            -0.800000,-0.500000,-0.600000,-0.700000,-0.950000,-1.200000,-1.900000,
+            -2.600000,-2.750000,-2.900000,-2.850000,-2.800000,-2.700000,-2.600000,
+            -2.600000,-2.600000,-2.200000,-1.800000,-1.650000,-1.500000,-1.400000,
+            -1.300000,-1.250000,-1.200000,-1.100000,-1.000000,-0.750000,-0.500000,
+            -0.400000,-0.300000,-0.150000,0.000000,0.100000,0.200000,0.350000,
+            0.500000,1.300000,2.100000,2.650000,3.200000,3.650000,4.100000,
+            4.400000,4.700000,4.900000,5.100000,5.900000,6.700000,7.000000,
+            7.300000,7.950000,8.600000,9.200000,9.800000,10.000000,10.200000,
+            9.250000,8.300000,8.950000,9.600000,9.050000,8.500000,7.750000,
+            7.000000,7.300000,7.600000,7.800000,8.000000,7.350000,6.700000,
+            5.950000,5.200000,6.300000,7.400000,7.100000,6.800000,6.900000,
+            7.000000,6.700000,6.400000,5.950000,5.500000,5.800000,6.100000,
+            6.300000,6.500000
+        ]
+
+        let cct = max(4000.0, min(25000.0, temperature * (1.4388 / 1.4380)))
+        let x: Float
+        if cct <= 7000.0 {
+            x = Float((-4.6070e9 / pow(Double(cct), 3.0)) +
+                      (2.9678e6 / pow(Double(cct), 2.0)) +
+                      (0.09911e3 / Double(cct)) +
+                      0.244063)
+        } else {
+            x = Float((-2.0064e9 / pow(Double(cct), 3.0)) +
+                      (1.9018e6 / pow(Double(cct), 2.0)) +
+                      (0.24748e3 / Double(cct)) +
+                      0.237040)
+        }
+        let y = (-3.0 * x * x) + (2.87 * x) - 0.275
+        let m = 0.0241 + 0.2562 * x - 0.7341 * y
+        let m1 = (-1.3515 - 1.7703 * x + 5.9114 * y) / m
+        let m2 = (0.0300 - 31.4424 * x + 30.0717 * y) / m
+
+        var samples = [Float](repeating: 0, count: 471)
+        for i in 0..<471 {
+            let lambda = Float(360 + i)
+            let f = (lambda - 300.0) / 5.0
+            let i0 = max(0, min(Int(floor(f)), 105))
+            let i1 = min(i0 + 1, 106)
+            let t = f - Float(i0)
+            let v0 = (cieS0[i0] + cieS1[i0] * m1 + cieS2[i0] * m2) * 0.01
+            let v1 = (cieS0[i1] + cieS1[i1] * m1 + cieS2[i1] * m2) * 0.01
+            samples[i] = v0 + t * (v1 - v0)
+        }
+        return samples
     }
 
     private static func xyToXYZ(_ xy: simd_float2) -> simd_float3 {
@@ -522,7 +616,9 @@ public class WavefrontIntegrator: Integrator {
         }
 
         guard let scaleData = loadData(fileName: "srgb_scale_f32.bin", expectedBytes: expectedScaleBytes),
-              let coeffData = loadData(fileName: "srgb_coeff_f32.bin", expectedBytes: expectedCoeffBytes) else {
+              let coeffData = loadData(fileName: "srgb_coeff_f32.bin", expectedBytes: expectedCoeffBytes),
+              let acesScaleData = loadData(fileName: "aces2065_1_scale_f32.bin", expectedBytes: expectedScaleBytes),
+              let acesCoeffData = loadData(fileName: "aces2065_1_coeff_f32.bin", expectedBytes: expectedCoeffBytes) else {
             return nil
         }
 
@@ -562,17 +658,13 @@ public class WavefrontIntegrator: Integrator {
            let projMatrix = computeXYZFromSensorRGB(
                sensorR: sensorCurves.r, sensorG: sensorCurves.g, sensorB: sensorCurves.b,
                illuminantWhiteBalance: whiteBalance) {
-            // Apply white balance on top of the projection matrix
-            if whiteBalance > 0 {
-                let sourceWhite = daylightWhitePointXY(temperature: whiteBalance)
-                let wb = whiteBalanceMatrix(sourceWhiteXY: sourceWhite, targetWhiteXY: outputWhite)
-                xyzFromSensorRGB = wb * projMatrix
-            } else {
-                xyzFromSensorRGB = projMatrix
-            }
+            // PBRT-v4's named-camera PixelSensor folds the requested sensor illuminant
+            // into this ColorChecker solve; it does not apply an additional
+            // WhiteBalance matrix as the cie1931 path does.
+            xyzFromSensorRGB = projMatrix
             print("[SENSOR] Using ColorChecker projection matrix for sensor '\(sensorName)'")
             print("[SENSOR] projMatrix=\(projMatrix)")
-            print("[SENSOR] xyzFromSensorRGB (with WB)=\(xyzFromSensorRGB)")
+            print("[SENSOR] xyzFromSensorRGB=\(xyzFromSensorRGB)")
         } else if sensorName != "cie1931" {
             // Write failure diagnostics to file since console may not be visible
             let curvesResult = loadPBRTNamedSensorCurves(sensorName: sensorName)
@@ -708,9 +800,11 @@ public class WavefrontIntegrator: Integrator {
         }
 
         var combined = Data()
-        combined.reserveCapacity(expectedScaleBytes + expectedCoeffBytes + sensorParamBytes)
+        combined.reserveCapacity((expectedScaleBytes + expectedCoeffBytes) * Self.rgb2specTableCount + sensorParamBytes)
         combined.append(scaleData)
         combined.append(coeffData)
+        combined.append(acesScaleData)
+        combined.append(acesCoeffData)
         sensorTail.withUnsafeBytes { combined.append(contentsOf: $0) }
         return combined.withUnsafeBytes { ptr in
             device.makeBuffer(bytes: ptr.baseAddress!, length: ptr.count, options: .storageModeShared)
@@ -841,36 +935,10 @@ public class WavefrontIntegrator: Integrator {
         guard sensorR.count == 471, sensorG.count == 471, sensorB.count == 471 else { return nil }
         guard let cie = SampledSpectrum<Float>.cieTables, cie.x.count == 471 else { return nil }
 
-        // D65 illuminant resampled to 360-830nm at 1nm.
-        // Original is 300-830nm at 5nm (107 samples). Resample to 1nm at 360-830.
-        let d65_5nm: [Float] = [
-            0.0341, 1.6643, 3.2945, 11.7652, 20.236, 28.6447, 37.0535, 38.5011, 39.9488,
-            42.4302, 44.9117, 45.775, 46.6383, 49.3637, 52.0891, 51.0323, 49.9755, 52.3118,
-            54.6482, 68.7015, 82.7549, 87.1204, 91.486, 92.4589, 93.4318, 90.057, 86.6823,
-            95.7736, 104.865, 110.936, 117.008, 117.41, 117.812, 116.336, 114.861, 115.392,
-            115.923, 112.367, 108.811, 109.082, 109.354, 108.578, 107.802, 106.296, 104.79,
-            106.239, 107.689, 106.047, 104.405, 104.225, 104.046, 102.023, 100.0, 98.1671,
-            96.3342, 96.0611, 95.788, 92.2368, 88.6856, 89.3459, 90.0062, 89.8026, 89.5991,
-            88.6489, 87.6987, 85.4936, 83.2886, 83.4939, 83.6992, 81.863, 80.0268, 80.1207,
-            80.2146, 81.2462, 82.2778, 80.281, 78.2842, 74.0027, 69.7213, 70.6652, 71.6091,
-            72.979, 74.349, 67.9765, 61.604, 65.7448, 69.8856, 72.4863, 75.087, 69.3398,
-            63.5927, 55.0054, 46.4182, 56.6118, 66.8054, 65.0941, 63.3828, 63.8434, 64.304,
-            61.8779, 59.4519, 55.7054, 51.959, 54.6998, 57.4406, 58.8765, 60.3125
-        ]
-        // d65_5nm starts at 300nm with 5nm spacing → index 0=300, index 12=360, index 106=830
-        var d65 = [Float](repeating: 0, count: 471)
-        for i in 0..<471 {
-            let lambda = Float(360 + i)
-            let x = (lambda - 300.0) / 5.0
-            let i0 = max(0, min(Int(floor(x)), 105))
-            let i1 = min(i0 + 1, 106)
-            let t = x - Float(i0)
-            d65[i] = d65_5nm[i0] + t * (d65_5nm[i1] - d65_5nm[i0])
-        }
-
-        // If using a specific white balance temp, use that as the sensor illuminant.
-        // For simplicity, use D65 for both sensor and output (matching pbrt default).
-        // The sensorIllum and outputIllum are both D65 for our standard case.
+        let sensorIllum = daylightSpectrumSamples(
+            temperature: illuminantWhiteBalance == 0 ? 6500.0 : illuminantWhiteBalance
+        )
+        let outputIllum = daylightSpectrumSamples(temperature: 6500.0)
 
         // ColorChecker swatch reflectances (BabelColor, 24 patches, 380-730nm @ 10nm, 36 values each)
         let swatches: [[Float]] = [
@@ -903,9 +971,11 @@ public class WavefrontIntegrator: Integrator {
         // Compute sensor-white integrals for scaling (pbrt-v4: sensorWhiteG and sensorWhiteY)
         var sensorWhiteG: Float = 0
         var sensorWhiteY: Float = 0
+        var outputWhiteY: Float = 0
         for i in 0..<471 {
-            sensorWhiteG += d65[i] * sensorG[i]
-            sensorWhiteY += d65[i] * cie.y[i]
+            sensorWhiteG += sensorIllum[i] * sensorG[i]
+            sensorWhiteY += sensorIllum[i] * cie.y[i]
+            outputWhiteY += outputIllum[i] * cie.y[i]
         }
         let whiteScale = sensorWhiteY / max(1e-6, sensorWhiteG)
 
@@ -931,17 +1001,23 @@ public class WavefrontIntegrator: Integrator {
                     refl = swatches[s][i0] + t * (swatches[s][i1] - swatches[s][i0])
                 }
 
-                let illum = d65[i]
-                sr += refl * illum * sensorR[i]
-                sg += refl * illum * sensorG[i]
-                sb += refl * illum * sensorB[i]
-                tx += refl * illum * cie.x[i]
-                ty += refl * illum * cie.y[i]
-                tz += refl * illum * cie.z[i]
+                let sensorValue = sensorIllum[i]
+                let outputValue = outputIllum[i]
+                sr += refl * sensorValue * sensorR[i]
+                sg += refl * sensorValue * sensorG[i]
+                sb += refl * sensorValue * sensorB[i]
+                tx += refl * outputValue * cie.x[i]
+                ty += refl * outputValue * cie.y[i]
+                tz += refl * outputValue * cie.z[i]
             }
 
-            rgbCamera[s] = [sr, sg, sb]
-            xyzTarget[s] = [tx * whiteScale, ty * whiteScale, tz * whiteScale]
+            // PBRT PixelSensor::ProjectReflectance() divides each projection
+            // by the illuminant integral through the middle basis curve, then
+            // scales output XYZ by sensorWhiteY/sensorWhiteG.
+            let invSensorWhiteG = 1.0 / max(1e-6, sensorWhiteG)
+            let targetScale = whiteScale / max(1e-6, outputWhiteY)
+            rgbCamera[s] = [sr * invSensorWhiteG, sg * invSensorWhiteG, sb * invSensorWhiteG]
+            xyzTarget[s] = [tx * targetScale, ty * targetScale, tz * targetScale]
         }
 
         // Solve 3 independent least-squares: for each XYZ channel,
@@ -2621,24 +2697,43 @@ public class WavefrontIntegrator: Integrator {
             let sCount = sPairsRaw.count / 2
             guard aCount > 0, sCount > 0 else { return .zero }
 
+            var aPairs: [(w: Float, v: Float)] = []
+            aPairs.reserveCapacity(aCount)
+            for i in 0..<aCount {
+                aPairs.append((w: aPairsRaw[i * 2], v: aPairsRaw[i * 2 + 1]))
+            }
+            aPairs.sort { $0.w < $1.w }
+
             var sPairs: [(w: Float, v: Float)] = []
             sPairs.reserveCapacity(sCount)
             for i in 0..<sCount {
                 sPairs.append((w: sPairsRaw[i * 2], v: sPairsRaw[i * 2 + 1]))
             }
+            sPairs.sort { $0.w < $1.w }
+
+            func samplePiecewiseZero(_ pairs: [(w: Float, v: Float)], wavelength: Float) -> Float {
+                guard let first = pairs.first, let last = pairs.last else { return 0 }
+                if wavelength < first.w || wavelength > last.w { return 0 }
+                if wavelength == first.w { return first.v }
+                if wavelength == last.w { return last.v }
+                return Spectrumf.interpolatePairs(pairs, wavelength: wavelength)
+            }
 
             let offset = Int32(spectralConductorData.count)
-            for i in 0..<aCount {
-                let lambda = aPairsRaw[i * 2]
-                let sigmaAValue = aPairsRaw[i * 2 + 1]
-                let sigmaSValue = Spectrumf.interpolatePairs(sPairs, wavelength: lambda)
+            let lambdaMin = 360
+            let lambdaMax = 830
+            let denseCount = lambdaMax - lambdaMin + 1
+            for lambdaNm in lambdaMin...lambdaMax {
+                let lambda = Float(lambdaNm)
+                let sigmaAValue = samplePiecewiseZero(aPairs, wavelength: lambda)
+                let sigmaSValue = samplePiecewiseZero(sPairs, wavelength: lambda)
                 spectralConductorData.append(lambda)
                 spectralConductorData.append(sigmaAValue)
                 spectralConductorData.append(sigmaSValue)
             }
             return simd_float2(
                 Float(bitPattern: UInt32(bitPattern: offset)),
-                Float(bitPattern: UInt32(bitPattern: Int32(aCount)))
+                Float(bitPattern: UInt32(bitPattern: Int32(denseCount)))
             )
         }
         gpuMedia.reserveCapacity(sortedMediaNames.count)
@@ -2739,7 +2834,7 @@ public class WavefrontIntegrator: Integrator {
                 m.majorantRes = simd_int3(Int32(gm.majorantRes.0), Int32(gm.majorantRes.1), Int32(gm.majorantRes.2))
                 allMajorantData.append(contentsOf: gm.majorantGrid)
                 gpuMedia.append(m)
-                print("[GridMedium] '\(name)': \(gm.nx)x\(gm.ny)x\(gm.nz), majorant grid \(gm.majorantRes.0)x\(gm.majorantRes.1)x\(gm.majorantRes.2)")
+                print("[GridMedium] '\(name)': \(gm.nx)x\(gm.ny)x\(gm.nz), majorant grid \(gm.majorantRes.0)x\(gm.majorantRes.1)x\(gm.majorantRes.2), homogeneousMajorant=\(gm.usesHomogeneousMajorant)")
                 print("  sigma_a=\(m.sigma_a), sigma_s=\(m.sigma_s), g=\(m.g)")
                 print("  maxDensity=\(gm.maxDensity), scale=\(gm.scale), texIndex=\(texIndex)")
                 print("  worldToMedium col0=\(m.worldToMedium.columns.0)")
@@ -3312,10 +3407,12 @@ public class WavefrontIntegrator: Integrator {
                         pHasPortal = 1
                         print("[DEBUG] Portal encoded: v0=\(pV0), v1=\(pV1), v2=\(pV2), v3=\(pV3), normal=\(pNormal), area=\(pArea)")
                     }
-                    return GPU_Light(color: lightL, position: simd_float3(0,0,0), direction: simd_float3(0,1,0), type: 2, worldToLight: w2l, coneAngles: simd_float2(envLight.worldRadius, 0), envMapSizeIntegral: envMapData,
+                    let rgbColorSpaceIndex: Int32 = (envLight as? ImageInfiniteLight)?.gpuRGBColorSpaceIndex ?? 0
+                    return GPU_Light(color: lightL, position: simd_float3(0,0,0), direction: simd_float3(0,1,0), type: 2, worldToLight: w2l, coneAngles: simd_float2(envLight.worldRadius, 0), texIndex: rgbColorSpaceIndex, envMapSizeIntegral: envMapData,
                                      phi: envLight.worldRadius,
                                      portalV0: pV0, portalV1: pV1, portalV2: pV2, portalV3: pV3,
-                                     portalNormal: pNormal, portalArea: pArea, hasPortal: pHasPortal)
+                                     portalNormal: pNormal, portalArea: pArea, hasPortal: pHasPortal,
+                                     rgbColorSpaceIndex: rgbColorSpaceIndex)
                 } else if let spot = light as? SpotLight {
                     let totalWidth = spot.cosTotalWidth
                     let falloffStart = spot.cosFalloffStart
@@ -3721,6 +3818,7 @@ public class WavefrontIntegrator: Integrator {
         let compactThreadsPerThreadgroup = threadgroupSize(for: compactActiveRaysPipeline)
         let compactMediumThreadsPerThreadgroupWidth = threadgroupWidth1D(for: compactMediumRaysPipeline)
         let processMediumThreadsPerThreadgroupWidth = threadgroupWidth1D(for: processMediumRaysPipeline)
+        let nullBoundaryThreadsPerThreadgroupWidth = threadgroupWidth1D(for: continueNullBoundaryHitsPipeline)
         let compactHitsThreadsPerThreadgroupWidth = threadgroupWidth1D(for: compactSurfaceHitsPipeline)
         let escapedThreadsPerThreadgroupWidth = threadgroupWidth1D(for: handleEscapedRaysPipeline)
         let emissiveThreadsPerThreadgroupWidth = threadgroupWidth1D(for: handleEmissiveHitsPipeline)
@@ -3827,6 +3925,8 @@ public class WavefrontIntegrator: Integrator {
                         | (scene.renderOptions.disableWavelengthJitter ? 2 : 0)
                         | (scene.renderOptions.regularizePathBSDFs ? 4 : 0)
                         | (Self.lightSamplerModeBits(scene.renderOptions.lightSamplerStrategy) << 3)
+                        | ((sampler is IndependentSampler) ? 32 : 0)
+                    let filmFilterMetadata = makeGPUFilmFilterMetadata(scene.pixelFilter)
 
                     var gpuCamera: GPU_Camera
                     if let pc = camera as? PerspectiveCamera {
@@ -3868,6 +3968,20 @@ public class WavefrontIntegrator: Integrator {
                             rngSeed: cameraSeed,
                             renderOptions: renderOptionBits
                         )
+                    } else if let rc = camera as? RealisticCamera {
+                        let pc = rc.perspectiveApproximation(screenWindow: Self.defaultScreenWindow(for: rc.fullResolution))
+                        gpuCamera = GPU_Camera(
+                            cameraToWorld: pc.cameraToWorld.m.toSIMD4x4(),
+                            rasterToCamera: pc.rasterToCamera.m.toSIMD4x4(),
+                            lensRadius: pc.lensRadius,
+                            focalDistance: pc.focalDistance,
+                            type: 0,
+                            fullResolution: simd_uint2(UInt32(max(1, pc.fullResolution.x)),
+                                                       UInt32(max(1, pc.fullResolution.y))),
+                            rasterOffset: rasterOffset,
+                            rngSeed: cameraSeed,
+                            renderOptions: renderOptionBits
+                        )
                     } else {
                         gpuCamera = GPU_Camera(
                             cameraToWorld: camera.cameraToWorld.m.toSIMD4x4(),
@@ -3881,6 +3995,9 @@ public class WavefrontIntegrator: Integrator {
                             renderOptions: renderOptionBits
                         )
                     }
+                    gpuCamera.filterType = filmFilterMetadata.type
+                    gpuCamera.filterIntegral = filmFilterMetadata.integral
+                    gpuCamera.filterParams = filmFilterMetadata.params
                     
                     if s == 0 {
                         print("[Debug] Sending GPU_Camera with type: \(gpuCamera.type) for sample \(s)")
@@ -4045,6 +4162,23 @@ public class WavefrontIntegrator: Integrator {
                     let mediumThreadgroup = MTLSize(width: mediumTgWidth, height: 1, depth: 1)
                     processMediumEncoder.dispatchThreads(mediumThreads, threadsPerThreadgroup: mediumThreadgroup)
                     processMediumEncoder.endEncoding()
+
+                    let nullBoundaryEncoder = commandBuffer.makeComputeCommandEncoder()!
+                    nullBoundaryEncoder.setComputePipelineState(continueNullBoundaryHitsPipeline)
+                    nullBoundaryEncoder.setBuffer(rayBuffer, offset: 0, index: 0)
+                    nullBoundaryEncoder.setBuffer(hitBuffer, offset: 0, index: 1)
+                    nullBoundaryEncoder.setBuffer(activeRayIndexBuffer, offset: 0, index: 2)
+                    nullBoundaryEncoder.setBuffer(activeRayCountBuffer, offset: 0, index: 3)
+                    nullBoundaryEncoder.setBytes(&activeRayQueueCapacity, length: MemoryLayout<UInt32>.size, index: 4)
+                    nullBoundaryEncoder.setBuffer(instBuf, offset: 0, index: 5)
+                    nullBoundaryEncoder.setBuffer(vBuf, offset: 0, index: 6)
+                    nullBoundaryEncoder.setBuffer(iBuf, offset: 0, index: 7)
+                    nullBoundaryEncoder.setBuffer(mediumRayCountBuffer, offset: 0, index: 8)
+                    let nullBoundaryThreads = MTLSize(width: nPixels, height: 1, depth: 1)
+                    let nullBoundaryTgWidth = max(1, min(nullBoundaryThreadsPerThreadgroupWidth, nPixels))
+                    let nullBoundaryThreadgroup = MTLSize(width: nullBoundaryTgWidth, height: 1, depth: 1)
+                    nullBoundaryEncoder.dispatchThreads(nullBoundaryThreads, threadsPerThreadgroup: nullBoundaryThreadgroup)
+                    nullBoundaryEncoder.endEncoding()
 
                     // Kernel B2: Escaped-ray handling in a dedicated stage.
                     let escapedEncoder = commandBuffer.makeComputeCommandEncoder()!
@@ -4634,6 +4768,15 @@ public class WavefrontIntegrator: Integrator {
         default:
             return 0
         }
+    }
+
+    private static func defaultScreenWindow(for resolution: (x: Int, y: Int)) -> Bounds3f {
+        let aspect = Float(max(1, resolution.x)) / Float(max(1, resolution.y))
+        if aspect > 1.0 {
+            return Bounds3f(Point3f(-aspect, -1, 0), Point3f(aspect, 1, 0))
+        }
+        let invAspect = 1.0 / max(1e-6, aspect)
+        return Bounds3f(Point3f(-1, -invAspect, 0), Point3f(1, invAspect, 0))
     }
 }
 

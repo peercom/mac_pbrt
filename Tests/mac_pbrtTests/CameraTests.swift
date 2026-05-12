@@ -98,4 +98,55 @@ final class CameraTests: XCTestCase {
         let ray = camera.generateRay(sample: CameraSample(pFilm: Point3f(50, 25, 0), time: 0.75)).ray
         XCTAssertEqual(ray.time, 5, accuracy: 1e-5)
     }
+
+    func testRealisticCameraLoadsLensAndGeneratesWeightedRay() throws {
+        let lensURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("test_scenes/full scenes/lenses/dgauss.50mm.dat")
+
+        let camera = try XCTUnwrap(RealisticCamera(
+            cameraToWorld: Transform(),
+            shutterOpen: 2,
+            shutterClose: 6,
+            fullResolution: (x: 128, y: 128),
+            filmDiagonalMM: 35,
+            lensFileURL: lensURL,
+            focusDistance: 10,
+            apertureDiameterMM: 12,
+            approximateFOV: 39.6
+        ))
+
+        let result = camera.generateRay(sample: CameraSample(
+            pFilm: Point3f(64, 64, 0),
+            pLens: Point3f(0.5, 0.5, 0),
+            time: 0.25
+        ))
+
+        XCTAssertGreaterThan(result.weight, 0)
+        XCTAssertTrue(result.weight.isFinite)
+        XCTAssertEqual(result.ray.time, 3, accuracy: 1e-5)
+        XCTAssertEqual(result.ray.d.length, 1, accuracy: 1e-4)
+        XCTAssertGreaterThan(result.ray.d.z, 0)
+    }
+
+    func testParserCreatesRealisticCameraWhenLensFileIsAvailable() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let lensURL = root.appendingPathComponent("test_scenes/full scenes/lenses/dgauss.50mm.dat")
+        let sceneURL = root.appendingPathComponent("tmp/realistic_camera_parse_test.pbrt")
+        let scene = """
+        Film "rgb" "integer xresolution" [64] "integer yresolution" [64] "float diagonal" [35]
+        Camera "realistic" "string lensfile" ["\(lensURL.path)"] "float aperturediameter" [12] "float focusdistance" [10]
+        WorldBegin
+        WorldEnd
+        """
+        try scene.write(to: sceneURL, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: sceneURL) }
+
+        let parser = PBRTParser(lexer: try PBRTLexer(contentsOf: sceneURL))
+        let parsed = try XCTUnwrap(parser.parse())
+
+        XCTAssertTrue(parsed.camera is RealisticCamera)
+    }
 }

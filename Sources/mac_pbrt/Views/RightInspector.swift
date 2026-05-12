@@ -1,11 +1,21 @@
 import SwiftUI
 
 enum InspectorTab: String, CaseIterable {
+    case render = "Render"
+    case image = "Image"
+    case camera = "Camera"
     case object = "Object"
     case material = "Material"
-    case render = "Render"
-    case camera = "Camera"
-    case image = "Image"
+
+    var symbolName: String {
+        switch self {
+        case .render: return "slider.horizontal.3"
+        case .image: return "rectangle.and.pencil.and.ellipsis"
+        case .camera: return "camera"
+        case .object: return "cube"
+        case .material: return "paintpalette"
+        }
+    }
 }
 
 struct RightInspector: View {
@@ -22,6 +32,10 @@ struct RightInspector: View {
     let onCameraChange: () -> Void
     let lightStates: [EditableLightState]?
     let onLightChange: () -> Void
+    let fileDefaults: SceneFileDefaults
+    @Binding var resolutionOverrideActive: Bool
+    @Binding var samplesOverrideActive: Bool
+    @Binding var maxDepthOverrideActive: Bool
 
     // Render settings
     @Binding var samples: Int
@@ -42,19 +56,10 @@ struct RightInspector: View {
             // Tab bar
             HStack(spacing: 0) {
                 ForEach(InspectorTab.allCases, id: \.self) { tab in
-                    Button {
-                        selectedTab = tab
-                    } label: {
-                        Text(tab.rawValue)
-                            .font(.system(size: 10, weight: selectedTab == tab ? .semibold : .regular))
-                            .foregroundStyle(selectedTab == tab ? RayLoomColors.accentBlue : RayLoomColors.textSecondary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6)
-                            .background(
-                                selectedTab == tab ? RayLoomColors.accentBlue.opacity(0.1) : Color.clear
-                            )
-                    }
-                    .buttonStyle(.plain)
+                    PanelTabButton(title: tab.rawValue,
+                                   systemImage: tab.symbolName,
+                                   value: tab,
+                                   selection: $selectedTab)
                 }
             }
             .background(RayLoomColors.panelBackground)
@@ -178,14 +183,15 @@ struct RightInspector: View {
 
     private var renderTabContent: some View {
         VStack(alignment: .leading, spacing: 12) {
-            InspectorSectionHeader(title: "Integrator")
-            PropertyRow("Sampler") {
-                Text("Halton")
-                    .foregroundStyle(RayLoomColors.textPrimary)
+            InspectorSectionHeader(title: "Scene Defaults")
+            sourceRow("Integrator", value: fileDefaults.integratorName ?? "Path", isOverride: false)
+            sourceRow("Sampler", value: fileDefaults.samplerName ?? "Scene default", isOverride: false)
+            if let maxDepth = fileDefaults.maxDepth {
+                sourceRow("Max Depth", value: "\(maxDepth)", isOverride: false)
             }
 
             InspectorSectionHeader(title: "Sampling")
-            PropertyRow("Pixel Samples") {
+            sourceEditorRow("Pixel Samples", isOverride: samplesOverrideActive) {
                 HStack(spacing: 4) {
                     TextField("", value: $samples, format: .number)
                         .textFieldStyle(.roundedBorder)
@@ -196,7 +202,11 @@ struct RightInspector: View {
                         .disabled(isActive)
                 }
             }
-            PropertyRow("Max Depth") {
+            if !samplesOverrideActive, let fileSamples = fileDefaults.samples {
+                fileDefaultHint("Using \(fileSamples) samples from the scene file.")
+            }
+
+            sourceEditorRow("Max Depth", isOverride: maxDepthOverrideActive) {
                 HStack(spacing: 4) {
                     TextField("", value: $maxDepth, format: .number)
                         .textFieldStyle(.roundedBorder)
@@ -207,6 +217,10 @@ struct RightInspector: View {
                         .disabled(isActive)
                 }
             }
+            Toggle("Override scene max depth", isOn: $maxDepthOverrideActive)
+                .toggleStyle(.checkbox)
+                .font(.system(size: 11))
+                .disabled(isActive)
 
             InspectorSectionHeader(title: "Performance")
             PropertyRow("Denoise") {
@@ -271,20 +285,33 @@ struct RightInspector: View {
     private var imageTabContent: some View {
         VStack(alignment: .leading, spacing: 12) {
             InspectorSectionHeader(title: "Resolution")
-            PropertyRow("Width") {
+            if let res = fileDefaults.resolution {
+                sourceRow("File Size", value: "\(res.x) \u{00D7} \(res.y)", isOverride: false)
+            }
+            sourceEditorRow("Width", isOverride: resolutionOverrideActive) {
                 TextField("", value: $width, format: .number)
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 70)
                     .disabled(isActive)
             }
-            PropertyRow("Height") {
+            sourceEditorRow("Height", isOverride: resolutionOverrideActive) {
                 TextField("", value: $height, format: .number)
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 70)
                     .disabled(isActive)
             }
+            Toggle("Override scene resolution", isOn: $resolutionOverrideActive)
+                .toggleStyle(.checkbox)
+                .font(.system(size: 11))
+                .disabled(isActive)
 
             InspectorSectionHeader(title: "Output")
+            if let fileUsesACES = fileDefaults.displayUsesACES {
+                sourceRow("File Tone Map", value: fileUsesACES ? "ACES Filmic" : "Linear Clamp", isOverride: useACES != fileUsesACES)
+            }
+            if let fileExposure = fileDefaults.displayExposure {
+                sourceRow("File Exposure", value: String(format: "%.2f", fileExposure), isOverride: abs(exposure - fileExposure) > 0.0001)
+            }
             PropertyRow("Tone Map") {
                 Picker("", selection: $useACES) {
                     Text("Linear Clamp").tag(false)
@@ -304,5 +331,36 @@ struct RightInspector: View {
                 }
             }
         }
+    }
+
+    private func sourceRow(_ label: String, value: String, isOverride: Bool) -> some View {
+        PropertyRow(label) {
+            HStack(spacing: 6) {
+                Text(value)
+                    .foregroundStyle(isOverride ? RayLoomColors.appOverride : RayLoomColors.fileDefault)
+                SourceBadge(isOverride: isOverride)
+                Spacer(minLength: 0)
+            }
+        }
+    }
+
+    private func sourceEditorRow<Content: View>(_ label: String,
+                                                isOverride: Bool,
+                                                @ViewBuilder content: () -> Content) -> some View {
+        PropertyRow(label) {
+            HStack(spacing: 6) {
+                content()
+                SourceBadge(isOverride: isOverride)
+                Spacer(minLength: 0)
+            }
+        }
+    }
+
+    private func fileDefaultHint(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 10))
+            .foregroundStyle(RayLoomColors.fileDefault)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, 98)
     }
 }

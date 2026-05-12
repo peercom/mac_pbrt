@@ -1,0 +1,46 @@
+[MemoryTracker] Started — dumping every 10s
+Starting Headless CLI Render for: /Users/holgervonameln/Projects/mac_pbrt/tmp/randomwalk-smoke.pbrt
+Output Path: tmp/randomwalk-smoke.exr
+Import Debug: false
+Configured Integrator 'randomwalk' with max depth 3.
+Configured IndependentSampler with 1 samples per pixel.
+[Light] type=point, isBlackbodyI=false, isBlackbodyL=false, scale=nil
+  [Point] pos=Point3<Float>(x: 0.0, y: 2.0, z: 3.0), I=SIMD3<Float>(0.0037853394, 0.0037853394, 0.0037853394)
+makeMaterial called for type: 'diffuse'
+[Parser] cameraType is: 'perspective'
+Using RandomWalk Integrator
+Building Acceleration Structures & Tracing Rays...
+Render Progress: 3.1%
+Render Progress: 6.2%
+Render Progress: 9.4%
+Render Progress: 12.5%
+Render Progress: 15.6%
+Render Progress: 18.8%
+Render Progress: 21.9%
+Render Progress: 25.0%
+Render Progress: 28.1%
+Render Progress: 31.2%
+Render Progress: 34.4%
+Render Progress: 37.5%
+Render Progress: 40.6%
+Render Progress: 43.8%
+Render Progress: 46.9%
+Render Progress: 50.0%
+Render Progress: 53.1%
+Render Progress: 56.2%
+Render Progress: 59.4%
+Render Progress: 62.5%
+Render Progress: 65.6%
+Render Progress: 68.8%
+Render Progress: 71.9%
+Render Progress: 75.0%
+Render Progress: 78.1%
+Render Progress: 81.2%
+Render Progress: 84.4%
+Render Progress: 87.5%
+Render Progress: 90.6%
+Render Progress: 93.8%
+Render Progress: 96.9%
+Render Progress: 100.0%
+Render Progress: 100.0%
+Finished Render. Output saved to tmp/randomwalk-smoke.exr

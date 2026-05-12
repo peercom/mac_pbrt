@@ -1,0 +1,6 @@
+pbrt version 4 (built Mar  3 2026 at 16:35:22)
+Copyright (c)1998-2021 Matt Pharr, Wenzel Jakob, and Greg Humphreys.
+The source code to pbrt (but *not* the book contents) is covered by the Apache 2.0 License.
+See the file LICENSE.txt for the conditions of the license.
+[1m[31mWarning[0m: tmp/volcaustic-128.pbrt:9:0: Output filename supplied on command line, "tmp/volcaustic-pbrt-128-64spp.exr" will override filename provided in scene description file, "volumetric-caustic.png".
+Rendering: [                                           ] Rendering: [+++++++++++++++++++++++++++++++++++++++++++]  (0.2s)       Rendering: [+++++++++++++++++++++++++++++++++++++++++++]  (0.2s)       

@@ -1,0 +1,30 @@
+[MemoryTracker] Started — dumping every 10s
+Starting Headless CLI Import for: /Users/holgervonameln/Projects/mac_pbrt/tmp/volcaustic-128.pbrt
+Output Path: /tmp/output.png
+Import Debug: false
+Mode: import-only
+Configured Integrator 'bdpt' with max depth 7.
+Configured IndependentSampler with 4 samples per pixel.
+Configured TriangleFilter with radius [1.0, 1.0]
+Registered Medium: 'gas' of type 'homogeneous'
+[MakeNamedMaterial] 'LeftWall' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'RightWall' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'Floor' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'Ceiling' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'BackWall' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'FrontWall' type='interface'
+[MakeNamedMaterial] 'Sphere' type='dielectric'
+makeMaterial called for type: 'dielectric'
+[MakeNamedMaterial] 'Light' type='diffuse'
+makeMaterial called for type: 'diffuse'
+Set MediumInterface: inside 'gas', outside 'gas'
+Set MediumInterface: inside '', outside 'gas'
+Set MediumInterface: inside '', outside 'gas'
+[Parser] cameraType is: 'perspective'
+Material dedup: 7 → 5 unique
+Import-only complete.

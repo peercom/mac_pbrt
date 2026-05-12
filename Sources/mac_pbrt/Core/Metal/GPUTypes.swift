@@ -123,14 +123,15 @@ public struct GPU_Camera {
     public var rasterToCamera: simd_float4x4
     public var lensRadius: Float
     public var focalDistance: Float
-    public var type: Int32
+    public var type: Int32 // 0 perspective, 1 orthographic, 2 spherical equirect, 3 spherical equal-area
     public var pad0: Int32
     public var fullResolution: simd_uint2
     public var rasterOffset: simd_uint2
     public var rngSeed: UInt32
     public var renderOptions: UInt32
-    public var pad1: UInt32
-    public var pad2: UInt32
+    public var filterType: UInt32
+    public var filterIntegral: Float
+    public var filterParams: simd_float4
     
     public init(cameraToWorld: simd_float4x4,
                 rasterToCamera: simd_float4x4,
@@ -140,7 +141,10 @@ public struct GPU_Camera {
                 fullResolution: simd_uint2 = simd_uint2(1, 1),
                 rasterOffset: simd_uint2 = simd_uint2(0, 0),
                 rngSeed: UInt32 = 0,
-                renderOptions: UInt32 = 0) {
+                renderOptions: UInt32 = 0,
+                filterType: UInt32 = 2,
+                filterIntegral: Float = 1.4657769,
+                filterParams: simd_float4 = simd_float4(1.5, 1.5, 2.0, 0.0)) {
         self.cameraToWorld = cameraToWorld
         self.rasterToCamera = rasterToCamera
         self.lensRadius = lensRadius
@@ -151,9 +155,58 @@ public struct GPU_Camera {
         self.rasterOffset = rasterOffset
         self.rngSeed = rngSeed
         self.renderOptions = renderOptions
-        self.pad1 = 0
-        self.pad2 = 0
+        self.filterType = filterType
+        self.filterIntegral = filterIntegral
+        self.filterParams = filterParams
     }
+}
+
+public func makeGPUFilmFilterMetadata(_ filter: Filter?) -> (type: UInt32, integral: Float, params: simd_float4) {
+    let f: Filter = filter ?? GaussianFilter(radius: simd_float2(1.5, 1.5), alpha: 2.0)
+    let radius = f.radius
+    var type: UInt32 = 2
+    var params = simd_float4(radius.x, radius.y, 2.0, 0.0)
+    if f is BoxFilter {
+        type = 0
+        params.z = 0
+        params.w = 0
+    } else if f is TriangleFilter {
+        type = 1
+        params.z = 0
+        params.w = 0
+    } else if let gaussian = f as? GaussianFilter {
+        type = 2
+        params.z = gaussian.alpha
+        params.w = 0
+    } else if let mitchell = f as? MitchellFilter {
+        type = 3
+        params.z = mitchell.B
+        params.w = mitchell.C
+    } else if let lanczos = f as? LanczosSincFilter {
+        type = 4
+        params.z = lanczos.tau
+        params.w = 0
+    }
+
+    let integral = estimateFilterIntegral(f)
+    return (type, max(integral, 1e-6), params)
+}
+
+private func estimateFilterIntegral(_ filter: Filter) -> Float {
+    let rx = max(filter.radius.x, 1e-6)
+    let ry = max(filter.radius.y, 1e-6)
+    let n = 128
+    let dx = (2 * rx) / Float(n)
+    let dy = (2 * ry) / Float(n)
+    var sum: Float = 0
+    for y in 0..<n {
+        let py = -ry + (Float(y) + 0.5) * dy
+        for x in 0..<n {
+            let px = -rx + (Float(x) + 0.5) * dx
+            sum += filter.evaluate(p: simd_float2(px, py))
+        }
+    }
+    return sum * dx * dy
 }
 
 public struct GPU_AnalyticShape {
@@ -270,7 +323,7 @@ public struct GPU_Light {
     public var portalNormal: simd_float3 = .zero
     public var portalArea: Float = 0
     public var hasPortal: Int32 = 0
-    public var portalPad: Int32 = 0
+    public var portalPad: Int32 = 0 // RGB color space table: 0=sRGB/D65, 1=ACES2065-1/D60
 
     public init(color: simd_float3, position: simd_float3, direction: simd_float3, type: Int32,
                 worldToLight: simd_float4x4 = matrix_identity_float4x4,
@@ -279,7 +332,8 @@ public struct GPU_Light {
                 phi: Float = 0, cosTheta_o: Float = 1, cosTheta_e: Float = 1, twoSided: Bool = false,
                 portalV0: simd_float3 = .zero, portalV1: simd_float3 = .zero,
                 portalV2: simd_float3 = .zero, portalV3: simd_float3 = .zero,
-                portalNormal: simd_float3 = .zero, portalArea: Float = 0, hasPortal: Int32 = 0) {
+                portalNormal: simd_float3 = .zero, portalArea: Float = 0, hasPortal: Int32 = 0,
+                rgbColorSpaceIndex: Int32 = 0) {
         self.worldToLight = worldToLight
         self.color = color
         self.position = position
@@ -299,6 +353,7 @@ public struct GPU_Light {
         self.portalNormal = portalNormal
         self.portalArea = portalArea
         self.hasPortal = hasPortal
+        self.portalPad = rgbColorSpaceIndex
     }
 }
 

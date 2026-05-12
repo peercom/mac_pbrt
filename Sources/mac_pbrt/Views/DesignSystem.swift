@@ -9,11 +9,61 @@ enum RayLoomColors {
     static let panelAlt = Color(hex: 0x323238)
     static let accentBlue = Color(hex: 0x4DA3FF)
     static let accentOrange = Color(hex: 0xFFB347)
+    static let fileDefault = Color(hex: 0x66D9A8)
+    static let appOverride = Color(hex: 0xFFB347)
     static let successGreen = Color(hex: 0x5BD06F)
     static let warningRed = Color(hex: 0xFF5F56)
     static let textPrimary = Color(hex: 0xF2F2F3)
     static let textSecondary = Color(hex: 0xB8BBC2)
     static let divider = Color(hex: 0x3A3A40)
+}
+
+struct SceneFileDefaults {
+    var resolution: (x: Int, y: Int)?
+    var samples: Int?
+    var maxDepth: Int?
+    var integratorName: String?
+    var samplerName: String?
+    var displayExposure: Double?
+    var displayUsesACES: Bool?
+}
+
+struct SourceBadge: View {
+    let isOverride: Bool
+
+    var body: some View {
+        Text(isOverride ? "Override" : "File")
+            .font(.system(size: 9, weight: .semibold))
+            .foregroundStyle(isOverride ? RayLoomColors.appOverride : RayLoomColors.fileDefault)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 2)
+            .background((isOverride ? RayLoomColors.appOverride : RayLoomColors.fileDefault).opacity(0.14),
+                        in: Capsule())
+            .accessibilityLabel(isOverride ? "App override" : "Scene file default")
+    }
+}
+
+struct PanelTabButton<Selection: Hashable>: View {
+    let title: String
+    let systemImage: String
+    let value: Selection
+    @Binding var selection: Selection
+
+    var body: some View {
+        Button {
+            selection = value
+        } label: {
+            Label(title, systemImage: systemImage)
+                .labelStyle(.iconOnly)
+                .font(.system(size: 12, weight: selection == value ? .semibold : .regular))
+                .foregroundStyle(selection == value ? RayLoomColors.accentBlue : RayLoomColors.textSecondary)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 7)
+                .background(selection == value ? RayLoomColors.accentBlue.opacity(0.12) : Color.clear)
+        }
+        .buttonStyle(.plain)
+        .help(title)
+    }
 }
 
 extension Color {

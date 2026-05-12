@@ -41,13 +41,15 @@ public struct GridMedium: Medium {
     public let scale: Float
     public let majorantGrid: [Float]
     public let majorantRes: (Int, Int, Int)
+    public let usesHomogeneousMajorant: Bool
 
     public init(sigma_a: Spectrumf, sigma_s: Spectrumf,
                 le: Spectrumf = Spectrumf(constant: 0.0), leScale: Float = 1.0, leScaleGrid: [Float] = [],
                 temperatureGrid: [Float] = [], temperatureScale: Float = 1.0, temperatureOffset: Float = 0.0,
                 g: Float,
                 densityGrid: [Float], nx: Int, ny: Int, nz: Int,
-                mediumToWorld: simd_float4x4, worldToMedium: simd_float4x4, scale: Float) {
+                mediumToWorld: simd_float4x4, worldToMedium: simd_float4x4, scale: Float,
+                homogeneousMajorantDensity: Float? = nil) {
         self.sigma_a = sigma_a
         self.sigma_s = sigma_s
         self.le = le
@@ -59,7 +61,8 @@ public struct GridMedium: Medium {
         self.g = g
         self.densityGrid = densityGrid
         self.nx = nx; self.ny = ny; self.nz = nz
-        self.maxDensity = (densityGrid.max() ?? 1.0) * scale
+        self.usesHomogeneousMajorant = homogeneousMajorantDensity != nil
+        self.maxDensity = (homogeneousMajorantDensity ?? (densityGrid.max() ?? 1.0)) * scale
         self.scale = scale
         self.mediumToWorld = mediumToWorld
         self.worldToMedium = worldToMedium
@@ -69,8 +72,6 @@ public struct GridMedium: Medium {
         let mx = (nx + blockSize - 1) / blockSize
         let my = (ny + blockSize - 1) / blockSize
         let mz = (nz + blockSize - 1) / blockSize
-        let sigma_t = (sigma_a + sigma_s).toSIMD3()
-        let sigma_t_max = max(sigma_t.x, max(sigma_t.y, sigma_t.z))
         var grid = [Float](repeating: 0, count: mx * my * mz)
         for bz in 0..<mz {
             // Pad by 1 voxel on each side to cover trilinear interpolation at block boundaries
@@ -82,16 +83,20 @@ public struct GridMedium: Medium {
                 for bx in 0..<mx {
                     let x0 = max(0, bx * blockSize - 1)
                     let x1 = min(bx * blockSize + blockSize + 1, nx)
-                    var dMax: Float = 0
-                    for z in z0..<z1 {
-                        for y in y0..<y1 {
-                            for x in x0..<x1 {
-                                let d = densityGrid[x + nx * (y + ny * z)]
-                                if d > dMax { dMax = d }
+                    if let homogeneousMajorantDensity {
+                        grid[bx + mx * (by + my * bz)] = homogeneousMajorantDensity * scale
+                    } else {
+                        var dMax: Float = 0
+                        for z in z0..<z1 {
+                            for y in y0..<y1 {
+                                for x in x0..<x1 {
+                                    let d = densityGrid[x + nx * (y + ny * z)]
+                                    if d > dMax { dMax = d }
+                                }
                             }
                         }
+                        grid[bx + mx * (by + my * bz)] = dMax * scale
                     }
-                    grid[bx + mx * (by + my * bz)] = dMax * scale * sigma_t_max
                 }
             }
         }

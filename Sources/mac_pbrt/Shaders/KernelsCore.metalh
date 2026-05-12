@@ -213,9 +213,12 @@ inline float sigmoid_spectrum_runtime(float x) {
 
 inline float sample_rgb_sigmoid_polynomial_runtime(float3 rgb01,
                                                    float lambda,
-                                                   device const float *rgb2specData) {
-    device const float *rgb2specScale = rgb2specData;
-    device const float *rgb2specCoeff = rgb2specData + 64;
+                                                   device const float *rgb2specData,
+                                                   int tableIndex) {
+    constexpr int tableStride = 64 + 3 * 64 * 64 * 64 * 3;
+    device const float *tableBase = rgb2specData + max(0, tableIndex) * tableStride;
+    device const float *rgb2specScale = tableBase;
+    device const float *rgb2specCoeff = tableBase + 64;
     if (max(rgb01.x, max(rgb01.y, rgb01.z)) <= 0.0f) return 0.0f;
 
     float c0, c1, c2;
@@ -269,6 +272,12 @@ inline float sample_rgb_sigmoid_polynomial_runtime(float3 rgb01,
     return max(0.0f, sigmoid_spectrum_runtime(poly));
 }
 
+inline float sample_rgb_sigmoid_polynomial_runtime(float3 rgb01,
+                                                   float lambda,
+                                                   device const float *rgb2specData) {
+    return sample_rgb_sigmoid_polynomial_runtime(rgb01, lambda, rgb2specData, 0);
+}
+
 inline float sample_rgb_albedo_spectrum_runtime(float3 rgbIn,
                                                 float lambda,
                                                 device const float *rgb2specData) {
@@ -307,18 +316,25 @@ inline float sample_piecewise_linear_spectrum(
 
 inline float sample_rgb_illuminant_spectrum_runtime(float3 rgbIn,
                                                     float lambda,
-                                                    device const float *rgb2specData) {
+                                                    device const float *rgb2specData,
+                                                    int tableIndex) {
     float3 rgbPos = max(rgbIn, float3(0.0f));
     float m = max(rgbPos.x, max(rgbPos.y, rgbPos.z));
     if (m <= 0.0f) return 0.0f;
     float scale = 2.0f * m;
     float3 rgb01 = rgbPos / max(1e-8f, scale);
-    float s = sample_rgb_sigmoid_polynomial_runtime(rgb01, lambda, rgb2specData);
-    float illuminant_s = sample_piecewise_linear_spectrum(
-        lambda, CIE_Illum_D6500, kCIEIllumD6500SampleCount, kCIEIllumD6500LambdaMin, kCIEIllumD6500LambdaMax);
+    float s = sample_rgb_sigmoid_polynomial_runtime(rgb01, lambda, rgb2specData, tableIndex);
+    float illuminant_s = (tableIndex == 1)
+        ? sample_piecewise_linear_spectrum(lambda, ACES_Illum_D60, kACESIllumD60SampleCount, kACESIllumD60LambdaMin, kACESIllumD60LambdaMax)
+        : sample_piecewise_linear_spectrum(lambda, CIE_Illum_D6500, kCIEIllumD6500SampleCount, kCIEIllumD6500LambdaMin, kCIEIllumD6500LambdaMax);
     return scale * s * illuminant_s;
 }
 
+inline float sample_rgb_illuminant_spectrum_runtime(float3 rgbIn,
+                                                    float lambda,
+                                                    device const float *rgb2specData) {
+    return sample_rgb_illuminant_spectrum_runtime(rgbIn, lambda, rgb2specData, 0);
+}
 
 inline float sample_rgb_spectrum_runtime(float3 rgbIn,
                                          float lambda,
@@ -333,6 +349,15 @@ inline float4 sample_rgb_illuminant_spectrum_runtime(float3 rgbIn, float4 lambda
         sample_rgb_illuminant_spectrum_runtime(rgbIn, lambda.y, data),
         sample_rgb_illuminant_spectrum_runtime(rgbIn, lambda.z, data),
         sample_rgb_illuminant_spectrum_runtime(rgbIn, lambda.w, data)
+    );
+}
+
+inline float4 sample_rgb_illuminant_spectrum_runtime(float3 rgbIn, float4 lambda, device const float *data, int tableIndex) {
+    return float4(
+        sample_rgb_illuminant_spectrum_runtime(rgbIn, lambda.x, data, tableIndex),
+        sample_rgb_illuminant_spectrum_runtime(rgbIn, lambda.y, data, tableIndex),
+        sample_rgb_illuminant_spectrum_runtime(rgbIn, lambda.z, data, tableIndex),
+        sample_rgb_illuminant_spectrum_runtime(rgbIn, lambda.w, data, tableIndex)
     );
 }
 
@@ -356,7 +381,9 @@ inline float4 sample_rgb_spectrum_runtime(float3 rgbIn, float4 lambda, device co
 
 #define RGB2SPEC_SCALE_COUNT 64
 #define RGB2SPEC_COEFF_COUNT (3 * 64 * 64 * 64 * 3)
-#define SENSOR_PARAM_BASE (RGB2SPEC_SCALE_COUNT + RGB2SPEC_COEFF_COUNT)
+#define RGB2SPEC_TABLE_STRIDE (RGB2SPEC_SCALE_COUNT + RGB2SPEC_COEFF_COUNT)
+#define RGB2SPEC_TABLE_COUNT 2
+#define SENSOR_PARAM_BASE (RGB2SPEC_TABLE_STRIDE * RGB2SPEC_TABLE_COUNT)
 #define SENSOR_MODE_OFFSET 10
 #define SENSOR_LAMBDA_MIN_OFFSET 11
 #define SENSOR_LAMBDA_MAX_OFFSET 12
@@ -429,6 +456,7 @@ constant uint GPU_RENDER_OPTION_DISABLE_WAVELENGTH_JITTER = 2u;
 constant uint GPU_RENDER_OPTION_REGULARIZE_PATH_BSDFS = 4u;
 constant uint GPU_RENDER_OPTION_LIGHT_SAMPLER_SHIFT = 3u;
 constant uint GPU_RENDER_OPTION_LIGHT_SAMPLER_MASK = 3u;
+constant uint GPU_RENDER_OPTION_INDEPENDENT_SAMPLER = 32u;
 constant uint GPU_LIGHT_SAMPLER_UNIFORM = 1u;
 constant uint GPU_LIGHT_SAMPLER_POWER = 2u;
 
@@ -740,6 +768,42 @@ inline float2 sample_default_gaussian_filter(float2 u) {
                   sample_gaussian_filter_1d(u.y, radius, alpha));
 }
 
+inline float sample_box_filter_1d(float u, float radius) {
+    return radius * (2.0f * clamp(u, 0.0f, 1.0f) - 1.0f);
+}
+
+inline float sample_triangle_filter_1d(float u, float radius) {
+    u = clamp(u, 0.0f, 0.99999994f);
+    if (u < 0.5f) {
+        return radius * (sqrt(2.0f * u) - 1.0f);
+    }
+    return radius * (1.0f - sqrt(2.0f * (1.0f - u)));
+}
+
+inline float2 sample_camera_filter(float2 u, constant GPU_Camera &camera) {
+    float2 radius = max(camera.filterParams.xy, float2(1.0e-6f));
+    if (camera.filterType == 0u) {
+        return float2(sample_box_filter_1d(u.x, radius.x),
+                      sample_box_filter_1d(u.y, radius.y));
+    }
+    if (camera.filterType == 1u) {
+        return float2(sample_triangle_filter_1d(u.x, radius.x),
+                      sample_triangle_filter_1d(u.y, radius.y));
+    }
+    if (camera.filterType == 2u) {
+        float alpha = max(camera.filterParams.z, 1.0e-6f);
+        return float2(sample_gaussian_filter_1d(u.x, radius.x, alpha),
+                      sample_gaussian_filter_1d(u.y, radius.y, alpha));
+    }
+
+    // Mitchell and Lanczos-Sinc can have negative lobes, so they are not valid
+    // sampling densities. pbrt samples the absolute filter table for camera
+    // samples; use a box fallback here rather than silently reverting to the
+    // wrong Gaussian radius.
+    return float2(sample_box_filter_1d(u.x, radius.x),
+                  sample_box_filter_1d(u.y, radius.y));
+}
+
 inline float pbrt_smooth_step(float x, float a, float b) {
     if (a == b) return (x < a) ? 0.0f : 1.0f;
     float t = clamp((x - a) / (b - a), 0.0f, 1.0f);
@@ -945,6 +1009,18 @@ inline float bdpt_ld_sample(uint iterationIndex, uint streamIndex, uint dimensio
     return clamp(u, 1.0e-7f, 0.9999999f);
 }
 
+inline float bdpt_sampler_1d(uint renderOptions,
+                             thread RNG *rng,
+                             uint iterationIndex,
+                             uint streamIndex,
+                             uint dimension,
+                             uint rngSeed) {
+    if ((renderOptions & GPU_RENDER_OPTION_INDEPENDENT_SAMPLER) != 0u) {
+        return clamp(rand_float(rng), 1.0e-7f, 0.9999999f);
+    }
+    return bdpt_ld_sample(iterationIndex, streamIndex, dimension, rngSeed);
+}
+
 inline float3 fresnel_conductor(float cosThetaI, float3 etaI, float3 etaT, float3 k) {
     cosThetaI = clamp(cosThetaI, -1.0f, 1.0f);
     float3 eta = etaT / etaI;
@@ -1013,13 +1089,15 @@ inline float2 interpolate_spectral_conductor(device const float *data, int offse
     float w0 = data[offset];
     float e0 = data[offset + 1];
     float k0 = data[offset + 2];
-    if (wavelength <= w0) return float2(e0, k0);
+    if (wavelength < w0) return float2(0.0f);
+    if (wavelength == w0) return float2(e0, k0);
     // Last sample
     int lastIdx = offset + (count - 1) * 3;
     float wN = data[lastIdx];
     float eN = data[lastIdx + 1];
     float kN = data[lastIdx + 2];
-    if (wavelength >= wN) return float2(eN, kN);
+    if (wavelength > wN) return float2(0.0f);
+    if (wavelength == wN) return float2(eN, kN);
     // Binary search for interval
     int lo = 0, hi = count - 1;
     while (lo + 1 < hi) {

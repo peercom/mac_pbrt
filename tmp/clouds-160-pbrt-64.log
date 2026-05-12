@@ -1,0 +1,7 @@
+pbrt version 4 (built Mar  3 2026 at 16:35:22)
+Copyright (c)1998-2021 Matt Pharr, Wenzel Jakob, and Greg Humphreys.
+The source code to pbrt (but *not* the book contents) is covered by the Apache 2.0 License.
+See the file LICENSE.txt for the conditions of the license.
+[1m[31mWarning[0m: test_scenes/full scenes/clouds/clouds-160-tmp.pbrt:7:0: Output filename supplied on command line, "tmp/clouds-160-pbrt-64.exr" will override filename provided in scene description file, "clouds.exr".
+[1m[31mWarning[0m: test_scenes/full scenes/clouds/clouds-160-tmp.pbrt:26:0: Material "" is deprecated; use "interface" instead.
+Rendering: [                                           ] Rendering: [+++++                                      ]  (0.3s|2.0s)  Rendering: [++++++++++                                 ]  (0.5s|1.8s)  Rendering: [+++++++++++++++                            ]  (0.8s|1.4s)  Rendering: [+++++++++++++++++++                        ]  (1.0s|1.3s)  Rendering: [+++++++++++++++++++++++                    ]  (1.3s|1.1s)  Rendering: [+++++++++++++++++++++++++++++              ]  (1.5s|0.7s)  Rendering: [++++++++++++++++++++++++++++++++++         ]  (1.8s|0.5s)  Rendering: [++++++++++++++++++++++++++++++++++++++     ]  (2.0s|0.3s)  Rendering: [+++++++++++++++++++++++++++++++++++++++++  ]  (2.3s|0.1s)  Rendering: [+++++++++++++++++++++++++++++++++++++++++++]  (2.4s)       Rendering: [+++++++++++++++++++++++++++++++++++++++++++]  (2.4s)       

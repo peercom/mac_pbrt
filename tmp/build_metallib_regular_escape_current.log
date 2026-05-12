@@ -1,0 +1,4 @@
+Sources/mac_pbrt/Shaders/Kernels.metal:672:12: warning: unused variable 'sigma_t' [-Wunused-variable]
+    float3 sigma_t = sigma_a + sigma_s;
+           ^
+1 warning generated.

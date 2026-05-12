@@ -1,0 +1,778 @@
+[MemoryTracker] Started — dumping every 10s
+Starting Headless CLI Render for: /Users/holgervonameln/Projects/mac_pbrt/test_scenes/volumetric-caustic/scene-v4.pbrt
+GPU Engine: false
+Output Path: /tmp/output.png
+Import Debug: false
+Mode: import-only
+Overriding maxDepth 7 → 8 for path tracing (scene uses 'bdpt')
+Configured Integrator 'bdpt' with max depth 8.
+Configured IndependentSampler with 64 samples per pixel.
+Configured TriangleFilter with radius [1.0, 1.0]
+Registered Medium: 'gas' of type 'homogeneous'
+[MakeNamedMaterial] 'LeftWall' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'RightWall' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'Floor' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'Ceiling' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'BackWall' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'FrontWall' type='interface'
+makeMaterial called for type: 'interface'
+[MakeNamedMaterial] 'Sphere' type='dielectric'
+makeMaterial called for type: 'dielectric'
+[MakeNamedMaterial] 'Light' type='diffuse'
+makeMaterial called for type: 'diffuse'
+Parsing shape: trianglemesh
+Parsing trianglemesh
+Parsing shape: trianglemesh
+Parsing trianglemesh
+Parsing shape: trianglemesh
+Parsing trianglemesh
+Set MediumInterface: inside 'gas', outside ''
+Parsing shape: trianglemesh
+Parsing trianglemesh
+Parsing shape: trianglemesh
+Parsing trianglemesh
+Parsing shape: trianglemesh
+Parsing trianglemesh
+Set MediumInterface: inside '', outside 'gas'
+Parsing shape: sphere
+Finished Parsing shape: sphere
+Set MediumInterface: inside '', outside 'gas'
+Parsing shape: trianglemesh
+Parsing trianglemesh
+[Parser] cameraType is: 'perspective'
+Material dedup: 8 → 6 unique
+Mapping integrator 'bdpt' → 'sppm' (best available for caustic-heavy scenes)
+Building Acceleration Structures & Tracing Rays...
+Total lights in scene: 0
+Render Progress: 0.0%
+Render Progress: 0.1%
+Render Progress: 0.2%
+Render Progress: 0.3%
+Render Progress: 0.4%
+Render Progress: 0.5%
+Render Progress: 0.6%
+Render Progress: 0.7%
+Render Progress: 0.8%
+Render Progress: 0.9%
+Render Progress: 1.0%
+Render Progress: 1.1%
+Render Progress: 1.2%
+Render Progress: 1.3%
+Render Progress: 1.4%
+Render Progress: 1.5%
+Render Progress: 1.6%
+Render Progress: 1.7%
+Render Progress: 1.8%
+Render Progress: 1.9%
+Render Progress: 2.0%
+Render Progress: 2.1%
+Render Progress: 2.1%
+Render Progress: 2.2%
+Render Progress: 2.3%
+Render Progress: 2.4%
+Render Progress: 2.5%
+Render Progress: 2.6%
+Render Progress: 2.7%
+Render Progress: 2.8%
+Render Progress: 2.9%
+Render Progress: 3.0%
+Render Progress: 3.1%
+Render Progress: 3.2%
+Render Progress: 3.3%
+Render Progress: 3.4%
+Render Progress: 3.5%
+Render Progress: 3.6%
+Render Progress: 3.7%
+Render Progress: 3.8%
+Render Progress: 3.9%
+Render Progress: 4.0%
+Render Progress: 4.1%
+Render Progress: 4.2%
+Render Progress: 4.3%
+Render Progress: 4.4%
+Render Progress: 4.5%
+Render Progress: 4.6%
+Render Progress: 4.7%
+Render Progress: 4.8%
+Render Progress: 4.9%
+Render Progress: 5.0%
+Render Progress: 5.1%
+Render Progress: 5.2%
+Render Progress: 5.3%
+Render Progress: 5.4%
+Render Progress: 5.5%
+Render Progress: 5.6%
+Render Progress: 5.7%
+Render Progress: 5.8%
+Render Progress: 5.9%
+Render Progress: 6.0%
+Render Progress: 6.1%
+Render Progress: 6.2%
+Render Progress: 6.2%
+Render Progress: 6.3%
+Render Progress: 6.4%
+Render Progress: 6.5%
+Render Progress: 6.6%
+┌─────────────────────────────────────────────────────────────────┐
+│ Memory Tracker Summary                                          │
+├──────────────────────────────┬──────────────┬────────────────────┤
+│ Type                         │   Count      │   Memory           │
+├──────────────────────────────┼──────────────┼────────────────────┤
+│ Film.pixels                  │            1 │            24.0 MB │
+│ Film.weights                 │            1 │             4.0 MB │
+│ BVH.nodes                    │            1 │              600 B │
+├──────────────────────────────┼──────────────┼────────────────────┤
+│ TOTAL                        │            3 │            28.0 MB │
+└──────────────────────────────┴──────────────┴────────────────────┘
+Render Progress: 6.7%
+Render Progress: 6.8%
+Render Progress: 6.9%
+Render Progress: 7.0%
+Render Progress: 7.1%
+Render Progress: 7.2%
+Render Progress: 7.3%
+Render Progress: 7.4%
+Render Progress: 7.5%
+Render Progress: 7.6%
+Render Progress: 7.7%
+Render Progress: 7.8%
+Render Progress: 7.9%
+Render Progress: 8.0%
+Render Progress: 8.1%
+Render Progress: 8.2%
+Render Progress: 8.3%
+Render Progress: 8.4%
+Render Progress: 8.5%
+Render Progress: 8.6%
+Render Progress: 8.7%
+Render Progress: 8.8%
+Render Progress: 8.9%
+Render Progress: 9.0%
+Render Progress: 9.1%
+Render Progress: 9.2%
+Render Progress: 9.3%
+Render Progress: 9.4%
+Render Progress: 9.5%
+Render Progress: 9.6%
+Render Progress: 9.7%
+Render Progress: 9.8%
+Render Progress: 9.9%
+Render Progress: 10.0%
+Render Progress: 10.1%
+Render Progress: 10.2%
+Render Progress: 10.3%
+Render Progress: 10.4%
+Render Progress: 10.4%
+Render Progress: 10.5%
+Render Progress: 10.6%
+Render Progress: 10.7%
+Render Progress: 10.8%
+Render Progress: 10.9%
+Render Progress: 11.0%
+Render Progress: 11.1%
+Render Progress: 11.2%
+Render Progress: 11.3%
+Render Progress: 11.4%
+Render Progress: 11.5%
+Render Progress: 11.6%
+Render Progress: 11.7%
+Render Progress: 11.8%
+Render Progress: 11.9%
+Render Progress: 12.0%
+Render Progress: 12.1%
+Render Progress: 12.2%
+Render Progress: 12.3%
+Render Progress: 12.4%
+Render Progress: 12.5%
+Render Progress: 12.6%
+┌─────────────────────────────────────────────────────────────────┐
+│ Memory Tracker Summary                                          │
+├──────────────────────────────┬──────────────┬────────────────────┤
+│ Type                         │   Count      │   Memory           │
+├──────────────────────────────┼──────────────┼────────────────────┤
+│ Film.pixels                  │            1 │            24.0 MB │
+│ Film.weights                 │            1 │             4.0 MB │
+│ BVH.nodes                    │            1 │              600 B │
+├──────────────────────────────┼──────────────┼────────────────────┤
+│ TOTAL                        │            3 │            28.0 MB │
+└──────────────────────────────┴──────────────┴────────────────────┘
+Render Progress: 12.7%
+Render Progress: 12.8%
+Render Progress: 12.9%
+Render Progress: 13.0%
+Render Progress: 13.1%
+Render Progress: 13.2%
+Render Progress: 13.3%
+Render Progress: 13.4%
+Render Progress: 13.5%
+Render Progress: 13.6%
+Render Progress: 13.7%
+Render Progress: 13.8%
+Render Progress: 13.9%
+Render Progress: 14.0%
+Render Progress: 14.1%
+Render Progress: 14.2%
+Render Progress: 14.3%
+Render Progress: 14.4%
+Render Progress: 14.5%
+Render Progress: 14.6%
+Render Progress: 14.6%
+Render Progress: 14.7%
+Render Progress: 14.8%
+Render Progress: 14.9%
+Render Progress: 15.0%
+Render Progress: 15.1%
+Render Progress: 15.2%
+Render Progress: 15.3%
+Render Progress: 15.4%
+Render Progress: 15.5%
+Render Progress: 15.6%
+Render Progress: 15.7%
+Render Progress: 15.8%
+Render Progress: 15.9%
+Render Progress: 16.0%
+Render Progress: 16.1%
+Render Progress: 16.2%
+Render Progress: 16.3%
+Render Progress: 16.4%
+Render Progress: 16.5%
+Render Progress: 16.6%
+Render Progress: 16.7%
+Render Progress: 16.8%
+Render Progress: 16.9%
+Render Progress: 17.0%
+Render Progress: 17.1%
+Render Progress: 17.2%
+Render Progress: 17.3%
+Render Progress: 17.4%
+Render Progress: 17.5%
+Render Progress: 17.6%
+Render Progress: 17.7%
+Render Progress: 17.8%
+Render Progress: 17.9%
+Render Progress: 18.0%
+Render Progress: 18.1%
+Render Progress: 18.2%
+Render Progress: 18.3%
+Render Progress: 18.4%
+Render Progress: 18.5%
+Render Progress: 18.6%
+Render Progress: 18.7%
+Render Progress: 18.8%
+┌─────────────────────────────────────────────────────────────────┐
+│ Memory Tracker Summary                                          │
+├──────────────────────────────┬──────────────┬────────────────────┤
+│ Type                         │   Count      │   Memory           │
+├──────────────────────────────┼──────────────┼────────────────────┤
+│ Film.pixels                  │            1 │            24.0 MB │
+│ Film.weights                 │            1 │             4.0 MB │
+│ BVH.nodes                    │            1 │              600 B │
+├──────────────────────────────┼──────────────┼────────────────────┤
+│ TOTAL                        │            3 │            28.0 MB │
+└──────────────────────────────┴──────────────┴────────────────────┘
+Render Progress: 18.8%
+Render Progress: 18.9%
+Render Progress: 19.0%
+Render Progress: 19.1%
+Render Progress: 19.2%
+Render Progress: 19.3%
+Render Progress: 19.4%
+Render Progress: 19.5%
+Render Progress: 19.6%
+Render Progress: 19.7%
+Render Progress: 19.8%
+Render Progress: 19.9%
+Render Progress: 20.0%
+Render Progress: 20.1%
+Render Progress: 20.2%
+Render Progress: 20.3%
+Render Progress: 20.4%
+Render Progress: 20.5%
+Render Progress: 20.6%
+Render Progress: 20.7%
+Render Progress: 20.8%
+Render Progress: 20.9%
+Render Progress: 21.0%
+Render Progress: 21.1%
+Render Progress: 21.2%
+Render Progress: 21.3%
+Render Progress: 21.4%
+Render Progress: 21.5%
+Render Progress: 21.6%
+Render Progress: 21.7%
+Render Progress: 21.8%
+Render Progress: 21.9%
+Render Progress: 22.0%
+Render Progress: 22.1%
+Render Progress: 22.2%
+Render Progress: 22.3%
+Render Progress: 22.4%
+Render Progress: 22.5%
+Render Progress: 22.6%
+Render Progress: 22.7%
+Render Progress: 22.8%
+Render Progress: 22.9%
+Render Progress: 22.9%
+Render Progress: 23.0%
+Render Progress: 23.1%
+Render Progress: 23.2%
+Render Progress: 23.3%
+Render Progress: 23.4%
+Render Progress: 23.5%
+Render Progress: 23.6%
+Render Progress: 23.7%
+Render Progress: 23.8%
+Render Progress: 23.9%
+Render Progress: 24.0%
+Render Progress: 24.1%
+┌─────────────────────────────────────────────────────────────────┐
+│ Memory Tracker Summary                                          │
+├──────────────────────────────┬──────────────┬────────────────────┤
+│ Type                         │   Count      │   Memory           │
+├──────────────────────────────┼──────────────┼────────────────────┤
+│ Film.pixels                  │            1 │            24.0 MB │
+│ Film.weights                 │            1 │             4.0 MB │
+│ BVH.nodes                    │            1 │              600 B │
+├──────────────────────────────┼──────────────┼────────────────────┤
+│ TOTAL                        │            3 │            28.0 MB │
+└──────────────────────────────┴──────────────┴────────────────────┘
+Render Progress: 24.2%
+Render Progress: 24.3%
+Render Progress: 24.4%
+Render Progress: 24.5%
+Render Progress: 24.6%
+Render Progress: 24.7%
+Render Progress: 24.8%
+Render Progress: 24.9%
+Render Progress: 25.0%
+Render Progress: 25.1%
+Render Progress: 25.2%
+Render Progress: 25.3%
+Render Progress: 25.4%
+Render Progress: 25.5%
+Render Progress: 25.6%
+Render Progress: 25.7%
+Render Progress: 25.8%
+Render Progress: 25.9%
+Render Progress: 26.0%
+Render Progress: 26.1%
+Render Progress: 26.2%
+Render Progress: 26.3%
+Render Progress: 26.4%
+Render Progress: 26.5%
+Render Progress: 26.6%
+Render Progress: 26.7%
+Render Progress: 26.8%
+Render Progress: 26.9%
+Render Progress: 27.0%
+Render Progress: 27.1%
+Render Progress: 27.1%
+Render Progress: 27.2%
+Render Progress: 27.3%
+Render Progress: 27.4%
+Render Progress: 27.5%
+Render Progress: 27.6%
+Render Progress: 27.7%
+Render Progress: 27.8%
+Render Progress: 27.9%
+Render Progress: 28.0%
+Render Progress: 28.1%
+Render Progress: 28.2%
+Render Progress: 28.3%
+Render Progress: 28.4%
+Render Progress: 28.5%
+Render Progress: 28.6%
+Render Progress: 28.7%
+Render Progress: 28.8%
+Render Progress: 28.9%
+Render Progress: 29.0%
+Render Progress: 29.1%
+Render Progress: 29.2%
+Render Progress: 29.3%
+┌─────────────────────────────────────────────────────────────────┐
+│ Memory Tracker Summary                                          │
+├──────────────────────────────┬──────────────┬────────────────────┤
+│ Type                         │   Count      │   Memory           │
+├──────────────────────────────┼──────────────┼────────────────────┤
+│ Film.pixels                  │            1 │            24.0 MB │
+│ Film.weights                 │            1 │             4.0 MB │
+│ BVH.nodes                    │            1 │              600 B │
+├──────────────────────────────┼──────────────┼────────────────────┤
+│ TOTAL                        │            3 │            28.0 MB │
+└──────────────────────────────┴──────────────┴────────────────────┘
+Render Progress: 29.4%
+Render Progress: 29.5%
+Render Progress: 29.6%
+Render Progress: 29.7%
+Render Progress: 29.8%
+Render Progress: 29.9%
+Render Progress: 30.0%
+Render Progress: 30.1%
+Render Progress: 30.2%
+Render Progress: 30.3%
+Render Progress: 30.4%
+Render Progress: 30.5%
+Render Progress: 30.6%
+Render Progress: 30.7%
+Render Progress: 30.8%
+Render Progress: 30.9%
+Render Progress: 31.0%
+Render Progress: 31.1%
+Render Progress: 31.2%
+Render Progress: 31.2%
+Render Progress: 31.3%
+Render Progress: 31.4%
+Render Progress: 31.5%
+Render Progress: 31.6%
+Render Progress: 31.7%
+Render Progress: 31.8%
+Render Progress: 31.9%
+Render Progress: 32.0%
+Render Progress: 32.1%
+Render Progress: 32.2%
+Render Progress: 32.3%
+Render Progress: 32.4%
+Render Progress: 32.5%
+Render Progress: 32.6%
+Render Progress: 32.7%
+Render Progress: 32.8%
+Render Progress: 32.9%
+Render Progress: 33.0%
+Render Progress: 33.1%
+Render Progress: 33.2%
+Render Progress: 33.3%
+Render Progress: 33.4%
+Render Progress: 33.5%
+Render Progress: 33.6%
+Render Progress: 33.7%
+Render Progress: 33.8%
+Render Progress: 33.9%
+Render Progress: 34.0%
+Render Progress: 34.1%
+Render Progress: 34.2%
+┌─────────────────────────────────────────────────────────────────┐
+│ Memory Tracker Summary                                          │
+├──────────────────────────────┬──────────────┬────────────────────┤
+│ Type                         │   Count      │   Memory           │
+├──────────────────────────────┼──────────────┼────────────────────┤
+│ Film.pixels                  │            1 │            24.0 MB │
+│ Film.weights                 │            1 │             4.0 MB │
+│ BVH.nodes                    │            1 │              600 B │
+├──────────────────────────────┼──────────────┼────────────────────┤
+│ TOTAL                        │            3 │            28.0 MB │
+└──────────────────────────────┴──────────────┴────────────────────┘
+Render Progress: 34.3%
+Render Progress: 34.4%
+Render Progress: 34.5%
+Render Progress: 34.6%
+Render Progress: 34.7%
+Render Progress: 34.8%
+Render Progress: 34.9%
+Render Progress: 35.0%
+Render Progress: 35.1%
+Render Progress: 35.2%
+Render Progress: 35.3%
+Render Progress: 35.4%
+Render Progress: 35.4%
+Render Progress: 35.5%
+Render Progress: 35.6%
+Render Progress: 35.7%
+Render Progress: 35.8%
+Render Progress: 35.9%
+Render Progress: 36.0%
+Render Progress: 36.1%
+Render Progress: 36.2%
+Render Progress: 36.3%
+Render Progress: 36.4%
+Render Progress: 36.5%
+Render Progress: 36.6%
+Render Progress: 36.7%
+Render Progress: 36.8%
+Render Progress: 36.9%
+Render Progress: 37.0%
+Render Progress: 37.1%
+Render Progress: 37.2%
+Render Progress: 37.3%
+Render Progress: 37.4%
+Render Progress: 37.5%
+Render Progress: 37.6%
+Render Progress: 37.7%
+Render Progress: 37.8%
+Render Progress: 37.9%
+Render Progress: 38.0%
+Render Progress: 38.1%
+Render Progress: 38.2%
+┌─────────────────────────────────────────────────────────────────┐
+│ Memory Tracker Summary                                          │
+├──────────────────────────────┬──────────────┬────────────────────┤
+│ Type                         │   Count      │   Memory           │
+├──────────────────────────────┼──────────────┼────────────────────┤
+│ Film.pixels                  │            1 │            24.0 MB │
+│ Film.weights                 │            1 │             4.0 MB │
+│ BVH.nodes                    │            1 │              600 B │
+├──────────────────────────────┼──────────────┼────────────────────┤
+│ TOTAL                        │            3 │            28.0 MB │
+└──────────────────────────────┴──────────────┴────────────────────┘
+Render Progress: 38.3%
+Render Progress: 38.4%
+Render Progress: 38.5%
+Render Progress: 38.6%
+Render Progress: 38.7%
+Render Progress: 38.8%
+Render Progress: 38.9%
+Render Progress: 39.0%
+Render Progress: 39.1%
+Render Progress: 39.2%
+Render Progress: 39.3%
+Render Progress: 39.4%
+Render Progress: 39.5%
+Render Progress: 39.6%
+Render Progress: 39.6%
+Render Progress: 39.7%
+Render Progress: 39.8%
+Render Progress: 39.9%
+Render Progress: 40.0%
+Render Progress: 40.1%
+Render Progress: 40.2%
+Render Progress: 40.3%
+Render Progress: 40.4%
+Render Progress: 40.5%
+Render Progress: 40.6%
+Render Progress: 40.7%
+Render Progress: 40.8%
+Render Progress: 40.9%
+Render Progress: 41.0%
+Render Progress: 41.1%
+Render Progress: 41.2%
+Render Progress: 41.3%
+Render Progress: 41.4%
+Render Progress: 41.5%
+Render Progress: 41.6%
+Render Progress: 41.7%
+Render Progress: 41.8%
+┌─────────────────────────────────────────────────────────────────┐
+│ Memory Tracker Summary                                          │
+├──────────────────────────────┬──────────────┬────────────────────┤
+│ Type                         │   Count      │   Memory           │
+├──────────────────────────────┼──────────────┼────────────────────┤
+│ Film.pixels                  │            1 │            24.0 MB │
+│ Film.weights                 │            1 │             4.0 MB │
+│ BVH.nodes                    │            1 │              600 B │
+├──────────────────────────────┼──────────────┼────────────────────┤
+│ TOTAL                        │            3 │            28.0 MB │
+└──────────────────────────────┴──────────────┴────────────────────┘
+Render Progress: 41.9%
+Render Progress: 42.0%
+Render Progress: 42.1%
+Render Progress: 42.2%
+Render Progress: 42.3%
+Render Progress: 42.4%
+Render Progress: 42.5%
+Render Progress: 42.6%
+Render Progress: 42.7%
+Render Progress: 42.8%
+Render Progress: 42.9%
+Render Progress: 43.0%
+Render Progress: 43.1%
+Render Progress: 43.2%
+Render Progress: 43.3%
+Render Progress: 43.4%
+Render Progress: 43.5%
+Render Progress: 43.6%
+Render Progress: 43.7%
+Render Progress: 43.8%
+Render Progress: 43.8%
+Render Progress: 43.9%
+Render Progress: 44.0%
+Render Progress: 44.1%
+Render Progress: 44.2%
+Render Progress: 44.3%
+Render Progress: 44.4%
+Render Progress: 44.5%
+Render Progress: 44.6%
+Render Progress: 44.7%
+Render Progress: 44.8%
+Render Progress: 44.9%
+Render Progress: 45.0%
+Render Progress: 45.1%
+Render Progress: 45.2%
+Render Progress: 45.3%
+Render Progress: 45.4%
+Render Progress: 45.5%
+Render Progress: 45.6%
+Render Progress: 45.7%
+┌─────────────────────────────────────────────────────────────────┐
+│ Memory Tracker Summary                                          │
+├──────────────────────────────┬──────────────┬────────────────────┤
+│ Type                         │   Count      │   Memory           │
+├──────────────────────────────┼──────────────┼────────────────────┤
+│ Film.pixels                  │            1 │            24.0 MB │
+│ Film.weights                 │            1 │             4.0 MB │
+│ BVH.nodes                    │            1 │              600 B │
+├──────────────────────────────┼──────────────┼────────────────────┤
+│ TOTAL                        │            3 │            28.0 MB │
+└──────────────────────────────┴──────────────┴────────────────────┘
+Render Progress: 45.8%
+Render Progress: 45.9%
+Render Progress: 46.0%
+Render Progress: 46.1%
+Render Progress: 46.2%
+Render Progress: 46.3%
+Render Progress: 46.4%
+Render Progress: 46.5%
+Render Progress: 46.6%
+Render Progress: 46.7%
+Render Progress: 46.8%
+Render Progress: 46.9%
+Render Progress: 47.0%
+Render Progress: 47.1%
+Render Progress: 47.2%
+Render Progress: 47.3%
+Render Progress: 47.4%
+Render Progress: 47.5%
+Render Progress: 47.6%
+Render Progress: 47.7%
+Render Progress: 47.8%
+Render Progress: 47.9%
+Render Progress: 47.9%
+Render Progress: 48.0%
+Render Progress: 48.1%
+Render Progress: 48.2%
+Render Progress: 48.3%
+Render Progress: 48.4%
+Render Progress: 48.5%
+Render Progress: 48.6%
+Render Progress: 48.7%
+Render Progress: 48.8%
+Render Progress: 48.9%
+Render Progress: 49.0%
+Render Progress: 49.1%
+Render Progress: 49.2%
+Render Progress: 49.3%
+Render Progress: 49.4%
+Render Progress: 49.5%
+Render Progress: 49.6%
+Render Progress: 49.7%
+Render Progress: 49.8%
+Render Progress: 49.9%
+Render Progress: 50.0%
+Render Progress: 50.1%
+Render Progress: 50.2%
+┌─────────────────────────────────────────────────────────────────┐
+│ Memory Tracker Summary                                          │
+├──────────────────────────────┬──────────────┬────────────────────┤
+│ Type                         │   Count      │   Memory           │
+├──────────────────────────────┼──────────────┼────────────────────┤
+│ Film.pixels                  │            1 │            24.0 MB │
+│ Film.weights                 │            1 │             4.0 MB │
+│ BVH.nodes                    │            1 │              600 B │
+├──────────────────────────────┼──────────────┼────────────────────┤
+│ TOTAL                        │            3 │            28.0 MB │
+└──────────────────────────────┴──────────────┴────────────────────┘
+Render Progress: 50.3%
+Render Progress: 50.4%
+Render Progress: 50.5%
+Render Progress: 50.6%
+Render Progress: 50.7%
+Render Progress: 50.8%
+Render Progress: 50.9%
+Render Progress: 51.0%
+Render Progress: 51.1%
+Render Progress: 51.2%
+Render Progress: 51.3%
+Render Progress: 51.4%
+Render Progress: 51.5%
+Render Progress: 51.6%
+Render Progress: 51.7%
+Render Progress: 51.8%
+Render Progress: 51.9%
+Render Progress: 52.0%
+Render Progress: 52.1%
+Render Progress: 52.1%
+Render Progress: 52.2%
+Render Progress: 52.3%
+Render Progress: 52.4%
+Render Progress: 52.5%
+Render Progress: 52.6%
+Render Progress: 52.7%
+Render Progress: 52.8%
+Render Progress: 52.9%
+Render Progress: 53.0%
+Render Progress: 53.1%
+Render Progress: 53.2%
+Render Progress: 53.3%
+Render Progress: 53.4%
+Render Progress: 53.5%
+Render Progress: 53.6%
+Render Progress: 53.7%
+Render Progress: 53.8%
+Render Progress: 53.9%
+Render Progress: 54.0%
+Render Progress: 54.1%
+Render Progress: 54.2%
+Render Progress: 54.3%
+Render Progress: 54.4%
+Render Progress: 54.5%
+Render Progress: 54.6%
+Render Progress: 54.7%
+Render Progress: 54.8%
+Render Progress: 54.9%
+┌─────────────────────────────────────────────────────────────────┐
+│ Memory Tracker Summary                                          │
+├──────────────────────────────┬──────────────┬────────────────────┤
+│ Type                         │   Count      │   Memory           │
+├──────────────────────────────┼──────────────┼────────────────────┤
+│ Film.pixels                  │            1 │            24.0 MB │
+│ Film.weights                 │            1 │             4.0 MB │
+│ BVH.nodes                    │            1 │              600 B │
+├──────────────────────────────┼──────────────┼────────────────────┤
+│ TOTAL                        │            3 │            28.0 MB │
+└──────────────────────────────┴──────────────┴────────────────────┘
+Render Progress: 55.0%
+Render Progress: 55.1%
+Render Progress: 55.2%
+Render Progress: 55.3%
+Render Progress: 55.4%
+Render Progress: 55.5%
+Render Progress: 55.6%
+Render Progress: 55.7%
+Render Progress: 55.8%
+Render Progress: 55.9%
+Render Progress: 56.0%
+Render Progress: 56.1%
+Render Progress: 56.2%
+Render Progress: 56.2%
+Render Progress: 56.3%
+Render Progress: 56.4%
+Render Progress: 56.5%
+Render Progress: 56.6%
+Render Progress: 56.7%
+Render Progress: 56.8%
+Render Progress: 56.9%
+Render Progress: 57.0%
+Render Progress: 57.1%
+Render Progress: 57.2%
+Render Progress: 57.3%
+Render Progress: 57.4%
+Render Progress: 57.5%
+Render Progress: 57.6%
+Render Progress: 57.7%
+Render Progress: 57.8%
+Render Progress: 57.9%
+Render Progress: 58.0%
+Render Progress: 58.1%
+Render Progress: 58.2%
+Render Progress: 58.3%
+Render Progress: 58.4%
+Render Progress: 58.5%
+Render Progress: 58.6%
+Render Progress: 58.7%
+Render Progress: 58.8%
+Render Progress: 58.9%
+Render Progress: 59.0%
+Render Progress: 59.1%

@@ -46,14 +46,15 @@ typedef struct {
   simd_float4x4 rasterToCamera;
   float lensRadius;
   float focalDistance;
-  int type; // 0 = Perspective, 1 = Orthographic, 2 = Spherical, 3 = Realistic
+  int type; // 0 = Perspective, 1 = Orthographic, 2 = Spherical equirect, 3 = Spherical equal-area
   int pad0;
   simd_uint2 fullResolution;
   simd_uint2 rasterOffset;
   unsigned int rngSeed;
-  unsigned int renderOptions; // bit 0: disable pixel jitter, bit 1: disable wavelength jitter, bit 2: regularize BSDFs, bits 3-4: light sampler mode
-  unsigned int pad1;
-  unsigned int pad2;
+  unsigned int renderOptions; // bit 0: disable pixel jitter, bit 1: disable wavelength jitter, bit 2: regularize BSDFs, bits 3-4: light sampler mode, bit 5: independent sampler
+  unsigned int filterType; // 0 box, 1 triangle, 2 Gaussian, 3 Mitchell, 4 Lanczos-Sinc
+  float filterIntegral;
+  simd_float4 filterParams; // x/y radius; z/w filter-specific parameters
 } GPU_Camera;
 
 typedef struct {
@@ -88,7 +89,7 @@ typedef struct {
   simd_float3 portalNormal;
   float portalArea;
   int hasPortal;
-  int portalPad;
+  int portalPad; // RGB color space table: 0=sRGB/D65, 1=ACES2065-1/D60
 } GPU_Light;
 
 typedef struct {

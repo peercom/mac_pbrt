@@ -18,7 +18,9 @@ private struct SPPMSceneLaunch {
 public class SPPMIntegrator: Integrator {
     private static let rgb2specScaleCount = 64
     private static let rgb2specCoeffCount = 3 * 64 * 64 * 64 * 3
-    private static let sensorParamBase = rgb2specScaleCount + rgb2specCoeffCount
+    private static let rgb2specTableStride = rgb2specScaleCount + rgb2specCoeffCount
+    private static let rgb2specTableCount = 2
+    private static let sensorParamBase = rgb2specTableStride * rgb2specTableCount
     private static let sensorModeOffset = 10
     private static let sensorLambdaMinOffset = 11
     private static let sensorLambdaMaxOffset = 12
@@ -244,6 +246,7 @@ public class SPPMIntegrator: Integrator {
             return
         }
         let majorantBuf = wavefront.majorantGridBuffer ?? context.device.makeBuffer(length: MemoryLayout<Float>.stride, options: .storageModeShared)!
+        let spectralMediumBuf = wavefront.spectralConductorBuffer ?? context.device.makeBuffer(length: MemoryLayout<Float>.stride, options: .storageModeShared)!
         let dummyDensityTex = wavefront.dummyDensityTexture3D ?? {
             let desc = MTLTextureDescriptor()
             desc.textureType = .type3D
@@ -274,6 +277,7 @@ public class SPPMIntegrator: Integrator {
             | (scene.renderOptions.disableWavelengthJitter ? 2 : 0)
             | (scene.renderOptions.regularizePathBSDFs ? 4 : 0)
             | (Self.lightSamplerModeBits(scene.renderOptions.lightSamplerStrategy) << 3)
+            | ((sppmSampler is IndependentSampler) ? 32 : 0)
         var sceneLaunch = SPPMSceneLaunch(bounds: simd_float4(sceneCenter.x, sceneCenter.y, sceneCenter.z, sceneRadius),
                                           rngSeed: rngSeed,
                                           renderOptions: renderOptionBits)
@@ -365,6 +369,7 @@ public class SPPMIntegrator: Integrator {
         // Camera setup
         let rasterOffset = simd_uint2(UInt32(max(0, film.sampleBoundsMin.x)),
                                       UInt32(max(0, film.sampleBoundsMin.y)))
+        let filmFilterMetadata = makeGPUFilmFilterMetadata(scene.pixelFilter)
         var gpuCamera: GPU_Camera
         if let pc = camera as? PerspectiveCamera {
             gpuCamera = GPU_Camera(cameraToWorld: pc.cameraToWorld.m.toSIMD4x4(),
@@ -399,6 +404,18 @@ public class SPPMIntegrator: Integrator {
                                     rasterOffset: rasterOffset,
                                     rngSeed: rngSeed,
                                     renderOptions: renderOptionBits)
+        } else if let rc = camera as? RealisticCamera {
+            let pc = rc.perspectiveApproximation(screenWindow: Self.defaultScreenWindow(for: rc.fullResolution))
+            gpuCamera = GPU_Camera(cameraToWorld: pc.cameraToWorld.m.toSIMD4x4(),
+                                    rasterToCamera: pc.rasterToCamera.m.toSIMD4x4(),
+                                    lensRadius: pc.lensRadius,
+                                    focalDistance: pc.focalDistance,
+                                    type: 0,
+                                    fullResolution: simd_uint2(UInt32(max(1, pc.fullResolution.x)),
+                                                               UInt32(max(1, pc.fullResolution.y))),
+                                    rasterOffset: rasterOffset,
+                                    rngSeed: rngSeed,
+                                    renderOptions: renderOptionBits)
         } else {
             gpuCamera = GPU_Camera(cameraToWorld: matrix_identity_float4x4,
                                     rasterToCamera: matrix_identity_float4x4,
@@ -410,6 +427,9 @@ public class SPPMIntegrator: Integrator {
                                     rngSeed: rngSeed,
                                     renderOptions: renderOptionBits)
         }
+        gpuCamera.filterType = filmFilterMetadata.type
+        gpuCamera.filterIntegral = filmFilterMetadata.integral
+        gpuCamera.filterParams = filmFilterMetadata.params
 
         var initialRadiusVal = initialRadius
         var alphaVal = alpha
@@ -568,6 +588,7 @@ public class SPPMIntegrator: Integrator {
                     enc.setBuffer(envMapCondCDF, offset: 0, index: 27)
                     enc.setBytes(&gpuCamera, length: MemoryLayout<GPU_Camera>.stride, index: 28)
                     enc.setBytes(&resValue, length: MemoryLayout<simd_uint2>.stride, index: 29)
+                    enc.setBuffer(spectralMediumBuf, offset: 0, index: 30)
 
                     if !textureArray.isEmpty {
                         enc.setTextures(textureArray, range: 0..<min(textureArray.count, 119))
@@ -834,5 +855,14 @@ public class SPPMIntegrator: Integrator {
         }
 
         print("[SPPM] Render complete.")
+    }
+
+    private static func defaultScreenWindow(for resolution: (x: Int, y: Int)) -> Bounds3f {
+        let aspect = Float(max(1, resolution.x)) / Float(max(1, resolution.y))
+        if aspect > 1.0 {
+            return Bounds3f(Point3f(-aspect, -1, 0), Point3f(aspect, 1, 0))
+        }
+        let invAspect = 1.0 / max(1e-6, aspect)
+        return Bounds3f(Point3f(-1, -invAspect, 0), Point3f(1, invAspect, 0))
     }
 }

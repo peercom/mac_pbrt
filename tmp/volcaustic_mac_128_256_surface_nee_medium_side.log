@@ -1,0 +1,642 @@
+[MemoryTracker] Started — dumping every 10s
+Starting Headless CLI Render for: /Users/holgervonameln/Projects/mac_pbrt/tmp/volcaustic-128-256spp.pbrt
+Output Path: tmp/volcaustic-mac-128-256spp-surface-nee-medium-side.exr
+Import Debug: false
+Configured Integrator 'bdpt' with max depth 7.
+Configured IndependentSampler with 256 samples per pixel.
+Configured TriangleFilter with radius [1.0, 1.0]
+Registered Medium: 'gas' of type 'homogeneous'
+[MakeNamedMaterial] 'LeftWall' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'RightWall' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'Floor' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'Ceiling' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'BackWall' type='diffuse'
+makeMaterial called for type: 'diffuse'
+[MakeNamedMaterial] 'FrontWall' type='interface'
+[MakeNamedMaterial] 'Sphere' type='dielectric'
+makeMaterial called for type: 'dielectric'
+[MakeNamedMaterial] 'Light' type='diffuse'
+makeMaterial called for type: 'diffuse'
+Set MediumInterface: inside 'gas', outside ''
+Set MediumInterface: inside '', outside 'gas'
+Set MediumInterface: inside '', outside 'gas'
+[Parser] cameraType is: 'perspective'
+Material dedup: 7 → 5 unique
+[WFI init] sensorSettings: name=cie1931, iso=100.0, wb=0.0
+[Memory Tracker] + ALLOCATED: WavefrontIntegrator
+[SENSOR DEBUG] imagingRatio=1.0, whiteBalance=0.0
+[SENSOR DEBUG] sourceWhite=none, outputWhite=SIMD2<Float>(0.3127, 0.329)
+[SENSOR DEBUG] baseRGBFromXYZ=simd_float3x3([[3.2409701, -0.96924376, 0.055630025], [-1.5373833, 1.8759676, -0.20397687], [-0.49861085, 0.041555084, 1.0569715]])
+[SENSOR DEBUG] outputMatrixRGBFromXYZ=simd_float3x3([[3.2409701, -0.96924376, 0.055630025], [-1.5373833, 1.8759676, -0.20397687], [-0.49861085, 0.041555084, 1.0569715]])
+[SENSOR DEBUG] outputMatrix (row-major)=[3.2409701, -1.5373833, -0.49861085, -0.96924376, 1.8759676, 0.041555084, 0.055630025, -0.20397687, 1.0569715]
+Using GPU BDPT Integrator
+Building Acceleration Structures & Tracing Rays...
+[GPU BDPT] Rendering requested bdpt on the Metal bidirectional path.
+[SPPM] Building geometry via WavefrontIntegrator...
+[Memory Tracker] - DEALLOCATED: WavefrontIntegrator
+[Memory Tracker] + ALLOCATED: WavefrontIntegrator
+[Texture] Optimization: max size=1024px
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+[TextureCache] Baked procedural color texture 256x256 as rgba32Float linear (1024 KB)
+
+[Memory Tracker] Primitive Collection Complete.
+[Memory Tracker] Vertices: 1117 (0.01 MB)
+[Memory Tracker] Normals : 1117 (0.01 MB)
+[Memory Tracker] Indices : 6186 (0.02 MB)
+[Memory Tracker] UVs     : 1117 (0.01 MB)
+[Memory Tracker] Instances: 8
+[Memory] Cleared MIPMap CPU cache (0 entries)
+[Memory Tracker] Allocating Metal Geometry Buffers...
+[Memory] Freed CPU vertices (0.0 MB), normals (0.0 MB), indices (0.0 MB), and UVs (0.0 MB)
+[Memory Tracker] Captured top-level instance acceleration structure and buffer
+[Memory Tracker] + ALLOCATED: IASDescriptorBuffer
+[WavefrontIntegrator] Built Stochastic LightBVH with 5 nodes tracking 3 total emitters.
+[WavefrontIntegrator] Scene resources built; skipped wavefront sample pass.
+[SPPM] Geometry built.
+[SPPM] Initial radius: 1.0
+[SPPM] Alpha: 1.0
+[SPPM] Seed: 0
+[SPPM] Photons/iteration: 65536
+[SPPM] Iterations: 256
+[SPPM] Resolution: 128x128 (16384 pixels)
+[SPPM] Starting render loop...
+[SPPM] Iter 1: direct=SIMD3<Float>(0.50160396, 0.44580573, 0.16763876) photon=SIMD3<Float>(0.0, 0.0, 0.0) avgM=0.0 avgR=0.0 maxR=0.0 valid=0/0
+Render Progress: 0.4%
+[SPPM] Iteration 1/256 complete. BDPT photon-density pass disabled
+Render Progress: 0.8%
+[SPPM] Iteration 2/256 complete. BDPT photon-density pass disabled
+Render Progress: 1.2%
+[SPPM] Iteration 3/256 complete. BDPT photon-density pass disabled
+Render Progress: 1.6%
+[SPPM] Iteration 4/256 complete. BDPT photon-density pass disabled
+Render Progress: 2.0%
+[SPPM] Iteration 5/256 complete. BDPT photon-density pass disabled
+Render Progress: 2.3%
+[SPPM] Iteration 6/256 complete. BDPT photon-density pass disabled
+Render Progress: 2.7%
+[SPPM] Iteration 7/256 complete. BDPT photon-density pass disabled
+Render Progress: 3.1%
+[SPPM] Iteration 8/256 complete. BDPT photon-density pass disabled
+Render Progress: 3.5%
+[SPPM] Iteration 9/256 complete. BDPT photon-density pass disabled
+Render Progress: 3.9%
+[SPPM] Iteration 10/256 complete. BDPT photon-density pass disabled
+Render Progress: 4.3%
+[SPPM] Iteration 11/256 complete. BDPT photon-density pass disabled
+Render Progress: 4.7%
+[SPPM] Iteration 12/256 complete. BDPT photon-density pass disabled
+Render Progress: 5.1%
+[SPPM] Iteration 13/256 complete. BDPT photon-density pass disabled
+Render Progress: 5.5%
+[SPPM] Iteration 14/256 complete. BDPT photon-density pass disabled
+Render Progress: 5.9%
+[SPPM] Iteration 15/256 complete. BDPT photon-density pass disabled
+Render Progress: 6.2%
+[SPPM] Iteration 16/256 complete. BDPT photon-density pass disabled
+Render Progress: 6.6%
+[SPPM] Iteration 17/256 complete. BDPT photon-density pass disabled
+Render Progress: 7.0%
+[SPPM] Iteration 18/256 complete. BDPT photon-density pass disabled
+Render Progress: 7.4%
+[SPPM] Iteration 19/256 complete. BDPT photon-density pass disabled
+Render Progress: 7.8%
+[SPPM] Iteration 20/256 complete. BDPT photon-density pass disabled
+Render Progress: 8.2%
+[SPPM] Iteration 21/256 complete. BDPT photon-density pass disabled
+Render Progress: 8.6%
+[SPPM] Iteration 22/256 complete. BDPT photon-density pass disabled
+Render Progress: 9.0%
+[SPPM] Iteration 23/256 complete. BDPT photon-density pass disabled
+Render Progress: 9.4%
+[SPPM] Iteration 24/256 complete. BDPT photon-density pass disabled
+Render Progress: 9.8%
+[SPPM] Iteration 25/256 complete. BDPT photon-density pass disabled
+Render Progress: 10.2%
+[SPPM] Iteration 26/256 complete. BDPT photon-density pass disabled
+Render Progress: 10.5%
+[SPPM] Iteration 27/256 complete. BDPT photon-density pass disabled
+Render Progress: 10.9%
+[SPPM] Iteration 28/256 complete. BDPT photon-density pass disabled
+Render Progress: 11.3%
+[SPPM] Iteration 29/256 complete. BDPT photon-density pass disabled
+Render Progress: 11.7%
+[SPPM] Iteration 30/256 complete. BDPT photon-density pass disabled
+Render Progress: 12.1%
+[SPPM] Iteration 31/256 complete. BDPT photon-density pass disabled
+Render Progress: 12.5%
+[SPPM] Iteration 32/256 complete. BDPT photon-density pass disabled
+Render Progress: 12.9%
+[SPPM] Iteration 33/256 complete. BDPT photon-density pass disabled
+Render Progress: 13.3%
+[SPPM] Iteration 34/256 complete. BDPT photon-density pass disabled
+Render Progress: 13.7%
+[SPPM] Iteration 35/256 complete. BDPT photon-density pass disabled
+Render Progress: 14.1%
+[SPPM] Iteration 36/256 complete. BDPT photon-density pass disabled
+Render Progress: 14.5%
+[SPPM] Iteration 37/256 complete. BDPT photon-density pass disabled
+Render Progress: 14.8%
+[SPPM] Iteration 38/256 complete. BDPT photon-density pass disabled
+Render Progress: 15.2%
+[SPPM] Iteration 39/256 complete. BDPT photon-density pass disabled
+Render Progress: 15.6%
+[SPPM] Iteration 40/256 complete. BDPT photon-density pass disabled
+┌─────────────────────────────────────────────────────────────────┐
+│ Memory Tracker Summary                                          │
+├──────────────────────────────┬──────────────┬────────────────────┤
+│ Type                         │   Count      │   Memory           │
+├──────────────────────────────┼──────────────┼────────────────────┤
+│ SPPM.visiblePoints           │            1 │            24.0 MB │
+│ MTLTexture.procedural        │            5 │             5.0 MB │
+│ Film.pixels                  │            2 │           768.0 KB │
+│ Film.weights                 │            2 │           128.0 KB │
+│ MTLBuffer.indices            │            1 │            24.2 KB │
+│ MTLBuffer.vertices           │            1 │            13.1 KB │
+│ MTLBuffer.normals            │            1 │            13.1 KB │
+│ MTLBuffer.uvs                │            1 │             8.7 KB │
+│ MTLBuffer.materials          │            1 │             1.8 KB │
+│ MTLBuffer.instances          │            1 │             1.2 KB │
+│ BVH.nodes                    │            1 │              600 B │
+│ MTLBuffer.lightBVH           │            1 │              332 B │
+│ MTLBuffer.lights             │            1 │              256 B │
+│ MTLBuffer.media              │            1 │              240 B │
+│ MTLBuffer.emissiveTris       │            1 │              224 B │
+│ SPPM.listNodePool            │            1 │                8 B │
+│ MTLBuffer.majorantGrid       │            1 │                4 B │
+│ SPPM.hashGrid                │            1 │                4 B │
+├──────────────────────────────┼──────────────┼────────────────────┤
+│ TOTAL                        │           24 │            29.9 MB │
+└──────────────────────────────┴──────────────┴────────────────────┘
+Render Progress: 16.0%
+[SPPM] Iteration 41/256 complete. BDPT photon-density pass disabled
+Render Progress: 16.4%
+[SPPM] Iteration 42/256 complete. BDPT photon-density pass disabled
+Render Progress: 16.8%
+[SPPM] Iteration 43/256 complete. BDPT photon-density pass disabled
+Render Progress: 17.2%
+[SPPM] Iteration 44/256 complete. BDPT photon-density pass disabled
+Render Progress: 17.6%
+[SPPM] Iteration 45/256 complete. BDPT photon-density pass disabled
+Render Progress: 18.0%
+[SPPM] Iteration 46/256 complete. BDPT photon-density pass disabled
+Render Progress: 18.4%
+[SPPM] Iteration 47/256 complete. BDPT photon-density pass disabled
+Render Progress: 18.8%
+[SPPM] Iteration 48/256 complete. BDPT photon-density pass disabled
+Render Progress: 19.1%
+[SPPM] Iteration 49/256 complete. BDPT photon-density pass disabled
+Render Progress: 19.5%
+[SPPM] Iteration 50/256 complete. BDPT photon-density pass disabled
+Render Progress: 19.9%
+[SPPM] Iteration 51/256 complete. BDPT photon-density pass disabled
+Render Progress: 20.3%
+[SPPM] Iteration 52/256 complete. BDPT photon-density pass disabled
+Render Progress: 20.7%
+[SPPM] Iteration 53/256 complete. BDPT photon-density pass disabled
+Render Progress: 21.1%
+[SPPM] Iteration 54/256 complete. BDPT photon-density pass disabled
+Render Progress: 21.5%
+[SPPM] Iteration 55/256 complete. BDPT photon-density pass disabled
+Render Progress: 21.9%
+[SPPM] Iteration 56/256 complete. BDPT photon-density pass disabled
+Render Progress: 22.3%
+[SPPM] Iteration 57/256 complete. BDPT photon-density pass disabled
+Render Progress: 22.7%
+[SPPM] Iteration 58/256 complete. BDPT photon-density pass disabled
+Render Progress: 23.0%
+[SPPM] Iteration 59/256 complete. BDPT photon-density pass disabled
+Render Progress: 23.4%
+[SPPM] Iteration 60/256 complete. BDPT photon-density pass disabled
+Render Progress: 23.8%
+[SPPM] Iteration 61/256 complete. BDPT photon-density pass disabled
+Render Progress: 24.2%
+[SPPM] Iteration 62/256 complete. BDPT photon-density pass disabled
+Render Progress: 24.6%
+[SPPM] Iteration 63/256 complete. BDPT photon-density pass disabled
+[SPPM] Iter 64: direct=SIMD3<Float>(0.6077681, 0.42641345, 0.14612535) photon=SIMD3<Float>(0.0, 0.0, 0.0) avgM=0.0 avgR=0.0 maxR=0.0 valid=0/0
+Render Progress: 25.0%
+[SPPM] Iteration 64/256 complete. BDPT photon-density pass disabled
+Render Progress: 25.4%
+[SPPM] Iteration 65/256 complete. BDPT photon-density pass disabled
+Render Progress: 25.8%
+[SPPM] Iteration 66/256 complete. BDPT photon-density pass disabled
+Render Progress: 26.2%
+[SPPM] Iteration 67/256 complete. BDPT photon-density pass disabled
+Render Progress: 26.6%
+[SPPM] Iteration 68/256 complete. BDPT photon-density pass disabled
+Render Progress: 27.0%
+[SPPM] Iteration 69/256 complete. BDPT photon-density pass disabled
+Render Progress: 27.3%
+[SPPM] Iteration 70/256 complete. BDPT photon-density pass disabled
+Render Progress: 27.7%
+[SPPM] Iteration 71/256 complete. BDPT photon-density pass disabled
+Render Progress: 28.1%
+[SPPM] Iteration 72/256 complete. BDPT photon-density pass disabled
+Render Progress: 28.5%
+[SPPM] Iteration 73/256 complete. BDPT photon-density pass disabled
+Render Progress: 28.9%
+[SPPM] Iteration 74/256 complete. BDPT photon-density pass disabled
+Render Progress: 29.3%
+[SPPM] Iteration 75/256 complete. BDPT photon-density pass disabled
+Render Progress: 29.7%
+[SPPM] Iteration 76/256 complete. BDPT photon-density pass disabled
+Render Progress: 30.1%
+[SPPM] Iteration 77/256 complete. BDPT photon-density pass disabled
+Render Progress: 30.5%
+[SPPM] Iteration 78/256 complete. BDPT photon-density pass disabled
+Render Progress: 30.9%
+[SPPM] Iteration 79/256 complete. BDPT photon-density pass disabled
+Render Progress: 31.2%
+[SPPM] Iteration 80/256 complete. BDPT photon-density pass disabled
+Render Progress: 31.6%
+[SPPM] Iteration 81/256 complete. BDPT photon-density pass disabled
+Render Progress: 32.0%
+[SPPM] Iteration 82/256 complete. BDPT photon-density pass disabled
+Render Progress: 32.4%
+[SPPM] Iteration 83/256 complete. BDPT photon-density pass disabled
+Render Progress: 32.8%
+[SPPM] Iteration 84/256 complete. BDPT photon-density pass disabled
+Render Progress: 33.2%
+[SPPM] Iteration 85/256 complete. BDPT photon-density pass disabled
+Render Progress: 33.6%
+[SPPM] Iteration 86/256 complete. BDPT photon-density pass disabled
+Render Progress: 34.0%
+[SPPM] Iteration 87/256 complete. BDPT photon-density pass disabled
+Render Progress: 34.4%
+[SPPM] Iteration 88/256 complete. BDPT photon-density pass disabled
+Render Progress: 34.8%
+[SPPM] Iteration 89/256 complete. BDPT photon-density pass disabled
+Render Progress: 35.2%
+[SPPM] Iteration 90/256 complete. BDPT photon-density pass disabled
+Render Progress: 35.5%
+[SPPM] Iteration 91/256 complete. BDPT photon-density pass disabled
+Render Progress: 35.9%
+[SPPM] Iteration 92/256 complete. BDPT photon-density pass disabled
+Render Progress: 36.3%
+[SPPM] Iteration 93/256 complete. BDPT photon-density pass disabled
+Render Progress: 36.7%
+[SPPM] Iteration 94/256 complete. BDPT photon-density pass disabled
+Render Progress: 37.1%
+[SPPM] Iteration 95/256 complete. BDPT photon-density pass disabled
+Render Progress: 37.5%
+[SPPM] Iteration 96/256 complete. BDPT photon-density pass disabled
+Render Progress: 37.9%
+[SPPM] Iteration 97/256 complete. BDPT photon-density pass disabled
+Render Progress: 38.3%
+[SPPM] Iteration 98/256 complete. BDPT photon-density pass disabled
+Render Progress: 38.7%
+[SPPM] Iteration 99/256 complete. BDPT photon-density pass disabled
+Render Progress: 39.1%
+[SPPM] Iteration 100/256 complete. BDPT photon-density pass disabled
+Render Progress: 39.5%
+[SPPM] Iteration 101/256 complete. BDPT photon-density pass disabled
+Render Progress: 39.8%
+[SPPM] Iteration 102/256 complete. BDPT photon-density pass disabled
+Render Progress: 40.2%
+[SPPM] Iteration 103/256 complete. BDPT photon-density pass disabled
+Render Progress: 40.6%
+[SPPM] Iteration 104/256 complete. BDPT photon-density pass disabled
+Render Progress: 41.0%
+[SPPM] Iteration 105/256 complete. BDPT photon-density pass disabled
+Render Progress: 41.4%
+[SPPM] Iteration 106/256 complete. BDPT photon-density pass disabled
+Render Progress: 41.8%
+[SPPM] Iteration 107/256 complete. BDPT photon-density pass disabled
+Render Progress: 42.2%
+[SPPM] Iteration 108/256 complete. BDPT photon-density pass disabled
+Render Progress: 42.6%
+[SPPM] Iteration 109/256 complete. BDPT photon-density pass disabled
+Render Progress: 43.0%
+[SPPM] Iteration 110/256 complete. BDPT photon-density pass disabled
+Render Progress: 43.4%
+[SPPM] Iteration 111/256 complete. BDPT photon-density pass disabled
+Render Progress: 43.8%
+[SPPM] Iteration 112/256 complete. BDPT photon-density pass disabled
+Render Progress: 44.1%
+[SPPM] Iteration 113/256 complete. BDPT photon-density pass disabled
+Render Progress: 44.5%
+[SPPM] Iteration 114/256 complete. BDPT photon-density pass disabled
+Render Progress: 44.9%
+[SPPM] Iteration 115/256 complete. BDPT photon-density pass disabled
+Render Progress: 45.3%
+[SPPM] Iteration 116/256 complete. BDPT photon-density pass disabled
+Render Progress: 45.7%
+[SPPM] Iteration 117/256 complete. BDPT photon-density pass disabled
+Render Progress: 46.1%
+[SPPM] Iteration 118/256 complete. BDPT photon-density pass disabled
+Render Progress: 46.5%
+[SPPM] Iteration 119/256 complete. BDPT photon-density pass disabled
+Render Progress: 46.9%
+[SPPM] Iteration 120/256 complete. BDPT photon-density pass disabled
+Render Progress: 47.3%
+[SPPM] Iteration 121/256 complete. BDPT photon-density pass disabled
+Render Progress: 47.7%
+[SPPM] Iteration 122/256 complete. BDPT photon-density pass disabled
+Render Progress: 48.0%
+[SPPM] Iteration 123/256 complete. BDPT photon-density pass disabled
+Render Progress: 48.4%
+[SPPM] Iteration 124/256 complete. BDPT photon-density pass disabled
+Render Progress: 48.8%
+[SPPM] Iteration 125/256 complete. BDPT photon-density pass disabled
+Render Progress: 49.2%
+[SPPM] Iteration 126/256 complete. BDPT photon-density pass disabled
+Render Progress: 49.6%
+[SPPM] Iteration 127/256 complete. BDPT photon-density pass disabled
+[SPPM] Iter 128: direct=SIMD3<Float>(0.6242947, 0.42318556, 0.14202511) photon=SIMD3<Float>(0.0, 0.0, 0.0) avgM=0.0 avgR=0.0 maxR=0.0 valid=0/0
+Render Progress: 50.0%
+[SPPM] Iteration 128/256 complete. BDPT photon-density pass disabled
+Render Progress: 50.4%
+[SPPM] Iteration 129/256 complete. BDPT photon-density pass disabled
+Render Progress: 50.8%
+[SPPM] Iteration 130/256 complete. BDPT photon-density pass disabled
+Render Progress: 51.2%
+[SPPM] Iteration 131/256 complete. BDPT photon-density pass disabled
+Render Progress: 51.6%
+[SPPM] Iteration 132/256 complete. BDPT photon-density pass disabled
+Render Progress: 52.0%
+[SPPM] Iteration 133/256 complete. BDPT photon-density pass disabled
+Render Progress: 52.3%
+[SPPM] Iteration 134/256 complete. BDPT photon-density pass disabled
+Render Progress: 52.7%
+[SPPM] Iteration 135/256 complete. BDPT photon-density pass disabled
+Render Progress: 53.1%
+[SPPM] Iteration 136/256 complete. BDPT photon-density pass disabled
+Render Progress: 53.5%
+[SPPM] Iteration 137/256 complete. BDPT photon-density pass disabled
+Render Progress: 53.9%
+[SPPM] Iteration 138/256 complete. BDPT photon-density pass disabled
+Render Progress: 54.3%
+[SPPM] Iteration 139/256 complete. BDPT photon-density pass disabled
+Render Progress: 54.7%
+[SPPM] Iteration 140/256 complete. BDPT photon-density pass disabled
+Render Progress: 55.1%
+[SPPM] Iteration 141/256 complete. BDPT photon-density pass disabled
+Render Progress: 55.5%
+[SPPM] Iteration 142/256 complete. BDPT photon-density pass disabled
+Render Progress: 55.9%
+[SPPM] Iteration 143/256 complete. BDPT photon-density pass disabled
+Render Progress: 56.2%
+[SPPM] Iteration 144/256 complete. BDPT photon-density pass disabled
+Render Progress: 56.6%
+[SPPM] Iteration 145/256 complete. BDPT photon-density pass disabled
+Render Progress: 57.0%
+[SPPM] Iteration 146/256 complete. BDPT photon-density pass disabled
+Render Progress: 57.4%
+[SPPM] Iteration 147/256 complete. BDPT photon-density pass disabled
+Render Progress: 57.8%
+[SPPM] Iteration 148/256 complete. BDPT photon-density pass disabled
+Render Progress: 58.2%
+[SPPM] Iteration 149/256 complete. BDPT photon-density pass disabled
+Render Progress: 58.6%
+[SPPM] Iteration 150/256 complete. BDPT photon-density pass disabled
+Render Progress: 59.0%
+[SPPM] Iteration 151/256 complete. BDPT photon-density pass disabled
+Render Progress: 59.4%
+[SPPM] Iteration 152/256 complete. BDPT photon-density pass disabled
+Render Progress: 59.8%
+[SPPM] Iteration 153/256 complete. BDPT photon-density pass disabled
+Render Progress: 60.2%
+[SPPM] Iteration 154/256 complete. BDPT photon-density pass disabled
+Render Progress: 60.5%
+[SPPM] Iteration 155/256 complete. BDPT photon-density pass disabled
+Render Progress: 60.9%
+[SPPM] Iteration 156/256 complete. BDPT photon-density pass disabled
+Render Progress: 61.3%
+[SPPM] Iteration 157/256 complete. BDPT photon-density pass disabled
+Render Progress: 61.7%
+[SPPM] Iteration 158/256 complete. BDPT photon-density pass disabled
+Render Progress: 62.1%
+[SPPM] Iteration 159/256 complete. BDPT photon-density pass disabled
+Render Progress: 62.5%
+[SPPM] Iteration 160/256 complete. BDPT photon-density pass disabled
+Render Progress: 62.9%
+[SPPM] Iteration 161/256 complete. BDPT photon-density pass disabled
+Render Progress: 63.3%
+[SPPM] Iteration 162/256 complete. BDPT photon-density pass disabled
+Render Progress: 63.7%
+[SPPM] Iteration 163/256 complete. BDPT photon-density pass disabled
+Render Progress: 64.1%
+[SPPM] Iteration 164/256 complete. BDPT photon-density pass disabled
+Render Progress: 64.5%
+[SPPM] Iteration 165/256 complete. BDPT photon-density pass disabled
+Render Progress: 64.8%
+[SPPM] Iteration 166/256 complete. BDPT photon-density pass disabled
+Render Progress: 65.2%
+[SPPM] Iteration 167/256 complete. BDPT photon-density pass disabled
+Render Progress: 65.6%
+[SPPM] Iteration 168/256 complete. BDPT photon-density pass disabled
+Render Progress: 66.0%
+[SPPM] Iteration 169/256 complete. BDPT photon-density pass disabled
+Render Progress: 66.4%
+[SPPM] Iteration 170/256 complete. BDPT photon-density pass disabled
+Render Progress: 66.8%
+[SPPM] Iteration 171/256 complete. BDPT photon-density pass disabled
+Render Progress: 67.2%
+[SPPM] Iteration 172/256 complete. BDPT photon-density pass disabled
+Render Progress: 67.6%
+[SPPM] Iteration 173/256 complete. BDPT photon-density pass disabled
+Render Progress: 68.0%
+[SPPM] Iteration 174/256 complete. BDPT photon-density pass disabled
+Render Progress: 68.4%
+[SPPM] Iteration 175/256 complete. BDPT photon-density pass disabled
+Render Progress: 68.8%
+[SPPM] Iteration 176/256 complete. BDPT photon-density pass disabled
+Render Progress: 69.1%
+[SPPM] Iteration 177/256 complete. BDPT photon-density pass disabled
+Render Progress: 69.5%
+[SPPM] Iteration 178/256 complete. BDPT photon-density pass disabled
+Render Progress: 69.9%
+[SPPM] Iteration 179/256 complete. BDPT photon-density pass disabled
+Render Progress: 70.3%
+[SPPM] Iteration 180/256 complete. BDPT photon-density pass disabled
+Render Progress: 70.7%
+[SPPM] Iteration 181/256 complete. BDPT photon-density pass disabled
+Render Progress: 71.1%
+[SPPM] Iteration 182/256 complete. BDPT photon-density pass disabled
+Render Progress: 71.5%
+[SPPM] Iteration 183/256 complete. BDPT photon-density pass disabled
+Render Progress: 71.9%
+[SPPM] Iteration 184/256 complete. BDPT photon-density pass disabled
+Render Progress: 72.3%
+[SPPM] Iteration 185/256 complete. BDPT photon-density pass disabled
+Render Progress: 72.7%
+[SPPM] Iteration 186/256 complete. BDPT photon-density pass disabled
+Render Progress: 73.0%
+[SPPM] Iteration 187/256 complete. BDPT photon-density pass disabled
+Render Progress: 73.4%
+[SPPM] Iteration 188/256 complete. BDPT photon-density pass disabled
+Render Progress: 73.8%
+[SPPM] Iteration 189/256 complete. BDPT photon-density pass disabled
+Render Progress: 74.2%
+[SPPM] Iteration 190/256 complete. BDPT photon-density pass disabled
+Render Progress: 74.6%
+[SPPM] Iteration 191/256 complete. BDPT photon-density pass disabled
+[SPPM] Iter 192: direct=SIMD3<Float>(0.6283138, 0.4226929, 0.13366199) photon=SIMD3<Float>(0.0, 0.0, 0.0) avgM=0.0 avgR=0.0 maxR=0.0 valid=0/0
+Render Progress: 75.0%
+[SPPM] Iteration 192/256 complete. BDPT photon-density pass disabled
+Render Progress: 75.4%
+[SPPM] Iteration 193/256 complete. BDPT photon-density pass disabled
+Render Progress: 75.8%
+[SPPM] Iteration 194/256 complete. BDPT photon-density pass disabled
+Render Progress: 76.2%
+[SPPM] Iteration 195/256 complete. BDPT photon-density pass disabled
+Render Progress: 76.6%
+[SPPM] Iteration 196/256 complete. BDPT photon-density pass disabled
+Render Progress: 77.0%
+[SPPM] Iteration 197/256 complete. BDPT photon-density pass disabled
+Render Progress: 77.3%
+[SPPM] Iteration 198/256 complete. BDPT photon-density pass disabled
+┌─────────────────────────────────────────────────────────────────┐
+│ Memory Tracker Summary                                          │
+├──────────────────────────────┬──────────────┬────────────────────┤
+│ Type                         │   Count      │   Memory           │
+├──────────────────────────────┼──────────────┼────────────────────┤
+│ SPPM.visiblePoints           │            1 │            24.0 MB │
+│ MTLTexture.procedural        │            5 │             5.0 MB │
+│ Film.pixels                  │            2 │           768.0 KB │
+│ Film.weights                 │            2 │           128.0 KB │
+│ MTLBuffer.indices            │            1 │            24.2 KB │
+│ MTLBuffer.vertices           │            1 │            13.1 KB │
+│ MTLBuffer.normals            │            1 │            13.1 KB │
+│ MTLBuffer.uvs                │            1 │             8.7 KB │
+│ MTLBuffer.materials          │            1 │             1.8 KB │
+│ MTLBuffer.instances          │            1 │             1.2 KB │
+│ BVH.nodes                    │            1 │              600 B │
+│ MTLBuffer.lightBVH           │            1 │              332 B │
+│ MTLBuffer.lights             │            1 │              256 B │
+│ MTLBuffer.media              │            1 │              240 B │
+│ MTLBuffer.emissiveTris       │            1 │              224 B │
+│ SPPM.listNodePool            │            1 │                8 B │
+│ MTLBuffer.majorantGrid       │            1 │                4 B │
+│ SPPM.hashGrid                │            1 │                4 B │
+├──────────────────────────────┼──────────────┼────────────────────┤
+│ TOTAL                        │           24 │            29.9 MB │
+└──────────────────────────────┴──────────────┴────────────────────┘
+Render Progress: 77.7%
+[SPPM] Iteration 199/256 complete. BDPT photon-density pass disabled
+Render Progress: 78.1%
+[SPPM] Iteration 200/256 complete. BDPT photon-density pass disabled
+Render Progress: 78.5%
+[SPPM] Iteration 201/256 complete. BDPT photon-density pass disabled
+Render Progress: 78.9%
+[SPPM] Iteration 202/256 complete. BDPT photon-density pass disabled
+Render Progress: 79.3%
+[SPPM] Iteration 203/256 complete. BDPT photon-density pass disabled
+Render Progress: 79.7%
+[SPPM] Iteration 204/256 complete. BDPT photon-density pass disabled
+Render Progress: 80.1%
+[SPPM] Iteration 205/256 complete. BDPT photon-density pass disabled
+Render Progress: 80.5%
+[SPPM] Iteration 206/256 complete. BDPT photon-density pass disabled
+Render Progress: 80.9%
+[SPPM] Iteration 207/256 complete. BDPT photon-density pass disabled
+Render Progress: 81.2%
+[SPPM] Iteration 208/256 complete. BDPT photon-density pass disabled
+Render Progress: 81.6%
+[SPPM] Iteration 209/256 complete. BDPT photon-density pass disabled
+Render Progress: 82.0%
+[SPPM] Iteration 210/256 complete. BDPT photon-density pass disabled
+Render Progress: 82.4%
+[SPPM] Iteration 211/256 complete. BDPT photon-density pass disabled
+Render Progress: 82.8%
+[SPPM] Iteration 212/256 complete. BDPT photon-density pass disabled
+Render Progress: 83.2%
+[SPPM] Iteration 213/256 complete. BDPT photon-density pass disabled
+Render Progress: 83.6%
+[SPPM] Iteration 214/256 complete. BDPT photon-density pass disabled
+Render Progress: 84.0%
+[SPPM] Iteration 215/256 complete. BDPT photon-density pass disabled
+Render Progress: 84.4%
+[SPPM] Iteration 216/256 complete. BDPT photon-density pass disabled
+Render Progress: 84.8%
+[SPPM] Iteration 217/256 complete. BDPT photon-density pass disabled
+Render Progress: 85.2%
+[SPPM] Iteration 218/256 complete. BDPT photon-density pass disabled
+Render Progress: 85.5%
+[SPPM] Iteration 219/256 complete. BDPT photon-density pass disabled
+Render Progress: 85.9%
+[SPPM] Iteration 220/256 complete. BDPT photon-density pass disabled
+Render Progress: 86.3%
+[SPPM] Iteration 221/256 complete. BDPT photon-density pass disabled
+Render Progress: 86.7%
+[SPPM] Iteration 222/256 complete. BDPT photon-density pass disabled
+Render Progress: 87.1%
+[SPPM] Iteration 223/256 complete. BDPT photon-density pass disabled
+Render Progress: 87.5%
+[SPPM] Iteration 224/256 complete. BDPT photon-density pass disabled
+Render Progress: 87.9%
+[SPPM] Iteration 225/256 complete. BDPT photon-density pass disabled
+Render Progress: 88.3%
+[SPPM] Iteration 226/256 complete. BDPT photon-density pass disabled
+Render Progress: 88.7%
+[SPPM] Iteration 227/256 complete. BDPT photon-density pass disabled
+Render Progress: 89.1%
+[SPPM] Iteration 228/256 complete. BDPT photon-density pass disabled
+Render Progress: 89.5%
+[SPPM] Iteration 229/256 complete. BDPT photon-density pass disabled
+Render Progress: 89.8%
+[SPPM] Iteration 230/256 complete. BDPT photon-density pass disabled
+Render Progress: 90.2%
+[SPPM] Iteration 231/256 complete. BDPT photon-density pass disabled
+Render Progress: 90.6%
+[SPPM] Iteration 232/256 complete. BDPT photon-density pass disabled
+Render Progress: 91.0%
+[SPPM] Iteration 233/256 complete. BDPT photon-density pass disabled
+Render Progress: 91.4%
+[SPPM] Iteration 234/256 complete. BDPT photon-density pass disabled
+Render Progress: 91.8%
+[SPPM] Iteration 235/256 complete. BDPT photon-density pass disabled
+Render Progress: 92.2%
+[SPPM] Iteration 236/256 complete. BDPT photon-density pass disabled
+Render Progress: 92.6%
+[SPPM] Iteration 237/256 complete. BDPT photon-density pass disabled
+Render Progress: 93.0%
+[SPPM] Iteration 238/256 complete. BDPT photon-density pass disabled
+Render Progress: 93.4%
+[SPPM] Iteration 239/256 complete. BDPT photon-density pass disabled
+Render Progress: 93.8%
+[SPPM] Iteration 240/256 complete. BDPT photon-density pass disabled
+Render Progress: 94.1%
+[SPPM] Iteration 241/256 complete. BDPT photon-density pass disabled
+Render Progress: 94.5%
+[SPPM] Iteration 242/256 complete. BDPT photon-density pass disabled
+Render Progress: 94.9%
+[SPPM] Iteration 243/256 complete. BDPT photon-density pass disabled
+Render Progress: 95.3%
+[SPPM] Iteration 244/256 complete. BDPT photon-density pass disabled
+Render Progress: 95.7%
+[SPPM] Iteration 245/256 complete. BDPT photon-density pass disabled
+Render Progress: 96.1%
+[SPPM] Iteration 246/256 complete. BDPT photon-density pass disabled
+Render Progress: 96.5%
+[SPPM] Iteration 247/256 complete. BDPT photon-density pass disabled
+Render Progress: 96.9%
+[SPPM] Iteration 248/256 complete. BDPT photon-density pass disabled
+Render Progress: 97.3%
+[SPPM] Iteration 249/256 complete. BDPT photon-density pass disabled
+Render Progress: 97.7%
+[SPPM] Iteration 250/256 complete. BDPT photon-density pass disabled
+Render Progress: 98.0%
+[SPPM] Iteration 251/256 complete. BDPT photon-density pass disabled
+Render Progress: 98.4%
+[SPPM] Iteration 252/256 complete. BDPT photon-density pass disabled
+Render Progress: 98.8%
+[SPPM] Iteration 253/256 complete. BDPT photon-density pass disabled
+Render Progress: 99.2%
+[SPPM] Iteration 254/256 complete. BDPT photon-density pass disabled
+Render Progress: 99.6%
+[SPPM] Iteration 255/256 complete. BDPT photon-density pass disabled
+[SPPM] Iter 256: direct=SIMD3<Float>(0.62185997, 0.42339742, 0.13047004) photon=SIMD3<Float>(0.0, 0.0, 0.0) avgM=0.0 avgR=0.0 maxR=0.0 valid=0/0
+Render Progress: 100.0%
+[SPPM] Iteration 256/256 complete. BDPT photon-density pass disabled
+[SPPM] Render complete.
+Finished Render. Output saved to tmp/volcaustic-mac-128-256spp-surface-nee-medium-side.exr
+[Memory Tracker] - DEALLOCATED: WavefrontIntegrator
+[Memory Tracker] - DEALLOCATED: IASDescriptorBuffer

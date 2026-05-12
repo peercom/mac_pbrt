@@ -1,0 +1,9 @@
+Integrator "function"
+    "string function" ["checkerboard"]
+    "string filename" ["tmp/function-smoke-mse.txt"]
+Sampler "independent" "integer pixelsamples" [4]
+Film "rgb" "integer xresolution" [16] "integer yresolution" [16] "string filename" ["function-smoke.png"]
+Camera "perspective" "float fov" [35]
+
+WorldBegin
+WorldEnd

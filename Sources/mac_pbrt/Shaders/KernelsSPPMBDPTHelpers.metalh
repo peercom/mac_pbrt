@@ -19,33 +19,81 @@ inline void atomicAddFilmPixelColor(device GPU_FilmPixel *pixels, uint index, fl
     atomicAddFloat(&words[2], rgb.z);
 }
 
-inline float bdpt_default_splat_filter(float2 d) {
-    constexpr float radius = 1.5f;
-    constexpr float alpha = 2.0f;
-    float expEdge = exp(-alpha * radius * radius);
-    float wx = max(0.0f, exp(-alpha * d.x * d.x) - expEdge);
-    float wy = max(0.0f, exp(-alpha * d.y * d.y) - expEdge);
-    return wx * wy;
+inline float bdpt_mitchell_1d(float x, float B, float C) {
+    float ax = abs(x);
+    if (ax < 1.0f) {
+        return ((12.0f - 9.0f * B - 6.0f * C) * ax * ax * ax +
+                (-18.0f + 12.0f * B + 6.0f * C) * ax * ax +
+                (6.0f - 2.0f * B)) / 6.0f;
+    }
+    if (ax < 2.0f) {
+        return ((-B - 6.0f * C) * ax * ax * ax +
+                (6.0f * B + 30.0f * C) * ax * ax +
+                (-12.0f * B - 48.0f * C) * ax +
+                (8.0f * B + 24.0f * C)) / 6.0f;
+    }
+    return 0.0f;
+}
+
+inline float bdpt_sinc(float x) {
+    float ax = abs(x);
+    if (ax < 1.0e-5f) return 1.0f;
+    float pix = 3.14159265358979323846f * ax;
+    return sin(pix) / pix;
+}
+
+inline float bdpt_splat_filter(float2 d, uint filterType, float4 params) {
+    float rx = max(params.x, 1.0e-6f);
+    float ry = max(params.y, 1.0e-6f);
+    if (abs(d.x) > rx || abs(d.y) > ry) return 0.0f;
+
+    if (filterType == 0u) {
+        return 1.0f;
+    }
+    if (filterType == 1u) {
+        return max(0.0f, rx - abs(d.x)) * max(0.0f, ry - abs(d.y));
+    }
+    if (filterType == 2u) {
+        float alpha = max(params.z, 1.0e-6f);
+        float gx = max(0.0f, exp(-alpha * d.x * d.x) - exp(-alpha * rx * rx));
+        float gy = max(0.0f, exp(-alpha * d.y * d.y) - exp(-alpha * ry * ry));
+        return gx * gy;
+    }
+    if (filterType == 3u) {
+        float B = params.z;
+        float C = params.w;
+        return bdpt_mitchell_1d(2.0f * d.x / rx, B, C) *
+               bdpt_mitchell_1d(2.0f * d.y / ry, B, C);
+    }
+    if (filterType == 4u) {
+        float tau = max(params.z, 1.0e-6f);
+        return bdpt_sinc(d.x) * bdpt_sinc(d.x / tau) *
+               bdpt_sinc(d.y) * bdpt_sinc(d.y / tau);
+    }
+    return 0.0f;
 }
 
 inline void atomicAddFilmPixelColorFiltered(device GPU_FilmPixel *pixels,
                                             uint width,
                                             uint height,
                                             float2 raster,
-                                            float3 rgb) {
-    constexpr float radius = 1.5f;
-    constexpr float gaussianFilterIntegral = 1.4657769f; // pbrt GaussianFilter radius=1.5 sigma=0.5
+                                            float3 rgb,
+                                            constant GPU_Camera &camera) {
+    float2 radius = max(camera.filterParams.xy, float2(1.0e-6f));
+    float filterIntegral = max(camera.filterIntegral, 1.0e-6f);
     float2 pDiscrete = raster + float2(0.5f);
-    int2 pMin = int2(floor(pDiscrete - float2(radius)));
-    int2 pMax = int2(floor(pDiscrete + float2(radius)));
+    int2 pMin = int2(floor(pDiscrete - radius));
+    int2 pMax = int2(floor(pDiscrete + radius));
     bool wrote = false;
 
     for (int y = pMin.y; y <= pMax.y; ++y) {
         if (y < 0 || y >= int(height)) continue;
         for (int x = pMin.x; x <= pMax.x; ++x) {
             if (x < 0 || x >= int(width)) continue;
-            float w = bdpt_default_splat_filter(raster - (float2(x, y) + 0.5f)) / gaussianFilterIntegral;
-            if (w > 0.0f) {
+            float w = bdpt_splat_filter(raster - (float2(x, y) + 0.5f),
+                                        camera.filterType,
+                                        camera.filterParams) / filterIntegral;
+            if (w != 0.0f) {
                 atomicAddFilmPixelColor(pixels, uint(y) * width + uint(x), rgb * w);
                 wrote = true;
             }
@@ -420,6 +468,7 @@ inline float3 sample_bsdf_for_photon(GPU_Material mat, float3 wo, float2 uv,
                                       device const float *measuredBRDFData,
                                       thread float4 &f_over_pdf, thread float &pdf,
                                       thread bool &isSpecular,
+                                      bool importanceTransport,
                                       thread RNG *rng,
                                       array<texture2d<float>, 119> textures) {
     float3 albedoRGB = sppm_material_albedo_rgb(mat, uv, textures);
@@ -558,7 +607,10 @@ inline float3 sample_bsdf_for_photon(GPU_Material mat, float3 wo, float2 uv,
                 }
                 wi = normalize(wi);
                 pdf = pt / sum;
-                f_over_pdf = ktSpectral * (T * sum / max(pt, 1e-8f)) / max(1e-8f, etaRefract * etaRefract);
+                f_over_pdf = ktSpectral * (T * sum / max(pt, 1e-8f));
+                if (!importanceTransport) {
+                    f_over_pdf /= max(1e-8f, etaRefract * etaRefract);
+                }
                 return wi;
             }
 
@@ -896,6 +948,7 @@ inline bool sppm_sample_grid_medium_event(
     float4 sigma_t_spectral,
     float4 lambda,
     device const float *rgb2specData,
+    device const float *spectralData,
     thread RNG *rng,
     thread float &scatterT,
     thread float4 &Tr_ratio_spectral,
@@ -909,26 +962,11 @@ inline bool sppm_sample_grid_medium_event(
     scatterSigmaS = float4(0.0f);
     scatterSigmaT = float4(0.0f);
 
-    float3 sigma_t_base = max(medium.sigma_a + medium.sigma_s, float3(0.0f));
-    float sigma_t_rgb_max = max(sigma_t_base.x, max(sigma_t_base.y, sigma_t_base.z));
-    float sigma_t_packet_max = spectrum_max_component(sigma_t_spectral);
-    float sigma_t_sample_maj = max(0.0f, sigma_t_spectral[0]);
-    float majorantSpectralScale = 0.0f;
-    float globalMajorant = 0.0f;
-    if (medium.type == 2) {
-        sigma_t_rgb_max = max(medium.maxDensity, 1e-8f);
-        sigma_t_packet_max = sigma_t_rgb_max;
-        majorantSpectralScale = 1.0f;
-        globalMajorant = medium.maxDensity;
-    } else {
-        majorantSpectralScale = (sigma_t_rgb_max > 1e-8f) ? (sigma_t_sample_maj / sigma_t_rgb_max) : 0.0f;
-        globalMajorant = medium.maxDensity * sigma_t_sample_maj;
-    }
-    if (max(sigma_t_sample_maj, sigma_t_packet_max) <= 1e-8f || sigma_t_rgb_max <= 1e-8f) {
-        return false;
-    }
-
-    if (globalMajorant <= 1e-8f) {
+    bool rgbGridMedium = (medium.type == 2);
+    float4 globalSigmaMajSpectral = rgbGridMedium ? float4(max(medium.maxDensity, 0.0f))
+                                                  : max(float4(0.0f), float4(medium.maxDensity) * sigma_t_spectral);
+    float globalMajorant = max(0.0f, globalSigmaMajSpectral[0]);
+    if (globalMajorant <= 1e-8f || !isfinite(globalMajorant)) {
         return false;
     }
 
@@ -996,38 +1034,45 @@ inline bool sppm_sample_grid_medium_event(
                 continue;
             }
 
-            float localMajorant = majorantGridData[majOffset4 + voxel.x + mRes.x * (voxel.y + mRes.y * voxel.z)] * majorantSpectralScale;
-            if (localMajorant > 1e-8f) {
+            float densityMajorant = majorantGridData[majOffset4 + voxel.x + mRes.x * (voxel.y + mRes.y * voxel.z)];
+            float4 sigmaMajSpectral = rgbGridMedium ? float4(max(densityMajorant, 0.0f))
+                                                     : max(float4(0.0f), float4(densityMajorant) * sigma_t_spectral);
+            float localMajorant = max(0.0f, sigmaMajSpectral[0]);
+            if (localMajorant > 1e-8f && isfinite(localMajorant)) {
                 float t = tSegStart;
+                float tMajStart = tSegStart;
                 while (true) {
                     t += -log(max(1e-8f, 1.0f - rand_float(rng))) / localMajorant;
                     if (t >= tSegEnd || t >= tMax) break;
+                    float dtMaj = max(0.0f, t - tMajStart);
+                    float4 TmajRatio = exp(-dtMaj * sigmaMajSpectral) /
+                                       max(exp(-dtMaj * localMajorant), 1e-30f);
 
                     float3 pWorld = origin + direction * t;
                     float3 uvw = (medium.worldToMedium * float4(pWorld, 1.0f)).xyz;
-                    float4 sigma_s_local_spectral;
-                    float4 sigma_t_local_spectral;
-                    if (medium.type == 2) {
-                        float4 sigma_a_local_spectral = sample_medium_sigma_a_spectral(medium, uvw, lambda, rgb2specData,
-                                                                                       mediumTextures);
-                        sigma_s_local_spectral = sample_medium_sigma_s_spectral(medium, uvw, lambda, rgb2specData,
-                                                                                mediumTextures);
-                        sigma_t_local_spectral = sigma_a_local_spectral + sigma_s_local_spectral;
-                    } else {
-                        float density = sample_grid_medium_density(medium, uvw, mediumTextures);
-                        sigma_t_local_spectral = sigma_t_spectral * density;
-                        sigma_s_local_spectral = sample_rgb_unbounded_spectrum_runtime(max(medium.sigma_s, float3(0.0f)), lambda, rgb2specData) * density;
-                    }
+                    float4 sigma_a_local_spectral = sample_medium_sigma_a_spectral(medium, uvw, lambda, rgb2specData,
+                                                                                   mediumTextures, spectralData);
+                    float4 sigma_s_local_spectral = sample_medium_sigma_s_spectral(medium, uvw, lambda, rgb2specData,
+                                                                                   mediumTextures, spectralData);
+                    float4 sigma_t_local_spectral = max(float4(0.0f), sigma_a_local_spectral + sigma_s_local_spectral);
                     float p_real = clamp(sigma_t_local_spectral[0] / max(localMajorant, 1e-8f), 0.0f, 1.0f);
 
                     if (rand_float(rng) < p_real) {
                         scatterT = t;
                         scatterSigmaS = sigma_s_local_spectral;
                         scatterSigmaT = sigma_t_local_spectral;
+                        Tr_ratio_spectral *= TmajRatio * sigma_t_local_spectral /
+                                             max(sigma_t_local_spectral[0], 1e-8f);
                         return true;
                     }
-                    Tr_ratio_spectral *= max(float4(0.0f), 1.0f - sigma_t_local_spectral / localMajorant);
+                    float4 sigmaN_spectral = max(float4(0.0f), sigmaMajSpectral - sigma_t_local_spectral);
+                    Tr_ratio_spectral *= TmajRatio * sigmaN_spectral /
+                                         max(sigmaN_spectral[0], 1e-8f);
+                    tMajStart = t;
                 }
+                float dtEnd = max(0.0f, tSegEnd - tMajStart);
+                Tr_ratio_spectral *= exp(-dtEnd * sigmaMajSpectral) /
+                                     max(exp(-dtEnd * localMajorant), 1e-30f);
             }
 
             tSegStart = tSegEnd;
@@ -1043,33 +1088,37 @@ inline bool sppm_sample_grid_medium_event(
     }
 
     float t = tMin;
+    float tMajStart = tMin;
     while (true) {
         t += -log(max(1e-8f, 1.0f - rand_float(rng))) / globalMajorant;
-        if (t >= tMax) break;
+        if (t >= tMaxClip) break;
+        float dtMaj = max(0.0f, t - tMajStart);
+        float4 TmajRatio = exp(-dtMaj * globalSigmaMajSpectral) /
+                           max(exp(-dtMaj * globalMajorant), 1e-30f);
         float3 pWorld = origin + direction * t;
         float3 uvw = (medium.worldToMedium * float4(pWorld, 1.0f)).xyz;
-        float4 sigma_s_local_spectral;
-        float4 sigma_t_local_spectral;
-        if (medium.type == 2) {
-            float4 sigma_a_local_spectral = sample_medium_sigma_a_spectral(medium, uvw, lambda, rgb2specData,
-                                                                           mediumTextures);
-            sigma_s_local_spectral = sample_medium_sigma_s_spectral(medium, uvw, lambda, rgb2specData,
-                                                                    mediumTextures);
-            sigma_t_local_spectral = sigma_a_local_spectral + sigma_s_local_spectral;
-        } else {
-            float density = sample_grid_medium_density(medium, uvw, mediumTextures);
-            sigma_t_local_spectral = sigma_t_spectral * density;
-            sigma_s_local_spectral = sample_rgb_unbounded_spectrum_runtime(max(medium.sigma_s, float3(0.0f)), lambda, rgb2specData) * density;
-        }
+        float4 sigma_a_local_spectral = sample_medium_sigma_a_spectral(medium, uvw, lambda, rgb2specData,
+                                                                       mediumTextures, spectralData);
+        float4 sigma_s_local_spectral = sample_medium_sigma_s_spectral(medium, uvw, lambda, rgb2specData,
+                                                                       mediumTextures, spectralData);
+        float4 sigma_t_local_spectral = max(float4(0.0f), sigma_a_local_spectral + sigma_s_local_spectral);
         float p_real = clamp(sigma_t_local_spectral[0] / max(globalMajorant, 1e-8f), 0.0f, 1.0f);
         if (rand_float(rng) < p_real) {
             scatterT = t;
             scatterSigmaS = sigma_s_local_spectral;
             scatterSigmaT = sigma_t_local_spectral;
+            Tr_ratio_spectral *= TmajRatio * sigma_t_local_spectral /
+                                 max(sigma_t_local_spectral[0], 1e-8f);
             return true;
         }
-        Tr_ratio_spectral *= max(float4(0.0f), 1.0f - sigma_t_local_spectral / globalMajorant);
+        float4 sigmaN_spectral = max(float4(0.0f), globalSigmaMajSpectral - sigma_t_local_spectral);
+        Tr_ratio_spectral *= TmajRatio * sigmaN_spectral /
+                             max(sigmaN_spectral[0], 1e-8f);
+        tMajStart = t;
     }
+    float dtEnd = max(0.0f, min(tMax, tMaxClip) - tMajStart);
+    Tr_ratio_spectral *= exp(-dtEnd * globalSigmaMajSpectral) /
+                         max(exp(-dtEnd * globalMajorant), 1e-30f);
     return false;
 }
 

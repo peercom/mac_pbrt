@@ -14,6 +14,7 @@ public class SceneBuilder {
     
     // We need to keep track of defined materials and textures
     public var namedMaterials: [String: Material] = [:]
+    public var nullMaterialNames: Set<String> = []
     public var namedSpectrumTextures: [String: Texture<Spectrumf>] = [:]
     public var namedFloatTextures: [String: Texture<Float>] = [:]
     public var namedMedia: [String: Medium] = [:]
@@ -28,6 +29,7 @@ public class SceneBuilder {
     public var sppmSettings: SPPMSettings = SPPMSettings()
     public var simplePathSettings: SimplePathSettings = SimplePathSettings()
     public var aoSettings: AOSettings = AOSettings()
+    public var functionSettings: FunctionIntegratorSettings = FunctionIntegratorSettings()
     public var acceleratorName: String = "bvh"
     public var globalSeed: Int = 0
     public var disablePixelJitter: Bool = false
@@ -322,8 +324,11 @@ public class SceneBuilder {
         return clone
     }
 
-    private func currentMaterialForShape(params: [String: Any]) -> Material {
+    private func currentMaterialForShape(params: [String: Any]) -> Material? {
         let matName = state.graphicsState.currentMaterial
+        if isNullMaterialName(matName) {
+            return nil
+        }
         let material: Material = {
             if let m = namedMaterials[matName] { return m }
             if isBuiltInMaterialType(matName) {
@@ -357,6 +362,11 @@ public class SceneBuilder {
         default:
             return false
         }
+    }
+
+    public func isNullMaterialName(_ rawName: String) -> Bool {
+        let name = rawName.lowercased()
+        return name.isEmpty || name == "interface" || name == "none" || nullMaterialNames.contains(rawName)
     }
 
     public func instancePrototype(named name: String) -> Primitive? {
@@ -580,9 +590,10 @@ public class SceneBuilder {
                                     densityGrid: density, nx: nx, ny: ny, nz: nz,
                                     mediumToWorld: localToWorld.m.toSIMD4x4(),
                                     worldToMedium: localToWorld.inverse().m.toSIMD4x4(),
-                                    scale: 1.0)
+                                    scale: 1.0,
+                                    homogeneousMajorantDensity: 1.0)
             namedMedia[name] = medium
-            print("Registered Cloud Medium: '\(name)' \(nx)x\(ny)x\(nz), density=\(densityScale), wispiness=\(wispiness), frequency=\(frequency), maxDensity=\(medium.maxDensity)")
+            print("Registered Cloud Medium: '\(name)' \(nx)x\(ny)x\(nz), density=\(densityScale), wispiness=\(wispiness), frequency=\(frequency), homogeneousMajorant=true, maxDensity=\(medium.maxDensity)")
         } else if type == "rgbgrid" {
             let sigmaAParam = params["sigma_a"] as? [Spectrumf]
             let sigmaSParam = params["sigma_s"] as? [Spectrumf]
@@ -1030,13 +1041,12 @@ public class SceneBuilder {
             material.alphaTexture = implicitAlphaTexture(for: material)
         }
 
-        // Look up displacement/bump map texture and attach to material
-        if let dispTexName = paramValue("displacement", params: params) as? String,
-           let dispTex = namedFloatTextures[dispTexName] {
-            material.displacement = dispTex
-        } else if let bumpTexName = paramValue("bumpmap", params: params) as? String,
-                  let bumpTex = namedFloatTextures[bumpTexName] {
-            material.displacement = bumpTex
+        // PBRT material displacement is a float texture parameter used for
+        // bump mapping unless geometry has been displaced upstream.
+        if paramValue("displacement", params: params) != nil {
+            material.displacement = getFloatTexture(name: "displacement", params: params, defaultVal: 0.0)
+        } else if paramValue("bumpmap", params: params) != nil {
+            material.displacement = getFloatTexture(name: "bumpmap", params: params, defaultVal: 0.0)
         }
 
         if let normalTexName = paramValue("normalmap", params: params) as? String {
@@ -1507,6 +1517,8 @@ public class SceneBuilder {
                                          material: material,
                                          objectToWorld: currentTransform,
                                          worldToObject: currentTransform.inverse(),
+                                         insideMedium: state.graphicsState.currentInsideMedium,
+                                         outsideMedium: state.graphicsState.currentOutsideMedium,
                                          areaLightEmission: areaEmission,
                                          areaLightTwoSided: areaTwoSided,
                                          areaLightEmissionImage: areaEmissionInfo?.image,
@@ -1598,6 +1610,8 @@ public class SceneBuilder {
                                              material: material,
                                              objectToWorld: currentTransform,
                                              worldToObject: currentTransform.inverse(),
+                                             insideMedium: state.graphicsState.currentInsideMedium,
+                                             outsideMedium: state.graphicsState.currentOutsideMedium,
                                              areaLightEmission: areaEmission,
                                              areaLightTwoSided: areaTwoSided,
                                              areaLightEmissionImage: areaEmissionInfo?.image,
@@ -1651,7 +1665,7 @@ public class SceneBuilder {
             }
             
             let material = currentMaterialForShape(params: params)
-            if verboseParseLogging { print("Binding PLYMesh to material: \(state.graphicsState.currentMaterial) -> \(material), alpha=\(material.alphaTexture != nil)") }
+            if verboseParseLogging { print("Binding PLYMesh to material: \(state.graphicsState.currentMaterial) -> \(String(describing: material)), alpha=\(material?.alphaTexture != nil)") }
 
             var areaEmission: Spectrumf? = nil
             var areaTwoSided = false
@@ -1725,6 +1739,8 @@ public class SceneBuilder {
                                          material: material,
                                          objectToWorld: currentTransform,
                                          worldToObject: currentTransform.inverse(),
+                                         insideMedium: state.graphicsState.currentInsideMedium,
+                                         outsideMedium: state.graphicsState.currentOutsideMedium,
                                          areaLightEmission: areaEmission,
                                          areaLightTwoSided: areaTwoSided,
                                          areaLightEmissionImage: areaEmissionInfo?.image,
@@ -1770,6 +1786,8 @@ public class SceneBuilder {
                                          material: material,
                                          objectToWorld: currentTransform,
                                          worldToObject: currentTransform.inverse(),
+                                         insideMedium: state.graphicsState.currentInsideMedium,
+                                         outsideMedium: state.graphicsState.currentOutsideMedium,
                                          areaLightEmission: areaEmission,
                                          areaLightTwoSided: areaTwoSided,
                                          areaLightEmissionImage: areaEmissionInfo?.image,
@@ -2470,6 +2488,8 @@ public class SceneBuilder {
         let lowerName = name.lowercased()
         let pixelsamples = (params["pixelsamples"] as? Int) ?? 16
         if lowerName == "halton" || lowerName == "bestcandidate" {
+            let randomization = makeHaltonRandomization(params["randomization"] as? String)
+            let seed = (params["seed"] as? Int) ?? globalSeed
             let fullRes = simd_int2(Int32(fullResolution.x), Int32(fullResolution.y))
             if announce {
                 if lowerName == "bestcandidate" {
@@ -2478,21 +2498,32 @@ public class SceneBuilder {
                     print("Configured HaltonSampler with \(pixelsamples) samples per pixel.")
                 }
             }
-            return HaltonSampler(samplesPerPixel: pixelsamples, fullResolution: fullRes)
+            return HaltonSampler(samplesPerPixel: pixelsamples,
+                                 fullResolution: fullRes,
+                                 randomization: randomization,
+                                 seed: seed)
         } else if lowerName == "sobol" {
+            let randomization = makeSobolRandomization(params["randomization"] as? String,
+                                                       samplerName: "SobolSampler")
+            let seed = (params["seed"] as? Int) ?? globalSeed
             if announce {
                 print("Configured SobolSampler with \(pixelsamples) samples per pixel.")
             }
-            return SobolSampler(samplesPerPixel: pixelsamples, fullResolution: fullResolution)
+            return SobolSampler(samplesPerPixel: pixelsamples,
+                                fullResolution: fullResolution,
+                                randomization: randomization,
+                                seed: seed)
         } else if lowerName == "paddedsobol" {
-            let randomization = SobolRandomization(sceneValue: params["randomization"] as? String)
+            let randomization = makeSobolRandomization(params["randomization"] as? String,
+                                                       samplerName: "PaddedSobolSampler")
             let seed = (params["seed"] as? Int) ?? globalSeed
             if announce {
                 print("Configured PaddedSobolSampler with \(pixelsamples) samples per pixel.")
             }
             return PaddedSobolSampler(samplesPerPixel: pixelsamples, randomization: randomization, seed: seed)
         } else if lowerName == "zsobol" {
-            let randomization = SobolRandomization(sceneValue: params["randomization"] as? String)
+            let randomization = makeSobolRandomization(params["randomization"] as? String,
+                                                       samplerName: "ZSobolSampler")
             let seed = (params["seed"] as? Int) ?? globalSeed
             if announce {
                 print("Configured ZSobolSampler with \(pixelsamples) samples per pixel.")
@@ -2502,6 +2533,7 @@ public class SceneBuilder {
                                  randomization: randomization,
                                  seed: seed)
         } else if lowerName == "pmj02bn" {
+            validatePMJ02BNSamples(pixelsamples, announce: announce)
             let seed = (params["seed"] as? Int) ?? globalSeed
             if announce {
                 print("Configured PMJ02BNSampler with \(pixelsamples) samples per pixel.")
@@ -2527,6 +2559,55 @@ public class SceneBuilder {
                 warnUnimplemented("Sampler '\(name)'")
             }
             return IndependentSampler(samplesPerPixel: pixelsamples, seed: globalSeed)
+        }
+    }
+
+    private func validatePMJ02BNSamples(_ pixelsamples: Int, announce: Bool) {
+        guard pixelsamples > 0 else { return }
+        var n = pixelsamples
+        while n > 1 && n % 4 == 0 {
+            n /= 4
+        }
+        if announce && n != 1 {
+            print("Warning: PMJ02BNSampler results are best with power-of-4 samples per pixel (1, 4, 16, 64, ...)")
+        }
+        if pixelsamples > 65_536 {
+            fatalError("PMJ02BNSampler only supports up to 65536 samples per pixel")
+        }
+    }
+
+    private func makeHaltonRandomization(_ value: String?) -> SobolRandomization {
+        guard let value else { return .permuteDigits }
+        let lowerValue = value.lowercased()
+        if lowerValue == "fastowen" {
+            fatalError("\"fastowen\" randomization not supported by Halton sampler.")
+        }
+        switch lowerValue {
+        case "none":
+            return .none
+        case "permutedigits":
+            return .permuteDigits
+        case "owen":
+            return .owen
+        default:
+            fatalError("\(value): unknown randomization strategy given to HaltonSampler")
+        }
+        return .permuteDigits
+    }
+
+    private func makeSobolRandomization(_ value: String?, samplerName: String) -> SobolRandomization {
+        guard let value else { return .fastOwen }
+        switch value.lowercased() {
+        case "none":
+            return .none
+        case "permutedigits":
+            return .permuteDigits
+        case "fastowen":
+            return .fastOwen
+        case "owen":
+            return .owen
+        default:
+            fatalError("\(value): unknown randomization strategy given to \(samplerName)")
         }
     }
     
@@ -2629,6 +2710,24 @@ public class SceneBuilder {
                 aoSettings.maxDistance = maxDistance
             }
             print("Configured Ambient Occlusion Integrator: cosSample=\(aoSettings.cosSample), maxDistance=\(aoSettings.maxDistance)")
+        } else if name.lowercased() == "function" {
+            if let functionName = params["function"] as? String {
+                let normalized = functionName.lowercased()
+                guard FunctionIntegratorSettings.supportedFunctionNames.contains(normalized) else {
+                    fatalError("\(functionName): function for FunctionIntegrator unknown")
+                }
+                functionSettings.functionName = normalized
+            }
+            if let filename = params["filename"] as? String {
+                functionSettings.filename = filename
+            }
+            if let imageFilename = params["imagefilename"] as? String {
+                functionSettings.imageFilename = imageFilename
+            }
+            if let skipBad = params["skipbad"] as? Bool {
+                functionSettings.skipBad = skipBad
+            }
+            print("Configured Function Integrator: function=\(functionSettings.functionName), filename=\(functionSettings.filename), imageFilename=\(functionSettings.imageFilename), skipBad=\(functionSettings.skipBad)")
         }
         print("Configured Integrator '\(name)' with max depth \(self.maxDepth).")
     }
@@ -2690,6 +2789,10 @@ public class SceneBuilder {
             return material
         }
         guard let resolved = namedMaterials[deferred.name] else {
+            if isNullMaterialName(deferred.name) {
+                deferred.resolved = nil
+                return nil
+            }
             if warnedMissing.insert(deferred.name).inserted {
                 print("[WARNING] Named material '\(deferred.name)' was never defined; using fallback")
             }
@@ -2757,6 +2860,7 @@ public class SceneBuilder {
                          sppmSettings: sppmSettings,
                          simplePathSettings: simplePathSettings,
                          aoSettings: aoSettings,
+                         functionSettings: functionSettings,
                          renderOptions: RenderOptions(seed: globalSeed,
                                                       disablePixelJitter: disablePixelJitter,
                                                       disableWavelengthJitter: disableWavelengthJitter,

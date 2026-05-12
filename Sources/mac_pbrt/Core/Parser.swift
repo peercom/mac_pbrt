@@ -369,6 +369,35 @@ public class PBRTParser {
                 mapping: SphericalCamera.Mapping(rawValue: state.sphericalMapping) ?? .equalarea,
                 mediumName: state.cameraMediumName
             )
+        case "realistic":
+            if let lensFileURL = state.realisticLensFileURL,
+               let realisticCamera = RealisticCamera(
+                    cameraToWorld: transform,
+                    shutterOpen: state.shutterOpen,
+                    shutterClose: state.shutterClose,
+                    fullResolution: state.filmResolution,
+                    filmDiagonalMM: state.filmSettings.diagonal,
+                    lensFileURL: lensFileURL,
+                    focusDistance: state.realisticFocusDistance,
+                    apertureDiameterMM: state.realisticApertureDiameterMM,
+                    approximateFOV: fov,
+                    mediumName: state.cameraMediumName
+               ) {
+                camera = realisticCamera
+            } else {
+                print("Warning: Camera 'realistic' could not load its lens description; using perspective fallback.")
+                camera = PerspectiveCamera(
+                    cameraToWorld: transform,
+                    screenWindow: screenWindow,
+                    shutterOpen: state.shutterOpen,
+                    shutterClose: state.shutterClose,
+                    lensRadius: state.lensRadius,
+                    focalDistance: state.focalDistance,
+                    fov: fov,
+                    fullResolution: state.filmResolution,
+                    mediumName: state.cameraMediumName
+                )
+            }
         default:
             camera = PerspectiveCamera(
                 cameraToWorld: transform,
@@ -395,9 +424,6 @@ public class PBRTParser {
             let type = parseString()
             let cameraParams = parseParamList()
             state.cameraType = type
-            if type == "realistic" {
-                print("Warning: Camera 'realistic' requested; using perspective fallback with parsed aperture/focus settings.")
-            }
             state.cameraTransform = state.graphicsState.currentTransform
             // PBRT stores the named "camera" coordinate system as worldFromCamera.
             // cameraTransform is the CTM at the Camera directive (cameraFromWorld).
@@ -422,16 +448,20 @@ public class PBRTParser {
                 state.lensRadius = lr
             }
             if type == "realistic", let apertureDiameter = cameraParams["aperturediameter"] as? Float {
-                state.lensRadius = max(0.0, apertureDiameter * 0.5)
+                state.realisticApertureDiameterMM = apertureDiameter
+                state.lensRadius = max(0.0, apertureDiameter / 2000.0)
             }
             if let fd = cameraParams["focaldistance"] as? Float {
                 state.focalDistance = fd
             }
             if type == "realistic", let focusDistance = cameraParams["focusdistance"] as? Float {
+                state.realisticFocusDistance = focusDistance
                 state.focalDistance = focusDistance
             }
             if type == "realistic", let lensFile = cameraParams["lensfile"] as? String {
-                state.realisticFallbackFocalLengthMM = realisticLensFocalLengthMM(from: lensFile)
+                let lensFileURL = resolveLensFileURL(lensFile)
+                state.realisticLensFileURL = lensFileURL
+                state.realisticFallbackFocalLengthMM = realisticLensFocalLengthMM(from: lensFileURL)
             }
             if let frameAspectRatio = cameraParams["frameaspectratio"] as? Float, frameAspectRatio > 0 {
                 state.frameAspectRatio = frameAspectRatio
@@ -445,7 +475,7 @@ public class PBRTParser {
             let filmType = parseString()
             let params = parseParamList()
             if !filmType.isEmpty {
-                state.filmSettings.typeName = filmType.lowercased()
+                state.filmSettings.typeName = filmType.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             }
             
             if let override = overrideResolution {
@@ -538,8 +568,12 @@ public class PBRTParser {
             let params = state.graphicsState.params(parseParamList(),
                                                     with: state.graphicsState.materialAttributes)
             state.graphicsState.currentMaterial = type
-            let mat = builder.makeMaterial(type: type, params: params)
-            builder.namedMaterials[type] = mat
+            // PBRT uses Material "" for a null interface, most commonly as a
+            // medium boundary. It should not create a glass-like BSDF.
+            if !type.isEmpty && type != "interface" && type != "none" {
+                let mat = builder.makeMaterial(type: type, params: params)
+                builder.namedMaterials[type] = mat
+            }
         case "Texture":
             let name = parseString()
             let type = parseString()
@@ -560,8 +594,14 @@ public class PBRTParser {
                                                     with: state.graphicsState.materialAttributes)
             let matType = (params["type"] as? String) ?? "matte"
             print("[MakeNamedMaterial] '\(name)' type='\(matType)'")
-            let mat = builder.makeMaterial(type: matType, params: params)
-            builder.namedMaterials[name] = mat
+            if builder.isNullMaterialName(matType) {
+                builder.nullMaterialNames.insert(name)
+                builder.namedMaterials.removeValue(forKey: name)
+            } else {
+                builder.nullMaterialNames.remove(name)
+                let mat = builder.makeMaterial(type: matType, params: params)
+                builder.namedMaterials[name] = mat
+            }
         case "NamedMaterial":
             let name = parseString()
             state.graphicsState.currentMaterial = name
@@ -684,9 +724,13 @@ public class PBRTParser {
         case "MediumInterface":
             var inside = ""
             var outside = ""
+            var hasOutside = false
             if isNextStringArgumentLike() { inside = parseString() }
-            if isNextStringArgumentLike() { outside = parseString() }
-            if outside.isEmpty {
+            if isNextStringArgumentLike() {
+                outside = parseString()
+                hasOutside = true
+            }
+            if !hasOutside {
                 outside = inside
             }
             builder.makeMediumInterface(inside: inside, outside: outside)
@@ -798,8 +842,7 @@ public class PBRTParser {
         return 2.0 * atan(sensorHeightMM / (2.0 * focalLengthMM)) * 180.0 / Float.pi
     }
 
-    private func realisticLensFocalLengthMM(from lensFile: String) -> Float? {
-        let url = resolveLensFileURL(lensFile)
+    private func realisticLensFocalLengthMM(from url: URL) -> Float? {
         let candidates = [url.lastPathComponent, (try? String(contentsOf: url, encoding: .utf8)) ?? ""]
         for text in candidates {
             if let value = focalLengthMM(in: text) {

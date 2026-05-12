@@ -57,6 +57,44 @@ private func equalAreaSphereToSquare(_ dIn: simd_float3) -> simd_float2 {
 }
 
 public class ImageInfiniteLight: EnvironmentLight {
+    private static let spectrumToPhotometricD65: Float = 10567.084
+    private static let spectrumToPhotometricACESD60: Float = 10533.57
+
+    private static func imageRGBColorSpaceName(from src: CGImageSource) -> String {
+        guard let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+              let exr = props[kCGImagePropertyOpenEXRDictionary] as? [CFString: Any],
+              let chromaticities = exr["Chromaticities" as CFString] as? [Any],
+              chromaticities.count >= 8 else {
+            return "srgb"
+        }
+
+        func floatValue(_ value: Any) -> Float? {
+            if let f = value as? Float { return f }
+            if let d = value as? Double { return Float(d) }
+            if let n = value as? NSNumber { return n.floatValue }
+            if let s = value as? String { return Float(s) }
+            return nil
+        }
+
+        let values = chromaticities.compactMap(floatValue)
+        guard values.count >= 8 else { return "srgb" }
+
+        func close(_ a: Float, _ b: Float, eps: Float = 2e-4) -> Bool {
+            abs(a - b) <= eps
+        }
+
+        // PBRT reads this metadata through ImageMetadata::GetColorSpace().  Apple's
+        // EXR loader exposes the same chromaticities but not a named CGColorSpace.
+        if close(values[0], 0.7347), close(values[1], 0.2653),
+           close(values[2], 0.0), close(values[3], 1.0),
+           close(values[4], 0.0001), close(values[5], -0.077),
+           close(values[6], 0.32168), close(values[7], 0.33767) {
+            return "aces2065-1"
+        }
+
+        return "srgb"
+    }
+
     /// Convert IEEE 754 half-precision bits to Float (avoids unavailable Float16 on macOS)
     @inline(__always)
     static func float16BitsToFloat(_ bits: UInt16) -> Float {
@@ -98,7 +136,17 @@ public class ImageInfiniteLight: EnvironmentLight {
     public let gpuDistribution: PiecewiseConstant2D
     public let gpuCompensatedDistribution: PiecewiseConstant2D
     public let resolution: simd_int2
+    public let imageColorSpaceName: String
+    public let gpuRGBColorSpaceIndex: Int32
     public var imagePixels: [simd_float4] = []
+
+    private static func gpuRGBForCurrentSpectrumTable(_ rgb: simd_float3, imageColorSpaceName: String, useNativeTable: Bool) -> simd_float3 {
+        guard imageColorSpaceName != "srgb", !useNativeTable else { return rgb }
+        return simd_max(
+            simd_float3(repeating: 0.0),
+            RGBColorSpaceConversion.convertRGB(rgb, from: imageColorSpaceName, to: "srgb")
+        )
+    }
     
     public init(lightToWorld: Transform, L: Spectrumf, filename: String, illuminance: Float? = nil) {
         self.lightToWorld = lightToWorld
@@ -116,9 +164,12 @@ public class ImageInfiniteLight: EnvironmentLight {
             fileURL = URL(fileURLWithPath: filename)
         }
         
+        var detectedImageColorSpaceName = "srgb"
+        let useNativeRGBTable = ProcessInfo.processInfo.environment["PBRT_NATIVE_IMAGE_LIGHT_RGB_TABLE"] == "1"
         if let src = CGImageSourceCreateWithURL(fileURL as CFURL, nil),
            let cgImage = CGImageSourceCreateImageAtIndex(src, 0, nil),
            let data = cgImage.dataProvider?.data {
+            detectedImageColorSpaceName = Self.imageRGBColorSpaceName(from: src)
             
             let width = cgImage.width
             let height = cgImage.height
@@ -147,8 +198,12 @@ public class ImageInfiniteLight: EnvironmentLight {
                         let r = max(0.0, rawR)
                         let g = max(0.0, rawG)
                         let b = max(0.0, rawB)
-                        filter.append(0.2126 * r + 0.7152 * g + 0.0722 * b)
-                        self.imagePixels[y * width + x] = simd_float4(r, g, b, 1.0)
+                        filter.append((r + g + b) / 3.0)
+                        let gpuRGB = Self.gpuRGBForCurrentSpectrumTable(
+                            simd_float3(r, g, b),
+                            imageColorSpaceName: detectedImageColorSpaceName,
+                            useNativeTable: useNativeRGBTable)
+                        self.imagePixels[y * width + x] = simd_float4(gpuRGB.x, gpuRGB.y, gpuRGB.z, 1.0)
                     }
                 }
             } else if cgImage.bitsPerComponent == 16 {
@@ -166,8 +221,12 @@ public class ImageInfiniteLight: EnvironmentLight {
                         let r = max(0.0, rawR)
                         let g = max(0.0, rawG)
                         let b = max(0.0, rawB)
-                        filter.append(0.2126 * r + 0.7152 * g + 0.0722 * b)
-                        self.imagePixels[y * width + x] = simd_float4(r, g, b, 1.0)
+                        filter.append((r + g + b) / 3.0)
+                        let gpuRGB = Self.gpuRGBForCurrentSpectrumTable(
+                            simd_float3(r, g, b),
+                            imageColorSpaceName: detectedImageColorSpaceName,
+                            useNativeTable: useNativeRGBTable)
+                        self.imagePixels[y * width + x] = simd_float4(gpuRGB.x, gpuRGB.y, gpuRGB.z, 1.0)
                     }
                 }
             } else {
@@ -179,8 +238,12 @@ public class ImageInfiniteLight: EnvironmentLight {
                         let r = Float(bytePtr[idx]) / 255.0
                         let g = bytesPerPixel > 1 ? Float(bytePtr[idx+1]) / 255.0 : r
                         let b = bytesPerPixel > 2 ? Float(bytePtr[idx+2]) / 255.0 : r
-                        filter.append(0.2126 * r + 0.7152 * g + 0.0722 * b)
-                        self.imagePixels[y * width + x] = simd_float4(r, g, b, 1.0)
+                        filter.append((r + g + b) / 3.0)
+                        let gpuRGB = Self.gpuRGBForCurrentSpectrumTable(
+                            simd_float3(r, g, b),
+                            imageColorSpaceName: detectedImageColorSpaceName,
+                            useNativeTable: useNativeRGBTable)
+                        self.imagePixels[y * width + x] = simd_float4(gpuRGB.x, gpuRGB.y, gpuRGB.z, 1.0)
                     }
                 }
             }
@@ -189,6 +252,15 @@ public class ImageInfiniteLight: EnvironmentLight {
         }
         if filter.isEmpty {
             fatalError("\(filename): image infinite light has no valid pixels.")
+        }
+        self.imageColorSpaceName = detectedImageColorSpaceName
+        self.gpuRGBColorSpaceIndex = (detectedImageColorSpaceName == "aces2065-1" && useNativeRGBTable) ? 1 : 0
+        if self.gpuRGBColorSpaceIndex == 1 {
+            self.L = self.L * (Self.spectrumToPhotometricD65 / Self.spectrumToPhotometricACESD60)
+        }
+        if detectedImageColorSpaceName != "srgb" {
+            let mode = useNativeRGBTable ? "native GPU RGB spectrum table" : "converted for current GPU RGB spectrum table"
+            print("ImageInfiniteLight: \(URL(fileURLWithPath: filename).lastPathComponent) uses \(detectedImageColorSpaceName) chromaticities; \(mode).")
         }
 
         var compensated = filter

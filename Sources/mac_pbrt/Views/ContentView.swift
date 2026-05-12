@@ -15,6 +15,8 @@ extension Notification.Name {
 }
 
 private let incompatibleGPUMessage = "A compatible GPU is required to render scenes."
+private let blenderDefaultDisplayExposure = 0.05
+private let blenderDefaultDisplayUsesACES = true
 
 struct SceneStats: Sendable {
     let sceneName: String
@@ -111,6 +113,12 @@ struct ContentView: View {
     // Sidebar & Inspector tabs
     @State private var sidebarTab: SidebarTab = .scene
     @State private var inspectorTab: InspectorTab = .object
+    @State private var showSidebar: Bool = true
+    @State private var showInspector: Bool = true
+    @State private var fileDefaults = SceneFileDefaults()
+    @State private var resolutionOverrideActive = false
+    @State private var samplesOverrideActive = false
+    @State private var maxDepthOverrideActive = false
 
     // Persisted settings
     @AppStorage("pixelSamples") private var samples: Int = 16
@@ -152,6 +160,68 @@ struct ContentView: View {
         }
     }
 
+    private var effectiveResolution: (x: Int, y: Int) {
+        if !resolutionOverrideActive, let resolution = fileDefaults.resolution {
+            return resolution
+        }
+        return (max(1, width), max(1, height))
+    }
+
+    private var effectiveSamples: Int {
+        if !samplesOverrideActive, let fileSamples = fileDefaults.samples {
+            return max(1, fileSamples)
+        }
+        return max(1, samples)
+    }
+
+    private var resolutionSummaryText: String {
+        "\(effectiveResolution.x)\u{00D7}\(effectiveResolution.y)"
+    }
+
+    private var samplesSummaryText: String {
+        "\(effectiveSamples)"
+    }
+
+    private var widthBinding: Binding<Int> {
+        Binding(
+            get: { width },
+            set: {
+                resolutionOverrideActive = true
+                width = max(1, $0)
+            }
+        )
+    }
+
+    private var heightBinding: Binding<Int> {
+        Binding(
+            get: { height },
+            set: {
+                resolutionOverrideActive = true
+                height = max(1, $0)
+            }
+        )
+    }
+
+    private var samplesBinding: Binding<Int> {
+        Binding(
+            get: { samples },
+            set: {
+                samplesOverrideActive = true
+                samples = max(1, $0)
+            }
+        )
+    }
+
+    private var maxDepthBinding: Binding<Int> {
+        Binding(
+            get: { maxBounceDepth },
+            set: {
+                maxDepthOverrideActive = true
+                maxBounceDepth = max(1, $0)
+            }
+        )
+    }
+
     // MARK: - Body
 
     var body: some View {
@@ -162,12 +232,16 @@ struct ContentView: View {
                 hasScene: loadedSceneURL != nil,
                 isGPUCompatible: isGPUCompatible,
                 hasSceneAccess: hasSceneAssetAccess,
-                samples: $samples,
-                maxDepth: $maxBounceDepth,
                 denoiserEnabled: $denoiserEnabled,
                 useACES: $useACESToneMap,
                 exposure: $exposure,
                 showPreview: $showPreview,
+                showSidebar: $showSidebar,
+                showInspector: $showInspector,
+                resolutionText: resolutionSummaryText,
+                samplesText: samplesSummaryText,
+                usesFileResolution: !resolutionOverrideActive && fileDefaults.resolution != nil,
+                usesFileSamples: !samplesOverrideActive && fileDefaults.samples != nil,
                 onImport: { openSceneFile() },
                 onSave: { saveImageToFile() },
                 onStartRender: { startRender() },
@@ -182,15 +256,17 @@ struct ContentView: View {
             // Main content: 3-column layout
             HSplitView {
                 // Left sidebar
-                LeftSidebar(
-                    selectedTab: $sidebarTab,
-                    selectedNodeID: $selectedNodeID,
-                    sceneGraph: sceneGraphSnapshot,
-                    sceneStats: sceneStats,
-                    hasScene: cachedParse != nil,
-                    isSceneGraphLoading: isSceneGraphLoading
-                )
-                .frame(minWidth: 200, idealWidth: 280, maxWidth: 400)
+                if showSidebar {
+                    LeftSidebar(
+                        selectedTab: $sidebarTab,
+                        selectedNodeID: $selectedNodeID,
+                        sceneGraph: sceneGraphSnapshot,
+                        sceneStats: sceneStats,
+                        hasScene: cachedParse != nil,
+                        isSceneGraphLoading: isSceneGraphLoading
+                    )
+                    .frame(minWidth: 180, idealWidth: 230, maxWidth: 320)
+                }
 
                 // Center: Render preview
                 RenderPreviewView(
@@ -215,30 +291,36 @@ struct ContentView: View {
                 .frame(minWidth: 400)
 
                 // Right inspector
-                RightInspector(
-                    selectedTab: $inspectorTab,
-                    sceneGraph: sceneGraphSnapshot,
-                    hasScene: cachedParse != nil,
-                    isSceneGraphLoading: isSceneGraphLoading,
-                    selectedNodeID: selectedNodeID,
-                    namedMaterials: cachedParse?.scene.namedMaterials,
-                    onColorChange: { material, key, r, g, b in
-                        handleMaterialColorChange(material: material, key: key, r: r, g: g, b: b)
-                    },
-                    cameraState: cameraState,
-                    onCameraChange: { handleCameraChange() },
-                    lightStates: lightStates,
-                    onLightChange: { handleLightChange() },
-                    samples: $samples,
-                    maxDepth: $maxBounceDepth,
-                    denoiserEnabled: $denoiserEnabled,
-                    isActive: isActive,
-                    exposure: $exposure,
-                    useACES: $useACESToneMap,
-                    width: $width,
-                    height: $height
-                )
-                .frame(minWidth: 240, idealWidth: 320, maxWidth: 420)
+                if showInspector {
+                    RightInspector(
+                        selectedTab: $inspectorTab,
+                        sceneGraph: sceneGraphSnapshot,
+                        hasScene: cachedParse != nil,
+                        isSceneGraphLoading: isSceneGraphLoading,
+                        selectedNodeID: selectedNodeID,
+                        namedMaterials: cachedParse?.scene.namedMaterials,
+                        onColorChange: { material, key, r, g, b in
+                            handleMaterialColorChange(material: material, key: key, r: r, g: g, b: b)
+                        },
+                        cameraState: cameraState,
+                        onCameraChange: { handleCameraChange() },
+                        lightStates: lightStates,
+                        onLightChange: { handleLightChange() },
+                        fileDefaults: fileDefaults,
+                        resolutionOverrideActive: $resolutionOverrideActive,
+                        samplesOverrideActive: $samplesOverrideActive,
+                        maxDepthOverrideActive: $maxDepthOverrideActive,
+                        samples: samplesBinding,
+                        maxDepth: maxDepthBinding,
+                        denoiserEnabled: $denoiserEnabled,
+                        isActive: isActive,
+                        exposure: $exposure,
+                        useACES: $useACESToneMap,
+                        width: widthBinding,
+                        height: heightBinding
+                    )
+                    .frame(minWidth: 260, idealWidth: 300, maxWidth: 380)
+                }
             }
 
             RayLoomColors.divider.frame(height: 1)
@@ -380,6 +462,10 @@ struct ContentView: View {
             cameraState = nil
             cameraEdited = false
             lightStates = nil
+            fileDefaults = SceneFileDefaults()
+            resolutionOverrideActive = false
+            samplesOverrideActive = false
+            maxDepthOverrideActive = false
             renderedImage = nil
             latestImportReport = nil
             latestImportSummary = nil
@@ -417,6 +503,10 @@ struct ContentView: View {
             cameraState = nil
             cameraEdited = false
             lightStates = nil
+            fileDefaults = SceneFileDefaults()
+            resolutionOverrideActive = false
+            samplesOverrideActive = false
+            maxDepthOverrideActive = false
             renderedImage = nil
             latestImportReport = nil
             latestImportSummary = nil
@@ -452,6 +542,10 @@ struct ContentView: View {
             cameraState = nil
             cameraEdited = false
             lightStates = nil
+            fileDefaults = SceneFileDefaults()
+            resolutionOverrideActive = false
+            samplesOverrideActive = false
+            maxDepthOverrideActive = false
             renderedImage = nil
             latestImportReport = nil
             latestImportSummary = nil
@@ -467,19 +561,36 @@ struct ContentView: View {
     }
 
     private func analyzeSceneForStats(url: URL) {
-        let targetWidth = width
-        let targetHeight = height
-
         loadingTask = Task.detached(priority: .userInitiated) {
             do {
-                let parsed = try parseScene(url: url, resolution: (x: targetWidth, y: targetHeight))
-                let stats = buildSceneStats(scene: parsed.scene, sceneName: url.lastPathComponent)
+                let sourceURL = url
+                var parseURL = url
+                if url.pathExtension.lowercased() == "blend" {
+                    parseURL = try await BlenderImporter.shared.importScene(from: url) { message in
+                        Task { @MainActor in
+                            self.loadingMessage = message
+                            self.currentStep = message
+                        }
+                    }
+                }
+
+                let parsed = try parseScene(url: parseURL, resolution: nil)
+                let stats = buildSceneStats(scene: parsed.scene, sceneName: sourceURL.lastPathComponent)
+                if sourceURL.pathExtension.lowercased() == "blend", stats.triangleCount == 0 {
+                    throw NSError(domain: "RayLoom.blender.import", code: 3001,
+                                  userInfo: [NSLocalizedDescriptionKey: "Blender import produced no renderable geometry."])
+                }
+                print("[Scene Load] source=\(sourceURL.path) parsed=\(parseURL.path) meshes=\(stats.meshCount) triangles=\(stats.triangleCount) lights=\(stats.lightCount)")
                 let bounds = parsed.scene.aggregate.bounds()
                 let sceneSamples = parsed.sceneSamples
                 let parsedResolution = parsed.resolution
                 let importReport = parsed.importReport
                 let importSummary = parsed.importSummary
                 let integratorName = parsed.scene.integratorName.isEmpty ? "Path" : parsed.scene.integratorName
+                let samplerName = parsed.scene.sampler.map { String(describing: type(of: $0)) }
+                let isBlenderImport = sourceURL.pathExtension.lowercased() == "blend"
+                let defaultDisplayExposure = isBlenderImport ? blenderDefaultDisplayExposure : nil
+                let defaultDisplayUsesACES = isBlenderImport ? blenderDefaultDisplayUsesACES : nil
                 let previewBounds = (
                     min: simd_float3(bounds.pMin.x, bounds.pMin.y, bounds.pMin.z),
                     max: simd_float3(bounds.pMax.x, bounds.pMax.y, bounds.pMax.z)
@@ -501,19 +612,38 @@ struct ContentView: View {
 
                 await MainActor.run {
                     self.derivedContentVersion += 1
+                    self.loadedSceneURL = parseURL
                     self.sceneStats = stats
                     self.cachedParse = cachedResult
                     self.previewSceneBounds = previewBounds
-                    self.activeSceneName = url.lastPathComponent
+                    self.activeSceneName = sourceURL.lastPathComponent
                     self.activeResolution = parsedResolution
                     self.width = parsedResolution.x
                     self.height = parsedResolution.y
+                    self.fileDefaults = SceneFileDefaults(
+                        resolution: parsedResolution,
+                        samples: sceneSamples,
+                        maxDepth: parsed.scene.maxDepth,
+                        integratorName: integratorName,
+                        samplerName: samplerName,
+                        displayExposure: defaultDisplayExposure,
+                        displayUsesACES: defaultDisplayUsesACES
+                    )
+                    if let defaultDisplayExposure {
+                        self.exposure = defaultDisplayExposure
+                    }
+                    if let defaultDisplayUsesACES {
+                        self.useACESToneMap = defaultDisplayUsesACES
+                    }
+                    self.resolutionOverrideActive = false
+                    self.samplesOverrideActive = false
+                    self.maxDepthOverrideActive = false
                     self.cameraState = editableCam
                     self.cameraEdited = false
                     self.lightStates = editableLights
-                    self.sidebarTab = .assets
+                    self.sidebarTab = .scene
                     self.inspectorTab = .render
-                    self.showPreview = false
+                    self.showPreview = true
                     self.latestImportReport = importReport
                     self.latestImportSummary = importSummary
                     if let ss = sceneSamples, ss > 0 {
@@ -521,14 +651,18 @@ struct ContentView: View {
                     }
                     self.activeIntegratorName = integratorName
                     self.isLoadingScene = false
-                    self.currentStep = "Scene loaded. Preview and scene graph will load on demand."
+                    if isBlenderImport {
+                        self.currentStep = "Imported \(sourceURL.lastPathComponent): \(stats.meshCount) meshes, \(stats.triangleCount) triangles."
+                    } else {
+                        self.currentStep = "Scene loaded: \(stats.meshCount) meshes, \(stats.triangleCount) triangles."
+                    }
                     self.updateSceneGraphDemand()
                     self.updatePreviewDemand()
                 }
             } catch {
                 await MainActor.run {
                     self.isLoadingScene = false
-                    self.currentStep = "Parse failed: \(error.localizedDescription)"
+                    self.currentStep = "Import failed: \(error.localizedDescription)"
                 }
             }
         }
@@ -866,9 +1000,13 @@ struct ContentView: View {
         progress = 0
         renderStartTime = Date()
 
-        let currentWidth = width
-        let currentHeight = height
-        let currentSamples = samples
+        let currentResolution = effectiveResolution
+        let currentWidth = currentResolution.x
+        let currentHeight = currentResolution.y
+        let currentSamples = effectiveSamples
+        let currentResolutionOverrideActive = resolutionOverrideActive
+        let shouldOverrideMaxDepth = maxDepthOverrideActive
+        let maxDepthSetting = maxBounceDepth
         let currentDenoiserEnabled = denoiserEnabled
         let currentExposure = previewExposureValue(exposure)
         let currentUseACES = useACESToneMap
@@ -898,7 +1036,17 @@ struct ContentView: View {
                     }
                 } else if let targetURL = customSceneURL {
                     await MainActor.run { self.currentStep = "Parsing scene..." }
-                    let parsed = try parseScene(url: targetURL, resolution: res)
+                    let parseURL: URL
+                    if targetURL.pathExtension.lowercased() == "blend" {
+                        parseURL = try await BlenderImporter.shared.importScene(from: targetURL) { message in
+                            Task { @MainActor in
+                                self.currentStep = message
+                            }
+                        }
+                    } else {
+                        parseURL = targetURL
+                    }
+                    let parsed = try parseScene(url: parseURL, resolution: currentResolutionOverrideActive ? res : nil)
                     scene = parsed.scene
                     camera = parsed.camera
                     res = parsed.resolution
@@ -939,9 +1087,23 @@ struct ContentView: View {
             }
 
             let stats = buildSceneStats(scene: scene, sceneName: customSceneURL?.lastPathComponent ?? "Demo Scene")
+            if stats.meshCount == 0 && stats.triangleCount == 0 {
+                await MainActor.run {
+                    self.isRendering = false
+                    self.renderCancellation = nil
+                    self.sceneStats = stats
+                    self.currentStep = "Render aborted: parsed scene contains no geometry."
+                    self.appResidentMemoryBytes = currentResidentMemoryBytes()
+                }
+                return
+            }
             let sceneMaxDepth = scene.maxDepth
             let resolvedRes = res
             let activeIntegratorName = scene.integratorName.isEmpty ? "Path" : scene.integratorName
+            print("[Render] scene=\(customSceneURL?.path ?? "built-in") meshes=\(stats.meshCount) triangles=\(stats.triangleCount) lights=\(stats.lightCount) resolution=\(resolvedRes.x)x\(resolvedRes.y) samples=\(samplesPerPixel)")
+            if let filmWarning = scene.filmSettings.rgbOutputFallbackWarning {
+                print("[Film Warning] \(filmWarning)")
+            }
 
             await MainActor.run {
                 self.sceneStats = stats
@@ -949,9 +1111,7 @@ struct ContentView: View {
                 self.activeResolution = resolvedRes
                 self.activeSamples = samplesPerPixel
                 self.activeIntegratorName = activeIntegratorName
-                let overrideMaxDepthFlag = UserDefaults.standard.bool(forKey: "overrideMaxDepth")
-                let maxDepthFromSettings = UserDefaults.standard.integer(forKey: "maxDepth")
-                self.activeMaxDepth = overrideMaxDepthFlag ? max(maxDepthFromSettings, 1) : sceneMaxDepth
+                self.activeMaxDepth = shouldOverrideMaxDepth ? max(maxDepthSetting, 1) : sceneMaxDepth
                 self.estimatedRendererMemoryBytes = estimateRendererMemoryBytes(resolution: resolvedRes)
                 self.appResidentMemoryBytes = currentResidentMemoryBytes()
                 self.currentStep = "Building acceleration structures..."
@@ -1000,12 +1160,14 @@ struct ContentView: View {
             if mappedIntegrator != sceneIntegrator {
                 print("Mapping integrator '\(sceneIntegrator)' -> '\(mappedIntegrator)' (closest available estimator)")
             }
-            let shouldOverrideMaxDepth = UserDefaults.standard.bool(forKey: "overrideMaxDepth")
-            let maxDepthSetting = UserDefaults.standard.integer(forKey: "maxDepth")
             let effectiveMaxDepth = shouldOverrideMaxDepth ? max(maxDepthSetting, 1) : scene.maxDepth
 
             let integrator: Integrator
             do {
+                if let realisticCamera = camera as? RealisticCamera,
+                   Self.usesGPUCameraApproximation(integratorName: effectiveIntegratorName) {
+                    print("[Camera Warning] \(realisticCamera.gpuApproximationWarning)")
+                }
                 if effectiveIntegratorName == "bdpt" {
                     integrator = try GPUBDPTIntegrator(camera: camera,
                                                         sampler: sampler,
@@ -1020,6 +1182,15 @@ struct ContentView: View {
                                                       maxDepth: effectiveMaxDepth,
                                                       sampleLights: scene.simplePathSettings.sampleLights,
                                                       sampleBSDF: scene.simplePathSettings.sampleBSDF)
+                } else if effectiveIntegratorName == "randomwalk" {
+                    integrator = RandomWalkIntegrator(camera: camera,
+                                                      sampler: sampler,
+                                                      film: film,
+                                                      maxDepth: effectiveMaxDepth)
+                } else if effectiveIntegratorName == "function" {
+                    integrator = FunctionIntegrator(sampler: sampler,
+                                                    film: film,
+                                                    settings: scene.functionSettings)
                 } else if effectiveIntegratorName == "ambientocclusion" || effectiveIntegratorName == "ao" {
                     integrator = AmbientOcclusionIntegrator(camera: camera,
                                                             sampler: sampler,
@@ -1184,6 +1355,15 @@ struct ContentView: View {
         return "GPU setup failed: \(error.localizedDescription)"
     }
 
+    nonisolated private static func usesGPUCameraApproximation(integratorName: String) -> Bool {
+        switch integratorName.lowercased() {
+        case "simplepath", "randomwalk", "function", "ambientocclusion", "ao":
+            return false
+        default:
+            return true
+        }
+    }
+
     // MARK: - Security Scoped Access
 
     private func ensureSceneAssetAccess(for sceneURL: URL) -> Bool {
@@ -1278,6 +1458,7 @@ private func cameraFullResolution(_ camera: Camera) -> (x: Int, y: Int) {
     if let perspective = camera as? PerspectiveCamera { return perspective.fullResolution }
     if let orthographic = camera as? OrthographicCamera { return orthographic.fullResolution }
     if let spherical = camera as? SphericalCamera { return spherical.fullResolution }
+    if let realistic = camera as? RealisticCamera { return realistic.fullResolution }
     return (x: 1280, y: 720)
 }
 
@@ -1288,6 +1469,11 @@ private func previewExposureValue(_ exposure: Double) -> Float {
 
 private func parseScene(url: URL, resolution: (x: Int, y: Int)?) throws -> (scene: PBRTScene, camera: Camera, resolution: (x: Int, y: Int), sceneSamples: Int?, importReport: ImportReport?, importSummary: GltfImportSummary?) {
     let ext = url.pathExtension.lowercased()
+
+    if ext == "blend" {
+        throw NSError(domain: "RayLoom.blender.import", code: 3002,
+                      userInfo: [NSLocalizedDescriptionKey: "Blender files must be converted to PBRT before parsing. Use Import Blender Scene so the headless exporter runs first."])
+    }
 
     if ext == "loom" {
         let result = try readLoomFile(from: url)
@@ -1318,7 +1504,11 @@ private func parseScene(url: URL, resolution: (x: Int, y: Int)?) throws -> (scen
     }
 
     var effectiveResolution = resolution ?? (x: 1280, y: 720)
-    if let perspective = parsed.camera as? PerspectiveCamera { effectiveResolution = perspective.fullResolution }
+        if let perspective = parsed.camera as? PerspectiveCamera {
+            effectiveResolution = perspective.fullResolution
+        } else if let realistic = parsed.camera as? RealisticCamera {
+            effectiveResolution = realistic.fullResolution
+        }
     effectiveResolution = parsed.scene.filmCropWindow.croppedResolution(fullResolution: cameraFullResolution(parsed.camera))
     let sceneSamples = parsed.scene.sampler?.samplesPerPixel
     return (parsed.scene, parsed.camera, effectiveResolution, sceneSamples, nil, nil)

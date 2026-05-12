@@ -1,0 +1,20 @@
+ply
+format ascii 1.0
+element vertex 4
+property float x
+property float y
+property float z
+property float nx
+property float ny
+property float nz
+property float s
+property float t
+element face 2
+property list uchar int vertex_indices
+end_header
+-2.266048 -0.000000 -1.429135 -0.000000 1.000000 -0.000000 -1.082544 1.395619
+-2.266048 -0.000000 1.917076 -0.000000 1.000000 -0.000000 -1.082544 -1.140323
+1.502878 0.000000 1.838336 -0.000000 1.000000 -0.000000 1.453398 -1.140323
+1.502878 -0.000000 -1.429135 -0.000000 1.000000 -0.000000 1.453398 1.395619
+3 0 1 2
+3 0 2 3

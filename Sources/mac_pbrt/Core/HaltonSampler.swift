@@ -4,17 +4,29 @@ import simd
 // MARK: - Low Discrepancy Math
 // Ported from pbrt-v4/src/pbrt/util/lowdiscrepancy.h
 
-fileprivate func RadicalInverse(baseIndex: Int, a: UInt64) -> Float {
+fileprivate func RadicalInverse(baseIndex: Int,
+                                a: UInt64,
+                                randomization: SobolRandomization,
+                                seed: UInt32) -> Float {
     let base = UInt64(Primes[baseIndex])
     let limit = (~0 as UInt64) / base - base
     let invBase = Float(1.0) / Float(base)
     var invBaseM = Float(1.0)
     var reversedDigits: UInt64 = 0
     var currentA = a
+    let randomizeDigits = randomization != .none
     
     while currentA > 0 && reversedDigits < limit {
         let next = currentA / base
-        let digit = currentA - next * base
+        var digit = currentA - next * base
+        if randomizeDigits {
+            digit = permuteHaltonDigit(digit: digit,
+                                       base: base,
+                                       baseIndex: baseIndex,
+                                       position: invBaseM,
+                                       seed: seed,
+                                       randomization: randomization)
+        }
         reversedDigits = reversedDigits * base + digit
         invBaseM *= invBase
         currentA = next
@@ -23,6 +35,23 @@ fileprivate func RadicalInverse(baseIndex: Int, a: UInt64) -> Float {
     // In pbrt OneMinusEpsilon = 0x1.fffffep-1
     let OneMinusEpsilon: Float = 0.99999994
     return min(Float(reversedDigits) * invBaseM, OneMinusEpsilon)
+}
+
+fileprivate func permuteHaltonDigit(digit: UInt64,
+                                    base: UInt64,
+                                    baseIndex: Int,
+                                    position: Float,
+                                    seed: UInt32,
+                                    randomization: SobolRandomization) -> UInt64 {
+    guard base > 1 else { return digit }
+    var x = UInt64(seed)
+    x ^= UInt64(UInt32(truncatingIfNeeded: baseIndex)) &* 0x9E3779B97F4A7C15
+    x ^= UInt64(position.bitPattern) &* 0xBF58476D1CE4E5B9
+    if randomization == .owen {
+        x ^= digit &* 0x94D049BB133111EB
+    }
+    let offset = haltonMixBits(x) % base
+    return (digit + offset) % base
 }
 
 fileprivate func InverseRadicalInverse(inverse: UInt64, base: UInt64, nDigits: Int) -> UInt64 {
@@ -57,10 +86,22 @@ fileprivate func multiplicativeInverse(a: Int64, n: Int64) -> UInt64 {
     return UInt64((x % n + n) % n)
 }
 
+fileprivate func haltonMixBits(_ value: UInt64) -> UInt64 {
+    var x = value
+    x ^= x >> 30
+    x &*= 0xBF58476D1CE4E5B9
+    x ^= x >> 27
+    x &*= 0x94D049BB133111EB
+    x ^= x >> 31
+    return x
+}
+
 // MARK: - Halton Sampler
 
 public class HaltonSampler: Sampler {
     public let samplesPerPixel: Int
+    public let seed: UInt32
+    public let randomization: SobolRandomization
     private let MaxHaltonResolution: Int64 = 128
     private var baseScales = simd_int2(0, 0)
     private var baseExponents = simd_int2(0, 0)
@@ -69,8 +110,13 @@ public class HaltonSampler: Sampler {
     private var haltonIndex: UInt64 = 0
     private var dimension: Int = 0
     
-    public init(samplesPerPixel: Int, fullResolution: simd_int2) {
+    public init(samplesPerPixel: Int,
+                fullResolution: simd_int2,
+                randomization: SobolRandomization = .permuteDigits,
+                seed: Int = 0) {
         self.samplesPerPixel = samplesPerPixel
+        self.seed = UInt32(truncatingIfNeeded: seed)
+        self.randomization = randomization
         
         let res = simd_int2(
             max(fullResolution.x, Int32(MaxHaltonResolution)),
@@ -130,7 +176,10 @@ public class HaltonSampler: Sampler {
         if dimension >= PrimeTableSize {
             dimension = 2
         }
-        let result = RadicalInverse(baseIndex: dimension, a: haltonIndex)
+        let result = RadicalInverse(baseIndex: dimension,
+                                    a: haltonIndex,
+                                    randomization: randomization,
+                                    seed: seed)
         dimension += 1
         return result
     }
@@ -141,6 +190,13 @@ public class HaltonSampler: Sampler {
         }
         let dim = dimension
         dimension += 2
-        return (RadicalInverse(baseIndex: dim, a: haltonIndex), RadicalInverse(baseIndex: dim + 1, a: haltonIndex))
+        return (RadicalInverse(baseIndex: dim,
+                               a: haltonIndex,
+                               randomization: randomization,
+                               seed: seed),
+                RadicalInverse(baseIndex: dim + 1,
+                               a: haltonIndex,
+                               randomization: randomization,
+                               seed: seed))
     }
 }

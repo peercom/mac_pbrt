@@ -6,12 +6,17 @@ struct RayLoomToolbar: View {
     let isGPUCompatible: Bool
     let hasSceneAccess: Bool
 
-    @Binding var samples: Int
-    @Binding var maxDepth: Int
     @Binding var denoiserEnabled: Bool
     @Binding var useACES: Bool
     @Binding var exposure: Double
     @Binding var showPreview: Bool
+    @Binding var showSidebar: Bool
+    @Binding var showInspector: Bool
+
+    let resolutionText: String
+    let samplesText: String
+    let usesFileResolution: Bool
+    let usesFileSamples: Bool
 
     let onImport: () -> Void
     let onSave: () -> Void
@@ -30,29 +35,21 @@ struct RayLoomToolbar: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            // File group
             fileGroup
             toolbarDivider
-
-            // Render controls
             renderGroup
             toolbarDivider
-
-            // Quality controls
-            qualityGroup
-            toolbarDivider
-
-            // View controls
             viewGroup
 
             Spacer()
 
-            // Exposure
+            renderSummaryGroup
+            toolbarDivider
             exposureGroup
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .frame(height: 48)
+        .padding(.vertical, 5)
+        .frame(height: 42)
         .background(RayLoomColors.panelBackground)
     }
 
@@ -107,43 +104,20 @@ struct RayLoomToolbar: View {
         }
     }
 
-    // MARK: - Quality Group
-
-    private var qualityGroup: some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 4) {
-                Text("SPP")
-                    .font(.system(size: 10))
-                    .foregroundStyle(RayLoomColors.textSecondary)
-                TextField("", value: $samples, format: .number)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 48)
-                    .font(.system(size: 11))
-                    .disabled(isActive)
-            }
-
-            HStack(spacing: 4) {
-                Text("Depth")
-                    .font(.system(size: 10))
-                    .foregroundStyle(RayLoomColors.textSecondary)
-                TextField("", value: $maxDepth, format: .number)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 36)
-                    .font(.system(size: 11))
-                    .disabled(isActive)
-            }
-
-            Toggle("Denoise", isOn: $denoiserEnabled)
-                .toggleStyle(.checkbox)
-                .font(.system(size: 11))
-                .disabled(isActive)
-        }
-    }
-
     // MARK: - View Group
 
     private var viewGroup: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
+            Button {
+                showSidebar.toggle()
+            } label: {
+                Label("Scene Browser", systemImage: "sidebar.left")
+                    .labelStyle(.iconOnly)
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(showSidebar ? RayLoomColors.accentBlue : RayLoomColors.textSecondary)
+            .help("Show or hide scene browser")
+
             if hasScene {
                 Picker("", selection: $showPreview) {
                     Text("3D").tag(true)
@@ -153,16 +127,47 @@ struct RayLoomToolbar: View {
                 .frame(width: 100)
             }
 
-            Toggle("ACES", isOn: $useACES)
+            Button {
+                showInspector.toggle()
+            } label: {
+                Label("Inspector", systemImage: "sidebar.right")
+                    .labelStyle(.iconOnly)
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(showInspector ? RayLoomColors.accentBlue : RayLoomColors.textSecondary)
+            .help("Show or hide inspector")
+        }
+    }
+
+    private var renderSummaryGroup: some View {
+        HStack(spacing: 10) {
+            summaryChip("Res", value: resolutionText, isOverride: !usesFileResolution)
+            summaryChip("SPP", value: samplesText, isOverride: !usesFileSamples)
+            Toggle("Denoise", isOn: $denoiserEnabled)
                 .toggleStyle(.checkbox)
                 .font(.system(size: 11))
+                .disabled(isActive)
         }
+    }
+
+    private func summaryChip(_ label: String, value: String, isOverride: Bool) -> some View {
+        HStack(spacing: 4) {
+            Text(label)
+                .foregroundStyle(RayLoomColors.textSecondary)
+            Text(value)
+                .foregroundStyle(isOverride ? RayLoomColors.appOverride : RayLoomColors.fileDefault)
+        }
+        .font(.system(size: 10, design: .monospaced))
+        .help(isOverride ? "Using app override" : "Using scene file default")
     }
 
     // MARK: - Exposure Group
 
     private var exposureGroup: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 6) {
+            Toggle("ACES", isOn: $useACES)
+                .toggleStyle(.checkbox)
+                .font(.system(size: 11))
             Text("EV")
                 .font(.system(size: 10))
                 .foregroundStyle(RayLoomColors.textSecondary)

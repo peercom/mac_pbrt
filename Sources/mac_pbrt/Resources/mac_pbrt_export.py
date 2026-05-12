@@ -4,17 +4,9 @@ import sys
 import os
 import argparse
 import math
+import mathutils
 
-# mac_pbrt's spectral pipeline normalizes all light values by dividing by
-# InnerProduct(CIE_Y, D65) ≈ 10567.  Blender exports raw radiometric RGB,
-# so we pre-multiply by this factor so the values survive the division.
-# mac_pbrt's spectral pipeline reconstructs RGB lights as rgb × D65(λ),
-# then normalizes by dividing by InnerProduct(CIE_Y, D65) ≈ 10567.
-# Blender emission values are raw radiometric RGB.  We scale to match.
-# D65 spectral values average ~80-100 over visible range, so the net
-# amplification from spectral reconstruction is ~100×.  Dividing the full
-# normalization constant by this gives the correct pre-multiplier.
-LIGHT_SCALE = 106.0
+RENDERABLE_MESH_TYPES = {'MESH', 'CURVE', 'FONT', 'SURFACE', 'META'}
 
 def get_args():
     # Blender allows passing args after --
@@ -35,6 +27,24 @@ def write_transform(out, matrix):
         for row in range(4):
             out.write(f"{matrix[row][col]:.6f} ")
     out.write(']\n')
+
+
+def pbrt_point(matrix, point):
+    p = matrix @ point
+    return (p.x, p.y, p.z)
+
+
+def light_exposure_scale(light):
+    return math.pow(2.0, float(getattr(light, "exposure", 0.0)))
+
+
+def light_rgb(light):
+    color = light.color.copy()
+    if getattr(light, "use_temperature", False):
+        color.r *= light.temperature_color.r
+        color.g *= light.temperature_color.g
+        color.b *= light.temperature_color.b
+    return (color.r, color.g, color.b)
 
 def get_loop_normal(mesh, loop_idx):
     """Get per-loop normal, compatible with Blender 3.x through 5.x."""
@@ -60,6 +70,8 @@ def export_mesh_split_by_material(obj, depsgraph, outdir):
     """
     eval_obj = obj.evaluated_get(depsgraph)
     mesh = eval_obj.to_mesh()
+    if mesh is None:
+        return {}
 
     safe_name = "".join([c if c.isalnum() else "_" for c in obj.name])
 
@@ -163,6 +175,44 @@ def export_mesh_split_by_material(obj, depsgraph, outdir):
     eval_obj.to_mesh_clear()
     return result
 
+
+def mesh_material_world_area(obj, depsgraph, material_index, world_matrix):
+    eval_obj = obj.evaluated_get(depsgraph)
+    mesh = eval_obj.to_mesh()
+    if mesh is None:
+        return 0.0
+
+    try:
+        mesh.calc_loop_triangles()
+        area = 0.0
+        for tri in mesh.loop_triangles:
+            if tri.material_index != material_index:
+                continue
+            verts = [world_matrix @ mesh.vertices[i].co for i in tri.vertices]
+            area += 0.5 * (verts[1] - verts[0]).cross(verts[2] - verts[0]).length
+        return area
+    finally:
+        eval_obj.to_mesh_clear()
+
+
+def mesh_bounds_center(obj, world_matrix):
+    center = obj.location.copy() * 0.0
+    for corner in obj.bound_box:
+        center += world_matrix @ mathutils.Vector(corner)
+    return center / 8.0
+
+
+def emission_power_and_tint(emission, area):
+    max_emit = max(emission)
+    if max_emit <= 1.0e-8 or area <= 0:
+        return None
+    return (
+        max_emit * area,
+        emission[0] / max_emit,
+        emission[1] / max_emit,
+        emission[2] / max_emit,
+    )
+
 def compute_pbrt_fov(cam_data, xres, yres):
     """Compute PBRT fov (along shorter image dimension) from Blender camera."""
     focal = cam_data.lens  # mm
@@ -184,6 +234,99 @@ def compute_pbrt_fov(cam_data, xres, yres):
     return math.degrees(2 * math.atan(sensor_short / (2 * focal)))
 
 
+def compute_ortho_screenwindow(cam_data, xres, yres):
+    """Compute a PBRT screenwindow matching Blender's orthographic scale."""
+    aspect = xres / yres if yres else 1.0
+    if aspect >= 1.0:
+        half_y = cam_data.ortho_scale * 0.5
+        half_x = half_y * aspect
+    else:
+        half_x = cam_data.ortho_scale * 0.5
+        half_y = half_x / aspect
+    return (-half_x, half_x, -half_y, half_y)
+
+
+def absolute_blender_path(path):
+    """Resolve Blender // relative paths so exported PBRT can find assets."""
+    if not path:
+        return None
+    return bpy.path.abspath(path)
+
+
+def pbrt_escape(value):
+    return str(value).replace("\\", "\\\\").replace('"', '\\"')
+
+
+def safe_identifier(value):
+    return "".join([c if c.isalnum() or c in "_-" else "_" for c in str(value)])
+
+
+def write_string_param(out, param_type, name, value):
+    out.write(f'"{param_type} {name}" ["{pbrt_escape(value)}"]')
+
+
+def direct_image_base_color(mat):
+    """Return a directly linked base-color image from Principled BSDF, if any."""
+    bsdf = get_principled_bsdf(mat)
+    if bsdf is None:
+        return None
+    base = bsdf.inputs.get("Base Color")
+    if base is None or not base.is_linked:
+        return None
+    source = base.links[0].from_node
+    if source.type == 'TEX_IMAGE' and source.image:
+        return source.image
+    return None
+
+
+def exported_image_filename(image, outdir, owner_name):
+    """Return a PBRT-accessible image path, writing generated/packed images when needed."""
+    filepath = absolute_blender_path(image.filepath)
+    if filepath and os.path.exists(filepath):
+        return filepath
+
+    extension = ".png"
+    if image.file_format:
+        fmt = image.file_format.lower()
+        if fmt in ("jpeg", "jpg"):
+            extension = ".jpg"
+        elif fmt in ("tiff", "tif"):
+            extension = ".tif"
+        elif fmt == "open_exr":
+            extension = ".exr"
+
+    filename = f"{safe_identifier(owner_name)}_{safe_identifier(image.name)}{extension}"
+    out_path = os.path.join(outdir, filename)
+    try:
+        image.save_render(filepath=out_path)
+        print(f"  [Image] '{image.name}' → {filename}")
+        return filename
+    except Exception as e:
+        print(f"  [Image Warning] Failed to export image '{image.name}': {e}")
+        return None
+
+
+def env_texture_background_strength(world, env_node):
+    """Find a nearby Background strength for an Environment Texture node."""
+    if not world or not world.node_tree:
+        return 1.0
+    visited = set()
+    queue = [env_node]
+    while queue:
+        node = queue.pop(0)
+        if node.name in visited:
+            continue
+        visited.add(node.name)
+        if node.type == 'BACKGROUND':
+            strength = node.inputs.get('Strength')
+            if strength:
+                return float(strength.default_value)
+        for output in node.outputs:
+            for link in output.links:
+                queue.append(link.to_node)
+    return 1.0
+
+
 def get_emission(mat):
     """Check if a material is emissive. Returns (r, g, b) radiance or None."""
     if not mat or not mat.use_nodes or not mat.node_tree:
@@ -194,8 +337,9 @@ def get_emission(mat):
         if node.type == 'EMISSION':
             color = node.inputs['Color'].default_value
             strength = node.inputs['Strength'].default_value
-            if strength > 0:
-                return (color[0] * strength, color[1] * strength, color[2] * strength)
+            emission = (color[0] * strength, color[1] * strength, color[2] * strength)
+            if max(emission) > 1.0e-6:
+                return emission
 
         # Principled BSDF emission inputs
         if node.type == 'BSDF_PRINCIPLED':
@@ -207,7 +351,9 @@ def get_emission(mat):
                 strength = float(es.default_value)
                 if strength > 0:
                     c = ec.default_value
-                    return (c[0] * strength, c[1] * strength, c[2] * strength)
+                    emission = (c[0] * strength, c[1] * strength, c[2] * strength)
+                    if max(emission) > 1.0e-6:
+                        return emission
 
     return None
 
@@ -227,8 +373,65 @@ def get_input_color(node, input_name, default=(0.8, 0.8, 0.8)):
     inp = node.inputs.get(input_name)
     if inp is None:
         return default
+    linked = linked_color(inp)
+    if linked is not None:
+        return linked
     val = inp.default_value
-    return (val[0], val[1], val[2])
+    return clamp_reflectance((val[0], val[1], val[2]))
+
+
+def socket_color_value(socket, default=(0.8, 0.8, 0.8)):
+    if socket is None:
+        return default
+    val = getattr(socket, "default_value", None)
+    if val is None:
+        return default
+    try:
+        return clamp_reflectance((val[0], val[1], val[2]))
+    except Exception:
+        return default
+
+
+def socket_float_value(socket, default=0.0):
+    if socket is None:
+        return default
+    try:
+        return float(socket.default_value)
+    except Exception:
+        return default
+
+
+def clamp_reflectance(color):
+    return tuple(max(0.0, min(1.0, float(c))) for c in color[:3])
+
+
+def linked_color(socket, depth=0):
+    """Evaluate simple color node links used by many demo-scene materials."""
+    if socket is None or not socket.is_linked or depth > 8:
+        return None
+    return node_color(socket.links[0].from_node, socket.links[0].from_socket, depth + 1)
+
+
+def node_color(node, from_socket=None, depth=0):
+    if node is None or depth > 8:
+        return None
+    if node.type == 'RGB':
+        return socket_color_value(node.outputs.get("Color"))
+    if node.type == 'MIX' and getattr(node, "data_type", None) == 'RGBA':
+        factor_socket = node.inputs.get("Factor")
+        factor = socket_float_value(factor_socket, 0.5)
+        if getattr(node, "clamp_factor", False):
+            factor = max(0.0, min(1.0, factor))
+        color_inputs = [inp for inp in node.inputs if getattr(inp, "type", None) == 'RGBA']
+        if len(color_inputs) >= 2:
+            a = linked_color(color_inputs[0], depth + 1) or socket_color_value(color_inputs[0])
+            b = linked_color(color_inputs[1], depth + 1) or socket_color_value(color_inputs[1])
+            return clamp_reflectance((
+                a[0] * (1.0 - factor) + b[0] * factor,
+                a[1] * (1.0 - factor) + b[1] * factor,
+                a[2] * (1.0 - factor) + b[2] * factor,
+            ))
+    return None
 
 
 def get_input_float(node, input_name, default=0.0):
@@ -239,7 +442,7 @@ def get_input_float(node, input_name, default=0.0):
     return float(inp.default_value)
 
 
-def export_material(out, mat):
+def export_material(out, mat, outdir):
     """Export a Blender material as a PBRT MakeNamedMaterial directive.
 
     Reads Principled BSDF node inputs (Base Color, Metallic, Roughness,
@@ -247,6 +450,15 @@ def export_material(out, mat):
     Falls back to viewport diffuse_color if no Principled BSDF is found.
     """
     bsdf = get_principled_bsdf(mat)
+    base_color_image = direct_image_base_color(mat)
+    base_color_texture_name = None
+    if base_color_image:
+        image_filename = exported_image_filename(base_color_image, outdir, mat.name)
+        if image_filename:
+            base_color_texture_name = f"{safe_identifier(mat.name)}_base_color"
+            out.write(f'Texture "{base_color_texture_name}" "spectrum" "imagemap" ')
+            write_string_param(out, "string", "filename", image_filename)
+            out.write(' "string encoding" ["sRGB"]\n')
 
     if bsdf is None:
         # Handle standalone shader nodes (common in older Blender scenes)
@@ -323,8 +535,11 @@ def export_material(out, mat):
 
         if diffuse:
             c = diffuse.inputs['Color'].default_value
-            out.write(f'MakeNamedMaterial "{mat.name}" "string type" [ "diffuse" ] '
-                      f'"rgb reflectance" [ {c[0]:.4f} {c[1]:.4f} {c[2]:.4f} ]\n')
+            out.write(f'MakeNamedMaterial "{mat.name}" "string type" [ "diffuse" ] ')
+            if base_color_texture_name:
+                out.write(f'"texture reflectance" ["{base_color_texture_name}"]\n')
+            else:
+                out.write(f'"rgb reflectance" [ {c[0]:.4f} {c[1]:.4f} {c[2]:.4f} ]\n')
             return
 
         # Fallback: viewport diffuse color
@@ -364,15 +579,18 @@ def export_material(out, mat):
                   f'"float roughness" [ 0.0 ]\n')
     else:
         # Diffuse / coated diffuse
+        reflectance_param = (f'"texture reflectance" ["{base_color_texture_name}"]'
+                             if base_color_texture_name
+                             else f'"rgb reflectance" [ {color[0]:.4f} {color[1]:.4f} {color[2]:.4f} ]')
         if roughness < 0.3:
             # Somewhat glossy → coateddiffuse
             out.write(f'MakeNamedMaterial "{mat.name}" "string type" [ "coateddiffuse" ] '
-                      f'"rgb reflectance" [ {color[0]:.4f} {color[1]:.4f} {color[2]:.4f} ] '
+                      f'{reflectance_param} '
                       f'"float roughness" [ {roughness:.4f} ]\n')
         else:
             # Rough → plain diffuse
             out.write(f'MakeNamedMaterial "{mat.name}" "string type" [ "diffuse" ] '
-                      f'"rgb reflectance" [ {color[0]:.4f} {color[1]:.4f} {color[2]:.4f} ]\n')
+                      f'{reflectance_param}\n')
 
 
 def export_scene(outdir):
@@ -406,8 +624,13 @@ def export_scene(outdir):
             # PBRT expects world-to-camera (inverse of camera-to-world)
             world_to_camera = camera_flip @ (coord_fix @ cam.matrix_world).inverted()
             write_transform(out, world_to_camera)
-            fov = compute_pbrt_fov(cam.data, xres, yres)
-            out.write(f'Camera "perspective" "float fov" [{fov:.2f}]\n')
+            if cam.data.type == 'ORTHO':
+                xmin, xmax, ymin, ymax = compute_ortho_screenwindow(cam.data, xres, yres)
+                out.write(f'Camera "orthographic" "float screenwindow" '
+                          f'[{xmin:.6f} {xmax:.6f} {ymin:.6f} {ymax:.6f}]\n')
+            else:
+                fov = compute_pbrt_fov(cam.data, xres, yres)
+                out.write(f'Camera "perspective" "float fov" [{fov:.2f}]\n')
             
         out.write('WorldBegin\n')
         
@@ -415,12 +638,12 @@ def export_scene(outdir):
         handled_materials = set()
         for instance in depsgraph.object_instances:
             obj = instance.object
-            if obj.type == 'MESH':
+            if obj.type in RENDERABLE_MESH_TYPES:
                 for slot in obj.material_slots:
                     if slot.material and slot.material.name not in handled_materials:
                         mat = slot.material
                         handled_materials.add(mat.name)
-                        export_material(out, mat)
+                        export_material(out, mat, outdir)
 
         # Blender is right-handed Z-up. PBRT is right-handed Y-up.
         # Pre-multiply coord_fix into each object's transform so that
@@ -441,11 +664,11 @@ def export_scene(outdir):
             # instance.matrix_world is the final world matrix for this instance
             world_matrix = instance.matrix_world
 
-            if obj.type == 'MESH':
+            if obj.type in RENDERABLE_MESH_TYPES:
                 # Export the mesh split by material once, reuse for shared meshes.
                 # Use the original object name as key (not obj.data.name, which for
                 # evaluated depsgraph instances returns a generic name like 'Mesh').
-                mesh_key = instance.object.original.data.name if hasattr(instance.object, 'original') else obj.name
+                mesh_key = instance.object.original.data.name if hasattr(instance.object, 'original') and hasattr(instance.object.original, 'data') else obj.name
                 if mesh_key not in exported_meshes:
                     try:
                         exported_meshes[mesh_key] = export_mesh_split_by_material(obj, depsgraph, outdir)
@@ -454,22 +677,52 @@ def export_scene(outdir):
                         continue
 
                 mat_plys = exported_meshes[mesh_key]
+                camera_visible = getattr(obj, "visible_camera", True)
 
                 # Emit one shape per material group
                 for mat_idx, ply_file in mat_plys.items():
-                    out.write('AttributeBegin\n')
-                    write_transform(out, coord_fix @ world_matrix)
-
                     mat = None
                     if mat_idx < len(obj.material_slots) and obj.material_slots[mat_idx].material:
                         mat = obj.material_slots[mat_idx].material
                         mat_name = mat.name
+                    else:
+                        mat_name = None
+
+                    # Check for emissive material → area light
+                    emission = get_emission(mat)
+                    if emission and not camera_visible:
+                        # Blender can hide emitter meshes from camera rays while
+                        # keeping them available for lighting. PBRT scene syntax in
+                        # this app has no invisible area-light primitive yet, so
+                        # approximate the mesh emitter with a point light instead
+                        # of drawing bright portal/light-card triangles.
+                        area = mesh_material_world_area(obj, depsgraph, mat_idx, world_matrix)
+                        power_tint = emission_power_and_tint(emission, area)
+                        if power_tint:
+                            power, r, g, b = power_tint
+                            cx, cy, cz = pbrt_point(coord_fix, mesh_bounds_center(obj, world_matrix))
+                            # Cycles surface emission is radiant exitance for diffuse
+                            # emitters. Preserve its color and approximate total flux
+                            # as exitance * area for the point-light surrogate.
+                            out.write('AttributeBegin\n')
+                            out.write(f'LightSource "point" "point3 from" [{cx:.6f} {cy:.6f} {cz:.6f}] '
+                                      f'"rgb I" [{r:.6f} {g:.6f} {b:.6f}] '
+                                      f'"float power" [{power:.6f}]\n')
+                            out.write('AttributeEnd\n')
+                            light_count += 1
+                        continue
+
+                    if not camera_visible:
+                        continue
+
+                    out.write('AttributeBegin\n')
+                    write_transform(out, coord_fix @ world_matrix)
+
+                    if mat_name:
                         out.write(f'NamedMaterial "{mat_name}"\n')
                     else:
                         out.write('Material "diffuse" "rgb reflectance" [0.8 0.8 0.8]\n')
 
-                    # Check for emissive material → area light
-                    emission = get_emission(mat)
                     if emission:
                         # Clamp per-channel emission to reduce fireflies from tiny bright emitters
                         max_emit = max(emission)
@@ -477,8 +730,15 @@ def export_scene(outdir):
                         if max_emit > cap:
                             scale_down = cap / max_emit
                             emission = (emission[0] * scale_down, emission[1] * scale_down, emission[2] * scale_down)
-                        r, g, b = emission[0] * LIGHT_SCALE, emission[1] * LIGHT_SCALE, emission[2] * LIGHT_SCALE
-                        out.write(f'AreaLightSource "diffuse" "rgb L" [{r:.6f} {g:.6f} {b:.6f}]\n')
+                        area = mesh_material_world_area(obj, depsgraph, mat_idx, world_matrix)
+                        power_tint = emission_power_and_tint(emission, area)
+                        if power_tint:
+                            power, r, g, b = power_tint
+                            out.write(f'AreaLightSource "diffuse" "rgb L" [{r:.6f} {g:.6f} {b:.6f}] '
+                                      f'"float power" [{power:.6f}]\n')
+                        else:
+                            r, g, b = emission[0], emission[1], emission[2]
+                            out.write(f'AreaLightSource "diffuse" "rgb L" [{r:.6f} {g:.6f} {b:.6f}]\n')
                         light_count += 1
 
                     out.write(f'Shape "plymesh" "string filename" ["{ply_file}"]\n')
@@ -489,79 +749,85 @@ def export_scene(outdir):
                 out.write('AttributeBegin\n')
                 write_transform(out, coord_fix @ world_matrix)
                 light = obj.data
+                lr, lg, lb = light_rgb(light)
+                energy = float(light.energy) * light_exposure_scale(light)
 
                 if light.type == 'POINT':
-                    # Blender energy = Watts (total power).
-                    # PBRT I = W/sr (intensity). Divide by 4π.
-                    scale = light.energy / (4.0 * math.pi) * LIGHT_SCALE
-                    r = light.color.r * scale
-                    g = light.color.g * scale
-                    b = light.color.b * scale
-                    out.write(f'LightSource "point" "rgb I" [{r:.4f} {g:.4f} {b:.4f}]\n')
+                    # Blender energy is radiant power in Watts.
+                    out.write(f'LightSource "point" "rgb I" [{lr:.4f} {lg:.4f} {lb:.4f}] '
+                              f'"float power" [{energy:.6f}]\n')
                 elif light.type == 'SUN':
-                    # Blender energy = W/m². PBRT L ≈ W·m⁻²·sr⁻¹.
-                    scale = light.energy * LIGHT_SCALE
-                    r = light.color.r * scale
-                    g = light.color.g * scale
-                    b = light.color.b * scale
-                    out.write(f'LightSource "distant" "rgb L" [{r:.4f} {g:.4f} {b:.4f}]\n')
+                    # Blender sun strength is irradiance in W/m².
+                    out.write(f'LightSource "distant" "rgb L" [{lr:.4f} {lg:.4f} {lb:.4f}] '
+                              f'"float illuminance" [{energy:.6f}]\n')
                 elif light.type == 'SPOT':
-                    # Blender energy = Watts. PBRT I = W/sr.
-                    scale = light.energy / (4.0 * math.pi) * LIGHT_SCALE
-                    r = light.color.r * scale
-                    g = light.color.g * scale
-                    b = light.color.b * scale
+                    # Blender energy is radiant power in Watts.
                     cone = math.degrees(light.spot_size / 2.0)
                     blend = light.spot_blend
                     falloff = cone * (1.0 - blend)
-                    out.write(f'LightSource "spot" "rgb I" [{r:.4f} {g:.4f} {b:.4f}] '
+                    out.write(f'LightSource "spot" "rgb I" [{lr:.4f} {lg:.4f} {lb:.4f}] '
+                              f'"float power" [{energy:.6f}] '
                               f'"float coneangle" [{cone:.2f}] '
                               f'"float conedeltaangle" [{cone - falloff:.2f}]\n')
                 elif light.type == 'AREA':
-                    # Blender energy = Watts (total power).
-                    # PBRT L = W·m⁻²·sr⁻¹ (radiance). Divide by π × area.
                     hw = light.size / 2.0
                     if light.shape == 'RECTANGLE':
                         hh = light.size_y / 2.0
                     else:
                         hh = hw
                     area = light.size * (light.size_y if light.shape == 'RECTANGLE' else light.size)
-                    scale = light.energy / (math.pi * area) * LIGHT_SCALE if area > 0 else light.energy * LIGHT_SCALE
-                    r = light.color.r * scale
-                    g = light.color.g * scale
-                    b = light.color.b * scale
-                    out.write(f'AreaLightSource "diffuse" "rgb L" [{r:.4f} {g:.4f} {b:.4f}]\n')
-                    out.write(f'Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] '
-                              f'"point3 P" [{-hw:.4f} {-hh:.4f} 0  {hw:.4f} {-hh:.4f} 0  '
-                              f'{hw:.4f} {hh:.4f} 0  {-hw:.4f} {hh:.4f} 0]\n')
+                    if getattr(obj, "visible_camera", True):
+                        if getattr(light, "normalize", True):
+                            out.write(f'AreaLightSource "diffuse" "rgb L" [{lr:.4f} {lg:.4f} {lb:.4f}] '
+                                      f'"float power" [{energy:.6f}]\n')
+                        else:
+                            out.write(f'AreaLightSource "diffuse" "rgb L" '
+                                      f'[{lr * energy:.6f} {lg * energy:.6f} {lb * energy:.6f}]\n')
+                        out.write(f'Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] '
+                                  f'"point3 P" [{-hw:.4f} {-hh:.4f} 0  {hw:.4f} {-hh:.4f} 0  '
+                                  f'{hw:.4f} {hh:.4f} 0  {-hw:.4f} {hh:.4f} 0]\n')
+                    else:
+                        # Blender lights can be hidden from camera rays while still illuminating
+                        # the scene. mac_pbrt does not yet have a PBRT syntax for invisible
+                        # analytic area lights, so use a non-visible point-light surrogate
+                        # rather than exporting a glowing quad into the camera view.
+                        out.write(f'LightSource "point" "rgb I" [{lr:.4f} {lg:.4f} {lb:.4f}] '
+                                  f'"float power" [{energy:.6f}]\n')
 
                 out.write('AttributeEnd\n')
                 light_count += 1
 
         # Export world background as infinite light (only if it uses an HDRI texture;
-        # plain solid-color backgrounds are too bright as omnidirectional lights)
+        # plain solid-color backgrounds are too bright as omnidirectional lights).
+        # Blender world nodes often route Environment Texture through Bright/Contrast,
+        # Background, and Mix Shader nodes, so scan for the environment texture rather
+        # than requiring a direct Background Color link.
         world = bpy.context.scene.world
         if world and world.use_nodes and world.node_tree:
             for node in world.node_tree.nodes:
-                if node.type == 'BACKGROUND':
-                    color_input = node.inputs['Color']
-                    # Only export as infinite light if driven by an Environment Texture
-                    has_envtex = False
-                    if color_input.is_linked:
-                        from_node = color_input.links[0].from_node
-                        if from_node.type == 'TEX_ENVIRONMENT':
-                            has_envtex = True
-                    if has_envtex:
-                        # TODO: extract the actual HDRI filename and pass as mapname
-                        c = color_input.default_value
-                        s = node.inputs['Strength'].default_value
-                        if s > 0:
-                            r = c[0] * s * LIGHT_SCALE
-                            g = c[1] * s * LIGHT_SCALE
-                            b = c[2] * s * LIGHT_SCALE
-                            out.write(f'LightSource "infinite" "rgb L" [{r:.4f} {g:.4f} {b:.4f}]\n')
-                            light_count += 1
-                    break
+                if node.type != 'TEX_ENVIRONMENT' or not node.image:
+                    continue
+                s = env_texture_background_strength(world, node)
+                if s > 0:
+                    width, height = node.image.size
+                    env_path = None
+                    if width == height:
+                        env_path = exported_image_filename(node.image, outdir, "world")
+                    else:
+                        print(f"  [World Warning] Environment image '{node.image.name}' is {width}x{height}; "
+                              "mac_pbrt ImageInfiniteLight currently requires square equal-area maps. "
+                              "Exporting uniform infinite light fallback.")
+                    if env_path:
+                        out.write(f'LightSource "infinite" "float scale" [{s:.4f}] ')
+                        write_string_param(out, "string", "filename", env_path)
+                        out.write('\n')
+                    else:
+                        r = s
+                        g = s
+                        b = s
+                        out.write(f'LightSource "infinite" "rgb L" [{r:.4f} {g:.4f} {b:.4f}]\n')
+                    light_count += 1
+                break
 
         print(f"Exported {mesh_count} mesh instances ({len(exported_meshes)} unique meshes), {light_count} lights.")
 

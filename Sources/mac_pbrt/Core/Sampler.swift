@@ -17,6 +17,7 @@ public class IndependentSampler: Sampler {
     public let samplesPerPixel: Int
     public let seed: UInt32
     private var state: UInt64
+    private var pixel: (x: Int, y: Int) = (0, 0)
 
     public init(samplesPerPixel: Int, seed: Int = 0) {
         self.samplesPerPixel = max(1, samplesPerPixel)
@@ -25,7 +26,19 @@ public class IndependentSampler: Sampler {
     }
 
     public func startPixel(p: (x: Int, y: Int)) {
-        state = mixBits(UInt64(seed) ^ (UInt64(max(0, p.x)) << 32) ^ UInt64(max(0, p.y)))
+        pixel = p
+        reseed(sampleIndex: 0)
+    }
+
+    public func startNextSample(sampleIndex: Int) {
+        reseed(sampleIndex: sampleIndex)
+    }
+
+    private func reseed(sampleIndex: Int) {
+        state = mixBits(UInt64(seed) ^
+                        (UInt64(max(0, pixel.x)) << 32) ^
+                        UInt64(max(0, pixel.y)) ^
+                        (UInt64(max(0, sampleIndex)) &* 0x9e3779b97f4a7c15))
     }
 
     public func get1D() -> Float {
@@ -85,13 +98,20 @@ public class StratifiedSampler: Sampler {
 
 public class SobolSampler: Sampler {
     public let samplesPerPixel: Int
+    public let seed: UInt32
+    public let randomization: SobolRandomization
     private let fullResolution: (x: Int, y: Int)
     private var pixel: (x: Int, y: Int) = (0, 0)
     private var currentSample = 0
     private var dimension = 0
 
-    public init(samplesPerPixel: Int, fullResolution: (x: Int, y: Int)) {
+    public init(samplesPerPixel: Int,
+                fullResolution: (x: Int, y: Int),
+                randomization: SobolRandomization = .fastOwen,
+                seed: Int = 0) {
         self.samplesPerPixel = max(1, samplesPerPixel)
+        self.randomization = randomization
+        self.seed = UInt32(truncatingIfNeeded: seed)
         self.fullResolution = (max(1, fullResolution.x), max(1, fullResolution.y))
     }
 
@@ -122,8 +142,11 @@ public class SobolSampler: Sampler {
     private func sample(dimension: Int) -> Float {
         let pixelIndex = UInt64(max(0, pixel.y) * fullResolution.x + max(0, pixel.x))
         let index = pixelIndex * UInt64(samplesPerPixel) + UInt64(currentSample)
-        let scramble = sobolScramble(pixelIndex: pixelIndex, dimension: dimension)
-        return min(sobolSample(index: index, dimension: dimension, scramble: scramble), 0.99999994)
+        let hash = sobolScramble(pixelIndex: pixelIndex ^ UInt64(seed), dimension: dimension)
+        return min(sobolSample(index: index,
+                               dimension: dimension,
+                               scramble: scramble(hash: hash, randomization: randomization)),
+                   0.99999994)
     }
 }
 
@@ -281,12 +304,18 @@ public func samplerLike(_ prototype: Sampler?,
                         preserveStratifiedShape: Bool = false,
                         defaultSeed: Int = 0) -> Sampler {
     let spp = max(1, samplesPerPixel)
-    if prototype is HaltonSampler {
+    if let halton = prototype as? HaltonSampler {
         return HaltonSampler(samplesPerPixel: spp,
-                             fullResolution: simd_int2(Int32(fullResolution.x), Int32(fullResolution.y)))
+                             fullResolution: simd_int2(Int32(fullResolution.x), Int32(fullResolution.y)),
+                             randomization: halton.randomization,
+                             seed: Int(halton.seed))
     }
     if prototype is SobolSampler {
-        return SobolSampler(samplesPerPixel: spp, fullResolution: fullResolution)
+        let sobol = prototype as? SobolSampler
+        return SobolSampler(samplesPerPixel: spp,
+                            fullResolution: fullResolution,
+                            randomization: sobol?.randomization ?? .fastOwen,
+                            seed: Int(sobol?.seed ?? 0))
     }
     if let padded = prototype as? PaddedSobolSampler {
         return PaddedSobolSampler(samplesPerPixel: spp,

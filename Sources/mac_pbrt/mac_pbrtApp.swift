@@ -68,8 +68,8 @@ enum MainLoader {
         if args.contains("--help") || args.contains("-h") {
             print("""
             Usage:
-              mac_pbrt --file <scene.pbrt|scene.gltf|scene.glb|scene.loom> --out <output.png|output.exr> [--samples <N>]
-              mac_pbrt <scene.pbrt|scene.gltf|scene.glb|scene.loom> --out <output.png|output.exr> [--samples <N>]
+              mac_pbrt --file <scene.pbrt|scene.gltf|scene.glb|scene.loom|scene.blend> --out <output.png|output.exr> [--samples <N>]
+              mac_pbrt <scene.pbrt|scene.gltf|scene.glb|scene.loom|scene.blend> --out <output.png|output.exr> [--samples <N>]
 
             Options:
               --file <path>       Scene file to load
@@ -99,7 +99,7 @@ enum MainLoader {
             filePath = value
         } else if let sceneArg = args.first(where: {
             let ext = URL(fileURLWithPath: $0).pathExtension.lowercased()
-            return ext == "pbrt" || ext == "gltf" || ext == "glb" || ext == "loom"
+            return ext == "pbrt" || ext == "gltf" || ext == "glb" || ext == "loom" || ext == "blend"
         }) {
             filePath = sceneArg
         }
@@ -175,6 +175,19 @@ enum MainLoader {
                 let result = try readLoomFile(from: sceneURL)
                 parsedScene = result.scene
                 parsedCamera = result.camera
+            } else if ext == "blend" {
+                let exportedURL = try await BlenderImporter.shared.importScene(from: sceneURL) { message in
+                    print("[Blender Import] \(message)")
+                }
+                print("Blender export: \(exportedURL.path)")
+                let lexer = try PBRTLexer(contentsOf: exportedURL)
+                let parser = PBRTParser(lexer: lexer)
+                guard let parsed = parser.parse() else {
+                    print("Failed to parse exported Blender scene!")
+                    return
+                }
+                parsedScene = parsed.scene
+                parsedCamera = parsed.camera
             } else if ext == "gltf" || ext == "glb" {
                 // CLI glTF path reuses the same importer as UI so diagnostics/parity stay aligned.
                 let importer = GltfImporter(url: sceneURL, targetResolution: (x: 400, y: 300), debugLogging: importDebug)
@@ -236,6 +249,10 @@ enum MainLoader {
             
             let sceneSamples = scene.sampler?.samplesPerPixel ?? 16
             let samplesPerPixel = samplesOverride ?? sceneSamples
+
+            if let filmWarning = scene.filmSettings.rgbOutputFallbackWarning {
+                print("[Film Warning] \(filmWarning)")
+            }
             
             let film = Film(resolution: res,
                             diagonal: scene.filmSettings.diagonal,
@@ -268,6 +285,10 @@ enum MainLoader {
 
             let integrator: Integrator
             do {
+                if let realisticCamera = camera as? RealisticCamera,
+                   usesGPUCameraApproximation(integratorName: effectiveIntegratorName) {
+                    print("[Camera Warning] \(realisticCamera.gpuApproximationWarning)")
+                }
                 if effectiveIntegratorName == "bdpt" {
                     integrator = try GPUBDPTIntegrator(camera: camera,
                                                         sampler: sampler,
@@ -284,6 +305,18 @@ enum MainLoader {
                                                       sampleLights: scene.simplePathSettings.sampleLights,
                                                       sampleBSDF: scene.simplePathSettings.sampleBSDF)
                     print("Using SimplePath Integrator")
+                } else if effectiveIntegratorName == "randomwalk" {
+                    integrator = RandomWalkIntegrator(camera: camera,
+                                                      sampler: sampler,
+                                                      film: film,
+                                                      maxDepth: effectiveMaxDepth)
+                    print("Using RandomWalk Integrator")
+                } else if effectiveIntegratorName == "function" {
+                    integrator = FunctionIntegrator(sampler: sampler,
+                                                    film: film,
+                                                    settings: scene.functionSettings,
+                                                    defaultOutputFilename: outPath)
+                    print("Using Function Integrator")
                 } else if effectiveIntegratorName == "ambientocclusion" || effectiveIntegratorName == "ao" {
                     integrator = AmbientOcclusionIntegrator(camera: camera,
                                                             sampler: sampler,
@@ -315,6 +348,12 @@ enum MainLoader {
             print("Building Acceleration Structures & Tracing Rays...")
             integrator.render(scene: scene) { p in
                 print("Render Progress: \(String(format: "%.1f", p * 100))%")
+            }
+
+            if effectiveIntegratorName == "function" {
+                let functionOut = scene.functionSettings.filename.isEmpty ? outPath : scene.functionSettings.filename
+                print("Finished Function Integrator. MSE report saved to \(functionOut)")
+                return
             }
             
             let outputExt = URL(fileURLWithPath: outPath).pathExtension.lowercased()
@@ -362,5 +401,14 @@ enum MainLoader {
         }
 
         return URL(fileURLWithPath: path).standardizedFileURL
+    }
+
+    static func usesGPUCameraApproximation(integratorName: String) -> Bool {
+        switch integratorName.lowercased() {
+        case "simplepath", "randomwalk", "function", "ambientocclusion", "ao":
+            return false
+        default:
+            return true
+        }
     }
 }
