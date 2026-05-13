@@ -251,11 +251,13 @@ public class PlasticMaterial: Material {
     public var kd: Texture<Spectrumf> // Diffuse reflectivity
     public var ks: Texture<Spectrumf> // Specular reflectivity
     public let roughness: Texture<Float> // Roughness
+    public let remapRoughness: Bool
 
-    public init(kd: Texture<Spectrumf>, ks: Texture<Spectrumf>, roughness: Texture<Float>) {
+    public init(kd: Texture<Spectrumf>, ks: Texture<Spectrumf>, roughness: Texture<Float>, remapRoughness: Bool = true) {
         self.kd = kd
         self.ks = ks
         self.roughness = roughness
+        self.remapRoughness = remapRoughness
     }
 
     public func computeBSDF(si: inout SurfaceInteraction) {

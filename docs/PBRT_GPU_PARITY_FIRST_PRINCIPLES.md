@@ -3,7 +3,7 @@
 **Current GPU Image-Parity Estimate: ~82-85%**
 *(Feature-name coverage is higher than estimator equivalence; this document tracks visual/source behavior, not just accepted PBRT syntax.)*
 
-Last updated: May 12, 2026
+Last updated: May 13, 2026
 Scope: Lighting/material transport parity of Swift/Metal GPU renderer vs PBRT-v4 C++ wavefront path integrator.
 Method: first-principles source comparison of PBRT-v4 C++ factories and transport contracts against Swift parser/build/runtime code. Count a feature as "accepted" only when the parser/builder accepts the PBRT name; count it as "parity" only when the selected runtime follows the PBRT estimator/model closely enough to expect comparable pixels.
 
@@ -1259,3 +1259,82 @@ Goal: eliminate transitional output calibration and match PBRT film/output behav
 - 2026-05-12: Broadened PBRT material bump/displacement parameter handling.
   - `displacement` and `bumpmap` now resolve through `getFloatTexture(...)`, so inline float constants and named float textures both attach to the material's bump path.
   - This improves source acceptance for PBRT material parameter forms while leaving the known non-parity intact: this is still normal perturbation, not geometric tessellation, and GPU bump deltas are not ray-differential driven.
+- 2026-05-12: Rechecked PBRT `function` integrator sampler compatibility.
+  - Local PBRT-v4 source shows `FunctionIntegrator::Create()` exits when the active sampler is `SobolSampler` and tells the scene author to use `paddedsobol`.
+  - `mac_pbrt` keeps that hard-error behavior rather than rewriting the sampler, while the parity docs now explicitly record this boundary.
+- 2026-05-12: Tightened Sobol-family sampler sample-count parity.
+  - `SobolSampler`, `PaddedSobolSampler`, and `ZSobolSampler` now print PBRT-style warnings for non-power-of-two sample counts.
+  - `ZSobolSampler` now exposes the PBRT effective sample count `1 << floor(log2(requested))` instead of using the requested non-power-of-two count directly.
+- 2026-05-12: Wired deterministic StratifiedSampler seeding.
+  - PBRT's `StratifiedSampler` stores a `seed` parameter and reseeds per pixel/sample. `mac_pbrt` now parses the stratified sampler seed, preserves it through preview sampler cloning and `.loom`, and uses deterministic per-pixel jitter instead of `SystemRandomNumberGenerator`.
+  - This improves CPU sampler reproducibility for `Integrator "function"` and other CPU routes; GPU wavefront sample generation remains a separate native path.
+- 2026-05-12: Tightened Gaussian filter parameter/evaluation parity.
+  - `GaussianFilter` now stores PBRT's `sigma` parameter explicitly, derives legacy `alpha` from it, and evaluates the normalized PBRT Gaussian form instead of the older unnormalized alpha-only expression.
+  - BDPT splat filtering was updated to include the same Gaussian normalization so GPU splat weights stay consistent with host-estimated filter integrals.
+- 2026-05-13: Tightened box-filter evaluation parity.
+  - `BoxFilter.evaluate` now follows PBRT's radius check and returns zero outside `abs(x) <= radius.x && abs(y) <= radius.y` instead of returning one for every point.
+  - This mainly affects host-side filter evaluation/integral/debug code paths; GPU splat paths already guard against outside-radius samples.
+- 2026-05-13: Tightened PBRT filter integral parity for GPU camera metadata.
+  - Host filters now expose PBRT-style integrals: exact box area, triangle tent area, Mitchell's source-defined `radius.x * radius.y / 4`, and Gaussian's source-defined clipped normalized-Gaussian integral.
+  - GPU film filter metadata now uses these source-level integrals instead of a uniform-grid estimate, improving SPPM/BDPT filtered camera-splat normalization. Lanczos-Sinc remains numerically estimated, matching PBRT's own non-closed-form treatment.
+  - The wavefront filter-CDF fallback for scenes without a parsed filter now uses PBRT's default Gaussian `(radius 1.5, sigma 0.5)` instead of a box filter.
+- 2026-05-13: Honored PBRT `disablepixeljitter` camera-sample semantics in CPU integrators.
+  - Dedicated CPU routes now share a PBRT-style camera-sample helper: when pixel jitter is disabled, `pFilm` is pinned to pixel center, `pLens` to `(0.5, 0.5)`, and shutter time to `0.5`.
+  - The helper still consumes the same camera sample dimensions before overriding the values, matching PBRT's `GetCameraSample()` ordering more closely for subsequent sampler dimensions.
+  - Disabled-jitter CPU accumulation now adds directly to the current film pixel with weight 1 instead of spreading the centered sample through the parsed filter footprint, matching PBRT's `CameraSample.filterWeight = 1` path.
+- 2026-05-13: Preserved Gaussian filter sigma in `.loom`.
+  - `.loom` v6 writes Gaussian filter `sigma` directly instead of legacy `alpha`, while older v5-and-earlier files still read the stored value as alpha for backward compatibility.
+  - This keeps PBRT filter parameters stable across parse-cache-reload cycles after the Gaussian filter moved to source-level sigma storage.
+- 2026-05-13: Preserved Halton/Sobol sampler settings in `.loom`.
+  - `.loom` v7 writes Halton and Sobol `randomization` plus `seed` fields, closing a cache-only parity hole where PBRT sampler settings survived scene parsing but were lost after reload.
+  - v6 and older cache files still read with PBRT defaults for those omitted fields.
+- 2026-05-13: Preserved integrator light-sampler strategy in `.loom`.
+  - `.loom` v8 writes the parsed `lightsampler` strategy so cached scenes no longer fall back to `bvh` after reload when PBRT requested `uniform`, `power`, or `exhaustive`.
+  - Older cache files still read with the historical/default `bvh` behavior.
+- 2026-05-13: Added PBRT imagemap `invert` texture parity and cache preservation.
+  - PBRT applies `invert` after imagemap scale and clamps negative inverted values to zero. `mac_pbrt` now represents this as explicit float/spectrum invert texture nodes so both CPU evaluation and GPU baking/upload paths consume the same resolved graph.
+  - `.loom` v9 writes invert texture nodes for float and spectrum texture graphs; older cache files remain readable and simply lack those nodes.
+- 2026-05-13: Preserved PBRT plastic `remaproughness` semantics.
+  - `PlasticMaterial` now carries the parsed `remaproughness` flag instead of letting the GPU upload path remap roughness unconditionally.
+  - `.loom` v10 writes the plastic remap flag; older cache files read as PBRT's default `true`.
+- 2026-05-13: Preserved material normal maps in `.loom`.
+  - Material normal maps are now visited as spectrum texture dependencies and written in the material common payload.
+  - `.loom` v11 writes optional material `normalmap` texture references; older cache files still read with no normal map attached.
+- 2026-05-13: Preserved parsed light blackbody metadata in `.loom`.
+  - Standalone point, distant, spot, and uniform infinite lights now write their parsed blackbody temperature/scale metadata.
+  - Diffuse area-light payloads on geometric and mesh primitives now preserve blackbody temperature/scale as well, so cached scenes keep the same GPU/editor metadata after reload. `.loom` v12 reads older light payloads with zero blackbody metadata.
+- 2026-05-13: Preserved image-infinite portal quads in `.loom`.
+  - `ImageInfiniteLight` portal vertices are now serialized and restored after cache reload, preserving the parsed portal geometry that the GPU environment-light upload already consumes.
+  - `.loom` v13 reads older image-infinite light payloads with no portal attached, matching the previous cached-scene behavior.
+- 2026-05-13: Preserved SPPM and function integrator settings in `.loom`.
+  - SPPM `photonsperiteration`, `radius`, `alpha`, and `seed` now round-trip through cache reloads instead of reverting to defaults after the scene is serialized.
+  - Function integrator `function`, `filename`, `imagefilename`, and `skipbad` now round-trip as well. `.loom` v14 reads older settings payloads with the existing default values for these omitted fields.
+- 2026-05-13: Preserved CPU RealisticCamera metadata in `.loom`.
+  - Realistic camera lens-file path, aperture diameter, focus distance, and fallback focal length now round-trip through cache reloads, and `.loom` readback reconstructs `RealisticCamera` when the lens file is available.
+  - `.loom` v15 reads older camera payloads with the previous behavior: realistic camera names without lens metadata fall back to the perspective approximation path.
+- 2026-05-13: Preserved projective camera framing in `.loom`.
+  - Explicit PBRT `screenwindow` values now round-trip through cache reloads instead of being replaced by the default window.
+  - Cached camera reconstruction now uses PBRT's landscape/portrait default screen-window logic plus parsed `frameaspectratio`; `.loom` v16 reads older camera payloads with their previous default-framing behavior.
+- 2026-05-13: Preserved PBRT curve shapes in `.loom`.
+  - Curve primitives now write their transform, orientation, type, basis, control points, and width values instead of falling through to the unknown-shape sphere placeholder.
+  - `.loom` v17 reads older curve-free shape payloads unchanged; older cached curve scenes still have the previous placeholder behavior because the curve metadata was not present.
+- 2026-05-13: Preserved compatibility quadric shapes in `.loom`.
+  - Cone, paraboloid, and hyperboloid primitives now write their native shape parameters instead of falling through to the unknown-shape sphere placeholder.
+  - `.loom` v18 reads older paraboloid/hyperboloid payloads unchanged; older cached paraboloid/hyperboloid scenes still have the previous placeholder behavior because the shape metadata was not present.
+- 2026-05-13: Preserved implemented PBRT texture nodes in `.loom`.
+  - `.loom` v19 writes native payloads for 3D checkerboard, dots, bilerp, directionmix, windy, marble, float-to-spectrum references, and conductor-`k` textures derived from material reflectance.
+  - This closes cache reload gaps where already-parsed texture intent could silently collapse to constant fallback values, especially for procedural architectural/material textures and conductor materials specified by reflectance.
+- 2026-05-13: Preserved subsurface and diffuse-transmission material texture dependencies in `.loom`.
+  - The `.loom` texture dependency traversal now visits `SubsurfaceMaterial` reflectance, mean-free-path, eta, roughness, displacement, and alpha textures.
+  - It also visits `DiffuseTransmissionMaterial` reflectance, transmittance, scale, displacement, and alpha textures, closing a cache-only gap where inline or anonymous material textures could reload as constant fallbacks.
+- 2026-05-13: Preserved grid-medium homogeneous majorants in `.loom`.
+  - `.loom` v20 writes `GridMedium.usesHomogeneousMajorant` plus its density value so cloud-derived media and other homogeneous-majorant grids reload with the same majorant structure they had after parsing.
+  - Older cache files still read as heterogeneous-majorant grids, matching the metadata they actually contained.
+- 2026-05-13: Preserved included medium payloads when applying trailing PBRT parameters.
+  - The `Include` compatibility path now overlays trailing `sigma_a`/`sigma_s`/`g`/`scale` parameters onto the included homogeneous or uniform-grid medium without dropping already parsed emission, `Lescale` grids, temperature grids, transforms, or homogeneous-majorant metadata.
+  - This is still a focused compatibility merge rather than a complete textual token-stream splice, but it removes a source-level loss path for modular volume scenes.
+- 2026-05-13: Preserved measured-BSDF material data in `.loom`.
+  - `.loom` v21 writes native `MeasuredMaterial` payloads, including the loaded RGL tensor arrays and grid dimensions, so cached measured materials no longer reload as grey matte fallbacks.
+  - The GPU measured-BSDF path can therefore consume the same spectral/RGB tensor data after cache reload that it received after source parsing.
+- 2026-05-13: Integrated measured materials into material metadata/fingerprinting.
+  - `MeasuredMaterial` now has a stable material fingerprint and type name, so material deduplication, auto naming, and GUI/property inspection treat it as an implemented PBRT material instead of an unknown identity-only fallback.

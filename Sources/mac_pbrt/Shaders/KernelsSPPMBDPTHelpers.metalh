@@ -55,8 +55,9 @@ inline float bdpt_splat_filter(float2 d, uint filterType, float4 params) {
     }
     if (filterType == 2u) {
         float alpha = max(params.z, 1.0e-6f);
-        float gx = max(0.0f, exp(-alpha * d.x * d.x) - exp(-alpha * rx * rx));
-        float gy = max(0.0f, exp(-alpha * d.y * d.y) - exp(-alpha * ry * ry));
+        float norm = sqrt(alpha / 3.14159265358979323846f);
+        float gx = max(0.0f, norm * (exp(-alpha * d.x * d.x) - exp(-alpha * rx * rx)));
+        float gy = max(0.0f, norm * (exp(-alpha * d.y * d.y) - exp(-alpha * ry * ry)));
         return gx * gy;
     }
     if (filterType == 3u) {

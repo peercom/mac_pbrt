@@ -13,6 +13,24 @@ public extension Sampler {
     func startNextSample(sampleIndex: Int) {}
 }
 
+private func isPowerOfTwo(_ value: Int) -> Bool {
+    value > 0 && (value & (value - 1)) == 0
+}
+
+private func floorPowerOfTwo(_ value: Int) -> Int {
+    guard value > 1 else { return 1 }
+    var power = 1
+    while power <= value / 2 {
+        power <<= 1
+    }
+    return power
+}
+
+private func warnSuboptimalSobolSampleCount(_ samplesPerPixel: Int) {
+    guard !isPowerOfTwo(samplesPerPixel) else { return }
+    print("Warning: Sobol samplers with non power-of-two sample counts (\(samplesPerPixel)) are suboptimal.")
+}
+
 public class IndependentSampler: Sampler {
     public let samplesPerPixel: Int
     public let seed: UInt32
@@ -57,39 +75,60 @@ public class StratifiedSampler: Sampler {
     public let xSamples: Int
     public let ySamples: Int
     public let jitter: Bool
-    private var rng = SystemRandomNumberGenerator()
+    public let seed: UInt32
+    private var state: UInt64
+    private var pixel: (x: Int, y: Int) = (0, 0)
     private var currentSample = 0
     private var dimension = 0
 
-    public init(xSamples: Int, ySamples: Int, jitter: Bool = true) {
+    public init(xSamples: Int, ySamples: Int, jitter: Bool = true, seed: Int = 0) {
         self.xSamples = max(1, xSamples)
         self.ySamples = max(1, ySamples)
         self.samplesPerPixel = self.xSamples * self.ySamples
         self.jitter = jitter
+        self.seed = UInt32(truncatingIfNeeded: seed)
+        self.state = mixBits(UInt64(UInt32(truncatingIfNeeded: seed)) ^ 0x94d049bb133111eb)
     }
 
     public func startPixel(p: (x: Int, y: Int)) {
+        pixel = p
         currentSample = 0
         dimension = 0
+        reseed()
     }
 
     public func startNextSample(sampleIndex: Int) {
         currentSample = sampleIndex % samplesPerPixel
         dimension = 0
+        reseed()
+    }
+
+    private func reseed() {
+        state = samplerHash(pixel: pixel, dimension: 0, seed: seed) ^
+                mixBits(UInt64(max(0, currentSample)) &* 0x9e3779b97f4a7c15)
+    }
+
+    private func uniform() -> Float {
+        state = state &* 6364136223846793005 &+ 1442695040888963407
+        let bits = UInt32(truncatingIfNeeded: state >> 32)
+        return min(Float(bits) / 4_294_967_296.0, 0.99999994)
     }
 
     public func get1D() -> Float {
-        let stratum = (currentSample + dimension) % samplesPerPixel
-        let delta = jitter ? Float.random(in: 0..<1, using: &rng) : 0.5
+        let hash = samplerHash(pixel: pixel, dimension: dimension, seed: seed)
+        let stratum = permuteSampleIndex(currentSample, count: samplesPerPixel, hash: hash)
+        let delta = jitter ? uniform() : 0.5
         dimension += 1
         return min((Float(stratum) + delta) / Float(samplesPerPixel), 0.99999994)
     }
 
     public func get2D() -> (x: Float, y: Float) {
-        let x = currentSample % xSamples
-        let y = (currentSample / xSamples) % ySamples
-        let jx = jitter ? Float.random(in: 0..<1, using: &rng) : 0.5
-        let jy = jitter ? Float.random(in: 0..<1, using: &rng) : 0.5
+        let hash = samplerHash(pixel: pixel, dimension: dimension, seed: seed)
+        let stratum = permuteSampleIndex(currentSample, count: samplesPerPixel, hash: hash)
+        let x = stratum % xSamples
+        let y = stratum / xSamples
+        let jx = jitter ? uniform() : 0.5
+        let jy = jitter ? uniform() : 0.5
         dimension += 2
         return (min((Float(x) + jx) / Float(xSamples), 0.99999994),
                 min((Float(y) + jy) / Float(ySamples), 0.99999994))
@@ -109,7 +148,9 @@ public class SobolSampler: Sampler {
                 fullResolution: (x: Int, y: Int),
                 randomization: SobolRandomization = .fastOwen,
                 seed: Int = 0) {
-        self.samplesPerPixel = max(1, samplesPerPixel)
+        let requestedSamples = max(1, samplesPerPixel)
+        warnSuboptimalSobolSampleCount(requestedSamples)
+        self.samplesPerPixel = requestedSamples
         self.randomization = randomization
         self.seed = UInt32(truncatingIfNeeded: seed)
         self.fullResolution = (max(1, fullResolution.x), max(1, fullResolution.y))
@@ -159,7 +200,9 @@ public class PaddedSobolSampler: Sampler {
     private var dimension = 0
 
     public init(samplesPerPixel: Int, randomization: SobolRandomization = .fastOwen, seed: Int = 0) {
-        self.samplesPerPixel = max(1, samplesPerPixel)
+        let requestedSamples = max(1, samplesPerPixel)
+        warnSuboptimalSobolSampleCount(requestedSamples)
+        self.samplesPerPixel = requestedSamples
         self.randomization = randomization
         self.seed = UInt32(truncatingIfNeeded: seed)
     }
@@ -201,7 +244,9 @@ public class ZSobolSampler: Sampler {
     private var dimension = 0
 
     public init(samplesPerPixel: Int, fullResolution: (x: Int, y: Int), randomization: SobolRandomization = .fastOwen, seed: Int = 0) {
-        self.samplesPerPixel = max(1, samplesPerPixel)
+        let requestedSamples = max(1, samplesPerPixel)
+        warnSuboptimalSobolSampleCount(requestedSamples)
+        self.samplesPerPixel = floorPowerOfTwo(requestedSamples)
         self.randomization = randomization
         self.seed = UInt32(truncatingIfNeeded: seed)
         _ = fullResolution
@@ -335,12 +380,14 @@ public func samplerLike(_ prototype: Sampler?,
         if preserveStratifiedShape && stratified.samplesPerPixel == spp {
             return StratifiedSampler(xSamples: stratified.xSamples,
                                      ySamples: stratified.ySamples,
-                                     jitter: stratified.jitter)
+                                     jitter: stratified.jitter,
+                                     seed: Int(stratified.seed))
         }
         let side = max(1, Int((Float(spp).squareRoot()).rounded(.down)))
         return StratifiedSampler(xSamples: side,
                                  ySamples: max(1, spp / side),
-                                 jitter: stratified.jitter)
+                                 jitter: stratified.jitter,
+                                 seed: Int(stratified.seed))
     }
     if let independent = prototype as? IndependentSampler {
         return IndependentSampler(samplesPerPixel: spp, seed: Int(independent.seed))

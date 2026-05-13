@@ -5,7 +5,7 @@ import simd
 // Serializes SceneBuilder state for fast loading.
 
 private let loomMagic: UInt32 = 0x4D4F4F4C // "LOOM" in little-endian
-private let loomVersion: UInt32 = 5
+private let loomVersion: UInt32 = 21
 private let nilSentinel: UInt32 = 0xFFFF_FFFF
 private let radiansToDegrees: Float = 180.0 / .pi
 
@@ -399,9 +399,20 @@ public class LoomWriter {
                 visitFloatChild(mix.tex1)
                 visitFloatChild(mix.tex2)
                 visitFloatChild(mix.amount)
+            } else if let invert = tex as? InvertFloatTexture {
+                visitFloatChild(invert.tex)
             } else if let checker = tex as? CheckerboardTexture<Float> {
                 visitFloatChild(checker.tex1)
                 visitFloatChild(checker.tex2)
+            } else if let checker = tex as? Checkerboard3DTexture<Float> {
+                visitFloatChild(checker.tex1)
+                visitFloatChild(checker.tex2)
+            } else if let dots = tex as? DotsTexture<Float> {
+                visitFloatChild(dots.inside)
+                visitFloatChild(dots.outside)
+            } else if let directionMix = tex as? DirectionMixTexture<Float> {
+                visitFloatChild(directionMix.tex1)
+                visitFloatChild(directionMix.tex2)
             }
             visitedFloat.insert(id)
             floatTextureIndex[id] = UInt32(orderedFloatTextures.count)
@@ -427,9 +438,24 @@ public class LoomWriter {
                 visitSpectrumChild(mix.tex1)
                 visitSpectrumChild(mix.tex2)
                 visitFloatChild(mix.amount)
+            } else if let invert = tex as? InvertSpectrumTexture {
+                visitSpectrumChild(invert.tex)
             } else if let checker = tex as? CheckerboardTexture<Spectrumf> {
                 visitSpectrumChild(checker.tex1)
                 visitSpectrumChild(checker.tex2)
+            } else if let checker = tex as? Checkerboard3DTexture<Spectrumf> {
+                visitSpectrumChild(checker.tex1)
+                visitSpectrumChild(checker.tex2)
+            } else if let dots = tex as? DotsTexture<Spectrumf> {
+                visitSpectrumChild(dots.inside)
+                visitSpectrumChild(dots.outside)
+            } else if let bilerp = tex as? FloatToSpectrumTexture {
+                visitFloatChild(bilerp.tex)
+            } else if let directionMix = tex as? DirectionMixTexture<Spectrumf> {
+                visitSpectrumChild(directionMix.tex1)
+                visitSpectrumChild(directionMix.tex2)
+            } else if let conductorK = tex as? ConductorKFromReflectanceTexture {
+                visitSpectrumChild(conductorK.reflectance)
             }
             visitedSpectrum.insert(id)
             spectrumTextureIndex[id] = UInt32(orderedSpectrumTextures.count)
@@ -446,6 +472,9 @@ public class LoomWriter {
 
         // Also collect textures referenced by materials but not in namedTextures
         func collectMaterialTextures(_ mat: Material) {
+            if let n = MaterialNormalMapStore.texture(for: mat) {
+                visitSpectrumChild(n)
+            }
             if let m = mat as? MatteMaterial {
                 visitSpectrumChild(m.kd); visitFloatChild(m.sigma)
                 if let d = m.displacement { visitFloatChild(d) }
@@ -493,6 +522,16 @@ public class LoomWriter {
                 if let e = m.eumelanin { visitFloatChild(e) }
                 if let p = m.pheomelanin { visitFloatChild(p) }
                 visitFloatChild(m.eta); visitFloatChild(m.betaM); visitFloatChild(m.betaN); visitFloatChild(m.alpha)
+                if let d = m.displacement { visitFloatChild(d) }
+                if let a = m.alphaTexture { visitFloatChild(a) }
+            } else if let m = mat as? SubsurfaceMaterial {
+                visitSpectrumChild(m.reflectance); visitSpectrumChild(m.mfp)
+                visitFloatChild(m.eta); visitFloatChild(m.uRoughness); visitFloatChild(m.vRoughness)
+                if let d = m.displacement { visitFloatChild(d) }
+                if let a = m.alphaTexture { visitFloatChild(a) }
+            } else if let m = mat as? DiffuseTransmissionMaterial {
+                visitSpectrumChild(m.reflectance); visitSpectrumChild(m.transmittance)
+                visitFloatChild(m.scale)
                 if let d = m.displacement { visitFloatChild(d) }
                 if let a = m.alphaTexture { visitFloatChild(a) }
             } else if let m = mat as? MixMaterial {
@@ -615,10 +654,19 @@ public class LoomWriter {
         w.writeBool(builder.disableWavelengthJitter)
         w.writeString(builder.renderCoordinateSystem)
         w.writeBool(builder.regularizePathBSDFs)
+        w.writeString(builder.lightSamplerStrategy)
         w.writeFloat(state.filmCropWindow.xMin)
         w.writeFloat(state.filmCropWindow.xMax)
         w.writeFloat(state.filmCropWindow.yMin)
         w.writeFloat(state.filmCropWindow.yMax)
+        w.writeInt32(Int32(truncatingIfNeeded: builder.sppmSettings.photonsPerIteration))
+        w.writeFloat(builder.sppmSettings.initialRadius)
+        w.writeFloat(builder.sppmSettings.alpha)
+        w.writeInt32(Int32(truncatingIfNeeded: builder.sppmSettings.seed))
+        w.writeString(builder.functionSettings.functionName)
+        w.writeString(builder.functionSettings.filename)
+        w.writeString(builder.functionSettings.imageFilename)
+        w.writeBool(builder.functionSettings.skipBad)
         return w.data
     }
 
@@ -641,18 +689,39 @@ public class LoomWriter {
         if let frameAspectRatio = state.frameAspectRatio {
             w.writeFloat(frameAspectRatio)
         }
+        w.writeBool(state.realisticLensFileURL != nil)
+        if let lensFileURL = state.realisticLensFileURL {
+            w.writeString(lensFileURL.path)
+        }
+        w.writeFloat(state.realisticApertureDiameterMM)
+        w.writeFloat(state.realisticFocusDistance)
+        w.writeBool(state.realisticFallbackFocalLengthMM != nil)
+        if let focalLengthMM = state.realisticFallbackFocalLengthMM {
+            w.writeFloat(focalLengthMM)
+        }
+        w.writeBool(state.screenWindow != nil)
+        if let screenWindow = state.screenWindow {
+            w.writeFloat(screenWindow.pMin.x)
+            w.writeFloat(screenWindow.pMax.x)
+            w.writeFloat(screenWindow.pMin.y)
+            w.writeFloat(screenWindow.pMax.y)
+        }
         return w.data
     }
 
     private func writeSampler() -> Data {
         let w = LoomBinaryWriter()
         if let sampler = builder.sampler {
-            if sampler is HaltonSampler {
+            if let sampler = sampler as? HaltonSampler {
                 w.writeUInt32(1) // halton
                 w.writeUInt32(UInt32(sampler.samplesPerPixel))
-            } else if sampler is SobolSampler {
+                w.writeString(sampler.randomization.rawValue)
+                w.writeUInt32(sampler.seed)
+            } else if let sampler = sampler as? SobolSampler {
                 w.writeUInt32(2) // sobol
                 w.writeUInt32(UInt32(sampler.samplesPerPixel))
+                w.writeString(sampler.randomization.rawValue)
+                w.writeUInt32(sampler.seed)
             } else if let sampler = sampler as? PaddedSobolSampler {
                 w.writeUInt32(3) // paddedsobol
                 w.writeUInt32(UInt32(sampler.samplesPerPixel))
@@ -673,6 +742,7 @@ public class LoomWriter {
                 w.writeUInt32(UInt32(sampler.xSamples))
                 w.writeUInt32(UInt32(sampler.ySamples))
                 w.writeBool(sampler.jitter)
+                w.writeUInt32(sampler.seed)
             } else if let sampler = sampler as? IndependentSampler {
                 w.writeUInt32(0) // independent
                 w.writeUInt32(UInt32(sampler.samplesPerPixel))
@@ -694,7 +764,7 @@ public class LoomWriter {
             if let g = f as? GaussianFilter {
                 w.writeUInt32(0) // gaussian
                 w.writeFloat(g.radius.x); w.writeFloat(g.radius.y)
-                w.writeFloat(g.alpha)
+                w.writeFloat(g.sigma)
             } else if f is TriangleFilter {
                 w.writeUInt32(1)
                 w.writeFloat(f.radius.x); w.writeFloat(f.radius.y)
@@ -742,6 +812,10 @@ public class LoomWriter {
                 w.writeFloat(g.temperatureOffset)
                 w.writeFloat(g.g)
                 w.writeFloat(g.scale)
+                w.writeBool(g.usesHomogeneousMajorant)
+                if g.usesHomogeneousMajorant {
+                    w.writeFloat(g.scale != 0 ? g.maxDensity / g.scale : g.maxDensity)
+                }
                 w.writeUInt32(UInt32(g.nx))
                 w.writeUInt32(UInt32(g.ny))
                 w.writeUInt32(UInt32(g.nz))
@@ -842,6 +916,34 @@ public class LoomWriter {
             w.writeTransform(fb.textureToWorld)
             w.writeUInt32(UInt32(fb.octaves))
             w.writeFloat(fb.omega)
+        } else if let inv = tex as? InvertFloatTexture {
+            w.writeUInt32(7) // invert
+            w.writeUInt32(writeFloatTextureRef(inv.tex))
+        } else if let cb = tex as? Checkerboard3DTexture<Float> {
+            w.writeUInt32(8) // checkerboard3D
+            w.writeUInt32(writeFloatTextureRef(cb.tex1))
+            w.writeUInt32(writeFloatTextureRef(cb.tex2))
+            w.writeTransform(cb.textureToWorld)
+        } else if let dots = tex as? DotsTexture<Float> {
+            w.writeUInt32(9) // dots
+            w.writeUInt32(writeFloatTextureRef(dots.inside))
+            w.writeUInt32(writeFloatTextureRef(dots.outside))
+            writeUVMapping(w, dots.mapping)
+        } else if let bilerp = tex as? BilerpTexture<Float> {
+            w.writeUInt32(10) // bilerp
+            writeUVMapping(w, bilerp.mapping)
+            w.writeFloat(bilerp.v00)
+            w.writeFloat(bilerp.v01)
+            w.writeFloat(bilerp.v10)
+            w.writeFloat(bilerp.v11)
+        } else if let directionMix = tex as? DirectionMixTexture<Float> {
+            w.writeUInt32(11) // directionmix
+            w.writeUInt32(writeFloatTextureRef(directionMix.tex1))
+            w.writeUInt32(writeFloatTextureRef(directionMix.tex2))
+            w.writeVector3f(directionMix.dir)
+        } else if let windy = tex as? WindyTexture {
+            w.writeUInt32(12) // windy
+            w.writeTransform(windy.textureToWorld)
         } else {
             // Unknown → constant 0
             w.writeUInt32(0)
@@ -875,6 +977,44 @@ public class LoomWriter {
             w.writeUInt32(writeSpectrumTextureRef(cb.tex1))
             w.writeUInt32(writeSpectrumTextureRef(cb.tex2))
             writeUVMapping(w, cb.mapping)
+        } else if let inv = tex as? InvertSpectrumTexture {
+            w.writeUInt32(5)
+            w.writeUInt32(writeSpectrumTextureRef(inv.tex))
+        } else if let cb = tex as? Checkerboard3DTexture<Spectrumf> {
+            w.writeUInt32(6) // checkerboard3D
+            w.writeUInt32(writeSpectrumTextureRef(cb.tex1))
+            w.writeUInt32(writeSpectrumTextureRef(cb.tex2))
+            w.writeTransform(cb.textureToWorld)
+        } else if let dots = tex as? DotsTexture<Spectrumf> {
+            w.writeUInt32(7) // dots
+            w.writeUInt32(writeSpectrumTextureRef(dots.inside))
+            w.writeUInt32(writeSpectrumTextureRef(dots.outside))
+            writeUVMapping(w, dots.mapping)
+        } else if let bilerp = tex as? BilerpTexture<Spectrumf> {
+            w.writeUInt32(8) // bilerp
+            writeUVMapping(w, bilerp.mapping)
+            w.writeSpectrumf(bilerp.v00)
+            w.writeSpectrumf(bilerp.v01)
+            w.writeSpectrumf(bilerp.v10)
+            w.writeSpectrumf(bilerp.v11)
+        } else if let directionMix = tex as? DirectionMixTexture<Spectrumf> {
+            w.writeUInt32(9) // directionmix
+            w.writeUInt32(writeSpectrumTextureRef(directionMix.tex1))
+            w.writeUInt32(writeSpectrumTextureRef(directionMix.tex2))
+            w.writeVector3f(directionMix.dir)
+        } else if let marble = tex as? MarbleTexture {
+            w.writeUInt32(10) // marble
+            w.writeTransform(marble.textureToWorld)
+            w.writeUInt32(UInt32(marble.octaves))
+            w.writeFloat(marble.omega)
+            w.writeFloat(marble.scale)
+            w.writeFloat(marble.variation)
+        } else if let floatToSpectrum = tex as? FloatToSpectrumTexture {
+            w.writeUInt32(11) // floatToSpectrum
+            w.writeUInt32(writeFloatTextureRef(floatToSpectrum.tex))
+        } else if let conductorK = tex as? ConductorKFromReflectanceTexture {
+            w.writeUInt32(12) // conductorKFromReflectance
+            w.writeUInt32(writeSpectrumTextureRef(conductorK.reflectance))
         } else {
             w.writeUInt32(0)
             w.writeSpectrumf(Spectrumf(constant: 0))
@@ -914,9 +1054,10 @@ public class LoomWriter {
     }
 
     private func writeMaterial(_ w: LoomBinaryWriter, _ mat: Material) {
-        // Common: displacement + alpha
+        // Common: displacement + alpha + normal map
         w.writeOptionalUInt32(mat.displacement.map { writeFloatTextureRef($0) })
         w.writeOptionalUInt32(mat.alphaTexture.map { writeFloatTextureRef($0) })
+        w.writeOptionalUInt32(MaterialNormalMapStore.texture(for: mat).map { writeSpectrumTextureRef($0) })
 
         if let m = mat as? MatteMaterial {
             w.writeUInt32(0)
@@ -951,6 +1092,7 @@ public class LoomWriter {
             w.writeUInt32(writeSpectrumTextureRef(m.kd))
             w.writeUInt32(writeSpectrumTextureRef(m.ks))
             w.writeUInt32(writeFloatTextureRef(m.roughness))
+            w.writeBool(m.remapRoughness)
         } else if let m = mat as? ThinDielectricMaterial {
             w.writeUInt32(5)
             w.writeUInt32(writeFloatTextureRef(m.index))
@@ -1010,6 +1152,10 @@ public class LoomWriter {
             w.writeUInt32(writeSpectrumTextureRef(m.reflectance))
             w.writeUInt32(writeSpectrumTextureRef(m.transmittance))
             w.writeUInt32(writeFloatTextureRef(m.scale))
+        } else if let m = mat as? MeasuredMaterial {
+            w.writeUInt32(12)
+            w.writeString(m.filename)
+            writeBSDFData(w, m.brdfData)
         } else {
             // Unknown material → matte fallback
             w.writeUInt32(0)
@@ -1018,6 +1164,28 @@ public class LoomWriter {
             w.writeUInt32(writeSpectrumTextureRef(fallbackKd))
             w.writeUInt32(writeFloatTextureRef(fallbackSigma))
         }
+    }
+
+    private func writeBSDFData(_ w: LoomBinaryWriter, _ data: BSDFData) {
+        w.writeFloatArray(data.phiI)
+        w.writeFloatArray(data.thetaI)
+        w.writeFloatArray(data.wavelengths)
+        w.writeFloatArray(data.ndf)
+        w.writeFloatArray(data.sigma)
+        w.writeUInt32(UInt32(data.ndfXSize))
+        w.writeUInt32(UInt32(data.ndfYSize))
+        w.writeFloatArray(data.vndf)
+        w.writeUInt32(UInt32(data.vndfXSize))
+        w.writeUInt32(UInt32(data.vndfYSize))
+        w.writeFloatArray(data.luminance)
+        w.writeUInt32(UInt32(data.lumXSize))
+        w.writeUInt32(UInt32(data.lumYSize))
+        w.writeFloatArray(data.rgb)
+        w.writeUInt32(UInt32(data.rgbXSize))
+        w.writeUInt32(UInt32(data.rgbYSize))
+        w.writeFloatArray(data.spectra)
+        w.writeUInt32(UInt32(data.spectraXSize))
+        w.writeUInt32(UInt32(data.spectraYSize))
     }
 
     // MARK: - Lights
@@ -1038,10 +1206,14 @@ public class LoomWriter {
             w.writeUInt32(0)
             w.writePoint3f(pl.pLight)
             w.writeSpectrumf(pl.i)
+            w.writeFloat(pl.blackbodyTemperature)
+            w.writeFloat(pl.blackbodyScale)
         } else if let dl = light as? DistantLight {
             w.writeUInt32(1)
             w.writeVector3f(dl.wLight)
             w.writeSpectrumf(dl.l)
+            w.writeFloat(dl.blackbodyTemperature)
+            w.writeFloat(dl.blackbodyScale)
         } else if let sl = light as? SpotLight {
             w.writeUInt32(2)
             w.writeSpectrumf(sl.I)
@@ -1050,6 +1222,8 @@ public class LoomWriter {
             w.writeFloat(sl.cosTotalWidth)
             w.writeFloat(sl.cosFalloffStart)
             w.writeTransform(sl.pWorldToObj.inverse()) // store objToWorld
+            w.writeFloat(sl.blackbodyTemperature)
+            w.writeFloat(sl.blackbodyScale)
         } else if let gl = light as? GoniometricLight {
             w.writeUInt32(3)
             w.writeSpectrumf(gl.I)
@@ -1068,11 +1242,21 @@ public class LoomWriter {
             w.writeSpectrumf(il.L)
             w.writeString(il.filename)
             w.writeTransform(il.lightToWorld)
+            let portalVertices = il.portalVertices
+            let hasPortal = portalVertices?.count == 4
+            w.writeBool(hasPortal)
+            if let portalVertices, hasPortal {
+                for v in portalVertices {
+                    w.writePoint3f(v)
+                }
+            }
         } else if let il = light as? InfiniteAreaLight {
             w.writeUInt32(5) // infiniteArea
             w.writeSpectrumf(il.L)
             w.writeTransform(il.lightToWorld)
             w.writeString(il.filename ?? "")
+            w.writeFloat(il.blackbodyTemperature)
+            w.writeFloat(il.blackbodyScale)
         }
     }
 
@@ -1115,6 +1299,8 @@ public class LoomWriter {
                 w.writeSpectrumf(areaLight.Lemit)
                 w.writeBool(areaLight.twoSided)
                 writeDiffuseAreaLightImage(w, image: areaLight.emissionImage, imageScale: areaLight.imageScale)
+                w.writeFloat(areaLight.blackbodyTemperature)
+                w.writeFloat(areaLight.blackbodyScale)
             } else {
                 w.writeBool(false)
             }
@@ -1131,6 +1317,8 @@ public class LoomWriter {
                 w.writeSpectrumf(emission)
                 w.writeBool(mesh.areaLightTwoSided)
                 writeDiffuseAreaLightImage(w, image: mesh.areaLightEmissionImage, imageScale: mesh.areaLightImageScale)
+                w.writeFloat(mesh.areaLightBlackbodyTemperature)
+                w.writeFloat(mesh.areaLightBlackbodyScale)
             } else {
                 w.writeBool(false)
             }
@@ -1188,6 +1376,32 @@ public class LoomWriter {
             w.writeBool(s.reverseOrientation)
             w.writeFloat(s.radius)
             w.writeFloat(s.height)
+            w.writeFloat(s.phiMax * radiansToDegrees)
+        } else if let s = shape as? Curve {
+            w.writeUInt32(4)
+            w.writeTransform(s.objectToWorld)
+            w.writeBool(s.reverseOrientation)
+            w.writeString(s.type)
+            w.writeString(s.basis)
+            w.writeUInt32(UInt32(s.p.count))
+            for p in s.p {
+                w.writePoint3f(p)
+            }
+            w.writeFloatArray(s.width)
+        } else if let s = shape as? Paraboloid {
+            w.writeUInt32(5)
+            w.writeTransform(s.objectToWorld)
+            w.writeBool(s.reverseOrientation)
+            w.writeFloat(s.radius)
+            w.writeFloat(s.zMin)
+            w.writeFloat(s.zMax)
+            w.writeFloat(s.phiMax * radiansToDegrees)
+        } else if let s = shape as? Hyperboloid {
+            w.writeUInt32(6)
+            w.writeTransform(s.objectToWorld)
+            w.writeBool(s.reverseOrientation)
+            w.writePoint3f(s.p1)
+            w.writePoint3f(s.p2)
             w.writeFloat(s.phiMax * radiansToDegrees)
         } else {
             // Unknown shape — write sphere placeholder
@@ -1422,11 +1636,33 @@ public class LoomReader {
         if r.remaining >= 1 {
             builder.regularizePathBSDFs = r.readBool()
         }
+        if fileVersion >= 8 && r.remaining >= 4 {
+            let strategy = r.readString().lowercased()
+            switch strategy {
+            case "uniform", "power", "bvh", "exhaustive":
+                builder.lightSamplerStrategy = strategy
+            default:
+                builder.lightSamplerStrategy = "bvh"
+            }
+        }
         if r.remaining >= 16 {
             state.filmCropWindow = FilmCropWindow(xMin: r.readFloat(),
                                                   xMax: r.readFloat(),
                                                   yMin: r.readFloat(),
                                                   yMax: r.readFloat())
+        }
+        if fileVersion >= 14 && r.remaining >= 16 {
+            builder.sppmSettings.photonsPerIteration = Int(r.readInt32())
+            builder.sppmSettings.initialRadius = r.readFloat()
+            builder.sppmSettings.alpha = r.readFloat()
+            builder.sppmSettings.seed = Int(r.readInt32())
+        }
+        if fileVersion >= 14 && r.remaining >= 13 {
+            let functionName = r.readString().lowercased()
+            builder.functionSettings.functionName = FunctionIntegratorSettings.supportedFunctionNames.contains(functionName) ? functionName : "step"
+            builder.functionSettings.filename = r.readString()
+            builder.functionSettings.imageFilename = r.readString()
+            builder.functionSettings.skipBad = r.readBool()
         }
     }
 
@@ -1452,14 +1688,50 @@ public class LoomReader {
                 state.frameAspectRatio = r.readFloat()
             }
         }
+        if fileVersion >= 15, r.remaining >= 1 {
+            if r.readBool(), r.remaining >= 4 {
+                state.realisticLensFileURL = URL(fileURLWithPath: r.readString())
+            }
+            if r.remaining >= 8 {
+                state.realisticApertureDiameterMM = r.readFloat()
+                state.realisticFocusDistance = r.readFloat()
+            }
+            if r.remaining >= 1 {
+                let hasFocalLength = r.readBool()
+                if hasFocalLength, r.remaining >= 4 {
+                    state.realisticFallbackFocalLengthMM = r.readFloat()
+                }
+            }
+        }
+        if fileVersion >= 16, r.remaining >= 1 {
+            if r.readBool(), r.remaining >= 16 {
+                let xMin = r.readFloat()
+                let xMax = r.readFloat()
+                let yMin = r.readFloat()
+                let yMax = r.readFloat()
+                state.screenWindow = Bounds3f(Point3f(xMin, yMin, 0), Point3f(xMax, yMax, 0))
+            }
+        }
     }
 
     private func readSampler(_ r: LoomBinaryReader, builder: SceneBuilder) {
         let type = r.readUInt32()
         let spp = Int(r.readUInt32())
         switch type {
-        case 1: builder.sampler = HaltonSampler(samplesPerPixel: spp, fullResolution: simd_int2(1, 1))
-        case 2: builder.sampler = SobolSampler(samplesPerPixel: spp, fullResolution: (1, 1))
+        case 1:
+            let randomization = fileVersion >= 7 && r.remaining >= 4 ? SobolRandomization(sceneValue: r.readString()) : .permuteDigits
+            let seed = fileVersion >= 7 && r.remaining >= 4 ? Int(r.readUInt32()) : 0
+            builder.sampler = HaltonSampler(samplesPerPixel: spp,
+                                            fullResolution: simd_int2(1, 1),
+                                            randomization: randomization,
+                                            seed: seed)
+        case 2:
+            let randomization = fileVersion >= 7 && r.remaining >= 4 ? SobolRandomization(sceneValue: r.readString()) : .fastOwen
+            let seed = fileVersion >= 7 && r.remaining >= 4 ? Int(r.readUInt32()) : 0
+            builder.sampler = SobolSampler(samplesPerPixel: spp,
+                                           fullResolution: (1, 1),
+                                           randomization: randomization,
+                                           seed: seed)
         case 3:
             let randomization = r.remaining >= 4 ? SobolRandomization(sceneValue: r.readString()) : .fastOwen
             let seed = r.remaining >= 4 ? Int(r.readUInt32()) : 0
@@ -1475,7 +1747,8 @@ public class LoomReader {
             let xSamples = r.remaining >= 4 ? Int(r.readUInt32()) : max(1, Int(Float(spp).squareRoot()))
             let ySamples = r.remaining >= 4 ? Int(r.readUInt32()) : max(1, spp / max(1, xSamples))
             let jitter = r.remaining >= 1 ? r.readBool() : true
-            builder.sampler = StratifiedSampler(xSamples: xSamples, ySamples: ySamples, jitter: jitter)
+            let seed = r.remaining >= 4 ? Int(r.readUInt32()) : 0
+            builder.sampler = StratifiedSampler(xSamples: xSamples, ySamples: ySamples, jitter: jitter, seed: seed)
         default:
             let seed = r.remaining >= 4 ? Int(r.readUInt32()) : 0
             builder.sampler = IndependentSampler(samplesPerPixel: spp, seed: seed)
@@ -1487,8 +1760,12 @@ public class LoomReader {
         switch type {
         case 0: // gaussian
             let rx = r.readFloat(), ry = r.readFloat()
-            let alpha = r.readFloat()
-            builder.pixelFilter = GaussianFilter(radius: simd_float2(rx, ry), alpha: alpha)
+            let value = r.readFloat()
+            if fileVersion >= 6 {
+                builder.pixelFilter = GaussianFilter(radius: simd_float2(rx, ry), sigma: value)
+            } else {
+                builder.pixelFilter = GaussianFilter(radius: simd_float2(rx, ry), alpha: value)
+            }
         case 1: // triangle
             let rx = r.readFloat(), ry = r.readFloat()
             builder.pixelFilter = TriangleFilter(radius: simd_float2(rx, ry))
@@ -1554,6 +1831,13 @@ public class LoomReader {
                 }
                 let g = r.readFloat()
                 let scale = r.readFloat()
+                let homogeneousMajorantDensity: Float?
+                if fileVersion >= 20 {
+                    let hasHomogeneousMajorant = r.readBool()
+                    homogeneousMajorantDensity = hasHomogeneousMajorant ? r.readFloat() : nil
+                } else {
+                    homogeneousMajorantDensity = nil
+                }
                 let nx = Int(r.readUInt32())
                 let ny = Int(r.readUInt32())
                 let nz = Int(r.readUInt32())
@@ -1565,7 +1849,8 @@ public class LoomReader {
                     temperatureGrid: temperatureGrid, temperatureScale: temperatureScale, temperatureOffset: temperatureOffset,
                     g: g,
                     densityGrid: density, nx: nx, ny: ny, nz: nz,
-                    mediumToWorld: m2w, worldToMedium: w2m, scale: scale)
+                    mediumToWorld: m2w, worldToMedium: w2m, scale: scale,
+                    homogeneousMajorantDensity: homogeneousMajorantDensity)
             } else if type == 2 {
                 let sigmaA = r.readSpectrumfArray()
                 let sigmaS = r.readSpectrumfArray()
@@ -1671,6 +1956,40 @@ public class LoomReader {
             let octaves = Int(r.readUInt32())
             let omega = r.readFloat()
             return FBmTexture(textureToWorld: transform, octaves: octaves, omega: omega)
+        case 7: // invert
+            let texIdx = Int(r.readUInt32())
+            return InvertFloatTexture(tex: getFloatTex(texIdx))
+        case 8: // checkerboard3D
+            let t1 = Int(r.readUInt32()), t2 = Int(r.readUInt32())
+            let transform = r.readTransform()
+            return Checkerboard3DTexture<Float>(textureToWorld: transform, tex1: getFloatTex(t1), tex2: getFloatTex(t2))
+        case 9: // dots
+            let inside = Int(r.readUInt32()), outside = Int(r.readUInt32())
+            let mapping = readUVMapping(r)
+            return DotsTexture<Float>(mapping: mapping, inside: getFloatTex(inside), outside: getFloatTex(outside))
+        case 10: // bilerp
+            let mapping = readUVMapping(r)
+            let v00 = r.readFloat()
+            let v01 = r.readFloat()
+            let v10 = r.readFloat()
+            let v11 = r.readFloat()
+            return BilerpTexture<Float>(mapping: mapping, v00: v00, v01: v01, v10: v10, v11: v11) { v00, v01, v10, v11, s, t in
+                let sClamped = min(max(s, 0.0), 1.0)
+                let tClamped = min(max(t, 0.0), 1.0)
+                return (1.0 - sClamped) * (1.0 - tClamped) * v00
+                    + sClamped * (1.0 - tClamped) * v10
+                    + (1.0 - sClamped) * tClamped * v01
+                    + sClamped * tClamped * v11
+            }
+        case 11: // directionmix
+            let t1 = Int(r.readUInt32()), t2 = Int(r.readUInt32())
+            let dir = r.readVector3f()
+            return DirectionMixTexture<Float>(tex1: getFloatTex(t1), tex2: getFloatTex(t2), dir: dir) { t1, t2, a in
+                t1 * (1.0 - a) + t2 * a
+            }
+        case 12: // windy
+            let transform = r.readTransform()
+            return WindyTexture(textureToWorld: transform)
         default:
             return ConstantTexture<Float>(value: 0)
         }
@@ -1730,6 +2049,50 @@ public class LoomReader {
             let t1 = Int(r.readUInt32()), t2 = Int(r.readUInt32())
             let mapping = readUVMapping(r)
             return CheckerboardTexture<Spectrumf>(mapping: mapping, tex1: getSpecTex(t1), tex2: getSpecTex(t2))
+        case 5: // invert
+            let texIdx = Int(r.readUInt32())
+            return InvertSpectrumTexture(tex: getSpecTex(texIdx))
+        case 6: // checkerboard3D
+            let t1 = Int(r.readUInt32()), t2 = Int(r.readUInt32())
+            let transform = r.readTransform()
+            return Checkerboard3DTexture<Spectrumf>(textureToWorld: transform, tex1: getSpecTex(t1), tex2: getSpecTex(t2))
+        case 7: // dots
+            let inside = Int(r.readUInt32()), outside = Int(r.readUInt32())
+            let mapping = readUVMapping(r)
+            return DotsTexture<Spectrumf>(mapping: mapping, inside: getSpecTex(inside), outside: getSpecTex(outside))
+        case 8: // bilerp
+            let mapping = readUVMapping(r)
+            let v00 = r.readSpectrumf()
+            let v01 = r.readSpectrumf()
+            let v10 = r.readSpectrumf()
+            let v11 = r.readSpectrumf()
+            return BilerpTexture<Spectrumf>(mapping: mapping, v00: v00, v01: v01, v10: v10, v11: v11) { v00, v01, v10, v11, s, t in
+                let sClamped = min(max(s, 0.0), 1.0)
+                let tClamped = min(max(t, 0.0), 1.0)
+                return v00 * ((1.0 - sClamped) * (1.0 - tClamped))
+                    + v10 * (sClamped * (1.0 - tClamped))
+                    + v01 * ((1.0 - sClamped) * tClamped)
+                    + v11 * (sClamped * tClamped)
+            }
+        case 9: // directionmix
+            let t1 = Int(r.readUInt32()), t2 = Int(r.readUInt32())
+            let dir = r.readVector3f()
+            return DirectionMixTexture<Spectrumf>(tex1: getSpecTex(t1), tex2: getSpecTex(t2), dir: dir) { t1, t2, a in
+                t1 * (1.0 - a) + t2 * a
+            }
+        case 10: // marble
+            let transform = r.readTransform()
+            let octaves = Int(r.readUInt32())
+            let omega = r.readFloat()
+            let scale = r.readFloat()
+            let variation = r.readFloat()
+            return MarbleTexture(textureToWorld: transform, octaves: octaves, omega: omega, scale: scale, variation: variation)
+        case 11: // floatToSpectrum
+            let texIdx = Int(r.readUInt32())
+            return FloatToSpectrumTexture(tex: getFloatTex(texIdx))
+        case 12: // conductorKFromReflectance
+            let texIdx = Int(r.readUInt32())
+            return ConductorKFromReflectanceTexture(reflectance: getSpecTex(texIdx))
         default:
             return ConstantTexture<Spectrumf>(value: Spectrumf(constant: 0))
         }
@@ -1750,6 +2113,48 @@ public class LoomReader {
         return nil
     }
 
+    private func readBSDFData(_ r: LoomBinaryReader) -> BSDFData {
+        let phiI = r.readFloatArray()
+        let thetaI = r.readFloatArray()
+        let wavelengths = r.readFloatArray()
+        let ndf = r.readFloatArray()
+        let sigma = r.readFloatArray()
+        let ndfXSize = Int(r.readUInt32())
+        let ndfYSize = Int(r.readUInt32())
+        let vndf = r.readFloatArray()
+        let vndfXSize = Int(r.readUInt32())
+        let vndfYSize = Int(r.readUInt32())
+        let luminance = r.readFloatArray()
+        let lumXSize = Int(r.readUInt32())
+        let lumYSize = Int(r.readUInt32())
+        let rgb = r.readFloatArray()
+        let rgbXSize = Int(r.readUInt32())
+        let rgbYSize = Int(r.readUInt32())
+        let spectra = r.readFloatArray()
+        let spectraXSize = Int(r.readUInt32())
+        let spectraYSize = Int(r.readUInt32())
+
+        return BSDFData(phiI: phiI,
+                        thetaI: thetaI,
+                        wavelengths: wavelengths,
+                        ndf: ndf,
+                        sigma: sigma,
+                        ndfXSize: ndfXSize,
+                        ndfYSize: ndfYSize,
+                        vndf: vndf,
+                        vndfXSize: vndfXSize,
+                        vndfYSize: vndfYSize,
+                        luminance: luminance,
+                        lumXSize: lumXSize,
+                        lumYSize: lumYSize,
+                        rgb: rgb,
+                        rgbXSize: rgbXSize,
+                        rgbYSize: rgbYSize,
+                        spectra: spectra,
+                        spectraXSize: spectraXSize,
+                        spectraYSize: spectraYSize)
+    }
+
     // MARK: - Material Reading
 
     private func readMaterials(_ r: LoomBinaryReader) {
@@ -1765,6 +2170,7 @@ public class LoomReader {
     private func readMaterial(_ r: LoomBinaryReader) -> Material {
         let dispIdx = r.readOptionalUInt32()
         let alphaIdx = r.readOptionalUInt32()
+        let normalIdx = fileVersion >= 11 ? r.readOptionalUInt32() : nil
 
         let type = r.readUInt32()
         let mat: Material
@@ -1792,7 +2198,8 @@ public class LoomReader {
         case 4: // plastic
             let kdIdx = Int(r.readUInt32()), ksIdx = Int(r.readUInt32())
             let roughIdx = Int(r.readUInt32())
-            mat = PlasticMaterial(kd: getSpecTex(kdIdx), ks: getSpecTex(ksIdx), roughness: getFloatTex(roughIdx))
+            let remap = fileVersion >= 10 ? r.readBool() : true
+            mat = PlasticMaterial(kd: getSpecTex(kdIdx), ks: getSpecTex(ksIdx), roughness: getFloatTex(roughIdx), remapRoughness: remap)
         case 5: // thinDielectric
             let indexIdx = Int(r.readUInt32())
             mat = ThinDielectricMaterial(index: getFloatTex(indexIdx))
@@ -1831,6 +2238,9 @@ public class LoomReader {
             let transIdx = Int(r.readUInt32())
             let scaleIdx = Int(r.readUInt32())
             mat = DiffuseTransmissionMaterial(reflectance: getSpecTex(refIdx), transmittance: getSpecTex(transIdx), scale: getFloatTex(scaleIdx))
+        case 12: // measured
+            let filename = r.readString()
+            mat = MeasuredMaterial(filename: filename, brdfData: readBSDFData(r))
         case 9: // hair
             let hasSigmaA = r.readBool()
             let sigmaA: Texture<Spectrumf>? = hasSigmaA ? getSpecTex(Int(r.readUInt32())) : nil
@@ -1850,6 +2260,7 @@ public class LoomReader {
 
         if let dIdx = dispIdx { mat.displacement = getFloatTex(Int(dIdx)) }
         if let aIdx = alphaIdx { mat.alphaTexture = getFloatTex(Int(aIdx)) }
+        if let nIdx = normalIdx { MaterialNormalMapStore.set(getSpecTex(Int(nIdx)), for: mat) }
 
         return mat
     }
@@ -1871,11 +2282,15 @@ public class LoomReader {
         case 0: // point
             let p = r.readPoint3f()
             let i = r.readSpectrumf()
-            return PointLight(pLight: p, i: i)
+            let blackbodyTemperature = fileVersion >= 12 ? r.readFloat() : 0
+            let blackbodyScale = fileVersion >= 12 ? r.readFloat() : 0
+            return PointLight(pLight: p, i: i, blackbodyTemperature: blackbodyTemperature, blackbodyScale: blackbodyScale)
         case 1: // distant
             let w = r.readVector3f()
             let l = r.readSpectrumf()
-            return DistantLight(wLight: w, l: l)
+            let blackbodyTemperature = fileVersion >= 12 ? r.readFloat() : 0
+            let blackbodyScale = fileVersion >= 12 ? r.readFloat() : 0
+            return DistantLight(wLight: w, l: l, blackbodyTemperature: blackbodyTemperature, blackbodyScale: blackbodyScale)
         case 2: // spot
             let I = r.readSpectrumf()
             let _ = r.readPoint3f() // pLight (reconstructed from transform)
@@ -1886,7 +2301,9 @@ public class LoomReader {
             // Reconstruct angles from cos values
             let totalWidth = acos(cosTotalWidth) * 180.0 / Float.pi
             let falloffStart = acos(cosFalloffStart) * 180.0 / Float.pi
-            return SpotLight(pObjToWorld: objToWorld, I: I, totalWidth: totalWidth, falloffStart: falloffStart)
+            let blackbodyTemperature = fileVersion >= 12 ? r.readFloat() : 0
+            let blackbodyScale = fileVersion >= 12 ? r.readFloat() : 0
+            return SpotLight(pObjToWorld: objToWorld, I: I, totalWidth: totalWidth, falloffStart: falloffStart, blackbodyTemperature: blackbodyTemperature, blackbodyScale: blackbodyScale)
         case 3: // goniometric
             let I = r.readSpectrumf()
             let _ = r.readPoint3f() // pLight
@@ -1904,12 +2321,19 @@ public class LoomReader {
             let L = r.readSpectrumf()
             let lightToWorld = r.readTransform()
             let filename = r.readString()
-            return InfiniteAreaLight(lightToWorld: lightToWorld, L: L, filename: filename.isEmpty ? nil : filename)
+            let blackbodyTemperature = fileVersion >= 12 ? r.readFloat() : 0
+            let blackbodyScale = fileVersion >= 12 ? r.readFloat() : 0
+            return InfiniteAreaLight(lightToWorld: lightToWorld, L: L, filename: filename.isEmpty ? nil : filename, blackbodyTemperature: blackbodyTemperature, blackbodyScale: blackbodyScale)
         case 6: // imageInfinite
             let L = r.readSpectrumf()
             let filename = r.readString()
             let lightToWorld = r.readTransform()
-            return ImageInfiniteLight(lightToWorld: lightToWorld, L: L, filename: filename)
+            let light = ImageInfiniteLight(lightToWorld: lightToWorld, L: L, filename: filename)
+            if fileVersion >= 13, r.readBool() {
+                let vertices = (0..<4).map { _ in r.readPoint3f() }
+                light.setPortal(vertices: vertices)
+            }
+            return light
         default:
             return nil
         }
@@ -1957,11 +2381,15 @@ public class LoomReader {
                 let emission = r.readSpectrumf()
                 let twoSided = r.readBool()
                 let imagePayload = readDiffuseAreaLightImage(r)
+                let blackbodyTemperature = fileVersion >= 12 ? r.readFloat() : 0
+                let blackbodyScale = fileVersion >= 12 ? r.readFloat() : 0
                 areaLight = DiffuseAreaLight(Lemit: emission,
                                              shape: shape,
                                              twoSided: twoSided,
                                              emissionImage: imagePayload.image,
-                                             imageScale: imagePayload.imageScale)
+                                             imageScale: imagePayload.imageScale,
+                                             blackbodyTemperature: blackbodyTemperature,
+                                             blackbodyScale: blackbodyScale)
                 if registerAreaLights, let areaLight {
                     builder.lights.append(areaLight)
                 }
@@ -1978,12 +2406,18 @@ public class LoomReader {
             var twoSided = false
             var emissionImage: DiffuseAreaLightImage? = nil
             var imageScale: Spectrumf? = nil
+            var blackbodyTemperature: Float = 0
+            var blackbodyScale: Float = 0
             if hasEmission {
                 emission = r.readSpectrumf()
                 twoSided = r.readBool()
                 let imagePayload = readDiffuseAreaLightImage(r)
                 emissionImage = imagePayload.image
                 imageScale = imagePayload.imageScale
+                if fileVersion >= 12 {
+                    blackbodyTemperature = r.readFloat()
+                    blackbodyScale = r.readFloat()
+                }
             }
             if registerAreaLights, let emission, !emission.isBlack() {
                 for triangleIndex in 0..<mesh.nTriangles {
@@ -1996,7 +2430,9 @@ public class LoomReader {
                                                            shape: triangle,
                                                            twoSided: twoSided,
                                                            emissionImage: emissionImage,
-                                                           imageScale: imageScale))
+                                                           imageScale: imageScale,
+                                                           blackbodyTemperature: blackbodyTemperature,
+                                                           blackbodyScale: blackbodyScale))
                 }
             }
             return MeshPrimitive(mesh: mesh,
@@ -2008,7 +2444,9 @@ public class LoomReader {
                                  areaLightEmission: emission,
                                  areaLightTwoSided: twoSided,
                                  areaLightEmissionImage: emissionImage,
-                                 areaLightImageScale: imageScale)
+                                 areaLightImageScale: imageScale,
+                                 areaLightBlackbodyTemperature: blackbodyTemperature,
+                                 areaLightBlackbodyScale: blackbodyScale)
         case 2: // instance
             let name = r.readString()
             let instanceToWorld = r.readTransform()
@@ -2079,6 +2517,51 @@ public class LoomReader {
             let height = r.readFloat()
             let phiMax = readShapePhiMaxDegrees(r)
             return Cone(objectToWorld: transform, worldToObject: transform.inverse(), reverseOrientation: rev, radius: radius, height: height, phiMax: phiMax)
+        case 4: // curve
+            let transform = r.readTransform()
+            let rev = r.readBool()
+            let type = r.readString()
+            let basis = r.readString()
+            let pointCount = Int(r.readUInt32())
+            var points: [Point3f] = []
+            points.reserveCapacity(pointCount)
+            for _ in 0..<pointCount {
+                points.append(r.readPoint3f())
+            }
+            let width = r.readFloatArray()
+            return Curve(objectToWorld: transform,
+                         worldToObject: transform.inverse(),
+                         reverseOrientation: rev,
+                         type: type,
+                         basis: basis,
+                         p: points,
+                         width: width)
+        case 5: // paraboloid
+            let transform = r.readTransform()
+            let rev = r.readBool()
+            let radius = r.readFloat()
+            let zMin = r.readFloat()
+            let zMax = r.readFloat()
+            let phiMax = r.readFloat()
+            return Paraboloid(objectToWorld: transform,
+                              worldToObject: transform.inverse(),
+                              reverseOrientation: rev,
+                              radius: radius,
+                              zMin: zMin,
+                              zMax: zMax,
+                              phiMax: phiMax)
+        case 6: // hyperboloid
+            let transform = r.readTransform()
+            let rev = r.readBool()
+            let p1 = r.readPoint3f()
+            let p2 = r.readPoint3f()
+            let phiMax = r.readFloat()
+            return Hyperboloid(objectToWorld: transform,
+                               worldToObject: transform.inverse(),
+                               reverseOrientation: rev,
+                               p1: p1,
+                               p2: p2,
+                               phiMax: phiMax)
         default:
             return Sphere(objectToWorld: Transform(), worldToObject: Transform(), reverseOrientation: false, radius: 1, zMin: -1, zMax: 1, phiMax: 360)
         }
@@ -2123,8 +2606,16 @@ public class LoomReader {
     private func buildCamera(state: ParserState, resolution: (x: Int, y: Int)) -> Camera {
         // cameraTransform is stored as WorldToCamera; PerspectiveCamera expects CameraToWorld
         let cameraToWorld = state.cameraTransform.inverse()
-        let aspectRatio = Float(resolution.x) / Float(resolution.y)
-        let screenWindow = Bounds3f(Point3f(-aspectRatio, -1, 0), Point3f(aspectRatio, 1, 0))
+        let filmAspectRatio = Float(resolution.x) / Float(resolution.y)
+        let aspectRatio = state.frameAspectRatio ?? filmAspectRatio
+        let defaultScreenWindow: Bounds3f
+        if aspectRatio > 1.0 {
+            defaultScreenWindow = Bounds3f(Point3f(-aspectRatio, -1, 0), Point3f(aspectRatio, 1, 0))
+        } else {
+            let invAspect = 1.0 / max(1e-6, aspectRatio)
+            defaultScreenWindow = Bounds3f(Point3f(-1, -invAspect, 0), Point3f(1, invAspect, 0))
+        }
+        let screenWindow = state.screenWindow ?? defaultScreenWindow
 
         switch state.cameraType {
         case "orthographic":
@@ -2145,6 +2636,38 @@ public class LoomReader {
                 shutterClose: state.shutterClose,
                 fullResolution: resolution,
                 mapping: SphericalCamera.Mapping(rawValue: state.sphericalMapping) ?? .equalarea,
+                mediumName: state.cameraMediumName
+            )
+        case "realistic":
+            let fov: Float
+            if let focalLengthMM = state.realisticFallbackFocalLengthMM, focalLengthMM > 0 {
+                let sensorHeightMM = state.filmSettings.diagonal / sqrt(aspectRatio * aspectRatio + 1)
+                fov = 2.0 * atan(sensorHeightMM / (2.0 * focalLengthMM)) * 180.0 / Float.pi
+            } else {
+                fov = state.fov
+            }
+            if let lensFileURL = state.realisticLensFileURL,
+               let camera = RealisticCamera(cameraToWorld: cameraToWorld,
+                                            shutterOpen: state.shutterOpen,
+                                            shutterClose: state.shutterClose,
+                                            fullResolution: resolution,
+                                            filmDiagonalMM: state.filmSettings.diagonal,
+                                            lensFileURL: lensFileURL,
+                                            focusDistance: state.realisticFocusDistance,
+                                            apertureDiameterMM: state.realisticApertureDiameterMM,
+                                            approximateFOV: fov,
+                                            mediumName: state.cameraMediumName) {
+                return camera
+            }
+            return PerspectiveCamera(
+                cameraToWorld: cameraToWorld,
+                screenWindow: screenWindow,
+                shutterOpen: state.shutterOpen,
+                shutterClose: state.shutterClose,
+                lensRadius: state.lensRadius,
+                focalDistance: state.focalDistance,
+                fov: fov,
+                fullResolution: resolution,
                 mediumName: state.cameraMediumName
             )
         default: // perspective

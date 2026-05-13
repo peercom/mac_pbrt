@@ -1,0 +1,2967 @@
+{
+  "schemaVersion": 1,
+  "catalog": "rgl",
+  "name": "RGL EPFL Measured Material Database",
+  "source": "https://rgl.epfl.ch/materials",
+  "generatedAt": "2026-05-13T08:33:36.326Z",
+  "license": "Material data is CC0 unless otherwise noted by RGL.",
+  "materials": [
+    {
+      "id": "rgl/acrylic_felt_green",
+      "name": "acrylic_felt_green",
+      "description": "Green acrylic felt (Edukit A4)",
+      "tags": [
+        "isotropic",
+        "felt"
+      ],
+      "isotropic": true,
+      "anisotropic": false,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_green/acrylic_felt_green_spec.bsdf",
+          "sizeText": "6.6 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_green/acrylic_felt_green_rgb.bsdf",
+          "sizeText": "643.5 KB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_green/acrylic_felt_green.pickle",
+        "sizeText": "8.4 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_green/acrylic_felt_green_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_green/acrylic_felt_green_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_green/acrylic_felt_green_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_green/acrylic_felt_green_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_green/acrylic_felt_green_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_green/acrylic_felt_green_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_green/acrylic_felt_green_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_green/acrylic_felt_green_angles.jpg"
+      },
+      "measurement": {
+        "Measurement start": "2018-10-19 11:38:41.736280",
+        "Measurement end": "2018-10-19 14:18:17.374242",
+        "Measurement time": "2:39:35.637962",
+        "Spectrometer integration time": "512 ms",
+        "NDF resolution": "128x1",
+        "Incident resolution": "8x1",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "3.1"
+      }
+    },
+    {
+      "id": "rgl/acrylic_felt_orange",
+      "name": "acrylic_felt_orange",
+      "description": "Orange acrylic felt (Edukit A4)",
+      "tags": [
+        "isotropic",
+        "felt"
+      ],
+      "isotropic": true,
+      "anisotropic": false,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_orange/acrylic_felt_orange_spec.bsdf",
+          "sizeText": "6.6 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_orange/acrylic_felt_orange_rgb.bsdf",
+          "sizeText": "643.5 KB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_orange/acrylic_felt_orange.pickle",
+        "sizeText": "8.3 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_orange/acrylic_felt_orange_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_orange/acrylic_felt_orange_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_orange/acrylic_felt_orange_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_orange/acrylic_felt_orange_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_orange/acrylic_felt_orange_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_orange/acrylic_felt_orange_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_orange/acrylic_felt_orange_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_orange/acrylic_felt_orange_angles.jpg"
+      },
+      "measurement": {
+        "Measurement start": "2018-10-18 15:37:26.416757",
+        "Measurement end": "2018-10-18 18:14:40.825662",
+        "Measurement time": "2:37:14.408905",
+        "Spectrometer integration time": "512 ms",
+        "NDF resolution": "128x1",
+        "Incident resolution": "8x1",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "3.1"
+      }
+    },
+    {
+      "id": "rgl/acrylic_felt_pink",
+      "name": "acrylic_felt_pink",
+      "description": "Pink acrylic felt (Edukit A4)",
+      "tags": [
+        "isotropic",
+        "felt"
+      ],
+      "isotropic": true,
+      "anisotropic": false,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_pink/acrylic_felt_pink_spec.bsdf",
+          "sizeText": "6.6 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_pink/acrylic_felt_pink_rgb.bsdf",
+          "sizeText": "643.5 KB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_pink/acrylic_felt_pink.pickle",
+        "sizeText": "8.3 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_pink/acrylic_felt_pink_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_pink/acrylic_felt_pink_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_pink/acrylic_felt_pink_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_pink/acrylic_felt_pink_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_pink/acrylic_felt_pink_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_pink/acrylic_felt_pink_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_pink/acrylic_felt_pink_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_pink/acrylic_felt_pink_angles.jpg"
+      },
+      "measurement": {
+        "Measurement start": "2018-10-19 15:06:40.823199",
+        "Measurement end": "2018-10-19 17:44:18.008051",
+        "Measurement time": "2:37:37.184852",
+        "Spectrometer integration time": "512 ms",
+        "NDF resolution": "128x1",
+        "Incident resolution": "8x1",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "3.1"
+      }
+    },
+    {
+      "id": "rgl/acrylic_felt_purple",
+      "name": "acrylic_felt_purple",
+      "description": "Purple acrylic felt (Edukit A4)",
+      "tags": [
+        "isotropic",
+        "felt"
+      ],
+      "isotropic": true,
+      "anisotropic": false,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_purple/acrylic_felt_purple_spec.bsdf",
+          "sizeText": "6.6 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_purple/acrylic_felt_purple_rgb.bsdf",
+          "sizeText": "643.5 KB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_purple/acrylic_felt_purple.pickle",
+        "sizeText": "8.5 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_purple/acrylic_felt_purple_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_purple/acrylic_felt_purple_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_purple/acrylic_felt_purple_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_purple/acrylic_felt_purple_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_purple/acrylic_felt_purple_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_purple/acrylic_felt_purple_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_purple/acrylic_felt_purple_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_purple/acrylic_felt_purple_angles.jpg"
+      },
+      "measurement": {
+        "Measurement start": "2018-10-19 08:30:42.822175",
+        "Measurement end": "2018-10-19 11:10:40.504060",
+        "Measurement time": "2:39:57.681885",
+        "Spectrometer integration time": "512 ms",
+        "NDF resolution": "128&times;1",
+        "Incident resolution": "8&times;1",
+        "Outgoing resolution": "32&times;32",
+        "Measurement pipeline version": "3.1"
+      }
+    },
+    {
+      "id": "rgl/acrylic_felt_white",
+      "name": "acrylic_felt_white",
+      "description": "White acrylic felt (Edukit A4)",
+      "tags": [
+        "isotropic",
+        "felt"
+      ],
+      "isotropic": true,
+      "anisotropic": false,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_white/acrylic_felt_white_spec.bsdf",
+          "sizeText": "6.6 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_white/acrylic_felt_white_rgb.bsdf",
+          "sizeText": "643.5 KB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_white/acrylic_felt_white.pickle",
+        "sizeText": "8.4 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_white/acrylic_felt_white_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_white/acrylic_felt_white_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_white/acrylic_felt_white_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_white/acrylic_felt_white_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_white/acrylic_felt_white_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_white/acrylic_felt_white_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_white/acrylic_felt_white_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_white/acrylic_felt_white_angles.jpg"
+      },
+      "measurement": {
+        "Measurement start": "2018-10-22 13:53:25.902746",
+        "Measurement end": "2018-10-22 16:32:44.418675",
+        "Measurement time": "2:39:18.515929",
+        "Spectrometer integration time": "512 ms",
+        "NDF resolution": "128x1",
+        "Incident resolution": "8x1",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "3.1"
+      }
+    },
+    {
+      "id": "rgl/acrylic_felt_yellow",
+      "name": "acrylic_felt_yellow",
+      "description": "Yellow acrylic felt (Edukit A4)",
+      "tags": [
+        "isotropic",
+        "felt"
+      ],
+      "isotropic": true,
+      "anisotropic": false,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_yellow/acrylic_felt_yellow_spec.bsdf",
+          "sizeText": "6.6 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_yellow/acrylic_felt_yellow_rgb.bsdf",
+          "sizeText": "643.5 KB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_yellow/acrylic_felt_yellow.pickle",
+        "sizeText": "8.4 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_yellow/acrylic_felt_yellow_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_yellow/acrylic_felt_yellow_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_yellow/acrylic_felt_yellow_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_yellow/acrylic_felt_yellow_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_yellow/acrylic_felt_yellow_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_yellow/acrylic_felt_yellow_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_yellow/acrylic_felt_yellow_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/acrylic_felt_yellow/acrylic_felt_yellow_angles.jpg"
+      },
+      "measurement": {
+        "Measurement start": "2018-10-22 09:12:47.485328",
+        "Measurement end": "2018-10-22 11:52:12.950285",
+        "Measurement time": "2:39:25.464957",
+        "Spectrometer integration time": "512 ms",
+        "NDF resolution": "128x1",
+        "Incident resolution": "8x1",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "3.1"
+      }
+    },
+    {
+      "id": "rgl/aniso_brushed_aluminium_1",
+      "name": "aniso_brushed_aluminium_1",
+      "description": "Brushed aluminium sheet (https://www.gah.de/profile-bleche/produkte/reparatur-und-bastlerbleche-1/glattblech-8/)",
+      "tags": [
+        "anisotropic"
+      ],
+      "isotropic": false,
+      "anisotropic": true,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_brushed_aluminium_1/aniso_brushed_aluminium_1_spec.bsdf",
+          "sizeText": "106.3 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_brushed_aluminium_1/aniso_brushed_aluminium_1_rgb.bsdf",
+          "sizeText": "4.3 MB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_brushed_aluminium_1/aniso_brushed_aluminium_1.pickle",
+        "sizeText": "254.0 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_brushed_aluminium_1/aniso_brushed_aluminium_1_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_brushed_aluminium_1/aniso_brushed_aluminium_1_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_brushed_aluminium_1/aniso_brushed_aluminium_1_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_brushed_aluminium_1/aniso_brushed_aluminium_1_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_brushed_aluminium_1/aniso_brushed_aluminium_1_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_brushed_aluminium_1/aniso_brushed_aluminium_1_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_brushed_aluminium_1/aniso_brushed_aluminium_1_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_brushed_aluminium_1/aniso_brushed_aluminium_1_angles.jpg"
+      },
+      "measurement": {
+        "Measurement start": "2018-09-27 14:18:52.097866",
+        "Measurement end": "2018-10-02 19:41:53.641089",
+        "Measurement time": "5 days, 5:23:01.543223",
+        "Spectrometer integration time": "512 ms",
+        "NDF resolution": "64x65",
+        "Incident resolution": "8x17",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "3.0"
+      }
+    },
+    {
+      "id": "rgl/aniso_copper_sheet",
+      "name": "aniso_copper_sheet",
+      "description": "Smooth copper sheet -- anisotropic",
+      "tags": [
+        "anisotropic"
+      ],
+      "isotropic": false,
+      "anisotropic": true,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_copper_sheet/aniso_copper_sheet_spec.bsdf",
+          "sizeText": "106.3 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_copper_sheet/aniso_copper_sheet_rgb.bsdf",
+          "sizeText": "4.3 MB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_copper_sheet/aniso_copper_sheet.pickle",
+        "sizeText": "232.6 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_copper_sheet/aniso_copper_sheet_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_copper_sheet/aniso_copper_sheet_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_copper_sheet/aniso_copper_sheet_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_copper_sheet/aniso_copper_sheet_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_copper_sheet/aniso_copper_sheet_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_copper_sheet/aniso_copper_sheet_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_copper_sheet/aniso_copper_sheet_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_copper_sheet/aniso_copper_sheet_angles.jpg"
+      },
+      "measurement": {
+        "Measurement started": "2018-08-01 03:55:47.533877",
+        "Spectrometer integration time": "512 ms",
+        "NDF resolution": "64x65",
+        "Incident resolution": "8x17",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "2.0"
+      }
+    },
+    {
+      "id": "rgl/aniso_green_pvc",
+      "name": "aniso_green_pvc",
+      "description": "Guttagliss Hobbycolor, https://www.gutta.com/en/products/decorative-sheets/hobbycolor.html",
+      "tags": [
+        "anisotropic"
+      ],
+      "isotropic": false,
+      "anisotropic": true,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_green_pvc/aniso_green_pvc_spec.bsdf",
+          "sizeText": "106.3 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_green_pvc/aniso_green_pvc_rgb.bsdf",
+          "sizeText": "4.3 MB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_green_pvc/aniso_green_pvc.pickle",
+        "sizeText": "229.6 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_green_pvc/aniso_green_pvc_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_green_pvc/aniso_green_pvc_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_green_pvc/aniso_green_pvc_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_green_pvc/aniso_green_pvc_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_green_pvc/aniso_green_pvc_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_green_pvc/aniso_green_pvc_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_green_pvc/aniso_green_pvc_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_green_pvc/aniso_green_pvc_angles.jpg"
+      },
+      "measurement": {
+        "Measurement started": "2018-05-23 13:43:06.769475",
+        "Spectrometer integration time": "512 ms",
+        "NDF resolution": "64x65",
+        "Incident resolution": "8x17",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "2.0"
+      }
+    },
+    {
+      "id": "rgl/aniso_metallic_paper_copper",
+      "name": "aniso_metallic_paper_copper",
+      "description": "Copper metallic foil card",
+      "tags": [
+        "anisotropic"
+      ],
+      "isotropic": false,
+      "anisotropic": true,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_metallic_paper_copper/aniso_metallic_paper_copper_spec.bsdf",
+          "sizeText": "106.3 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_metallic_paper_copper/aniso_metallic_paper_copper_rgb.bsdf",
+          "sizeText": "4.3 MB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_metallic_paper_copper/aniso_metallic_paper_copper.pickle",
+        "sizeText": "252.9 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_metallic_paper_copper/aniso_metallic_paper_copper_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_metallic_paper_copper/aniso_metallic_paper_copper_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_metallic_paper_copper/aniso_metallic_paper_copper_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_metallic_paper_copper/aniso_metallic_paper_copper_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_metallic_paper_copper/aniso_metallic_paper_copper_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_metallic_paper_copper/aniso_metallic_paper_copper_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_metallic_paper_copper/aniso_metallic_paper_copper_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_metallic_paper_copper/aniso_metallic_paper_copper_angles.jpg"
+      },
+      "measurement": {
+        "Measurement start": "2018-09-21 08:30:20.964613",
+        "Measurement end": "2018-09-26 13:28:24.571737",
+        "Measurement time": "5 days, 4:58:03.607124",
+        "Spectrometer integration time": "512 ms",
+        "NDF resolution": "64x65",
+        "Incident resolution": "8x17",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "3.0"
+      }
+    },
+    {
+      "id": "rgl/aniso_metallic_paper_gold",
+      "name": "aniso_metallic_paper_gold",
+      "description": "Gold metallic foil card",
+      "tags": [
+        "anisotropic"
+      ],
+      "isotropic": false,
+      "anisotropic": true,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_metallic_paper_gold/aniso_metallic_paper_gold_spec.bsdf",
+          "sizeText": "106.3 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_metallic_paper_gold/aniso_metallic_paper_gold_rgb.bsdf",
+          "sizeText": "4.3 MB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_metallic_paper_gold/aniso_metallic_paper_gold.pickle",
+        "sizeText": "239.9 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_metallic_paper_gold/aniso_metallic_paper_gold_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_metallic_paper_gold/aniso_metallic_paper_gold_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_metallic_paper_gold/aniso_metallic_paper_gold_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_metallic_paper_gold/aniso_metallic_paper_gold_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_metallic_paper_gold/aniso_metallic_paper_gold_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_metallic_paper_gold/aniso_metallic_paper_gold_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_metallic_paper_gold/aniso_metallic_paper_gold_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_metallic_paper_gold/aniso_metallic_paper_gold_angles.jpg"
+      },
+      "measurement": {
+        "Measurement start": "2018-09-14 14:04:34.820924",
+        "Measurement end": "2018-09-20 01:36:48.498861",
+        "Measurement time": "5 days, 11:32:13.677937",
+        "Spectrometer integration time": "1024 ms",
+        "NDF resolution": "64x65",
+        "Incident resolution": "8x17",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "3.0"
+      }
+    },
+    {
+      "id": "rgl/aniso_miro_7",
+      "name": "aniso_miro_7",
+      "description": "Alanod Miro #7 5000GP aluminium sample",
+      "tags": [
+        "anisotropic"
+      ],
+      "isotropic": false,
+      "anisotropic": true,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_miro_7/aniso_miro_7_spec.bsdf",
+          "sizeText": "106.3 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_miro_7/aniso_miro_7_rgb.bsdf",
+          "sizeText": "4.3 MB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_miro_7/aniso_miro_7.pickle",
+        "sizeText": "261.7 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_miro_7/aniso_miro_7_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_miro_7/aniso_miro_7_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_miro_7/aniso_miro_7_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_miro_7/aniso_miro_7_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_miro_7/aniso_miro_7_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_miro_7/aniso_miro_7_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_miro_7/aniso_miro_7_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_miro_7/aniso_miro_7_angles.jpg"
+      },
+      "measurement": {
+        "Measurement started": "2018-05-28 21:45:47.351333",
+        "Spectrometer integration time": "256 ms",
+        "NDF resolution": "64x65",
+        "Incident resolution": "8x17",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "2.0"
+      }
+    },
+    {
+      "id": "rgl/aniso_morpho_melenaus",
+      "name": "aniso_morpho_melenaus",
+      "description": "Morpho melenaus specimen (male, scan covers dorsal surface of right fore wing)",
+      "tags": [
+        "anisotropic"
+      ],
+      "isotropic": false,
+      "anisotropic": true,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_morpho_melenaus/aniso_morpho_melenaus_spec.bsdf",
+          "sizeText": "106.3 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_morpho_melenaus/aniso_morpho_melenaus_rgb.bsdf",
+          "sizeText": "4.3 MB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_morpho_melenaus/aniso_morpho_melenaus.pickle",
+        "sizeText": "226.8 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_morpho_melenaus/aniso_morpho_melenaus_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_morpho_melenaus/aniso_morpho_melenaus_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_morpho_melenaus/aniso_morpho_melenaus_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_morpho_melenaus/aniso_morpho_melenaus_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_morpho_melenaus/aniso_morpho_melenaus_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_morpho_melenaus/aniso_morpho_melenaus_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_morpho_melenaus/aniso_morpho_melenaus_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_morpho_melenaus/aniso_morpho_melenaus_angles.jpg"
+      },
+      "measurement": {
+        "Measurement started": "2018-07-01 16:13:27.968654",
+        "Spectrometer integration time": "512 ms",
+        "NDF resolution": "64x65",
+        "Incident resolution": "8x17",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "2.0"
+      }
+    },
+    {
+      "id": "rgl/aniso_sari_silk_2color",
+      "name": "aniso_sari_silk_2color",
+      "description": "Silk sample from an Indian sari, with differently-colored warp and weft yarns",
+      "tags": [
+        "anisotropic"
+      ],
+      "isotropic": false,
+      "anisotropic": true,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_sari_silk_2color/aniso_sari_silk_2color_spec.bsdf",
+          "sizeText": "106.3 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_sari_silk_2color/aniso_sari_silk_2color_rgb.bsdf",
+          "sizeText": "4.3 MB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_sari_silk_2color/aniso_sari_silk_2color.pickle",
+        "sizeText": "223.8 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_sari_silk_2color/aniso_sari_silk_2color_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_sari_silk_2color/aniso_sari_silk_2color_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_sari_silk_2color/aniso_sari_silk_2color_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_sari_silk_2color/aniso_sari_silk_2color_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_sari_silk_2color/aniso_sari_silk_2color_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_sari_silk_2color/aniso_sari_silk_2color_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_sari_silk_2color/aniso_sari_silk_2color_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aniso_sari_silk_2color/aniso_sari_silk_2color_angles.jpg"
+      },
+      "measurement": {
+        "Measurement started": "2018-06-05 00:41:29.201427",
+        "Spectrometer integration time": "512 ms",
+        "NDF resolution": "64x65",
+        "Incident resolution": "8x17",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "2.0"
+      }
+    },
+    {
+      "id": "rgl/aurora_white",
+      "name": "aurora_white",
+      "description": "TeckWrap vinyl wrapping film (Aurora White DCH02)",
+      "tags": [
+        "isotropic",
+        "teckwrap"
+      ],
+      "isotropic": true,
+      "anisotropic": false,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aurora_white/aurora_white_spec.bsdf",
+          "sizeText": "6.6 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aurora_white/aurora_white_rgb.bsdf",
+          "sizeText": "643.5 KB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aurora_white/aurora_white.pickle",
+        "sizeText": "9.1 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aurora_white/aurora_white_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aurora_white/aurora_white_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aurora_white/aurora_white_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aurora_white/aurora_white_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aurora_white/aurora_white_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aurora_white/aurora_white_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aurora_white/aurora_white_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/aurora_white/aurora_white_angles.jpg"
+      },
+      "measurement": {
+        "Measurement started": "2018-05-20 03:49:43.551049",
+        "Spectrometer integration time": "512 ms",
+        "NDF resolution": "128x1",
+        "Incident resolution": "8x1",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "2.0"
+      }
+    },
+    {
+      "id": "rgl/cardboard",
+      "name": "cardboard",
+      "description": "Brown corrugated cardboard, smooth surface",
+      "tags": [
+        "isotropic"
+      ],
+      "isotropic": true,
+      "anisotropic": false,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cardboard/cardboard_spec.bsdf",
+          "sizeText": "6.6 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cardboard/cardboard_rgb.bsdf",
+          "sizeText": "643.5 KB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cardboard/cardboard.pickle",
+        "sizeText": "8.4 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cardboard/cardboard_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cardboard/cardboard_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cardboard/cardboard_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cardboard/cardboard_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cardboard/cardboard_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cardboard/cardboard_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cardboard/cardboard_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cardboard/cardboard_angles.jpg"
+      },
+      "measurement": {
+        "Measurement start": "2018-10-15 11:59:16.452891",
+        "Measurement end": "2018-10-15 14:36:29.392187",
+        "Measurement time": "2:37:12.939296",
+        "Spectrometer integration time": "512 ms",
+        "NDF resolution": "128x1",
+        "Incident resolution": "8x1",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "3.0"
+      }
+    },
+    {
+      "id": "rgl/cc_amber_citrine",
+      "name": "cc_amber_citrine",
+      "description": "TeckWrap vinyl wrapping film (Amber Citrine MCH05)",
+      "tags": [
+        "isotropic",
+        "teckwrap"
+      ],
+      "isotropic": true,
+      "anisotropic": false,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_amber_citrine/cc_amber_citrine_spec.bsdf",
+          "sizeText": "14.1 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_amber_citrine/cc_amber_citrine_rgb.bsdf",
+          "sizeText": "8.1 MB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_amber_citrine/cc_amber_citrine.pickle",
+        "sizeText": "39.2 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_amber_citrine/cc_amber_citrine_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_amber_citrine/cc_amber_citrine_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_amber_citrine/cc_amber_citrine_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_amber_citrine/cc_amber_citrine_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_amber_citrine/cc_amber_citrine_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_amber_citrine/cc_amber_citrine_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_amber_citrine/cc_amber_citrine_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_amber_citrine/cc_amber_citrine_angles.jpg"
+      },
+      "measurement": {
+        "Measurement start": "2018-11-19 20:25:54.873345",
+        "Measurement end": "2018-11-19 23:42:51.114151",
+        "Measurement time": "3:16:56.240806",
+        "Spectrometer integration time": "512 ms",
+        "NDF resolution": "512x1",
+        "Incident resolution": "8x1",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "3.3"
+      }
+    },
+    {
+      "id": "rgl/cc_blue_agat",
+      "name": "cc_blue_agat",
+      "description": "TeckWrap vinyl wrapping film (Blue Agat MCH03)",
+      "tags": [
+        "isotropic",
+        "teckwrap"
+      ],
+      "isotropic": true,
+      "anisotropic": false,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_blue_agat/cc_blue_agat_spec.bsdf",
+          "sizeText": "14.1 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_blue_agat/cc_blue_agat_rgb.bsdf",
+          "sizeText": "8.1 MB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_blue_agat/cc_blue_agat.pickle",
+        "sizeText": "39.2 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_blue_agat/cc_blue_agat_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_blue_agat/cc_blue_agat_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_blue_agat/cc_blue_agat_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_blue_agat/cc_blue_agat_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_blue_agat/cc_blue_agat_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_blue_agat/cc_blue_agat_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_blue_agat/cc_blue_agat_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_blue_agat/cc_blue_agat_angles.jpg"
+      },
+      "measurement": {
+        "Measurement start": "2018-11-20 09:18:51.778272",
+        "Measurement end": "2018-11-20 13:55:54.961621",
+        "Measurement time": "4:37:03.183349",
+        "Spectrometer integration time": "512 ms",
+        "NDF resolution": "512x1",
+        "Incident resolution": "8x1",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "3.3"
+      }
+    },
+    {
+      "id": "rgl/cc_green_malachite",
+      "name": "cc_green_malachite",
+      "description": "TeckWrap vinyl wrapping film (Green Malachite MCH04)",
+      "tags": [
+        "isotropic",
+        "teckwrap"
+      ],
+      "isotropic": true,
+      "anisotropic": false,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_green_malachite/cc_green_malachite_spec.bsdf",
+          "sizeText": "6.6 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_green_malachite/cc_green_malachite_rgb.bsdf",
+          "sizeText": "643.5 KB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_green_malachite/cc_green_malachite.pickle",
+        "sizeText": "8.9 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_green_malachite/cc_green_malachite_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_green_malachite/cc_green_malachite_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_green_malachite/cc_green_malachite_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_green_malachite/cc_green_malachite_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_green_malachite/cc_green_malachite_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_green_malachite/cc_green_malachite_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_green_malachite/cc_green_malachite_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_green_malachite/cc_green_malachite_angles.jpg"
+      },
+      "measurement": {
+        "Measurement start": "2018-11-14 14:06:46.492772",
+        "Measurement end": "2018-11-14 19:27:33.013521",
+        "Measurement time": "5:20:46.520749",
+        "Spectrometer integration time": "512 ms",
+        "NDF resolution": "128x1",
+        "Incident resolution": "8x1",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "3.3"
+      }
+    },
+    {
+      "id": "rgl/cc_ibiza_sunset",
+      "name": "cc_ibiza_sunset",
+      "description": "TeckWrap vinyl wrapping film (Ibiza Sunset RD02)",
+      "tags": [
+        "isotropic",
+        "teckwrap"
+      ],
+      "isotropic": true,
+      "anisotropic": false,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_ibiza_sunset/cc_ibiza_sunset_spec.bsdf",
+          "sizeText": "6.6 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_ibiza_sunset/cc_ibiza_sunset_rgb.bsdf",
+          "sizeText": "643.5 KB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_ibiza_sunset/cc_ibiza_sunset.pickle",
+        "sizeText": "9.0 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_ibiza_sunset/cc_ibiza_sunset_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_ibiza_sunset/cc_ibiza_sunset_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_ibiza_sunset/cc_ibiza_sunset_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_ibiza_sunset/cc_ibiza_sunset_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_ibiza_sunset/cc_ibiza_sunset_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_ibiza_sunset/cc_ibiza_sunset_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_ibiza_sunset/cc_ibiza_sunset_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_ibiza_sunset/cc_ibiza_sunset_angles.jpg"
+      },
+      "measurement": {
+        "Measurement started": "2018-05-24 02:48:17.591427",
+        "Spectrometer integration time": "512 ms",
+        "NDF resolution": "128x1",
+        "Incident resolution": "8x1",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "2.0"
+      }
+    },
+    {
+      "id": "rgl/cc_iris_purple_gem",
+      "name": "cc_iris_purple_gem",
+      "description": "TeckWrap vinyl wrapping film (Iris Purple Gem RD03)",
+      "tags": [
+        "isotropic",
+        "teckwrap"
+      ],
+      "isotropic": true,
+      "anisotropic": false,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_iris_purple_gem/cc_iris_purple_gem_spec.bsdf",
+          "sizeText": "6.6 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_iris_purple_gem/cc_iris_purple_gem_rgb.bsdf",
+          "sizeText": "643.5 KB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_iris_purple_gem/cc_iris_purple_gem.pickle",
+        "sizeText": "9.2 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_iris_purple_gem/cc_iris_purple_gem_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_iris_purple_gem/cc_iris_purple_gem_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_iris_purple_gem/cc_iris_purple_gem_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_iris_purple_gem/cc_iris_purple_gem_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_iris_purple_gem/cc_iris_purple_gem_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_iris_purple_gem/cc_iris_purple_gem_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_iris_purple_gem/cc_iris_purple_gem_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_iris_purple_gem/cc_iris_purple_gem_angles.jpg"
+      },
+      "measurement": {
+        "Measurement started": "2018-05-24 00:27:24.342641",
+        "Spectrometer integration time": "512 ms",
+        "NDF resolution": "128x1",
+        "Incident resolution": "8x1",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "2.0"
+      }
+    },
+    {
+      "id": "rgl/cc_nothern_aurora",
+      "name": "cc_nothern_aurora",
+      "description": "TeckWrap vinyl wrapping film (Nothern Aurora RD05)",
+      "tags": [
+        "isotropic",
+        "teckwrap"
+      ],
+      "isotropic": true,
+      "anisotropic": false,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_nothern_aurora/cc_nothern_aurora_spec.bsdf",
+          "sizeText": "6.6 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_nothern_aurora/cc_nothern_aurora_rgb.bsdf",
+          "sizeText": "643.5 KB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_nothern_aurora/cc_nothern_aurora.pickle",
+        "sizeText": "9.2 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_nothern_aurora/cc_nothern_aurora_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_nothern_aurora/cc_nothern_aurora_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_nothern_aurora/cc_nothern_aurora_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_nothern_aurora/cc_nothern_aurora_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_nothern_aurora/cc_nothern_aurora_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_nothern_aurora/cc_nothern_aurora_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_nothern_aurora/cc_nothern_aurora_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cc_nothern_aurora/cc_nothern_aurora_angles.jpg"
+      },
+      "measurement": {
+        "Measurement started": "2018-05-23 22:03:05.891992",
+        "Spectrometer integration time": "512 ms",
+        "NDF resolution": "128x1",
+        "Incident resolution": "8x1",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "2.0"
+      }
+    },
+    {
+      "id": "rgl/cg_sunflower",
+      "name": "cg_sunflower",
+      "description": "TeckWrap vinyl wrapping film (Sunflower CG12)",
+      "tags": [
+        "isotropic",
+        "teckwrap"
+      ],
+      "isotropic": true,
+      "anisotropic": false,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cg_sunflower/cg_sunflower_spec.bsdf",
+          "sizeText": "25.0 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cg_sunflower/cg_sunflower_rgb.bsdf",
+          "sizeText": "1.0 MB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cg_sunflower/cg_sunflower.pickle",
+        "sizeText": "27.0 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cg_sunflower/cg_sunflower_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cg_sunflower/cg_sunflower_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cg_sunflower/cg_sunflower_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cg_sunflower/cg_sunflower_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cg_sunflower/cg_sunflower_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cg_sunflower/cg_sunflower_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cg_sunflower/cg_sunflower_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cg_sunflower/cg_sunflower_angles.jpg"
+      },
+      "measurement": {
+        "Measurement started": "2018-06-05 17:42:48.904340",
+        "Spectrometer integration time": "512 ms",
+        "NDF resolution": "128x1",
+        "Incident resolution": "8x1",
+        "Outgoing resolution": "64x64",
+        "Measurement pipeline version": "2.0"
+      }
+    },
+    {
+      "id": "rgl/chm_light_blue",
+      "name": "chm_light_blue",
+      "description": "TeckWrap vinyl wrapping film (Light Blue CHM17E)",
+      "tags": [
+        "isotropic",
+        "teckwrap"
+      ],
+      "isotropic": true,
+      "anisotropic": false,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/chm_light_blue/chm_light_blue_spec.bsdf",
+          "sizeText": "6.6 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/chm_light_blue/chm_light_blue_rgb.bsdf",
+          "sizeText": "643.5 KB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/chm_light_blue/chm_light_blue.pickle",
+        "sizeText": "9.5 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/chm_light_blue/chm_light_blue_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/chm_light_blue/chm_light_blue_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/chm_light_blue/chm_light_blue_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/chm_light_blue/chm_light_blue_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/chm_light_blue/chm_light_blue_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/chm_light_blue/chm_light_blue_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/chm_light_blue/chm_light_blue_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/chm_light_blue/chm_light_blue_angles.jpg"
+      },
+      "measurement": {
+        "Measurement started": "2018-05-28 22:00:40.304547",
+        "Spectrometer integration time": "256 ms",
+        "NDF resolution": "128x1",
+        "Incident resolution": "8x1",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "2.0"
+      }
+    },
+    {
+      "id": "rgl/chm_mint",
+      "name": "chm_mint",
+      "description": "TeckWrap vinyl wrapping film (Mint CHM16E)",
+      "tags": [
+        "isotropic",
+        "teckwrap"
+      ],
+      "isotropic": true,
+      "anisotropic": false,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/chm_mint/chm_mint_spec.bsdf",
+          "sizeText": "6.6 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/chm_mint/chm_mint_rgb.bsdf",
+          "sizeText": "643.5 KB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/chm_mint/chm_mint.pickle",
+        "sizeText": "9.5 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/chm_mint/chm_mint_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/chm_mint/chm_mint_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/chm_mint/chm_mint_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/chm_mint/chm_mint_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/chm_mint/chm_mint_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/chm_mint/chm_mint_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/chm_mint/chm_mint_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/chm_mint/chm_mint_angles.jpg"
+      },
+      "measurement": {
+        "Measurement started": "2018-05-28 17:01:41.367207",
+        "Spectrometer integration time": "256 ms",
+        "NDF resolution": "128x1",
+        "Incident resolution": "8x1",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "2.0"
+      }
+    },
+    {
+      "id": "rgl/chm_orange",
+      "name": "chm_orange",
+      "description": "TeckWrap vinyl wrapping film (Orange CHM11E)",
+      "tags": [
+        "isotropic",
+        "teckwrap"
+      ],
+      "isotropic": true,
+      "anisotropic": false,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/chm_orange/chm_orange_spec.bsdf",
+          "sizeText": "6.6 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/chm_orange/chm_orange_rgb.bsdf",
+          "sizeText": "643.5 KB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/chm_orange/chm_orange.pickle",
+        "sizeText": "8.8 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/chm_orange/chm_orange_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/chm_orange/chm_orange_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/chm_orange/chm_orange_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/chm_orange/chm_orange_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/chm_orange/chm_orange_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/chm_orange/chm_orange_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/chm_orange/chm_orange_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/chm_orange/chm_orange_angles.jpg"
+      },
+      "measurement": {
+        "Measurement started": "2018-05-28 15:08:38.901248",
+        "Spectrometer integration time": "256 ms",
+        "NDF resolution": "128x1",
+        "Incident resolution": "8x1",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "2.0"
+      }
+    },
+    {
+      "id": "rgl/cm_military_green",
+      "name": "cm_military_green",
+      "description": "TeckWrap vinyl wrapping film (Military Green CM09)",
+      "tags": [
+        "isotropic",
+        "teckwrap"
+      ],
+      "isotropic": true,
+      "anisotropic": false,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cm_military_green/cm_military_green_spec.bsdf",
+          "sizeText": "6.6 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cm_military_green/cm_military_green_rgb.bsdf",
+          "sizeText": "643.5 KB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cm_military_green/cm_military_green.pickle",
+        "sizeText": "8.4 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cm_military_green/cm_military_green_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cm_military_green/cm_military_green_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cm_military_green/cm_military_green_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cm_military_green/cm_military_green_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cm_military_green/cm_military_green_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cm_military_green/cm_military_green_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cm_military_green/cm_military_green_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cm_military_green/cm_military_green_angles.jpg"
+      },
+      "measurement": {
+        "Measurement started": "2018-05-25 10:17:11.882854",
+        "Spectrometer integration time": "512 ms",
+        "NDF resolution": "128x1",
+        "Incident resolution": "8x1",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "2.0"
+      }
+    },
+    {
+      "id": "rgl/cm_toxic_green",
+      "name": "cm_toxic_green",
+      "description": "TeckWrap vinyl wrapping film (Toxic Green CM08)",
+      "tags": [
+        "isotropic",
+        "teckwrap"
+      ],
+      "isotropic": true,
+      "anisotropic": false,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cm_toxic_green/cm_toxic_green_spec.bsdf",
+          "sizeText": "6.6 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cm_toxic_green/cm_toxic_green_rgb.bsdf",
+          "sizeText": "643.5 KB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cm_toxic_green/cm_toxic_green.pickle",
+        "sizeText": "8.1 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cm_toxic_green/cm_toxic_green_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cm_toxic_green/cm_toxic_green_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cm_toxic_green/cm_toxic_green_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cm_toxic_green/cm_toxic_green_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cm_toxic_green/cm_toxic_green_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cm_toxic_green/cm_toxic_green_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cm_toxic_green/cm_toxic_green_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cm_toxic_green/cm_toxic_green_angles.jpg"
+      },
+      "measurement": {
+        "Measurement started": "2018-05-25 03:05:54.870594",
+        "Spectrometer integration time": "512 ms",
+        "NDF resolution": "128x1",
+        "Incident resolution": "8x1",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "2.0"
+      }
+    },
+    {
+      "id": "rgl/cm_white",
+      "name": "cm_white",
+      "description": "TeckWrap vinyl wrapping film (White CM02)",
+      "tags": [
+        "isotropic",
+        "teckwrap"
+      ],
+      "isotropic": true,
+      "anisotropic": false,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cm_white/cm_white_spec.bsdf",
+          "sizeText": "6.6 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cm_white/cm_white_rgb.bsdf",
+          "sizeText": "643.5 KB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cm_white/cm_white.pickle",
+        "sizeText": "8.1 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cm_white/cm_white_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cm_white/cm_white_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cm_white/cm_white_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cm_white/cm_white_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cm_white/cm_white_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cm_white/cm_white_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cm_white/cm_white_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/cm_white/cm_white_angles.jpg"
+      },
+      "measurement": {
+        "Measurement started": "2018-05-25 05:22:12.430329",
+        "Spectrometer integration time": "512 ms",
+        "NDF resolution": "128x1",
+        "Incident resolution": "8x1",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "2.0"
+      }
+    },
+    {
+      "id": "rgl/colodur_azure_4e",
+      "name": "colodur_azure_4e",
+      "description": "Coop Colodur wall paint sample swatch (Azure 4E)",
+      "tags": [
+        "isotropic"
+      ],
+      "isotropic": true,
+      "anisotropic": false,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/colodur_azure_4e/colodur_azure_4e_spec.bsdf",
+          "sizeText": "6.6 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/colodur_azure_4e/colodur_azure_4e_rgb.bsdf",
+          "sizeText": "643.5 KB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/colodur_azure_4e/colodur_azure_4e.pickle",
+        "sizeText": "8.6 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/colodur_azure_4e/colodur_azure_4e_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/colodur_azure_4e/colodur_azure_4e_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/colodur_azure_4e/colodur_azure_4e_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/colodur_azure_4e/colodur_azure_4e_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/colodur_azure_4e/colodur_azure_4e_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/colodur_azure_4e/colodur_azure_4e_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/colodur_azure_4e/colodur_azure_4e_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/colodur_azure_4e/colodur_azure_4e_angles.jpg"
+      },
+      "measurement": {
+        "Measurement start": "2019-01-24 17:29:52.693225",
+        "Measurement end": "2019-01-24 20:43:19.654174",
+        "Measurement time": "3:13:26.960949",
+        "Spectrometer integration time": "512 ms",
+        "NDF resolution": "128x1",
+        "Incident resolution": "8x1",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "3.3"
+      }
+    },
+    {
+      "id": "rgl/colodur_connemara_4c",
+      "name": "colodur_connemara_4c",
+      "description": "Coop Colodur wall paint sample swatch (Connemara 4C)",
+      "tags": [
+        "isotropic"
+      ],
+      "isotropic": true,
+      "anisotropic": false,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/colodur_connemara_4c/colodur_connemara_4c_spec.bsdf",
+          "sizeText": "6.6 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/colodur_connemara_4c/colodur_connemara_4c_rgb.bsdf",
+          "sizeText": "643.5 KB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/colodur_connemara_4c/colodur_connemara_4c.pickle",
+        "sizeText": "8.5 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/colodur_connemara_4c/colodur_connemara_4c_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/colodur_connemara_4c/colodur_connemara_4c_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/colodur_connemara_4c/colodur_connemara_4c_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/colodur_connemara_4c/colodur_connemara_4c_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/colodur_connemara_4c/colodur_connemara_4c_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/colodur_connemara_4c/colodur_connemara_4c_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/colodur_connemara_4c/colodur_connemara_4c_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/colodur_connemara_4c/colodur_connemara_4c_angles.jpg"
+      },
+      "measurement": {
+        "Measurement start": "2019-01-23 17:30:29.394519",
+        "Measurement end": "2019-01-23 20:41:53.201526",
+        "Measurement time": "3:11:23.807007",
+        "Spectrometer integration time": "512 ms",
+        "NDF resolution": "128x1",
+        "Incident resolution": "8x1",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "3.3"
+      }
+    },
+    {
+      "id": "rgl/colodur_kalahari_2a",
+      "name": "colodur_kalahari_2a",
+      "description": "Coop Colodur wall paint sample swatch (Kalahari 2A)",
+      "tags": [
+        "isotropic"
+      ],
+      "isotropic": true,
+      "anisotropic": false,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/colodur_kalahari_2a/colodur_kalahari_2a_spec.bsdf",
+          "sizeText": "6.6 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/colodur_kalahari_2a/colodur_kalahari_2a_rgb.bsdf",
+          "sizeText": "643.5 KB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/colodur_kalahari_2a/colodur_kalahari_2a.pickle",
+        "sizeText": "8.5 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/colodur_kalahari_2a/colodur_kalahari_2a_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/colodur_kalahari_2a/colodur_kalahari_2a_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/colodur_kalahari_2a/colodur_kalahari_2a_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/colodur_kalahari_2a/colodur_kalahari_2a_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/colodur_kalahari_2a/colodur_kalahari_2a_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/colodur_kalahari_2a/colodur_kalahari_2a_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/colodur_kalahari_2a/colodur_kalahari_2a_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/colodur_kalahari_2a/colodur_kalahari_2a_angles.jpg"
+      },
+      "measurement": {
+        "Measurement start": "2019-01-22 16:56:28.312080",
+        "Measurement end": "2019-01-22 20:06:32.560469",
+        "Measurement time": "3:10:04.248389",
+        "Spectrometer integration time": "512 ms",
+        "NDF resolution": "128x1",
+        "Incident resolution": "8x1",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "3.3"
+      }
+    },
+    {
+      "id": "rgl/colodur_napoli_4f",
+      "name": "colodur_napoli_4f",
+      "description": "Coop Colodur wall paint sample swatch (Napoli 4F)",
+      "tags": [
+        "isotropic"
+      ],
+      "isotropic": true,
+      "anisotropic": false,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/colodur_napoli_4f/colodur_napoli_4f_spec.bsdf",
+          "sizeText": "6.6 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/colodur_napoli_4f/colodur_napoli_4f_rgb.bsdf",
+          "sizeText": "643.5 KB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/colodur_napoli_4f/colodur_napoli_4f.pickle",
+        "sizeText": "8.8 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/colodur_napoli_4f/colodur_napoli_4f_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/colodur_napoli_4f/colodur_napoli_4f_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/colodur_napoli_4f/colodur_napoli_4f_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/colodur_napoli_4f/colodur_napoli_4f_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/colodur_napoli_4f/colodur_napoli_4f_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/colodur_napoli_4f/colodur_napoli_4f_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/colodur_napoli_4f/colodur_napoli_4f_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/colodur_napoli_4f/colodur_napoli_4f_angles.jpg"
+      },
+      "measurement": {
+        "Measurement start": "2018-12-11 17:09:38.995134",
+        "Measurement end": "2019-01-22 15:03:20.059472",
+        "Measurement time": "41 days, 21:53:41.064338",
+        "Spectrometer integration time": "512 ms",
+        "NDF resolution": "128x1",
+        "Incident resolution": "8x1",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "3.3"
+      }
+    },
+    {
+      "id": "rgl/ilm_aniso_darth_vader_pants",
+      "name": "ilm_aniso_darth_vader_pants",
+      "description": "Darth Vader pants sample swatch (neoprene; from &quot;Solo: A Star Wars Story&quot;, provided by ILM)",
+      "tags": [
+        "anisotropic"
+      ],
+      "isotropic": false,
+      "anisotropic": true,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_aniso_darth_vader_pants/ilm_aniso_darth_vader_pants_spec.bsdf",
+          "sizeText": "106.3 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_aniso_darth_vader_pants/ilm_aniso_darth_vader_pants_rgb.bsdf",
+          "sizeText": "4.3 MB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_aniso_darth_vader_pants/ilm_aniso_darth_vader_pants.pickle",
+        "sizeText": "208.4 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_aniso_darth_vader_pants/ilm_aniso_darth_vader_pants_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_aniso_darth_vader_pants/ilm_aniso_darth_vader_pants_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_aniso_darth_vader_pants/ilm_aniso_darth_vader_pants_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_aniso_darth_vader_pants/ilm_aniso_darth_vader_pants_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_aniso_darth_vader_pants/ilm_aniso_darth_vader_pants_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_aniso_darth_vader_pants/ilm_aniso_darth_vader_pants_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_aniso_darth_vader_pants/ilm_aniso_darth_vader_pants_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_aniso_darth_vader_pants/ilm_aniso_darth_vader_pants_angles.jpg"
+      },
+      "measurement": {
+        "Measurement start": "2018-08-22 11:55:51.293406",
+        "Measurement end": "2018-08-31 21:31:43.057462",
+        "Measurement time": "9 days, 9:35:51.764056",
+        "Spectrometer integration time": "1024 ms",
+        "NDF resolution": "64x65",
+        "Incident resolution": "8x17",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "3.0"
+      }
+    },
+    {
+      "id": "rgl/ilm_aniso_tarkin_tunic",
+      "name": "ilm_aniso_tarkin_tunic",
+      "description": "Grand Moff Tarkin tunic sample (from &quot;Solo: A Star Wars Story&quot;, provided by ILM)",
+      "tags": [
+        "anisotropic"
+      ],
+      "isotropic": false,
+      "anisotropic": true,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_aniso_tarkin_tunic/ilm_aniso_tarkin_tunic_spec.bsdf",
+          "sizeText": "106.3 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_aniso_tarkin_tunic/ilm_aniso_tarkin_tunic_rgb.bsdf",
+          "sizeText": "4.3 MB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_aniso_tarkin_tunic/ilm_aniso_tarkin_tunic.pickle",
+        "sizeText": "210.6 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_aniso_tarkin_tunic/ilm_aniso_tarkin_tunic_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_aniso_tarkin_tunic/ilm_aniso_tarkin_tunic_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_aniso_tarkin_tunic/ilm_aniso_tarkin_tunic_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_aniso_tarkin_tunic/ilm_aniso_tarkin_tunic_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_aniso_tarkin_tunic/ilm_aniso_tarkin_tunic_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_aniso_tarkin_tunic/ilm_aniso_tarkin_tunic_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_aniso_tarkin_tunic/ilm_aniso_tarkin_tunic_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_aniso_tarkin_tunic/ilm_aniso_tarkin_tunic_angles.jpg"
+      },
+      "measurement": {
+        "Measurement start": "2018-09-01 13:35:25.691493",
+        "Measurement end": "2018-09-06 07:50:20.300178",
+        "Measurement time": "4 days, 18:14:54.608685",
+        "Spectrometer integration time": "1024 ms",
+        "NDF resolution": "64x65",
+        "Incident resolution": "8x17",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "3.0"
+      }
+    },
+    {
+      "id": "rgl/ilm_l3_37_dark_green",
+      "name": "ilm_l3_37_dark_green",
+      "description": "Dark green paint from L3-37 robot (from &quot;Solo: A Star Wars Story&quot;, provided by ILM)",
+      "tags": [
+        "isotropic"
+      ],
+      "isotropic": true,
+      "anisotropic": false,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_l3_37_dark_green/ilm_l3_37_dark_green_spec.bsdf",
+          "sizeText": "6.6 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_l3_37_dark_green/ilm_l3_37_dark_green_rgb.bsdf",
+          "sizeText": "643.5 KB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_l3_37_dark_green/ilm_l3_37_dark_green.pickle",
+        "sizeText": "8.6 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_l3_37_dark_green/ilm_l3_37_dark_green_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_l3_37_dark_green/ilm_l3_37_dark_green_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_l3_37_dark_green/ilm_l3_37_dark_green_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_l3_37_dark_green/ilm_l3_37_dark_green_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_l3_37_dark_green/ilm_l3_37_dark_green_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_l3_37_dark_green/ilm_l3_37_dark_green_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_l3_37_dark_green/ilm_l3_37_dark_green_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_l3_37_dark_green/ilm_l3_37_dark_green_angles.jpg"
+      },
+      "measurement": {
+        "Measurement started": "2018-05-29 18:32:28.007501",
+        "Spectrometer integration time": "2048 ms",
+        "NDF resolution": "128x1",
+        "Incident resolution": "8x1",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "2.0"
+      }
+    },
+    {
+      "id": "rgl/ilm_l3_37_matte",
+      "name": "ilm_l3_37_matte",
+      "description": "Matte paint from L3-37 robot (from &quot;Solo: A Star Wars Story&quot;, provided by ILM), top right swatch on sample",
+      "tags": [
+        "isotropic"
+      ],
+      "isotropic": true,
+      "anisotropic": false,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_l3_37_matte/ilm_l3_37_matte_spec.bsdf",
+          "sizeText": "6.6 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_l3_37_matte/ilm_l3_37_matte_rgb.bsdf",
+          "sizeText": "643.6 KB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_l3_37_matte/ilm_l3_37_matte.pickle",
+        "sizeText": "8.2 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_l3_37_matte/ilm_l3_37_matte_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_l3_37_matte/ilm_l3_37_matte_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_l3_37_matte/ilm_l3_37_matte_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_l3_37_matte/ilm_l3_37_matte_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_l3_37_matte/ilm_l3_37_matte_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_l3_37_matte/ilm_l3_37_matte_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_l3_37_matte/ilm_l3_37_matte_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_l3_37_matte/ilm_l3_37_matte_angles.jpg"
+      },
+      "measurement": {
+        "Measurement started": "2018-06-01 17:02:30.151741",
+        "Spectrometer integration time": "512 ms",
+        "NDF resolution": "128x1",
+        "Incident resolution": "8x1",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "2.0"
+      }
+    },
+    {
+      "id": "rgl/ilm_l3_37_metallic",
+      "name": "ilm_l3_37_metallic",
+      "description": "Metallic paint from L3-37 robot (from &quot;Solo: A Star Wars Story&quot;, provided by ILM), bottom right swatch",
+      "tags": [
+        "isotropic"
+      ],
+      "isotropic": true,
+      "anisotropic": false,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_l3_37_metallic/ilm_l3_37_metallic_spec.bsdf",
+          "sizeText": "6.6 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_l3_37_metallic/ilm_l3_37_metallic_rgb.bsdf",
+          "sizeText": "643.6 KB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_l3_37_metallic/ilm_l3_37_metallic.pickle",
+        "sizeText": "9.3 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_l3_37_metallic/ilm_l3_37_metallic_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_l3_37_metallic/ilm_l3_37_metallic_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_l3_37_metallic/ilm_l3_37_metallic_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_l3_37_metallic/ilm_l3_37_metallic_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_l3_37_metallic/ilm_l3_37_metallic_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_l3_37_metallic/ilm_l3_37_metallic_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_l3_37_metallic/ilm_l3_37_metallic_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_l3_37_metallic/ilm_l3_37_metallic_angles.jpg"
+      },
+      "measurement": {
+        "Measurement started": "2018-06-01 19:51:22.625912",
+        "Spectrometer integration time": "256 ms",
+        "NDF resolution": "128x1",
+        "Incident resolution": "8x1",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "2.0"
+      }
+    },
+    {
+      "id": "rgl/ilm_solo_m_68",
+      "name": "ilm_solo_m_68",
+      "description": "Blue metallic m68-speeder material (from &quot;Solo: A Star Wars Story&quot;, provided by ILM)",
+      "tags": [
+        "isotropic"
+      ],
+      "isotropic": true,
+      "anisotropic": false,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_solo_m_68/ilm_solo_m_68_spec.bsdf",
+          "sizeText": "6.6 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_solo_m_68/ilm_solo_m_68_rgb.bsdf",
+          "sizeText": "643.5 KB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_solo_m_68/ilm_solo_m_68.pickle",
+        "sizeText": "8.9 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_solo_m_68/ilm_solo_m_68_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_solo_m_68/ilm_solo_m_68_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_solo_m_68/ilm_solo_m_68_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_solo_m_68/ilm_solo_m_68_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_solo_m_68/ilm_solo_m_68_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_solo_m_68/ilm_solo_m_68_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_solo_m_68/ilm_solo_m_68_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_solo_m_68/ilm_solo_m_68_angles.jpg"
+      },
+      "measurement": {
+        "Measurement started": "2018-05-23 19:20:24.482983",
+        "Spectrometer integration time": "512 ms",
+        "NDF resolution": "128x1",
+        "Incident resolution": "8x1",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "2.0"
+      }
+    },
+    {
+      "id": "rgl/ilm_solo_millennium_falcon",
+      "name": "ilm_solo_millennium_falcon",
+      "description": "Millennium Falcon paint sample (from &quot;Solo: A Star Wars Story&quot;, provided by ILM)",
+      "tags": [
+        "isotropic"
+      ],
+      "isotropic": true,
+      "anisotropic": false,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_solo_millennium_falcon/ilm_solo_millennium_falcon_spec.bsdf",
+          "sizeText": "6.6 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_solo_millennium_falcon/ilm_solo_millennium_falcon_rgb.bsdf",
+          "sizeText": "643.5 KB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_solo_millennium_falcon/ilm_solo_millennium_falcon.pickle",
+        "sizeText": "8.1 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_solo_millennium_falcon/ilm_solo_millennium_falcon_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_solo_millennium_falcon/ilm_solo_millennium_falcon_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_solo_millennium_falcon/ilm_solo_millennium_falcon_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_solo_millennium_falcon/ilm_solo_millennium_falcon_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_solo_millennium_falcon/ilm_solo_millennium_falcon_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_solo_millennium_falcon/ilm_solo_millennium_falcon_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_solo_millennium_falcon/ilm_solo_millennium_falcon_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/ilm_solo_millennium_falcon/ilm_solo_millennium_falcon_angles.jpg"
+      },
+      "measurement": {
+        "Measurement started": "2018-05-24 22:14:38.646464",
+        "Spectrometer integration time": "512 ms",
+        "NDF resolution": "128x1",
+        "Incident resolution": "8x1",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "2.0"
+      }
+    },
+    {
+      "id": "rgl/irid_flake_paint1",
+      "name": "irid_flake_paint1",
+      "description": "Iridescent flake car paint (&quot;Dupli-color flip flop ultra&quot;) on top of aluminium with black primer",
+      "tags": [
+        "isotropic"
+      ],
+      "isotropic": true,
+      "anisotropic": false,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/irid_flake_paint1/irid_flake_paint1_spec.bsdf",
+          "sizeText": "6.6 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/irid_flake_paint1/irid_flake_paint1_rgb.bsdf",
+          "sizeText": "643.6 KB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/irid_flake_paint1/irid_flake_paint1.pickle",
+        "sizeText": "16.0 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/irid_flake_paint1/irid_flake_paint1_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/irid_flake_paint1/irid_flake_paint1_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/irid_flake_paint1/irid_flake_paint1_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/irid_flake_paint1/irid_flake_paint1_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/irid_flake_paint1/irid_flake_paint1_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/irid_flake_paint1/irid_flake_paint1_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/irid_flake_paint1/irid_flake_paint1_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/irid_flake_paint1/irid_flake_paint1_angles.jpg"
+      },
+      "measurement": {
+        "Measurement started": "2018-05-20 03:44:41.638613",
+        "Spectrometer integration time": "512 ms",
+        "NDF resolution": "128x1",
+        "Incident resolution": "8x1",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "2.0"
+      }
+    },
+    {
+      "id": "rgl/irid_flake_paint1_fine",
+      "name": "irid_flake_paint1_fine",
+      "description": "Iridescent flake car paint (&quot;Dupli-color flip flop ultra&quot;) on top of aluminium with black primer",
+      "tags": [
+        "isotropic"
+      ],
+      "isotropic": true,
+      "anisotropic": false,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/irid_flake_paint1_fine/irid_flake_paint1_fine_spec.bsdf",
+          "sizeText": "14.3 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/irid_flake_paint1_fine/irid_flake_paint1_fine_rgb.bsdf",
+          "sizeText": "804.8 KB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/irid_flake_paint1_fine/irid_flake_paint1_fine.pickle",
+        "sizeText": "33.5 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/irid_flake_paint1_fine/irid_flake_paint1_fine_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/irid_flake_paint1_fine/irid_flake_paint1_fine_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/irid_flake_paint1_fine/irid_flake_paint1_fine_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/irid_flake_paint1_fine/irid_flake_paint1_fine_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/irid_flake_paint1_fine/irid_flake_paint1_fine_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/irid_flake_paint1_fine/irid_flake_paint1_fine_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/irid_flake_paint1_fine/irid_flake_paint1_fine_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/irid_flake_paint1_fine/irid_flake_paint1_fine_angles.jpg"
+      },
+      "measurement": {
+        "Measurement started": "2018-05-20 03:40:49.924604",
+        "Spectrometer integration time": "1024 ms",
+        "NDF resolution": "128x1",
+        "Incident resolution": "8x1",
+        "Outgoing resolution": "48x48",
+        "Measurement pipeline version": "2.0"
+      }
+    },
+    {
+      "id": "rgl/irid_flake_paint2",
+      "name": "irid_flake_paint2",
+      "description": "Iridescent car paint with flakes",
+      "tags": [
+        "isotropic"
+      ],
+      "isotropic": true,
+      "anisotropic": false,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/irid_flake_paint2/irid_flake_paint2_spec.bsdf",
+          "sizeText": "6.6 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/irid_flake_paint2/irid_flake_paint2_rgb.bsdf",
+          "sizeText": "643.5 KB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/irid_flake_paint2/irid_flake_paint2.pickle",
+        "sizeText": "8.9 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/irid_flake_paint2/irid_flake_paint2_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/irid_flake_paint2/irid_flake_paint2_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/irid_flake_paint2/irid_flake_paint2_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/irid_flake_paint2/irid_flake_paint2_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/irid_flake_paint2/irid_flake_paint2_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/irid_flake_paint2/irid_flake_paint2_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/irid_flake_paint2/irid_flake_paint2_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/irid_flake_paint2/irid_flake_paint2_angles.jpg"
+      },
+      "measurement": {
+        "Measurement started": "2018-05-24 05:16:54.642064",
+        "Spectrometer integration time": "512 ms",
+        "NDF resolution": "128x1",
+        "Incident resolution": "8x1",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "2.0"
+      }
+    },
+    {
+      "id": "rgl/laika_ceiling_paint_18_gray",
+      "name": "laika_ceiling_paint_18_gray",
+      "description": "Waterborne ceiling paint, ultra flat, custom color match to Kodak 18% gray card. Provided by LAIKA.",
+      "tags": [
+        "isotropic"
+      ],
+      "isotropic": true,
+      "anisotropic": false,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/laika_ceiling_paint_18_gray/laika_ceiling_paint_18_gray_spec.bsdf",
+          "sizeText": "6.6 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/laika_ceiling_paint_18_gray/laika_ceiling_paint_18_gray_rgb.bsdf",
+          "sizeText": "643.6 KB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/laika_ceiling_paint_18_gray/laika_ceiling_paint_18_gray.pickle",
+        "sizeText": "8.2 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/laika_ceiling_paint_18_gray/laika_ceiling_paint_18_gray_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/laika_ceiling_paint_18_gray/laika_ceiling_paint_18_gray_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/laika_ceiling_paint_18_gray/laika_ceiling_paint_18_gray_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/laika_ceiling_paint_18_gray/laika_ceiling_paint_18_gray_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/laika_ceiling_paint_18_gray/laika_ceiling_paint_18_gray_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/laika_ceiling_paint_18_gray/laika_ceiling_paint_18_gray_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/laika_ceiling_paint_18_gray/laika_ceiling_paint_18_gray_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/laika_ceiling_paint_18_gray/laika_ceiling_paint_18_gray_angles.jpg"
+      },
+      "measurement": {
+        "Measurement start": "2018-10-18 08:10:55.629170",
+        "Measurement end": "2018-10-18 12:00:53.550367",
+        "Measurement time": "3:49:57.921197",
+        "Spectrometer integration time": "2048 ms",
+        "NDF resolution": "128x1",
+        "Incident resolution": "8x1",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "3.1"
+      }
+    },
+    {
+      "id": "rgl/leaf_maple",
+      "name": "leaf_maple",
+      "description": "Maple leaf sample (collected in Lausanne on June 1, 2018)",
+      "tags": [
+        "isotropic"
+      ],
+      "isotropic": true,
+      "anisotropic": false,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/leaf_maple/leaf_maple_spec.bsdf",
+          "sizeText": "6.6 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/leaf_maple/leaf_maple_rgb.bsdf",
+          "sizeText": "643.5 KB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/leaf_maple/leaf_maple.pickle",
+        "sizeText": "7.7 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/leaf_maple/leaf_maple_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/leaf_maple/leaf_maple_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/leaf_maple/leaf_maple_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/leaf_maple/leaf_maple_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/leaf_maple/leaf_maple_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/leaf_maple/leaf_maple_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/leaf_maple/leaf_maple_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/leaf_maple/leaf_maple_angles.jpg"
+      },
+      "measurement": {
+        "Measurement started": "2018-06-01 14:35:41.119042",
+        "Spectrometer integration time": "512 ms",
+        "NDF resolution": "128x1",
+        "Incident resolution": "8x1",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "2.0"
+      }
+    },
+    {
+      "id": "rgl/paper_blue",
+      "name": "paper_blue",
+      "description": "Blue A4 paper (160 gsm)",
+      "tags": [
+        "isotropic"
+      ],
+      "isotropic": true,
+      "anisotropic": false,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_blue/paper_blue_spec.bsdf",
+          "sizeText": "6.6 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_blue/paper_blue_rgb.bsdf",
+          "sizeText": "643.5 KB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_blue/paper_blue.pickle",
+        "sizeText": "8.6 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_blue/paper_blue_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_blue/paper_blue_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_blue/paper_blue_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_blue/paper_blue_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_blue/paper_blue_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_blue/paper_blue_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_blue/paper_blue_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_blue/paper_blue_angles.jpg"
+      },
+      "measurement": {
+        "Measurement start": "2018-11-20 14:28:28.681414",
+        "Measurement end": "2018-11-20 17:17:18.740667",
+        "Measurement time": "2:48:50.059253",
+        "Spectrometer integration time": "512 ms",
+        "NDF resolution": "128x1",
+        "Incident resolution": "8x1",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "3.3"
+      }
+    },
+    {
+      "id": "rgl/paper_green",
+      "name": "paper_green",
+      "description": "Green A4 paper (160 gsm)",
+      "tags": [
+        "isotropic"
+      ],
+      "isotropic": true,
+      "anisotropic": false,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_green/paper_green_spec.bsdf",
+          "sizeText": "6.6 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_green/paper_green_rgb.bsdf",
+          "sizeText": "643.5 KB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_green/paper_green.pickle",
+        "sizeText": "8.5 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_green/paper_green_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_green/paper_green_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_green/paper_green_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_green/paper_green_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_green/paper_green_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_green/paper_green_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_green/paper_green_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_green/paper_green_angles.jpg"
+      },
+      "measurement": {
+        "Measurement start": "2018-11-20 17:22:25.877987",
+        "Measurement end": "2018-11-20 20:11:06.671683",
+        "Measurement time": "2:48:40.793696",
+        "Spectrometer integration time": "512 ms",
+        "NDF resolution": "128x1",
+        "Incident resolution": "8x1",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "3.3"
+      }
+    },
+    {
+      "id": "rgl/paper_red",
+      "name": "paper_red",
+      "description": "Red A4 paper (160 gsm)",
+      "tags": [
+        "isotropic"
+      ],
+      "isotropic": true,
+      "anisotropic": false,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_red/paper_red_spec.bsdf",
+          "sizeText": "6.6 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_red/paper_red_rgb.bsdf",
+          "sizeText": "643.5 KB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_red/paper_red.pickle",
+        "sizeText": "8.8 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_red/paper_red_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_red/paper_red_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_red/paper_red_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_red/paper_red_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_red/paper_red_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_red/paper_red_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_red/paper_red_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_red/paper_red_angles.jpg"
+      },
+      "measurement": {
+        "Measurement start": "2018-11-20 20:14:18.784457",
+        "Measurement end": "2018-11-20 23:05:41.717440",
+        "Measurement time": "2:51:22.932983",
+        "Spectrometer integration time": "512 ms",
+        "NDF resolution": "128x1",
+        "Incident resolution": "8x1",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "3.3"
+      }
+    },
+    {
+      "id": "rgl/paper_white",
+      "name": "paper_white",
+      "description": "White A4 paper (160 gsm)",
+      "tags": [
+        "isotropic"
+      ],
+      "isotropic": true,
+      "anisotropic": false,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_white/paper_white_spec.bsdf",
+          "sizeText": "6.6 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_white/paper_white_rgb.bsdf",
+          "sizeText": "643.5 KB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_white/paper_white.pickle",
+        "sizeText": "8.5 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_white/paper_white_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_white/paper_white_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_white/paper_white_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_white/paper_white_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_white/paper_white_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_white/paper_white_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_white/paper_white_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_white/paper_white_angles.jpg"
+      },
+      "measurement": {
+        "Remark": "white paper contains brightening additives, that absorb in the UV and emit in the blue range. Our current measurements setup does not account for such fluorescent effects, which would require separate measurement of the incident and outgoing wavelengths. As a result, the material is seen to emit more light than it receives, which breaks energy conservation and produces convergence artifacts in renderings. We still include the material in the database, but it is likely not directly usable.",
+        "Measurement start": "2018-11-21 00:19:55.349430",
+        "Measurement end": "2018-11-21 03:08:09.892434",
+        "Measurement time": "2:48:14.543004",
+        "Spectrometer integration time": "512 ms",
+        "NDF resolution": "128&times;1",
+        "Incident resolution": "8&times;1",
+        "Outgoing resolution": "32&times;32",
+        "Measurement pipeline version": "3.3"
+      }
+    },
+    {
+      "id": "rgl/paper_yellow",
+      "name": "paper_yellow",
+      "description": "Yellow A4 paper (160 gsm)",
+      "tags": [
+        "isotropic"
+      ],
+      "isotropic": true,
+      "anisotropic": false,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_yellow/paper_yellow_spec.bsdf",
+          "sizeText": "6.6 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_yellow/paper_yellow_rgb.bsdf",
+          "sizeText": "643.5 KB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_yellow/paper_yellow.pickle",
+        "sizeText": "8.6 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_yellow/paper_yellow_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_yellow/paper_yellow_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_yellow/paper_yellow_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_yellow/paper_yellow_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_yellow/paper_yellow_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_yellow/paper_yellow_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_yellow/paper_yellow_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/paper_yellow/paper_yellow_angles.jpg"
+      },
+      "measurement": {
+        "Measurement start": "2018-11-21 03:39:33.875462",
+        "Measurement end": "2018-11-21 06:28:56.661330",
+        "Measurement time": "2:49:22.785868",
+        "Spectrometer integration time": "512 ms",
+        "NDF resolution": "128x1",
+        "Incident resolution": "8x1",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "3.3"
+      }
+    },
+    {
+      "id": "rgl/satin_blue",
+      "name": "satin_blue",
+      "description": "TeckWrap vinyl wrapping film (Blue Satin CK905)",
+      "tags": [
+        "isotropic",
+        "teckwrap"
+      ],
+      "isotropic": true,
+      "anisotropic": false,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_blue/satin_blue_spec.bsdf",
+          "sizeText": "6.6 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_blue/satin_blue_rgb.bsdf",
+          "sizeText": "643.5 KB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_blue/satin_blue.pickle",
+        "sizeText": "8.4 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_blue/satin_blue_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_blue/satin_blue_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_blue/satin_blue_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_blue/satin_blue_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_blue/satin_blue_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_blue/satin_blue_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_blue/satin_blue_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_blue/satin_blue_angles.jpg"
+      },
+      "measurement": {
+        "Measurement start": "2018-11-08 22:41:14.912829",
+        "Measurement end": "2018-11-09 01:30:07.329174",
+        "Measurement time": "2:48:52.416345",
+        "Spectrometer integration time": "512 ms",
+        "NDF resolution": "128x1",
+        "Incident resolution": "8x1",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "3.3"
+      }
+    },
+    {
+      "id": "rgl/satin_gold",
+      "name": "satin_gold",
+      "description": "TeckWrap vinyl wrapping film (Gold Satin CK906)",
+      "tags": [
+        "isotropic",
+        "teckwrap"
+      ],
+      "isotropic": true,
+      "anisotropic": false,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_gold/satin_gold_spec.bsdf",
+          "sizeText": "6.6 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_gold/satin_gold_rgb.bsdf",
+          "sizeText": "643.5 KB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_gold/satin_gold.pickle",
+        "sizeText": "8.4 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_gold/satin_gold_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_gold/satin_gold_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_gold/satin_gold_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_gold/satin_gold_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_gold/satin_gold_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_gold/satin_gold_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_gold/satin_gold_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_gold/satin_gold_angles.jpg"
+      },
+      "measurement": {
+        "Measurement start": "2018-11-13 09:50:21.203998",
+        "Measurement end": "2018-11-13 12:41:09.943391",
+        "Measurement time": "2:50:48.739393",
+        "Spectrometer integration time": "512 ms",
+        "NDF resolution": "128x1",
+        "Incident resolution": "8x1",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "3.3"
+      }
+    },
+    {
+      "id": "rgl/satin_purple",
+      "name": "satin_purple",
+      "description": "TeckWrap vinyl wrapping film (Purple Satin CK907)",
+      "tags": [
+        "isotropic",
+        "teckwrap"
+      ],
+      "isotropic": true,
+      "anisotropic": false,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_purple/satin_purple_spec.bsdf",
+          "sizeText": "6.6 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_purple/satin_purple_rgb.bsdf",
+          "sizeText": "643.5 KB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_purple/satin_purple.pickle",
+        "sizeText": "8.4 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_purple/satin_purple_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_purple/satin_purple_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_purple/satin_purple_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_purple/satin_purple_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_purple/satin_purple_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_purple/satin_purple_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_purple/satin_purple_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_purple/satin_purple_angles.jpg"
+      },
+      "measurement": {
+        "Measurement start": "2018-11-12 10:25:55.909740",
+        "Measurement end": "2018-11-12 13:13:59.273830",
+        "Measurement time": "2:48:03.364090",
+        "Spectrometer integration time": "512 ms",
+        "NDF resolution": "128x1",
+        "Incident resolution": "8x1",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "3.3"
+      }
+    },
+    {
+      "id": "rgl/satin_rosaline",
+      "name": "satin_rosaline",
+      "description": "TeckWrap vinyl wrapping film (Rosaline Satin CK904)",
+      "tags": [
+        "isotropic",
+        "teckwrap"
+      ],
+      "isotropic": true,
+      "anisotropic": false,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_rosaline/satin_rosaline_spec.bsdf",
+          "sizeText": "6.6 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_rosaline/satin_rosaline_rgb.bsdf",
+          "sizeText": "643.5 KB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_rosaline/satin_rosaline.pickle",
+        "sizeText": "8.3 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_rosaline/satin_rosaline_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_rosaline/satin_rosaline_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_rosaline/satin_rosaline_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_rosaline/satin_rosaline_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_rosaline/satin_rosaline_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_rosaline/satin_rosaline_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_rosaline/satin_rosaline_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_rosaline/satin_rosaline_angles.jpg"
+      },
+      "measurement": {
+        "Measurement start": "2018-11-12 16:27:03.348536",
+        "Measurement end": "2018-11-12 19:15:40.843291",
+        "Measurement time": "2:48:37.494755",
+        "Spectrometer integration time": "512 ms",
+        "NDF resolution": "128x1",
+        "Incident resolution": "8x1",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "3.3"
+      }
+    },
+    {
+      "id": "rgl/satin_white",
+      "name": "satin_white",
+      "description": "TeckWrap vinyl wrapping film (White Satin CK903)",
+      "tags": [
+        "isotropic",
+        "teckwrap"
+      ],
+      "isotropic": true,
+      "anisotropic": false,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_white/satin_white_spec.bsdf",
+          "sizeText": "6.6 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_white/satin_white_rgb.bsdf",
+          "sizeText": "643.5 KB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_white/satin_white.pickle",
+        "sizeText": "8.5 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_white/satin_white_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_white/satin_white_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_white/satin_white_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_white/satin_white_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_white/satin_white_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_white/satin_white_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_white/satin_white_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/satin_white/satin_white_angles.jpg"
+      },
+      "measurement": {
+        "Measurement start": "2018-11-13 17:07:17.827881",
+        "Measurement end": "2018-11-13 20:00:28.033747",
+        "Measurement time": "2:53:10.205866",
+        "Spectrometer integration time": "512 ms",
+        "NDF resolution": "128x1",
+        "Incident resolution": "8x1",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "3.3"
+      }
+    },
+    {
+      "id": "rgl/spectralon",
+      "name": "spectralon",
+      "description": "Labsphere SRS-99-020 reflectance standard",
+      "tags": [
+        "isotropic"
+      ],
+      "isotropic": true,
+      "anisotropic": false,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/spectralon/spectralon_spec.bsdf",
+          "sizeText": "6.6 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/spectralon/spectralon_rgb.bsdf",
+          "sizeText": "643.5 KB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/spectralon/spectralon.pickle",
+        "sizeText": "8.4 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/spectralon/spectralon_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/spectralon/spectralon_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/spectralon/spectralon_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/spectralon/spectralon_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/spectralon/spectralon_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/spectralon/spectralon_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/spectralon/spectralon_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/spectralon/spectralon_angles.jpg"
+      },
+      "measurement": {
+        "Measurement start": "2018-11-05 15:07:41.448914",
+        "Measurement end": "2018-11-05 18:41:27.018908",
+        "Measurement time": "3:33:45.569994",
+        "Spectrometer integration time": "512 ms",
+        "NDF resolution": "128x1",
+        "Incident resolution": "8x1",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "3.3"
+      }
+    },
+    {
+      "id": "rgl/vch_dragon_eye_red",
+      "name": "vch_dragon_eye_red",
+      "description": "TeckWrap vinyl wrapping film (Dragon Eye Red VCH501N)",
+      "tags": [
+        "isotropic",
+        "teckwrap"
+      ],
+      "isotropic": true,
+      "anisotropic": false,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_dragon_eye_red/vch_dragon_eye_red_spec.bsdf",
+          "sizeText": "6.6 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_dragon_eye_red/vch_dragon_eye_red_rgb.bsdf",
+          "sizeText": "643.5 KB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_dragon_eye_red/vch_dragon_eye_red.pickle",
+        "sizeText": "9.2 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_dragon_eye_red/vch_dragon_eye_red_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_dragon_eye_red/vch_dragon_eye_red_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_dragon_eye_red/vch_dragon_eye_red_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_dragon_eye_red/vch_dragon_eye_red_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_dragon_eye_red/vch_dragon_eye_red_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_dragon_eye_red/vch_dragon_eye_red_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_dragon_eye_red/vch_dragon_eye_red_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_dragon_eye_red/vch_dragon_eye_red_angles.jpg"
+      },
+      "measurement": {
+        "Measurement start": "2018-10-25 10:38:05.597609",
+        "Measurement end": "2018-10-25 13:06:11.851877",
+        "Measurement time": "2:28:06.254268",
+        "Spectrometer integration time": "512 ms",
+        "NDF resolution": "128x1",
+        "Incident resolution": "8x1",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "3.2"
+      }
+    },
+    {
+      "id": "rgl/vch_frozen_amethyst",
+      "name": "vch_frozen_amethyst",
+      "description": "TeckWrap vinyl wrapping film (Frozen Amethyst VCH503N)",
+      "tags": [
+        "isotropic",
+        "teckwrap"
+      ],
+      "isotropic": true,
+      "anisotropic": false,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_frozen_amethyst/vch_frozen_amethyst_spec.bsdf",
+          "sizeText": "6.6 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_frozen_amethyst/vch_frozen_amethyst_rgb.bsdf",
+          "sizeText": "643.5 KB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_frozen_amethyst/vch_frozen_amethyst.pickle",
+        "sizeText": "8.5 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_frozen_amethyst/vch_frozen_amethyst_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_frozen_amethyst/vch_frozen_amethyst_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_frozen_amethyst/vch_frozen_amethyst_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_frozen_amethyst/vch_frozen_amethyst_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_frozen_amethyst/vch_frozen_amethyst_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_frozen_amethyst/vch_frozen_amethyst_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_frozen_amethyst/vch_frozen_amethyst_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_frozen_amethyst/vch_frozen_amethyst_angles.jpg"
+      },
+      "measurement": {
+        "Measurement start": "2018-10-23 15:47:04.558440",
+        "Measurement end": "2018-10-23 19:14:01.794738",
+        "Measurement time": "3:26:57.236298",
+        "Spectrometer integration time": "512 ms",
+        "NDF resolution": "128x1",
+        "Incident resolution": "8x1",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "3.1"
+      }
+    },
+    {
+      "id": "rgl/vch_golden_yellow",
+      "name": "vch_golden_yellow",
+      "description": "TeckWrap vinyl wrapping film (Golden Yellow VCH508N)",
+      "tags": [
+        "isotropic",
+        "teckwrap"
+      ],
+      "isotropic": true,
+      "anisotropic": false,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_golden_yellow/vch_golden_yellow_spec.bsdf",
+          "sizeText": "6.6 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_golden_yellow/vch_golden_yellow_rgb.bsdf",
+          "sizeText": "643.5 KB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_golden_yellow/vch_golden_yellow.pickle",
+        "sizeText": "9.3 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_golden_yellow/vch_golden_yellow_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_golden_yellow/vch_golden_yellow_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_golden_yellow/vch_golden_yellow_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_golden_yellow/vch_golden_yellow_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_golden_yellow/vch_golden_yellow_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_golden_yellow/vch_golden_yellow_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_golden_yellow/vch_golden_yellow_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_golden_yellow/vch_golden_yellow_angles.jpg"
+      },
+      "measurement": {
+        "Measurement start": "2018-11-06 08:58:05.064324",
+        "Measurement end": "2018-11-06 14:25:23.924571",
+        "Measurement time": "5:27:18.860247",
+        "Spectrometer integration time": "512 ms",
+        "NDF resolution": "128x1",
+        "Incident resolution": "8x1",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "3.3"
+      }
+    },
+    {
+      "id": "rgl/vch_silk_blue",
+      "name": "vch_silk_blue",
+      "description": "TeckWrap vinyl wrapping film (Silk Blue VCH502N)",
+      "tags": [
+        "isotropic",
+        "teckwrap"
+      ],
+      "isotropic": true,
+      "anisotropic": false,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_silk_blue/vch_silk_blue_spec.bsdf",
+          "sizeText": "6.6 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_silk_blue/vch_silk_blue_rgb.bsdf",
+          "sizeText": "643.5 KB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_silk_blue/vch_silk_blue.pickle",
+        "sizeText": "9.3 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_silk_blue/vch_silk_blue_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_silk_blue/vch_silk_blue_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_silk_blue/vch_silk_blue_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_silk_blue/vch_silk_blue_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_silk_blue/vch_silk_blue_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_silk_blue/vch_silk_blue_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_silk_blue/vch_silk_blue_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_silk_blue/vch_silk_blue_angles.jpg"
+      },
+      "measurement": {
+        "Measurement start": "2018-10-24 14:32:39.614602",
+        "Measurement end": "2018-10-24 17:05:24.662248",
+        "Measurement time": "2:32:45.047646",
+        "Spectrometer integration time": "512 ms",
+        "NDF resolution": "128x1",
+        "Incident resolution": "8x1",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "3.2"
+      }
+    },
+    {
+      "id": "rgl/vch_ultra_pink",
+      "name": "vch_ultra_pink",
+      "description": "TeckWrap vinyl wrapping film (Ultra Pink VCH504N)",
+      "tags": [
+        "isotropic",
+        "teckwrap"
+      ],
+      "isotropic": true,
+      "anisotropic": false,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_ultra_pink/vch_ultra_pink_spec.bsdf",
+          "sizeText": "6.6 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_ultra_pink/vch_ultra_pink_rgb.bsdf",
+          "sizeText": "643.5 KB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_ultra_pink/vch_ultra_pink.pickle",
+        "sizeText": "9.2 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_ultra_pink/vch_ultra_pink_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_ultra_pink/vch_ultra_pink_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_ultra_pink/vch_ultra_pink_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_ultra_pink/vch_ultra_pink_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_ultra_pink/vch_ultra_pink_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_ultra_pink/vch_ultra_pink_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_ultra_pink/vch_ultra_pink_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/vch_ultra_pink/vch_ultra_pink_angles.jpg"
+      },
+      "measurement": {
+        "Measurement start": "2018-10-29 08:49:03.035372",
+        "Measurement end": "2018-10-29 11:16:58.722237",
+        "Measurement time": "2:27:55.686865",
+        "Spectrometer integration time": "512 ms",
+        "NDF resolution": "128x1",
+        "Incident resolution": "8x1",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "3.2"
+      }
+    },
+    {
+      "id": "rgl/weta_brushed_steel_satin_pink",
+      "name": "weta_brushed_steel_satin_pink",
+      "description": "Brushed steel samples from Weta Digital (&quot;Satin Pink&quot;)",
+      "tags": [
+        "anisotropic"
+      ],
+      "isotropic": false,
+      "anisotropic": true,
+      "license": "CC0 unless noted by source material entry",
+      "sourcePage": "https://rgl.epfl.ch/materials",
+      "variants": {
+        "spectral": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/weta_brushed_steel_satin_pink/weta_brushed_steel_satin_pink_spec.bsdf",
+          "sizeText": "106.3 MB"
+        },
+        "rgb": {
+          "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/weta_brushed_steel_satin_pink/weta_brushed_steel_satin_pink_rgb.bsdf",
+          "sizeText": "4.3 MB"
+        }
+      },
+      "rawData": {
+        "url": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/weta_brushed_steel_satin_pink/weta_brushed_steel_satin_pink.pickle",
+        "sizeText": "244.2 MB"
+      },
+      "previews": [
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/weta_brushed_steel_satin_pink/weta_brushed_steel_satin_pink_rendering_1.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/weta_brushed_steel_satin_pink/weta_brushed_steel_satin_pink_rendering_2.jpg",
+        "https://d38rqfq1h7iukm.cloudfront.net/media/materials/weta_brushed_steel_satin_pink/weta_brushed_steel_satin_pink_rendering_3.jpg"
+      ],
+      "diagnostics": {
+        "slicesRaw": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/weta_brushed_steel_satin_pink/weta_brushed_steel_satin_pink_slices_meas.jpg",
+        "slicesFilled": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/weta_brushed_steel_satin_pink/weta_brushed_steel_satin_pink_slices_filled_spec.jpg",
+        "parameterization": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/weta_brushed_steel_satin_pink/weta_brushed_steel_satin_pink_param.jpg",
+        "ndf": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/weta_brushed_steel_satin_pink/weta_brushed_steel_satin_pink_ndf_retro.jpg",
+        "angles": "https://d38rqfq1h7iukm.cloudfront.net/media/materials/weta_brushed_steel_satin_pink/weta_brushed_steel_satin_pink_angles.jpg"
+      },
+      "measurement": {
+        "Measurement start": "2019-01-25 12:42:07.220441",
+        "Measurement end": "2019-02-03 07:28:56.220944",
+        "Measurement time": "8 days, 18:46:49.000503",
+        "Spectrometer integration time": "512 ms",
+        "NDF resolution": "64x65",
+        "Incident resolution": "8x17",
+        "Outgoing resolution": "32x32",
+        "Measurement pipeline version": "3.3"
+      }
+    }
+  ]
+}

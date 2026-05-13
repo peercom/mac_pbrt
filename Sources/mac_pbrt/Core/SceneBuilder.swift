@@ -264,7 +264,7 @@ public class SceneBuilder {
         } else if let m = material as? MirrorMaterial {
             clone = MirrorMaterial(kr: m.kr)
         } else if let m = material as? PlasticMaterial {
-            clone = PlasticMaterial(kd: m.kd, ks: m.ks, roughness: m.roughness)
+            clone = PlasticMaterial(kd: m.kd, ks: m.ks, roughness: m.roughness, remapRoughness: m.remapRoughness)
         } else if let m = material as? SubsurfaceMaterial {
             clone = SubsurfaceMaterial(reflectance: m.reflectance, mfp: m.mfp, eta: m.eta,
                                        uRoughness: m.uRoughness, vRoughness: m.vRoughness,
@@ -418,14 +418,7 @@ public class SceneBuilder {
     }
 
     private func conductorKFromReflectanceTexture(_ reflectance: Texture<Spectrumf>) -> Texture<Spectrumf> {
-        TransformTexture(tex: reflectance) { r in
-            var kValues = [Float](repeating: 1.0, count: 4)
-            for i in 0..<3 {
-                let rr = min(max(r.values[i], 0.0), 0.9999)
-                kValues[i] = 2.0 * sqrt(rr) / sqrt(max(1.0e-8, 1.0 - rr))
-            }
-            return Spectrumf(values: kValues)
-        }
+        ConductorKFromReflectanceTexture(reflectance: reflectance)
     }
     
     // MARK: - API Mapping Actions
@@ -828,7 +821,8 @@ public class SceneBuilder {
             }
             let ks = getSpectrumTexture(name: "Ks", params: params, defaultVal: Spectrumf(constant: 0.25))
             let roughness = getFloatTexture(name: "roughness", params: params, defaultVal: 0.1)
-            material = PlasticMaterial(kd: kd, ks: ks, roughness: roughness)
+            let remap = (params["remaproughness"] as? Bool) ?? true
+            material = PlasticMaterial(kd: kd, ks: ks, roughness: roughness, remapRoughness: remap)
         } else if type == "coatedconductor" {
             // Conductor base eta/k — default to copper spectral data (matches pbrt-v4)
             let defaultCuEta = Spectrumf.getNamedSpectrum("metal-Cu-eta") ?? Spectrumf(values: [0.15, 0.15, 0.15, 1.0])
@@ -1005,8 +999,37 @@ public class SceneBuilder {
                     material = MatteMaterial(kd: ConstantTexture(value: Spectrumf(constant: 0.5)),
                                            sigma: ConstantTexture(value: 0.0))
                 }
+            } else if let id = (params["id"] as? String) ?? (params["name"] as? String) {
+                let catalog = params["catalog"] as? String ?? "rgl"
+                let variantName = params["variant"] as? String ?? "spectral"
+                let variant = MeasuredMaterialVariant(rawValue: variantName.lowercased()) ?? .spectral
+                let localPathParam = params["localpath"] as? String
+                let localPath: String?
+                if let localPathParam, !localPathParam.hasPrefix("/"), let base = baseURL {
+                    localPath = base.deletingLastPathComponent().appendingPathComponent(localPathParam).path
+                } else {
+                    localPath = localPathParam
+                }
+                let remoteURL = params["url"] as? String
+                let downloadIfNeeded = (params["download"] as? Bool) ?? true
+                let reference = MeasuredMaterialReference(
+                    catalog: catalog,
+                    id: id,
+                    variant: variant,
+                    localPath: localPath,
+                    remoteURL: remoteURL,
+                    downloadIfNeeded: downloadIfNeeded
+                )
+
+                do {
+                    material = try MeasuredMaterialResolver.shared.material(for: reference)
+                } catch {
+                    print("  [Measured] WARNING: Failed to resolve catalog material '\(catalog)/\(id)': \(error.localizedDescription), falling back to grey matte")
+                    material = MatteMaterial(kd: ConstantTexture(value: Spectrumf(constant: 0.5)),
+                                           sigma: ConstantTexture(value: 0.0))
+                }
             } else {
-                print("  [Measured] WARNING: No filename parameter, falling back to grey matte")
+                print("  [Measured] WARNING: No filename or catalog id parameter, falling back to grey matte")
                 material = MatteMaterial(kd: ConstantTexture(value: Spectrumf(constant: 0.5)),
                                        sigma: ConstantTexture(value: 0.0))
             }
@@ -1180,13 +1203,16 @@ public class SceneBuilder {
                     url = URL(fileURLWithPath: filename)
                 }
                 let encoding = ImageTextureEncoding.parse(params["encoding"], filename: url.path)
-                let imgTex = ImageTexture<Spectrumf>(mapping: mapping, filename: url.path, wrapMode: wrapMode, disableFiltering: disableTextureFiltering, disableImageTextures: disableImageTextures, encoding: encoding) { spec in spec }
+                var tex: Texture<Spectrumf> = ImageTexture<Spectrumf>(mapping: mapping, filename: url.path, wrapMode: wrapMode, disableFiltering: disableTextureFiltering, disableImageTextures: disableImageTextures, encoding: encoding) { spec in spec }
                 if let scale = params["scale"] as? Float, scale != 1.0 {
-                    return ScaleTexture<Spectrumf>(tex: imgTex, scale: ConstantTexture(value: Spectrumf(constant: scale)), multiply: { a, b in a * b })
+                    tex = ScaleTexture<Spectrumf>(tex: tex, scale: ConstantTexture(value: Spectrumf(constant: scale)), multiply: { a, b in a * b })
                 } else if let scaleSpec = params["scale"] as? Spectrumf {
-                    return ScaleTexture<Spectrumf>(tex: imgTex, scale: ConstantTexture(value: scaleSpec), multiply: { a, b in a * b })
+                    tex = ScaleTexture<Spectrumf>(tex: tex, scale: ConstantTexture(value: scaleSpec), multiply: { a, b in a * b })
                 }
-                return imgTex
+                if (params["invert"] as? Bool) == true {
+                    tex = InvertSpectrumTexture(tex: tex)
+                }
+                return tex
             }
         } else if texClass == "constant" {
             if let value = params["value"] as? Spectrumf {
@@ -1260,13 +1286,16 @@ public class SceneBuilder {
                 }
                 let channelHint: ImageTextureChannel = ((params["_mac_pbrt_channel"] as? String)?.lowercased() == "alpha") ? .alpha : .red
                 let encoding: ImageTextureEncoding = channelHint == .alpha ? .linear : ImageTextureEncoding.parse(params["encoding"], filename: url.path)
-                let imgTex = ImageTexture<Float>(mapping: mapping, filename: url.path, wrapMode: wrapMode, channelHint: channelHint, disableFiltering: disableTextureFiltering, disableImageTextures: disableImageTextures, encoding: encoding) { spec in
+                var tex: Texture<Float> = ImageTexture<Float>(mapping: mapping, filename: url.path, wrapMode: wrapMode, channelHint: channelHint, disableFiltering: disableTextureFiltering, disableImageTextures: disableImageTextures, encoding: encoding) { spec in
                     channelHint == .alpha ? spec.values[3] : spec.values[0]
                 }
                 if let scale = params["scale"] as? Float, scale != 1.0 {
-                    return ScaleTexture<Float>(tex: imgTex, scale: ConstantTexture(value: scale), multiply: { a, b in a * b })
+                    tex = ScaleTexture<Float>(tex: tex, scale: ConstantTexture(value: scale), multiply: { a, b in a * b })
                 }
-                return imgTex
+                if (params["invert"] as? Bool) == true {
+                    tex = InvertFloatTexture(tex: tex)
+                }
+                return tex
             }
         } else if texClass == "constant" {
             if let value = params["value"] as? Float {
@@ -2544,10 +2573,11 @@ public class SceneBuilder {
             let xSamples = (params["xsamples"] as? Int) ?? defaultSide
             let ySamples = (params["ysamples"] as? Int) ?? max(1, pixelsamples / defaultSide)
             let jitter = (params["jitter"] as? Bool) ?? !disablePixelJitter
+            let seed = (params["seed"] as? Int) ?? globalSeed
             if announce {
                 print("Configured StratifiedSampler with \(max(1, xSamples))x\(max(1, ySamples)) samples per pixel.")
             }
-            return StratifiedSampler(xSamples: xSamples, ySamples: ySamples, jitter: jitter)
+            return StratifiedSampler(xSamples: xSamples, ySamples: ySamples, jitter: jitter, seed: seed)
         } else if lowerName == "independent" {
             let seed = (params["seed"] as? Int) ?? globalSeed
             if announce {
@@ -2592,7 +2622,6 @@ public class SceneBuilder {
         default:
             fatalError("\(value): unknown randomization strategy given to HaltonSampler")
         }
-        return .permuteDigits
     }
 
     private func makeSobolRandomization(_ value: String?, samplerName: String) -> SobolRandomization {
@@ -2615,14 +2644,15 @@ public class SceneBuilder {
         if name == "gaussian" {
             let xradius = filterRadius(params, radiusName: "xradius", legacyWidthName: "xwidth", defaultValue: 1.5)
             let yradius = filterRadius(params, radiusName: "yradius", legacyWidthName: "ywidth", defaultValue: 1.5)
-            let alpha: Float
+            let filter: GaussianFilter
             if let sigma = params["sigma"] as? Float, sigma > 0 {
-                alpha = 1.0 / (2.0 * sigma * sigma)
+                filter = GaussianFilter(radius: simd_float2(xradius, yradius), sigma: sigma)
             } else {
-                alpha = (params["alpha"] as? Float) ?? 2.0
+                let alpha = (params["alpha"] as? Float) ?? 2.0
+                filter = GaussianFilter(radius: simd_float2(xradius, yradius), alpha: alpha)
             }
-            self.pixelFilter = GaussianFilter(radius: simd_float2(xradius, yradius), alpha: alpha)
-            print("Configured GaussianFilter with radius [\(xradius), \(yradius)] and alpha \(alpha)")
+            self.pixelFilter = filter
+            print("Configured GaussianFilter with radius [\(xradius), \(yradius)] and sigma \(filter.sigma)")
         } else if name == "triangle" {
             let xradius = filterRadius(params, radiusName: "xradius", legacyWidthName: "xwidth", defaultValue: 2.0)
             let yradius = filterRadius(params, radiusName: "yradius", legacyWidthName: "ywidth", defaultValue: 2.0)

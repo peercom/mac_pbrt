@@ -1133,7 +1133,9 @@ struct ContentView: View {
                 sampler = SobolSampler(samplesPerPixel: samplesPerPixel, fullResolution: fullCameraRes)
             } else if samplerOverride == "stratified" {
                 let side = max(1, Int((Float(samplesPerPixel).squareRoot()).rounded(.down)))
-                sampler = StratifiedSampler(xSamples: side, ySamples: max(1, samplesPerPixel / side))
+                sampler = StratifiedSampler(xSamples: side,
+                                            ySamples: max(1, samplesPerPixel / side),
+                                            seed: scene.renderOptions.seed)
             } else if samplerOverride == "independent" {
                 sampler = IndependentSampler(samplesPerPixel: samplesPerPixel, seed: scene.renderOptions.seed)
             } else {

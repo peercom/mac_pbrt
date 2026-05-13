@@ -149,4 +149,35 @@ final class CameraTests: XCTestCase {
 
         XCTAssertTrue(parsed.camera is RealisticCamera)
     }
+
+    func testLoomRoundTripPreservesRealisticCameraLensMetadata() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let lensURL = root.appendingPathComponent("test_scenes/full scenes/lenses/dgauss.50mm.dat")
+        let state = ParserState()
+        state.cameraType = "realistic"
+        state.filmResolution = (x: 64, y: 64)
+        state.filmSettings.diagonal = 35
+        state.realisticLensFileURL = lensURL
+        state.realisticApertureDiameterMM = 12
+        state.realisticFocusDistance = 10
+        state.realisticFallbackFocalLengthMM = 50
+        state.lensRadius = 0.006
+        state.focalDistance = 10
+        let builder = SceneBuilder(state: state)
+
+        let data = LoomWriter(builder: builder, state: state).write()
+        let result = try LoomReader(data: data).read()
+
+        guard let camera = result.camera as? RealisticCamera else {
+            XCTFail("Expected realistic camera to round-trip")
+            return
+        }
+        XCTAssertEqual(camera.lensFileURL.path, lensURL.path)
+        XCTAssertEqual(camera.apertureDiameterMM, 12, accuracy: 1e-6)
+        XCTAssertEqual(camera.focusDistance, 10, accuracy: 1e-6)
+        XCTAssertEqual(camera.filmDiagonalMM, 35, accuracy: 1e-6)
+    }
 }

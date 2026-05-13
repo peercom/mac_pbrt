@@ -1,8 +1,8 @@
 # Loom Binary Scene Format (.loom)
 
-**Version:** 5
+**Version:** 21
 **Byte order:** Little-endian
-**Status:** Stable (v5)
+**Status:** Stable (v21)
 
 ## Overview
 
@@ -37,7 +37,7 @@ The primary use case is caching: parse a `.pbrt` scene file once (which may invo
 | Offset | Size | Type   | Description                          |
 |--------|------|--------|--------------------------------------|
 | 0      | 4    | UInt32 | Magic number: `0x4D4F4F4C` ("LOOM") |
-| 4      | 4    | UInt32 | Version (currently `5`)              |
+| 4      | 4    | UInt32 | Version (currently `20`)             |
 | 8      | 4    | UInt32 | Flags (reserved, must be `0`)        |
 | 12     | 4    | UInt32 | Section count (N)                    |
 
@@ -98,12 +98,21 @@ The value `0xFFFFFFFF` is reserved as the nil sentinel for optional UInt32 field
 | simplePathSampleBSDF   | Bool  | SimplePath BSDF-sampling toggle         |
 | aoCosSample            | Bool  | Ambient Occlusion cosine-hemisphere sampling toggle |
 | aoMaxDistance          | Float | Ambient Occlusion occlusion ray distance limit |
+| lightSamplerStrategy   | String | Integrator light sampler strategy in v8+: `"uniform"`, `"power"`, `"bvh"`, or `"exhaustive"` |
+| sppmPhotonsPerIteration | Int32 | SPPM photon count in v14+ (`-1` means PBRT default) |
+| sppmInitialRadius      | Float | SPPM initial radius in v14+ (`-1` means PBRT default) |
+| sppmAlpha              | Float | SPPM radius update alpha in v14+ |
+| sppmSeed               | Int32 | SPPM RNG seed in v14+ |
+| functionName           | String | Function integrator function in v14+ |
+| functionFilename       | String | Function integrator MSE output path in v14+ |
+| functionImageFilename  | String | Function integrator reference image path in v14+ |
+| functionSkipBad        | Bool  | Function integrator bad-sample handling in v14+ |
 
 ### Section 1: Camera
 
 | Field            | Type      | Description                            |
 |------------------|-----------|----------------------------------------|
-| cameraType       | String    | `"perspective"`, `"orthographic"`, or `"spherical"` |
+| cameraType       | String    | `"perspective"`, `"orthographic"`, `"spherical"`, or `"realistic"` |
 | cameraTransform  | Transform | World-to-camera transform (row-major)  |
 | fov              | Float     | Field of view in degrees               |
 | shutterOpen      | Float     | Shutter open time                      |
@@ -113,13 +122,35 @@ The value `0xFFFFFFFF` is reserved as the nil sentinel for optional UInt32 field
 | look             | Point3f   | LookAt target position                 |
 | up               | Vector3f  | LookAt up vector                       |
 | sphericalMapping | String    | `"equalarea"` or `"equirectangular"` for spherical cameras |
+| hasFrameAspectRatio | Bool | Whether `frameAspectRatio` follows |
+| frameAspectRatio | Float | Version 5+, if hasFrameAspectRatio |
+| hasRealisticLensFile | Bool | Version 15+, whether realistic lens metadata follows |
+| realisticLensFile | String | Version 15+, if hasRealisticLensFile |
+| realisticApertureDiameterMM | Float | Version 15+, realistic camera aperture diameter |
+| realisticFocusDistance | Float | Version 15+, realistic camera focus distance |
+| hasRealisticFallbackFocalLength | Bool | Version 15+, whether a fallback focal length follows |
+| realisticFallbackFocalLengthMM | Float | Version 15+, if hasRealisticFallbackFocalLength |
+| hasScreenWindow | Bool | Version 16+, whether an explicit projective camera screen window follows |
+| screenWindowXMin | Float | Version 16+, if hasScreenWindow |
+| screenWindowXMax | Float | Version 16+, if hasScreenWindow |
+| screenWindowYMin | Float | Version 16+, if hasScreenWindow |
+| screenWindowYMax | Float | Version 16+, if hasScreenWindow |
 
 ### Section 2: Sampler
 
-| Field | Type   | Description                              |
-|-------|--------|------------------------------------------|
-| type  | UInt32 | `0` = independent, `1` = halton          |
-| spp   | UInt32 | Samples per pixel                        |
+| Field | Type   | Description                                                                 |
+|-------|--------|-----------------------------------------------------------------------------|
+| type  | UInt32 | `0` = independent, `1` = halton, `2` = sobol, `3` = paddedsobol, `4` = zsobol, `5` = pmj02bn, `6` = stratified |
+| spp   | UInt32 | Samples per pixel                                                           |
+
+Additional fields by type:
+- **Independent** (`0`): `seed: UInt32`
+- **Halton** (`1`): `randomization: String`, `seed: UInt32` in v7+ (omitted in v6 and older)
+- **Sobol** (`2`): `randomization: String`, `seed: UInt32` in v7+ (omitted in v6 and older)
+- **PaddedSobol** (`3`): `randomization: String`, `seed: UInt32`
+- **ZSobol** (`4`): `randomization: String`, `seed: UInt32`
+- **PMJ02BN** (`5`): `seed: UInt32`
+- **Stratified** (`6`): `xSamples: UInt32`, `ySamples: UInt32`, `jitter: Bool`, `seed: UInt32` in v6+ (`seed` omitted in v5 and older)
 
 ### Section 3: Filter
 
@@ -130,7 +161,7 @@ The value `0xFFFFFFFF` is reserved as the nil sentinel for optional UInt32 field
 | radiusY | Float | Y radius                                                |
 
 Additional fields by type:
-- **Gaussian** (`0`): `alpha: Float`
+- **Gaussian** (`0`): `sigma: Float` in v6+ (`alpha: Float` in v5 and older)
 - **Mitchell** (`3`): `B: Float`, `C: Float`
 - **Lanczos** (`4`): `tau: Float`
 
@@ -153,6 +184,8 @@ Each medium entry:
 |---------|-----------|----------------------------|
 | sigma_a | Spectrumf | Absorption coefficient     |
 | sigma_s | Spectrumf | Scattering coefficient     |
+| Le      | Spectrumf | Version 2+, medium emission |
+| Lescale | Float     | Version 2+, emission scale |
 | g       | Float     | Henyey-Greenstein asymmetry |
 
 **Grid** (`type=1`):
@@ -161,8 +194,16 @@ Each medium entry:
 |---------------|------------|---------------------------------|
 | sigma_a       | Spectrumf  | Absorption coefficient          |
 | sigma_s       | Spectrumf  | Scattering coefficient          |
+| Le            | Spectrumf  | Version 2+, constant medium emission |
+| Lescale       | Float      | Version 2+, constant emission scale |
+| LescaleGrid   | FloatArray | Version 2+, optional per-voxel emission scale |
+| temperatureGrid | FloatArray | Version 2+, optional per-voxel blackbody temperature |
+| temperatureScale | Float   | Version 2+, blackbody temperature scale |
+| temperatureOffset | Float  | Version 2+, blackbody temperature offset/cutoff |
 | g             | Float      | Henyey-Greenstein asymmetry     |
 | scale         | Float      | Density scale factor            |
+| hasHomogeneousMajorant | Bool | Version 20+, whether a homogeneous majorant density follows |
+| homogeneousMajorantDensity | Float | Version 20+, if `hasHomogeneousMajorant` |
 | nx            | UInt32     | Grid X resolution               |
 | ny            | UInt32     | Grid Y resolution               |
 | nz            | UInt32     | Grid Z resolution               |
@@ -256,6 +297,43 @@ Followed by a type-discriminated payload:
 | octaves        | UInt32    | Number of octaves        |
 | omega          | Float     | Roughness parameter      |
 
+#### Type 7: Invert (v9+)
+| Field  | Type   | Description         |
+|--------|--------|---------------------|
+| texIdx | UInt32 | Float texture index |
+
+#### Type 8: Checkerboard3D (v19+)
+| Field          | Type      | Description          |
+|----------------|-----------|----------------------|
+| tex1Idx        | UInt32    | Float texture index  |
+| tex2Idx        | UInt32    | Float texture index  |
+| textureToWorld | Transform | 3D mapping transform |
+
+#### Type 9: Dots (v19+)
+| Field    | Type        | Description         |
+|----------|-------------|---------------------|
+| insideIdx | UInt32     | Float texture index |
+| outsideIdx | UInt32    | Float texture index |
+| su, sv, du, dv | 4 × Float | UV mapping      |
+
+#### Type 10: Bilerp (v19+)
+| Field | Type        | Description |
+|-------|-------------|-------------|
+| su, sv, du, dv | 4 × Float | UV mapping |
+| v00, v01, v10, v11 | 4 × Float | Corner values |
+
+#### Type 11: DirectionMix (v19+)
+| Field  | Type     | Description         |
+|--------|----------|---------------------|
+| tex1Idx | UInt32  | Float texture index |
+| tex2Idx | UInt32  | Float texture index |
+| dir    | Vector3f | Blend direction     |
+
+#### Type 12: Windy (v19+)
+| Field          | Type      | Description          |
+|----------------|-----------|----------------------|
+| textureToWorld | Transform | 3D mapping transform |
+
 ### Section 7: Spectrum Textures
 
 Same structure as float textures, but values are `Spectrumf` (4 × Float) instead of `Float`.
@@ -270,7 +348,20 @@ Each texture:
 |-------|--------|------------------|
 | name  | String | Texture name (anonymous textures use `__anon_spectrum_N`) |
 
-Type IDs and layouts mirror float textures (0=constant, 1=image, 2=scale, 3=mix, 4=checkerboard), with `Spectrumf` in place of `Float` for value fields. Note: mix texture's `amount` is still a float texture reference.
+Type IDs and layouts mirror float textures where applicable (0=constant, 1=image, 2=scale, 3=mix, 4=checkerboard), with `Spectrumf` in place of `Float` for value fields. Note: mix texture's `amount` is still a float texture reference.
+
+Additional spectrum-only or spectrum-specific type IDs:
+
+| Type | Version | Payload |
+|------|---------|---------|
+| 5 | v9+ | Invert: one spectrum texture index |
+| 6 | v19+ | Checkerboard3D: two spectrum texture indices and `textureToWorld` |
+| 7 | v19+ | Dots: inside/outside spectrum texture indices and UV mapping |
+| 8 | v19+ | Bilerp: UV mapping and four `Spectrumf` corner values |
+| 9 | v19+ | DirectionMix: two spectrum texture indices and `Vector3f dir` |
+| 10 | v19+ | Marble: `textureToWorld`, `octaves`, `omega`, `scale`, `variation` |
+| 11 | v19+ | FloatToSpectrum: one float texture index |
+| 12 | v19+ | ConductorKFromReflectance: one spectrum reflectance texture index |
 
 ### Section 8: Materials
 
@@ -287,6 +378,7 @@ Each material:
 | name          | String      | Material name (`__anon_mat_N` for anonymous) |
 | displacementIdx | OptionalU32 | Float texture index, or nil        |
 | alphaIdx      | OptionalU32 | Float texture index, or nil          |
+| normalIdx     | OptionalU32 | Spectrum texture index for material normal map in v11+, or nil |
 | type          | UInt32      | Material type discriminator          |
 
 Material type payloads:
@@ -329,6 +421,7 @@ Material type payloads:
 | kdIdx      | UInt32 | Spectrum texture     |
 | ksIdx      | UInt32 | Spectrum texture     |
 | roughIdx   | UInt32 | Float texture        |
+| remapRoughness | Bool | Roughness remapping flag in v10+; older files default to true |
 
 #### Type 5: ThinDielectric
 | Field    | Type   | Description          |
@@ -391,6 +484,34 @@ Material type payloads:
 
 Note: For hair optional fields, the UInt32 index is only present when the preceding Bool is `true`.
 
+#### Type 10: Subsurface
+| Field    | Type   | Description |
+|----------|--------|-------------|
+| refIdx   | UInt32 | Spectrum texture (reflectance) |
+| mfpIdx   | UInt32 | Spectrum texture (mean free path) |
+| etaIdx   | UInt32 | Float texture |
+| uRoughIdx | UInt32 | Float texture |
+| vRoughIdx | UInt32 | Float texture |
+| remapRoughness | Bool | Roughness remapping flag |
+| scale    | Float  | Mean-free-path scale |
+
+#### Type 11: DiffuseTransmission
+| Field    | Type   | Description |
+|----------|--------|-------------|
+| refIdx   | UInt32 | Spectrum texture (reflectance) |
+| transIdx | UInt32 | Spectrum texture (transmittance) |
+| scaleIdx | UInt32 | Float texture |
+
+#### Type 12: Measured
+| Field    | Type   | Description |
+|----------|--------|-------------|
+| filename | String | Original `.bsdf` filename |
+| phiI | FloatArray | Version 21+, measured-BSDF incoming azimuth samples |
+| thetaI | FloatArray | Version 21+, measured-BSDF incoming elevation samples |
+| wavelengths | FloatArray | Version 21+, spectral wavelength samples, empty for RGB files |
+| ndf / sigma / vndf / luminance / rgb / spectra | FloatArray groups | Version 21+, embedded measured-BSDF tensor payloads |
+| *_XSize / *_YSize | UInt32 pairs | Version 21+, tensor grid dimensions for each payload |
+
 ### Section 9: Lights
 
 Standalone lights only — `DiffuseAreaLight` instances are stored inline on their primitives.
@@ -406,12 +527,16 @@ Each light has a type discriminator UInt32 followed by type-specific data:
 |-------|-----------|----------------|
 | pLight | Point3f  | Position       |
 | I     | Spectrumf | Intensity      |
+| blackbodyTemperature | Float | PBRT blackbody metadata in v12+ |
+| blackbodyScale | Float | PBRT blackbody scale metadata in v12+ |
 
 #### Type 1: Distant
 | Field  | Type      | Description    |
 |--------|-----------|----------------|
 | wLight | Vector3f  | Direction      |
 | L      | Spectrumf | Radiance       |
+| blackbodyTemperature | Float | PBRT blackbody metadata in v12+ |
+| blackbodyScale | Float | PBRT blackbody scale metadata in v12+ |
 
 #### Type 2: Spot
 | Field          | Type      | Description              |
@@ -422,6 +547,8 @@ Each light has a type discriminator UInt32 followed by type-specific data:
 | cosTotalWidth  | Float     | Cosine of outer cone angle |
 | cosFalloffStart | Float    | Cosine of inner cone angle |
 | objToWorld     | Transform | Object-to-world transform |
+| blackbodyTemperature | Float | PBRT blackbody metadata in v12+ |
+| blackbodyScale | Float | PBRT blackbody scale metadata in v12+ |
 
 #### Type 3: Goniometric
 | Field      | Type      | Description              |
@@ -446,6 +573,8 @@ Each light has a type discriminator UInt32 followed by type-specific data:
 | L            | Spectrumf | Scale factor             |
 | lightToWorld | Transform | Light-to-world transform |
 | filename     | String    | HDR environment map (or `""`) |
+| blackbodyTemperature | Float | PBRT blackbody metadata in v12+ |
+| blackbodyScale | Float | PBRT blackbody scale metadata in v12+ |
 
 #### Type 6: ImageInfinite
 | Field        | Type      | Description              |
@@ -453,6 +582,8 @@ Each light has a type discriminator UInt32 followed by type-specific data:
 | L            | Spectrumf | Scale factor             |
 | filename     | String    | HDR environment map      |
 | lightToWorld | Transform | Light-to-world transform |
+| hasPortal    | Bool      | Version 13+, whether a portal quad follows |
+| portalVertex0..3 | Point3f | Version 13+, if hasPortal |
 
 ### Section 10: Instances
 
@@ -495,6 +626,8 @@ Each primitive has a type discriminator:
 | imageHeight   | UInt32    | Version 5+, if hasImage        |
 | imageScale    | Spectrumf | Version 5+, if hasImage        |
 | imagePixels   | Float RGB | Version 5+, `width*height*3` floats |
+| blackbodyTemperature | Float | Version 12+, if hasAreaLight |
+| blackbodyScale | Float | Version 12+, if hasAreaLight |
 
 #### Type 1: Mesh Primitive
 | Field         | Type         | Description                    |
@@ -512,6 +645,8 @@ Each primitive has a type discriminator:
 | imageHeight   | UInt32       | Version 5+, if hasImage        |
 | imageScale    | Spectrumf    | Version 5+, if hasImage        |
 | imagePixels   | Float RGB    | Version 5+, `width*height*3` floats |
+| blackbodyTemperature | Float | Version 12+, if hasEmission |
+| blackbodyScale | Float | Version 12+, if hasEmission |
 
 #### Type 2: Instance Primitive
 | Field           | Type      | Description                     |
@@ -561,6 +696,36 @@ Same layout as Sphere.
 | radius       | Float     |
 | height       | Float     |
 | phiMax       | Float     | Degrees in version 4+ |
+
+#### Type 4: Curve
+| Field        | Type      | Description |
+|--------------|-----------|-------------|
+| objectToWorld | Transform | Object-to-world transform |
+| reverseOrientation | Bool | PBRT orientation flag |
+| type         | String    | Curve type, for example `"cylinder"` |
+| basis        | String    | Curve basis, for example `"bezier"` |
+| pointCount   | UInt32    | Number of control points |
+| p            | Point3f[] | Control points |
+| width        | Float[]   | Width values |
+
+#### Type 5: Paraboloid
+| Field        | Type      |
+|--------------|-----------|
+| objectToWorld | Transform |
+| reverseOrientation | Bool |
+| radius       | Float     |
+| zMin         | Float     |
+| zMax         | Float     |
+| phiMax       | Float     | Degrees |
+
+#### Type 6: Hyperboloid
+| Field        | Type      |
+|--------------|-----------|
+| objectToWorld | Transform |
+| reverseOrientation | Bool |
+| p1           | Point3f   |
+| p2           | Point3f   |
+| phiMax       | Float     | Degrees |
 
 ## Triangle Mesh Encoding
 

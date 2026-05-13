@@ -133,6 +133,18 @@ public class Film: @unchecked Sendable {
         }
     }
 
+    public func addPixelSample(pixelX x: Int, pixelY y: Int, L: Spectrumf, weight: Float = 1.0) {
+        let localX = x - sampleBoundsMin.x
+        let localY = y - sampleBoundsMin.y
+        guard localX >= 0 && localX < fullResolution.x &&
+              localY >= 0 && localY < fullResolution.y else {
+            return
+        }
+        let index = localY * fullResolution.x + localX
+        pixels[index] = pixels[index] + (L * weight)
+        weights[index] += weight
+    }
+
     public func setPixel(x: Int, y: Int, L: Spectrumf, weight: Float = 1.0) {
         if x >= 0 && x < fullResolution.x && y >= 0 && y < fullResolution.y {
             let index = y * fullResolution.x + x

@@ -159,6 +159,57 @@ public class TransformTexture<T>: Texture<T> {
     }
 }
 
+public class ConductorKFromReflectanceTexture: Texture<Spectrumf> {
+    public let reflectance: Texture<Spectrumf>
+
+    public init(reflectance: Texture<Spectrumf>) {
+        self.reflectance = reflectance
+        super.init()
+    }
+
+    public override func evaluate(si: SurfaceInteraction) -> Spectrumf {
+        let r = reflectance.evaluate(si: si)
+        var kValues = [Float](repeating: 1.0, count: 4)
+        for i in 0..<3 {
+            let rr = min(max(r.values[i], 0.0), 0.9999)
+            kValues[i] = 2.0 * sqrt(rr) / sqrt(max(1.0e-8, 1.0 - rr))
+        }
+        return Spectrumf(values: kValues)
+    }
+}
+
+public class InvertFloatTexture: Texture<Float> {
+    public let tex: Texture<Float>
+
+    public init(tex: Texture<Float>) {
+        self.tex = tex
+        super.init()
+    }
+
+    public override func evaluate(si: SurfaceInteraction) -> Float {
+        max(0.0, 1.0 - tex.evaluate(si: si))
+    }
+}
+
+public class InvertSpectrumTexture: Texture<Spectrumf> {
+    public let tex: Texture<Spectrumf>
+
+    public init(tex: Texture<Spectrumf>) {
+        self.tex = tex
+        super.init()
+    }
+
+    public override func evaluate(si: SurfaceInteraction) -> Spectrumf {
+        let value = tex.evaluate(si: si)
+        return Spectrumf(values: [
+            max(0.0, 1.0 - value.values[0]),
+            max(0.0, 1.0 - value.values[1]),
+            max(0.0, 1.0 - value.values[2]),
+            value.values[3]
+        ])
+    }
+}
+
 public class FloatToSpectrumTexture: Texture<Spectrumf> {
     public let tex: Texture<Float>
 

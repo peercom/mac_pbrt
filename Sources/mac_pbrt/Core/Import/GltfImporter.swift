@@ -60,7 +60,8 @@ public final class GltfImporter {
         if let extensionsUsed = document.extensionsUsed {
             for extName in extensionsUsed {
                 switch extName {
-                case "KHR_texture_transform", "KHR_lights_punctual":
+                case "KHR_texture_transform", "KHR_lights_punctual",
+                     "RAYLOOM_measured_material", "EXT_rayloom_measured_material":
                     break
                 default:
                     report.warning("Extension \(extName) is not fully supported and may be ignored.", fileURL: url)
@@ -302,6 +303,10 @@ public final class GltfImporter {
                 emissiveTexture: material.emissiveTexture?.index
             )
 
+            if let measured = measuredMaterialReference(from: material.extensions) {
+                rl.measured = measured
+            }
+
             if let info = pbr?.baseColorTexture {
                 let transform = textureTransform(from: info.extensions)
                 if transform.rotation != 0 {
@@ -315,6 +320,46 @@ public final class GltfImporter {
         }
 
         return output
+    }
+
+    private func measuredMaterialReference(from extensions: [String: JSONValue]?) -> MeasuredMaterialReference? {
+        guard let extensions else { return nil }
+        let ext = extensions["RAYLOOM_measured_material"]
+            ?? extensions["EXT_rayloom_measured_material"]
+            ?? extensions["measuredMaterial"]
+        guard let obj = ext?.objectValue else { return nil }
+
+        let catalog = obj["catalog"]?.stringValue ?? "rgl"
+        let id = obj["id"]?.stringValue
+            ?? obj["name"]?.stringValue
+            ?? obj["material"]?.stringValue
+        guard let id else {
+            report.warning("Measured material extension is missing an id/name; falling back to PBR material.", fileURL: url)
+            return nil
+        }
+
+        let variantRaw = obj["variant"]?.stringValue
+            ?? obj["color"]?.stringValue
+            ?? "spectral"
+        let variant = MeasuredMaterialVariant(rawValue: variantRaw.lowercased()) ?? .spectral
+        let localPath = resolveSceneRelativePath(obj["localPath"]?.stringValue ?? obj["filename"]?.stringValue)
+        let remoteURL = obj["url"]?.stringValue
+        let downloadIfNeeded = obj["downloadIfNeeded"]?.boolValue ?? true
+
+        return MeasuredMaterialReference(
+            catalog: catalog,
+            id: id,
+            variant: variant,
+            localPath: localPath,
+            remoteURL: remoteURL,
+            downloadIfNeeded: downloadIfNeeded
+        )
+    }
+
+    private func resolveSceneRelativePath(_ path: String?) -> String? {
+        guard let path, !path.isEmpty else { return nil }
+        if path.hasPrefix("/") { return path }
+        return url.deletingLastPathComponent().appendingPathComponent(path).path
     }
 
     private func buildCameras(document: GltfDocument) -> [RayLoomCamera] {
@@ -624,6 +669,14 @@ public final class GltfImporter {
         }
 
         let m = scene.materials[materialIndex]
+
+        if let measured = m.measured {
+            do {
+                return try MeasuredMaterialResolver.shared.material(for: measured)
+            } catch {
+                report.warning("Failed to resolve measured material '\(measured.catalog)/\(measured.id)': \(error.localizedDescription). Falling back to PBR material.", fileURL: url)
+            }
+        }
 
         // Compatibility-first mapping to existing renderer materials.
         let kd = ConstantTexture(value: Spectrumf(values: [m.baseColor.x, m.baseColor.y, m.baseColor.z, 1]))

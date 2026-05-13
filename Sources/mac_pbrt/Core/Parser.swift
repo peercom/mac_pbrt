@@ -640,6 +640,7 @@ public class PBRTParser {
             }
             if let includeLexer = try? PBRTLexer(contentsOf: url) {
                 let mediumCountBefore = builder.namedMedia.count
+                let mediumNamesBefore = Set(builder.namedMedia.keys)
                 let includeParser = PBRTParser(lexer: includeLexer, state: state, builder: builder)
                 includeParser.parseWorld()
                 // PBRT Include is textual insertion: trailing params after Include
@@ -652,24 +653,44 @@ public class PBRTParser {
                         let trailingParams = parseParamList()
                         if !trailingParams.isEmpty {
                             // Find the most recently added medium and re-create it with merged params
-                            let lastKey = builder.namedMedia.keys.sorted().last!
+                            let addedNames = builder.namedMedia.keys.filter { !mediumNamesBefore.contains($0) }.sorted()
+                            let lastKey = addedNames.last ?? builder.namedMedia.keys.sorted().last!
                             if let gm = builder.namedMedia[lastKey] as? GridMedium {
                                 let sigma_a = (trailingParams["sigma_a"] as? Spectrumf) ?? gm.sigma_a
                                 let sigma_s = (trailingParams["sigma_s"] as? Spectrumf) ?? gm.sigma_s
                                 let g = (trailingParams["g"] as? Float) ?? gm.g
                                 let scale = (trailingParams["scale"] as? Float) ?? gm.scale
-                                let updated = GridMedium(sigma_a: sigma_a, sigma_s: sigma_s, g: g,
+                                let le = (trailingParams["Le"] as? Spectrumf) ?? (trailingParams["le"] as? Spectrumf) ?? gm.le
+                                let leScale = (trailingParams["Lescale"] as? Float) ?? (trailingParams["lescale"] as? Float) ?? gm.leScale
+                                let leScaleGrid = (trailingParams["Lescale"] as? [Float]) ?? (trailingParams["lescale"] as? [Float]) ?? gm.leScaleGrid
+                                let temperatureGrid = (trailingParams["temperature"] as? [Float]) ?? gm.temperatureGrid
+                                let temperatureScale = (trailingParams["temperaturescale"] as? Float) ?? gm.temperatureScale
+                                let temperatureOffset = (trailingParams["temperatureoffset"] as? Float)
+                                    ?? (trailingParams["temperaturecutoff"] as? Float)
+                                    ?? gm.temperatureOffset
+                                let homogeneousMajorantDensity = gm.usesHomogeneousMajorant
+                                    ? (gm.scale != 0 ? gm.maxDensity / gm.scale : gm.maxDensity)
+                                    : nil
+                                let updated = GridMedium(sigma_a: sigma_a, sigma_s: sigma_s,
+                                                         le: le, leScale: leScale, leScaleGrid: leScaleGrid,
+                                                         temperatureGrid: temperatureGrid,
+                                                         temperatureScale: temperatureScale,
+                                                         temperatureOffset: temperatureOffset,
+                                                         g: g,
                                                          densityGrid: gm.densityGrid,
                                                          nx: gm.nx, ny: gm.ny, nz: gm.nz,
                                                          mediumToWorld: gm.mediumToWorld,
-                                                         worldToMedium: gm.worldToMedium, scale: scale)
+                                                         worldToMedium: gm.worldToMedium, scale: scale,
+                                                         homogeneousMajorantDensity: homogeneousMajorantDensity)
                                 builder.namedMedia[lastKey] = updated
                                 print("Merged trailing params into grid medium '\(lastKey)': sigma_a=\(sigma_a), sigma_s=\(sigma_s)")
                             } else if let hm = builder.namedMedia[lastKey] as? HomogeneousMedium {
                                 let sigma_a = (trailingParams["sigma_a"] as? Spectrumf) ?? hm.sigma_a
                                 let sigma_s = (trailingParams["sigma_s"] as? Spectrumf) ?? hm.sigma_s
                                 let g = (trailingParams["g"] as? Float) ?? hm.g
-                                let updated = HomogeneousMedium(sigma_a: sigma_a, sigma_s: sigma_s, g: g)
+                                let le = (trailingParams["Le"] as? Spectrumf) ?? (trailingParams["le"] as? Spectrumf) ?? hm.le
+                                let leScale = (trailingParams["Lescale"] as? Float) ?? (trailingParams["lescale"] as? Float) ?? hm.leScale
+                                let updated = HomogeneousMedium(sigma_a: sigma_a, sigma_s: sigma_s, le: le, leScale: leScale, g: g)
                                 builder.namedMedia[lastKey] = updated
                                 print("Merged trailing params into homogeneous medium '\(lastKey)'")
                             }

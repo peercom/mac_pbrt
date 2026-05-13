@@ -97,6 +97,7 @@ public struct RayLoomMaterial: Sendable {
     public var normalTexture: Int?
     public var occlusionTexture: Int?
     public var emissiveTexture: Int?
+    public var measured: MeasuredMaterialReference?
 
     public init(name: String,
                 baseColor: simd_float4 = simd_float4(1, 1, 1, 1),
@@ -110,7 +111,8 @@ public struct RayLoomMaterial: Sendable {
                 metallicRoughnessTexture: Int? = nil,
                 normalTexture: Int? = nil,
                 occlusionTexture: Int? = nil,
-                emissiveTexture: Int? = nil) {
+                emissiveTexture: Int? = nil,
+                measured: MeasuredMaterialReference? = nil) {
         self.name = name
         self.baseColor = baseColor
         self.metallic = metallic
@@ -124,6 +126,7 @@ public struct RayLoomMaterial: Sendable {
         self.normalTexture = normalTexture
         self.occlusionTexture = occlusionTexture
         self.emissiveTexture = emissiveTexture
+        self.measured = measured
     }
 }
 

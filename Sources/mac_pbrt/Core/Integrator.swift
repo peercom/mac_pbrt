@@ -14,6 +14,47 @@ public extension Integrator {
     }
 }
 
+private func addCPUCameraSample(to film: Film,
+                                pixelX x: Int,
+                                pixelY y: Int,
+                                rasterOffset: (x: Int, y: Int),
+                                cameraSample: CameraSample,
+                                radiance L: Spectrumf,
+                                renderOptions: RenderOptions) {
+    if renderOptions.disablePixelJitter {
+        film.addPixelSample(pixelX: x + rasterOffset.x,
+                            pixelY: y + rasterOffset.y,
+                            L: L)
+    } else {
+        film.addSample(pFilm: cameraSample.pFilm, L: L)
+    }
+}
+
+func makeCPUCameraSample(pixelX x: Int,
+                         pixelY y: Int,
+                         rasterOffset: (x: Int, y: Int),
+                         sampler: Sampler,
+                         renderOptions: RenderOptions) -> CameraSample {
+    let pixelOrigin = Point3f(Float(x + rasterOffset.x), Float(y + rasterOffset.y), 0)
+    let raster = sampler.get2D()
+    let time = sampler.get1D()
+    let lens = sampler.get2D()
+
+    if renderOptions.disablePixelJitter {
+        return CameraSample(
+            pFilm: Point3f(pixelOrigin.x + 0.5, pixelOrigin.y + 0.5, 0),
+            pLens: Point3f(0.5, 0.5, 0),
+            time: 0.5
+        )
+    }
+
+    return CameraSample(
+        pFilm: Point3f(pixelOrigin.x + raster.x, pixelOrigin.y + raster.y, 0),
+        pLens: Point3f(lens.x, lens.y, 0),
+        time: time
+    )
+}
+
 public final class RenderCancellationToken: @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = false
@@ -76,21 +117,24 @@ public final class SimplePathIntegrator: Integrator {
                 sampler.startPixel(p: (x + rasterOffset.x, y + rasterOffset.y))
                 for sampleIndex in 0..<spp {
                     sampler.startNextSample(sampleIndex: sampleIndex)
-                    let raster = sampler.get2D()
-                    let cameraSample = CameraSample(
-                        pFilm: Point3f(Float(x + rasterOffset.x) + raster.x,
-                                       Float(y + rasterOffset.y) + raster.y,
-                                       0),
-                        pLens: Point3f(sampler.get1D(), sampler.get1D(), 0),
-                        time: sampler.get1D()
-                    )
+                    let cameraSample = makeCPUCameraSample(pixelX: x,
+                                                           pixelY: y,
+                                                           rasterOffset: rasterOffset,
+                                                           sampler: sampler,
+                                                           renderOptions: scene.renderOptions)
                     let generated = camera.generateRay(sample: cameraSample)
                     if generated.weight == 0 { continue }
 
                     let L = li(scene: scene,
                                ray: generated.ray,
                                initialBeta: Spectrumf(constant: generated.weight))
-                    film.addSample(pFilm: cameraSample.pFilm, L: L)
+                    addCPUCameraSample(to: film,
+                                       pixelX: x,
+                                       pixelY: y,
+                                       rasterOffset: rasterOffset,
+                                       cameraSample: cameraSample,
+                                       radiance: L,
+                                       renderOptions: scene.renderOptions)
                 }
             }
             progress?(Double((y + 1) * width) / Double(totalPixels))
@@ -621,19 +665,22 @@ public final class AmbientOcclusionIntegrator: Integrator {
                 sampler.startPixel(p: (x + rasterOffset.x, y + rasterOffset.y))
                 for sampleIndex in 0..<spp {
                     sampler.startNextSample(sampleIndex: sampleIndex)
-                    let raster = sampler.get2D()
-                    let cameraSample = CameraSample(
-                        pFilm: Point3f(Float(x + rasterOffset.x) + raster.x,
-                                       Float(y + rasterOffset.y) + raster.y,
-                                       0),
-                        pLens: Point3f(sampler.get1D(), sampler.get1D(), 0),
-                        time: sampler.get1D()
-                    )
+                    let cameraSample = makeCPUCameraSample(pixelX: x,
+                                                           pixelY: y,
+                                                           rasterOffset: rasterOffset,
+                                                           sampler: sampler,
+                                                           renderOptions: scene.renderOptions)
                     let generated = camera.generateRay(sample: cameraSample)
                     if generated.weight == 0 { continue }
 
                     let L = li(scene: scene, ray: generated.ray) * generated.weight
-                    film.addSample(pFilm: cameraSample.pFilm, L: L)
+                    addCPUCameraSample(to: film,
+                                       pixelX: x,
+                                       pixelY: y,
+                                       rasterOffset: rasterOffset,
+                                       cameraSample: cameraSample,
+                                       radiance: L,
+                                       renderOptions: scene.renderOptions)
                 }
             }
             progress?(Double((y + 1) * width) / Double(totalPixels))
@@ -834,14 +881,11 @@ public final class BDPTIntegrator: Integrator {
                 sampler.startPixel(p: (x + rasterOffset.x, y + rasterOffset.y))
                 for sampleIndex in 0..<spp {
                     sampler.startNextSample(sampleIndex: sampleIndex)
-                    let raster = sampler.get2D()
-                    let cameraSample = CameraSample(
-                        pFilm: Point3f(Float(x + rasterOffset.x) + raster.x,
-                                       Float(y + rasterOffset.y) + raster.y,
-                                       0),
-                        pLens: Point3f(sampler.get1D(), sampler.get1D(), 0),
-                        time: sampler.get1D()
-                    )
+                    let cameraSample = makeCPUCameraSample(pixelX: x,
+                                                           pixelY: y,
+                                                           rasterOffset: rasterOffset,
+                                                           sampler: sampler,
+                                                           renderOptions: scene.renderOptions)
                     let generated = camera.generateRay(sample: cameraSample)
                     if generated.weight == 0 { continue }
 
@@ -861,7 +905,13 @@ public final class BDPTIntegrator: Integrator {
                         L = L + connected
                     }
 
-                    film.addSample(pFilm: cameraSample.pFilm, L: L)
+                    addCPUCameraSample(to: film,
+                                       pixelX: x,
+                                       pixelY: y,
+                                       rasterOffset: rasterOffset,
+                                       cameraSample: cameraSample,
+                                       radiance: L,
+                                       renderOptions: scene.renderOptions)
                 }
             }
             progress?(Double((y + 1) * width) / Double(totalPixels))

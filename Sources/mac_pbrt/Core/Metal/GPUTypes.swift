@@ -188,25 +188,8 @@ public func makeGPUFilmFilterMetadata(_ filter: Filter?) -> (type: UInt32, integ
         params.w = 0
     }
 
-    let integral = estimateFilterIntegral(f)
+    let integral = f.integral
     return (type, max(integral, 1e-6), params)
-}
-
-private func estimateFilterIntegral(_ filter: Filter) -> Float {
-    let rx = max(filter.radius.x, 1e-6)
-    let ry = max(filter.radius.y, 1e-6)
-    let n = 128
-    let dx = (2 * rx) / Float(n)
-    let dy = (2 * ry) / Float(n)
-    var sum: Float = 0
-    for y in 0..<n {
-        let py = -ry + (Float(y) + 0.5) * dy
-        for x in 0..<n {
-            let px = -rx + (Float(x) + 0.5) * dx
-            sum += filter.evaluate(p: simd_float2(px, py))
-        }
-    }
-    return sum * dx * dy
 }
 
 public struct GPU_AnalyticShape {

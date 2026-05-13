@@ -33,7 +33,7 @@ func materialFingerprint(_ mat: Material) -> String {
         return "mirror(\(textureFingerprint(m.kr)),\(base(m)))"
     }
     if let m = mat as? PlasticMaterial {
-        return "plastic(\(textureFingerprint(m.kd)),\(textureFingerprint(m.ks)),\(textureFingerprint(m.roughness)),\(base(m)))"
+        return "plastic(\(textureFingerprint(m.kd)),\(textureFingerprint(m.ks)),\(textureFingerprint(m.roughness)),\(m.remapRoughness),\(base(m)))"
     }
     if let m = mat as? MixMaterial {
         return "mix(\(materialFingerprint(m.m1)),\(materialFingerprint(m.m2)),\(textureFingerprint(m.amount)),\(base(m)))"
@@ -61,6 +61,10 @@ func materialFingerprint(_ mat: Material) -> String {
     }
     if let m = mat as? DiffuseTransmissionMaterial {
         return "diffusetransmission(\(textureFingerprint(m.reflectance)),\(textureFingerprint(m.transmittance)),\(textureFingerprint(m.scale)),\(base(m)))"
+    }
+    if let m = mat as? MeasuredMaterial {
+        let data = m.brdfData
+        return "measured(\(m.filename),phi=\(data.phiI.count),theta=\(data.thetaI.count),wl=\(data.wavelengths.count),ndf=\(data.ndf.count):\(data.ndfXSize)x\(data.ndfYSize),vndf=\(data.vndf.count):\(data.vndfXSize)x\(data.vndfYSize),lum=\(data.luminance.count):\(data.lumXSize)x\(data.lumYSize),rgb=\(data.rgb.count):\(data.rgbXSize)x\(data.rgbYSize),spec=\(data.spectra.count):\(data.spectraXSize)x\(data.spectraYSize),\(base(m)))"
     }
 
     // Unknown material type — use identity (no dedup)
@@ -250,6 +254,7 @@ func materialTypeName(_ mat: Material) -> String {
     case is HairMaterial: return "hair"
     case is SubsurfaceMaterial: return "subsurface"
     case is DiffuseTransmissionMaterial: return "diffusetransmission"
+    case is MeasuredMaterial: return "measured"
     default: return "unknown"
     }
 }
@@ -285,6 +290,7 @@ func materialProperties(_ mat: Material, materialName: String? = nil) -> [SceneG
         props.append(spectrumProp("kd", m.kd, materialName: materialName))
         props.append(spectrumProp("ks", m.ks, materialName: materialName))
         props.append(SceneGraphProperty(key: "roughness", value: describeTexture(m.roughness)))
+        props.append(SceneGraphProperty(key: "remapRoughness", value: "\(m.remapRoughness)"))
     } else if let m = mat as? GlassMaterial {
         props.append(spectrumProp("kr", m.kr, materialName: materialName))
         props.append(spectrumProp("kt", m.kt, materialName: materialName))
@@ -350,6 +356,13 @@ func materialProperties(_ mat: Material, materialName: String? = nil) -> [SceneG
         props.append(spectrumProp("reflectance", m.reflectance, materialName: materialName))
         props.append(spectrumProp("transmittance", m.transmittance, materialName: materialName))
         props.append(SceneGraphProperty(key: "scale", value: describeTexture(m.scale)))
+    } else if let m = mat as? MeasuredMaterial {
+        let data = m.brdfData
+        props.append(SceneGraphProperty(key: "filename", value: m.filename))
+        props.append(SceneGraphProperty(key: "phiSamples", value: "\(data.phiI.count)"))
+        props.append(SceneGraphProperty(key: "thetaSamples", value: "\(data.thetaI.count)"))
+        props.append(SceneGraphProperty(key: "wavelengthSamples", value: "\(data.wavelengths.count)"))
+        props.append(SceneGraphProperty(key: "spectralTensor", value: "\(data.spectraXSize)x\(data.spectraYSize), \(data.spectra.count) values"))
     } else if let m = mat as? MixMaterial {
         props.append(SceneGraphProperty(key: "amount", value: describeTexture(m.amount)))
         props.append(SceneGraphProperty(key: "m1", value: materialTypeName(m.m1)))

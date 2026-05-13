@@ -1546,6 +1546,8 @@ public class WavefrontIntegrator: Integrator {
         } else if let scale = tex as? ScaleTexture<Spectrumf> {
             collectSpectrumImageTextureKeys(scale.tex, into: &keys)
             collectSpectrumImageTextureKeys(scale.scale, into: &keys)
+        } else if let invert = tex as? InvertSpectrumTexture {
+            collectSpectrumImageTextureKeys(invert.tex, into: &keys)
         } else if let mix = tex as? MixTexture<Spectrumf> {
             collectSpectrumImageTextureKeys(mix.tex1, into: &keys)
             collectSpectrumImageTextureKeys(mix.tex2, into: &keys)
@@ -1573,6 +1575,8 @@ public class WavefrontIntegrator: Integrator {
         } else if let scale = tex as? ScaleTexture<Float> {
             collectFloatImageTextureKeys(scale.tex, into: &keys)
             collectFloatImageTextureKeys(scale.scale, into: &keys)
+        } else if let invert = tex as? InvertFloatTexture {
+            collectFloatImageTextureKeys(invert.tex, into: &keys)
         } else if let mix = tex as? MixTexture<Float> {
             collectFloatImageTextureKeys(mix.tex1, into: &keys)
             collectFloatImageTextureKeys(mix.tex2, into: &keys)
@@ -1824,7 +1828,9 @@ public class WavefrontIntegrator: Integrator {
             let texInfo = loadGPUTextureWithInfo(tex: plastic.kd, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
             albedoTexIndex = texInfo.index; texUScale = texInfo.uScale; texVScale = texInfo.vScale; texUOffset = texInfo.uOffset; texVOffset = texInfo.vOffset; texScaleRGB = texInfo.rgbScale; albedoWrapMode = texInfo.wrapMode; texMappingType = texInfo.mappingType; textureFromRender = texInfo.textureFromRender; planarS = texInfo.planarS; planarT = texInfo.planarT
             var r = evaluateFloatOrDefault(plastic.roughness, si: dummySI, defaultValue: 0.1)
-            r = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: r)
+            if plastic.remapRoughness {
+                r = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: r)
+            }
             roughness = simd_float2(r, r)
             k = evaluateOrDefault(plastic.ks, si: dummySI)
         } else if let coatedDiffuse = mat as? CoatedDiffuseMaterial {
@@ -3878,7 +3884,7 @@ public class WavefrontIntegrator: Integrator {
         }
         
         // Build filter CDF buffers for GPU importance-sampled sub-pixel jitter
-        let gpuFilter: Filter = scene.pixelFilter ?? BoxFilter(radius: simd_float2(0.5, 0.5))
+        let gpuFilter: Filter = scene.pixelFilter ?? GaussianFilter(radius: simd_float2(1.5, 1.5), sigma: 0.5)
         let (filterMarginal, filterConditional, filterConfig) = buildFilterCDF(filter: gpuFilter, N: 32)
         var mutableFilterConfig = filterConfig
         guard let filterConfigBuffer = context.device.makeBuffer(
