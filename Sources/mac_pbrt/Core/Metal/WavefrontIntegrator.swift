@@ -94,17 +94,17 @@ private final class GlobalMetalTextureCache: @unchecked Sendable {
         source.setEventHandler { [weak self] in
             guard let self else { return }
             if self.renderLockCount > 0 {
-                print("[GPU Texture Cache] Memory pressure received but render is active — skipping eviction.")
+                DiagnosticsLogger().log("[GPU Texture Cache] Memory pressure received but render is active; skipping eviction.")
                 return
             }
             let event = source.data
             if event.contains(.critical) {
                 self.entries.removeAll(keepingCapacity: false)
                 self.currentBytes = 0
-                print("[GPU Texture Cache] Purged all textures due to critical memory pressure.")
+                DiagnosticsLogger().log("[GPU Texture Cache] Purged all textures due to critical memory pressure.")
             } else if event.contains(.warning) {
                 self.trimToBytesLocked(self.budgetBytes / 2)
-                print("[GPU Texture Cache] Trimmed to ~\(self.budgetBytes / (2 * 1024 * 1024)) MB due to memory pressure warning.")
+                DiagnosticsLogger().log("[GPU Texture Cache] Trimmed to ~\(self.budgetBytes / (2 * 1024 * 1024)) MB due to memory pressure warning.")
             }
         }
         source.resume()
@@ -154,12 +154,15 @@ private final class GlobalMetalTextureCache: @unchecked Sendable {
 
 public class DeallocationTracker {
     public let name: String
+    private let logger = DiagnosticsLogger()
+
     public init(_ name: String) {
         self.name = name
-        print("[Memory Tracker] + ALLOCATED: \(name)")
+        logger.log(.debug, "[Memory Tracker] + ALLOCATED: \(name)")
     }
+
     deinit {
-        print("[Memory Tracker] - DEALLOCATED: \(name)")
+        logger.log(.debug, "[Memory Tracker] - DEALLOCATED: \(name)")
     }
 }
 
@@ -196,6 +199,7 @@ public class WavefrontIntegrator: Integrator {
     let film: Film
     let sampler: Sampler
     let maxDepth: Int
+    private let diagnostics: DiagnosticsLogger
 
     // Metal resources
     let context: MetalContext
@@ -346,8 +350,10 @@ public class WavefrontIntegrator: Integrator {
                 sampler: Sampler,
                 film: Film,
                 maxDepth: Int,
-                sensorSettings: FilmSensorSettings = FilmSensorSettings()) throws {
-        print("[WFI init] sensorSettings: name=\(sensorSettings.sensorName), iso=\(sensorSettings.iso), wb=\(sensorSettings.whiteBalance)")
+                sensorSettings: FilmSensorSettings = FilmSensorSettings(),
+                diagnosticsOptions: RendererDiagnosticsOptions = .fromEnvironment()) throws {
+        self.diagnostics = DiagnosticsLogger(options: diagnosticsOptions)
+        self.diagnostics.log(.debug, "[WFI init] sensorSettings: name=\(sensorSettings.sensorName), iso=\(sensorSettings.iso), wb=\(sensorSettings.whiteBalance)")
         memoryTrackers.append(DeallocationTracker("WavefrontIntegrator"))
         self.camera = camera
         self.sampler = sampler
@@ -3754,7 +3760,8 @@ public class WavefrontIntegrator: Integrator {
         let mediumUpload = gpuMedia.isEmpty ? [GPU_Medium()] : gpuMedia
         let medBufSize = mediumUpload.count * MemoryLayout<GPU_Medium>.stride
         guard let mediumBuffer = context.device.makeBuffer(bytes: mediumUpload, length: medBufSize, options: .storageModeShared) else {
-            print("[RENDER GUARD] Medium buffer alloc failed!"); return
+            diagnostics.log("[RENDER GUARD] Medium buffer alloc failed.")
+            return
         }
         self.mediumBuffer = mediumBuffer
         self.mediumSlotCount = UInt32(gpuMedia.count)
@@ -3763,17 +3770,18 @@ public class WavefrontIntegrator: Integrator {
         let majorantUpload = allMajorantData.isEmpty ? [Float(0)] : allMajorantData
         let majBufSize = majorantUpload.count * MemoryLayout<Float>.stride
         guard let majorantGridBuffer = context.device.makeBuffer(bytes: majorantUpload, length: majBufSize, options: .storageModeShared) else {
-            print("[RENDER GUARD] Majorant grid buffer alloc failed!"); return
+            diagnostics.log("[RENDER GUARD] Majorant grid buffer alloc failed.")
+            return
         }
         self.majorantGridBuffer = majorantGridBuffer
         MemoryTracker.shared.track("MTLBuffer.majorantGrid", bytes: majBufSize)
         if !allMajorantData.isEmpty {
-            print("[MajorantGrid] Buffer: \(allMajorantData.count) floats (\(allMajorantData.count * 4) bytes)")
+            diagnostics.log(.debug, "[MajorantGrid] Buffer: \(allMajorantData.count) floats (\(allMajorantData.count * 4) bytes)")
         }
         let _ = (ProcessInfo.processInfo.environment["PBRT_DEBUG_MEDIUM"] == "1")
 
         if buildOnly {
-            print("[WavefrontIntegrator] Scene resources built; skipped wavefront sample pass.")
+            diagnostics.log("[WavefrontIntegrator] Scene resources built; skipped wavefront sample pass.")
             return
         }
 
@@ -3785,7 +3793,8 @@ public class WavefrontIntegrator: Integrator {
         guard let rayBuffer = pooledBuffer(length: rayBufferSize, options: .storageModePrivate),
               let hitBuffer = pooledBuffer(length: hitBufferSize, options: .storageModePrivate),
               let pixelBuffer = pooledBuffer(length: pixelBufferSize, options: .storageModeShared) else {
-            print("[RENDER GUARD] Ray/hit/pixel buffer alloc failed!"); return
+            diagnostics.log("[RENDER GUARD] Ray/hit/pixel buffer alloc failed.")
+            return
         }
 
         // MetalFX denoiser setup
@@ -3802,11 +3811,11 @@ public class WavefrontIntegrator: Integrator {
             ? context.device.makeBuffer(length: pixelBufferSize, options: .storageModeShared)
             : nil
         if denoiserEnabled && denoiser == nil {
-            print("[MetalFXDenoiser] Denoiser requested but unavailable — rendering without denoising.")
-            print("[MetalFXDenoiser]   capturePrimaryAOV: \(capturePrimaryAOVPipeline != nil), prepareInput: \(prepareDenoiserInputPipeline != nil), writeOutput: \(writeDenoiserOutputPipeline != nil)")
-            print("[MetalFXDenoiser]   isSupported: \(MetalFXDenoiser.isSupported(device: context.device)), res: \(res.x)x\(res.y)")
+            diagnostics.log("[MetalFXDenoiser] Denoiser requested but unavailable; rendering without denoising.")
+            diagnostics.log(.debug, "[MetalFXDenoiser]   capturePrimaryAOV: \(capturePrimaryAOVPipeline != nil), prepareInput: \(prepareDenoiserInputPipeline != nil), writeOutput: \(writeDenoiserOutputPipeline != nil)")
+            diagnostics.log(.debug, "[MetalFXDenoiser]   isSupported: \(MetalFXDenoiser.isSupported(device: context.device)), res: \(res.x)x\(res.y)")
         } else if denoiser != nil {
-            print("[MetalFXDenoiser] Temporal denoiser active (\(res.x)x\(res.y))")
+            diagnostics.log("[MetalFXDenoiser] Temporal denoiser active (\(res.x)x\(res.y))")
         }
 
         // 3. Launch Kernels
@@ -3867,7 +3876,7 @@ public class WavefrontIntegrator: Integrator {
               let shadowVisibilityBuffer = pooledBuffer(length: shadowQueueCapacity * MemoryLayout<UInt32>.stride, options: .storageModePrivate),
               let shadowRayCountBuffer = pooledBuffer(length: counterSize, options: .storageModeShared),
               let shadowOverflowCountBuffer = pooledBuffer(length: counterSize, options: .storageModeShared) else {
-            print("[RENDER GUARD] Buffer alloc failed in main guard — bailing!")
+            diagnostics.log("[RENDER GUARD] Buffer alloc failed in main guard; bailing.")
             return
         }
 
@@ -3877,10 +3886,10 @@ public class WavefrontIntegrator: Integrator {
             + 12 * counterSize    // counters
             + shadowQueueCapacity * (shadowRayStride + MemoryLayout<UInt32>.stride)
         let transientMB = Double(transientBytes) / (1024 * 1024)
-        print("[Memory] Transient GPU buffers: \(String(format: "%.0f", transientMB)) MB (\(res.x)x\(res.y), shadow \(shadowQueueMultiplier)x)")
+        diagnostics.log("[Memory] Transient GPU buffers: \(String(format: "%.0f", transientMB)) MB (\(res.x)x\(res.y), shadow \(shadowQueueMultiplier)x)")
         let deviceMemoryGB = Double(context.device.recommendedMaxWorkingSetSize) / (1024 * 1024 * 1024)
         if transientMB > deviceMemoryGB * 1024 * 0.5 {
-            print("[Memory] WARNING: Transient buffers exceed 50% of GPU working set (\(String(format: "%.1f", deviceMemoryGB)) GB)")
+            diagnostics.log("[Memory] WARNING: Transient buffers exceed 50% of GPU working set (\(String(format: "%.1f", deviceMemoryGB)) GB)")
         }
         
         // Build filter CDF buffers for GPU importance-sampled sub-pixel jitter
@@ -3899,15 +3908,18 @@ public class WavefrontIntegrator: Integrator {
                 bytes: filterConditional,
                 length: filterConditional.count * MemoryLayout<Float>.stride,
                 options: .storageModeShared) else {
-            print("[RENDER GUARD] Filter buffer alloc failed — bailing!")
+            diagnostics.log("[RENDER GUARD] Filter buffer alloc failed; bailing.")
             return
         }
 
-        print("[RENDER] Starting \(totalSamples) samples, \(res.x)x\(res.y), maxBounces=\(maxDepth)")
+        diagnostics.log("[RENDER] Starting \(totalSamples) samples, \(res.x)x\(res.y), maxBounces=\(maxDepth)")
         var rawPixelAccum = [simd_float3](repeating: .zero, count: nPixels)
         var filmPixelAccum = [simd_float3](repeating: .zero, count: nPixels)
         for s in 0..<totalSamples {
-            if shouldCancel?() == true { print("[RENDER] Cancelled at sample \(s)"); return }
+            if shouldCancel?() == true {
+                diagnostics.log("[RENDER] Cancelled at sample \(s)")
+                return
+            }
             autoreleasepool {
                 if shouldCancel?() == true { return }
                 var resValue = simd_uint2(UInt32(res.x), UInt32(res.y))
@@ -4006,7 +4018,7 @@ public class WavefrontIntegrator: Integrator {
                     gpuCamera.filterParams = filmFilterMetadata.params
                     
                     if s == 0 {
-                        print("[Debug] Sending GPU_Camera with type: \(gpuCamera.type) for sample \(s)")
+                        diagnostics.log(.debug, "[Debug] Sending GPU_Camera with type: \(gpuCamera.type) for sample \(s)")
                     }
                     
                     genEncoder.setBytes(&gpuCamera, length: MemoryLayout<GPU_Camera>.stride, index: 3)
@@ -4503,13 +4515,13 @@ public class WavefrontIntegrator: Integrator {
                     let hairCount = hairHitCountBuffer.contents().load(as: UInt32.self)
                     let surfaceHitCount = matteCount + mirrorCount + glassCount + metalCount + plasticCoatedCount + hairCount
 
-                    if s == 0 && bounce == 0 {
+                    if diagnostics.gpuReadbacksEnabled && s == 0 && bounce == 0 {
                         let activeCount = activeRayCountBuffer.contents().load(as: UInt32.self)
                         let shadowCount = shadowRayCountBuffer.contents().load(as: UInt32.self)
-                        print("[PIPELINE DEBUG] s=\(s) bounce=\(bounce): Active rays: \(activeCount)")
-                        print("[PIPELINE DEBUG] gpuLightCount=\(self.gpuLightCount) shadowQueueCapacity=\(shadowQueueCapacity)")
-                        print("[PIPELINE DEBUG] Matte=\(matteCount) Mirror=\(mirrorCount) Glass=\(glassCount) Metal=\(metalCount) Plastic=\(plasticCoatedCount) Hair=\(hairCount) Total=\(surfaceHitCount)")
-                        print("[PIPELINE DEBUG] Shadow rays created: \(shadowCount)")
+                        diagnostics.log(.debug, "[PIPELINE DEBUG] s=\(s) bounce=\(bounce): Active rays: \(activeCount)")
+                        diagnostics.log(.debug, "[PIPELINE DEBUG] gpuLightCount=\(self.gpuLightCount) shadowQueueCapacity=\(shadowQueueCapacity)")
+                        diagnostics.log(.debug, "[PIPELINE DEBUG] Matte=\(matteCount) Mirror=\(mirrorCount) Glass=\(glassCount) Metal=\(metalCount) Plastic=\(plasticCoatedCount) Hair=\(hairCount) Total=\(surfaceHitCount)")
+                        diagnostics.log(.debug, "[PIPELINE DEBUG] Shadow rays created: \(shadowCount)")
 
                         // Shadow visibility buffers are .storageModePrivate, skip CPU readback
 
@@ -4517,21 +4529,23 @@ public class WavefrontIntegrator: Integrator {
                         let pixelPtr = pixelBuffer.contents().assumingMemoryBound(to: GPU_FilmPixel.self)
                         for i in [nPixels/2, nPixels/2 + 1, nPixels/2 + 2] {
                             let px = pixelPtr[i]
-                            print("[PIPELINE DEBUG] Pixel[\(i)]: color=(\(px.color.x), \(px.color.y), \(px.color.z), \(px.color.w))")
+                            diagnostics.log(.debug, "[PIPELINE DEBUG] Pixel[\(i)]: color=(\(px.color.x), \(px.color.y), \(px.color.z), \(px.color.w))")
                         }
                     }
 
-                    let shadowOverflowCount = shadowOverflowCountBuffer.contents().load(as: UInt32.self)
-                    if shadowOverflowCount > 0 {
-                        print("[WavefrontIntegrator] Shadow queue overflow at bounce \(bounce): \(shadowOverflowCount) rays spilled to inline fallback.")
+                    if diagnostics.allows(.summary) {
+                        let shadowOverflowCount = shadowOverflowCountBuffer.contents().load(as: UInt32.self)
+                        if shadowOverflowCount > 0 {
+                            diagnostics.log("[WavefrontIntegrator] Shadow queue overflow at bounce \(bounce): \(shadowOverflowCount) rays spilled to inline fallback.")
+                        }
                     }
                     // Print shadow ray count for first sample, first few bounces
-                    if s == 0 && bounce <= 4 {
+                    if diagnostics.gpuReadbacksEnabled && s == 0 && bounce <= 4 {
                         let shadowCount = shadowRayCountBuffer.contents().load(as: UInt32.self)
-                        print("[SHADOW DEBUG] s=\(s) bounce=\(bounce): shadowRays=\(shadowCount)")
+                        diagnostics.log(.debug, "[SHADOW DEBUG] s=\(s) bounce=\(bounce): shadowRays=\(shadowCount)")
                     }
-                    // Always print medium debug for first sample, first few bounces
-                    if s == 0 && bounce <= 4 {
+                    // Medium debug counters are host readbacks, so keep them out of normal rendering.
+                    if diagnostics.gpuReadbacksEnabled && s == 0 && bounce <= 4 {
                         let mediumDebug = mediumDebugCountBuffer.contents().assumingMemoryBound(to: UInt32.self)
                         let total = mediumDebug[0]
                         let homog = mediumDebug[1]
@@ -4542,9 +4556,9 @@ public class WavefrontIntegrator: Integrator {
                         let matteShadeReached = mediumDebug[6]
                         let lightCountNonzero = mediumDebug[7]
                         if total > 0 {
-                            print("[MediumDebug] s=\(s) bounce=\(bounce): total=\(total) homog=\(homog) grid=\(grid) scatter=\(gridScatter) pass=\(gridPass) majZero=\(gridMajZero)")
+                            diagnostics.log(.debug, "[MediumDebug] s=\(s) bounce=\(bounce): total=\(total) homog=\(homog) grid=\(grid) scatter=\(gridScatter) pass=\(gridPass) majZero=\(gridMajZero)")
                         }
-                        print("[SHADE DEBUG] s=\(s) bounce=\(bounce): matteShadeReached=\(matteShadeReached) lightCountNonzero=\(lightCountNonzero)")
+                        diagnostics.log(.debug, "[SHADE DEBUG] s=\(s) bounce=\(bounce): matteShadeReached=\(matteShadeReached) lightCountNonzero=\(lightCountNonzero)")
                         if s == 0 && bounce == 0 {
                             let falloffPositiveCount = mediumDebug[8]
                             let spotTotalCount = mediumDebug[9]
@@ -4554,9 +4568,9 @@ public class WavefrontIntegrator: Integrator {
                             let capturedFalloff = Float(bitPattern: mediumDebug[13])
                             let capturedCosTheta = Float(bitPattern: mediumDebug[14])
                             let capturedDist = Float(bitPattern: mediumDebug[15])
-                            print("[GPU SPOT] spotThreads=\(spotTotalCount) falloffPositive=\(falloffPositiveCount) falloff>=1=\(falloffFullCount)")
+                            diagnostics.log(.debug, "[GPU SPOT] spotThreads=\(spotTotalCount) falloffPositive=\(falloffPositiveCount) falloff>=1=\(falloffFullCount)")
                             if capturedFlag > 0 {
-                                print("[GPU SPOT CAPTURED] Li.x=\(capturedLiX) unoccluded.x=\(capturedFalloff) cosTheta(n·L)=\(capturedCosTheta) fCosW.x=\(capturedDist)")
+                                diagnostics.log(.debug, "[GPU SPOT CAPTURED] Li.x=\(capturedLiX) unoccluded.x=\(capturedFalloff) cosTheta(n.L)=\(capturedCosTheta) fCosW.x=\(capturedDist)")
                             }
                         }
                     }
@@ -4708,15 +4722,14 @@ public class WavefrontIntegrator: Integrator {
             }
         }
         
-        let finalAvg = globalRadianceSum / Float(res.x * res.y)
-        // Diagnostic: log center pixel raw accumulation to detect per-sample contribution
-        let cx = res.x / 2, cy = res.y / 2
-        let centerIdx = cy * res.x + cx
-        let cpx = pixelPtr[centerIdx]
-        let centerFilm = filmPixelAccum[centerIdx]
-        print("[DIAG] Sample \(currentSamples): center[\(cx),\(cy)] raw=(\(cpx.color.x), \(cpx.color.y), \(cpx.color.z), w=\(cpx.color.w)) filmAccum=(\(centerFilm.x), \(centerFilm.y), \(centerFilm.z)) avg=(\(centerFilm.x/Float(currentSamples)), \(centerFilm.y/Float(currentSamples)), \(centerFilm.z/Float(currentSamples)))")
-        if currentSamples % 1 == 0 {
-            print("GLOBAL INSTRUMENTATION [Sample \(currentSamples)]: Average Screen Brightness = \(finalAvg) | PEAK BRIGHTNESS = \(maxBrightness) | Pixels(Hot/Mid/Dark) = \(hotPixels)/\(midPixels)/\(darkPixels)")
+        if diagnostics.allows(.trace) {
+            let finalAvg = globalRadianceSum / Float(res.x * res.y)
+            let cx = res.x / 2, cy = res.y / 2
+            let centerIdx = cy * res.x + cx
+            let cpx = pixelPtr[centerIdx]
+            let centerFilm = filmPixelAccum[centerIdx]
+            diagnostics.log(.trace, "[DIAG] Sample \(currentSamples): center[\(cx),\(cy)] raw=(\(cpx.color.x), \(cpx.color.y), \(cpx.color.z), w=\(cpx.color.w)) filmAccum=(\(centerFilm.x), \(centerFilm.y), \(centerFilm.z)) avg=(\(centerFilm.x/Float(currentSamples)), \(centerFilm.y/Float(currentSamples)), \(centerFilm.z/Float(currentSamples)))")
+            diagnostics.log(.trace, "GLOBAL INSTRUMENTATION [Sample \(currentSamples)]: Average Screen Brightness = \(finalAvg) | PEAK BRIGHTNESS = \(maxBrightness) | Pixels(Hot/Mid/Dark) = \(hotPixels)/\(midPixels)/\(darkPixels)")
         }
     }
 

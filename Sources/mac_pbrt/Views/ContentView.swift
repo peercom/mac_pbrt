@@ -1100,9 +1100,10 @@ struct ContentView: View {
             let sceneMaxDepth = scene.maxDepth
             let resolvedRes = res
             let activeIntegratorName = scene.integratorName.isEmpty ? "Path" : scene.integratorName
-            print("[Render] scene=\(customSceneURL?.path ?? "built-in") meshes=\(stats.meshCount) triangles=\(stats.triangleCount) lights=\(stats.lightCount) resolution=\(resolvedRes.x)x\(resolvedRes.y) samples=\(samplesPerPixel)")
+            let diagnosticsLogger = DiagnosticsLogger()
+            diagnosticsLogger.log("[Render] scene=\(customSceneURL?.path ?? "built-in") meshes=\(stats.meshCount) triangles=\(stats.triangleCount) lights=\(stats.lightCount) resolution=\(resolvedRes.x)x\(resolvedRes.y) samples=\(samplesPerPixel)")
             if let filmWarning = scene.filmSettings.rgbOutputFallbackWarning {
-                print("[Film Warning] \(filmWarning)")
+                diagnosticsLogger.log("[Film Warning] \(filmWarning)")
             }
 
             await MainActor.run {
@@ -1160,7 +1161,7 @@ struct ContentView: View {
             }
             let effectiveIntegratorName = (integratorOverride == "scene") ? mappedIntegrator : integratorOverride
             if mappedIntegrator != sceneIntegrator {
-                print("Mapping integrator '\(sceneIntegrator)' -> '\(mappedIntegrator)' (closest available estimator)")
+                diagnosticsLogger.log("Mapping integrator '\(sceneIntegrator)' -> '\(mappedIntegrator)' (closest available estimator)")
             }
             let effectiveMaxDepth = shouldOverrideMaxDepth ? max(maxDepthSetting, 1) : scene.maxDepth
 
@@ -1168,7 +1169,7 @@ struct ContentView: View {
             do {
                 if let realisticCamera = camera as? RealisticCamera,
                    Self.usesGPUCameraApproximation(integratorName: effectiveIntegratorName) {
-                    print("[Camera Warning] \(realisticCamera.gpuApproximationWarning)")
+                    diagnosticsLogger.log("[Camera Warning] \(realisticCamera.gpuApproximationWarning)")
                 }
                 if effectiveIntegratorName == "bdpt" {
                     integrator = try GPUBDPTIntegrator(camera: camera,
@@ -1207,7 +1208,8 @@ struct ContentView: View {
                 } else {
                     integrator = try WavefrontIntegrator(camera: camera, sampler: sampler, film: film,
                                                          maxDepth: effectiveMaxDepth,
-                                                         sensorSettings: scene.filmSensorSettings)
+                                                         sensorSettings: scene.filmSensorSettings,
+                                                         diagnosticsOptions: diagnosticsLogger.options)
                 }
             } catch {
                 let message = Self.gpuSetupMessage(for: error)
@@ -1261,7 +1263,7 @@ struct ContentView: View {
             }
 
             let summary = film.radianceSummary()
-            let diagnostics = """
+            let diagnosticText = """
             resolution=\(resX)x\(resY)
             samples=\(samplesPerPixel)
             integrator=\(effectiveIntegratorName)
@@ -1273,16 +1275,18 @@ struct ContentView: View {
             nonZeroPixels=\(summary.nonZeroPixels)
             weightedPixels=\(summary.weightedPixels)
             """
-            try? diagnostics.write(to: URL(fileURLWithPath: "/tmp/mac_pbrt_gui_render_stats.txt"),
-                                   atomically: true,
-                                   encoding: .utf8)
-            if let hdrCGImage = film.makeHDRImage(),
-               let debugDest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: "/tmp/mac_pbrt_gui_last.exr") as CFURL,
-                                                               "com.ilm.openexr-image" as CFString,
-                                                               1,
-                                                               nil) {
-                CGImageDestinationAddImage(debugDest, hdrCGImage, nil)
-                CGImageDestinationFinalize(debugDest)
+            if diagnosticsLogger.debugArtifactsEnabled {
+                try? diagnosticText.write(to: URL(fileURLWithPath: "/tmp/mac_pbrt_gui_render_stats.txt"),
+                                          atomically: true,
+                                          encoding: .utf8)
+                if let hdrCGImage = film.makeHDRImage(),
+                   let debugDest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: "/tmp/mac_pbrt_gui_last.exr") as CFURL,
+                                                                   "com.ilm.openexr-image" as CFString,
+                                                                   1,
+                                                                   nil) {
+                    CGImageDestinationAddImage(debugDest, hdrCGImage, nil)
+                    CGImageDestinationFinalize(debugDest)
+                }
             }
 
             let outPath = UserDefaults.standard.string(forKey: "cli_out") ?? "/tmp/output.png"

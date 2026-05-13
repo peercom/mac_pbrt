@@ -78,6 +78,10 @@ enum MainLoader {
               --samples <N>       Override samples per pixel
               --import-only       Parse and validate the scene without rendering
               --import-debug      Enable verbose glTF import diagnostics
+              PBRT_DIAGNOSTICS    off, summary, debug, or trace
+              PBRT_GPU_DEBUG_READBACKS=1 enables debug GPU counter/pixel readbacks
+              PBRT_WRITE_DEBUG_ARTIFACTS=1 writes GUI debug stats/EXR artifacts
+              PBRT_MEMORY_TRACKER=1 enables periodic memory instrumentation
               --help, -h          Show this help and exit
             """)
             exit(0)
@@ -131,7 +135,10 @@ enum MainLoader {
             samplesOpt = nil
         }
 
-        MemoryTracker.shared.start(interval: 10.0)
+        let diagnostics = DiagnosticsLogger()
+        if diagnostics.memoryTrackerEnabled {
+            MemoryTracker.shared.start(interval: 10.0)
+        }
         
         if let rawPath = filePath, let fileURL = resolveSceneURL(rawPath) {
             let importOnly = args.contains("--import-only")
