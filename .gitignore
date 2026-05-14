@@ -20,8 +20,14 @@ dump_table
 dump_table.cpp
 build.log
 build_log.txt
+*.log
+__pycache__/
+*.pyc
+*.metal.test
 
 # Temp/log files
+/tmp/
+/ThirdParty/draco-build/
 check.log
 compile_errors.txt
 

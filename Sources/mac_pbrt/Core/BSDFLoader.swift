@@ -51,7 +51,7 @@ public final class BSDFLoader {
         _cache.removeAll()
         cacheLock.unlock()
         if count > 0 {
-            print("[Memory] Cleared \(count) cached BSDF datasets")
+            DiagnosticsLogger().log("[Memory] Cleared \(count) cached BSDF datasets")
         }
     }
 
@@ -62,7 +62,7 @@ public final class BSDFLoader {
         if let cached = cached { return cached }
 
         guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else {
-            print("  [Measured] ERROR: Cannot read file: \(path)")
+            DiagnosticsLogger().log("  [Measured] ERROR: Cannot read file: \(path)")
             return nil
         }
         guard let result = parse(data: data, path: path) else { return nil }
@@ -83,40 +83,72 @@ public final class BSDFLoader {
     }
 
     private static func parse(data: Data, path: String) -> BSDFData? {
-        var pos = 0
+        do {
+            return try parseChecked(data: data, path: path)
+        } catch {
+            DiagnosticsLogger().log("  [Measured] ERROR: \(error.localizedDescription)")
+            return nil
+        }
+    }
 
-        // Magic: "tensor_file\0" (12 bytes)
-        guard data.count > 18 else { print("  [Measured] ERROR: File too small"); return nil }
-        let magic = String(data: data[0..<11], encoding: .ascii)
+    private static func parseChecked(data: Data, path: String) throws -> BSDFData {
+        var reader = TensorBinaryReader(data: data)
+
+        let magic = try reader.readASCII(count: 11)
         guard magic == "tensor_file" else {
-            print("  [Measured] ERROR: Bad magic: \(magic ?? "nil")")
-            return nil
+            throw TensorParseError.invalidMagic(magic)
         }
-        pos = 12
+        try reader.skip(count: 1)
 
-        // Version: 2 bytes
-        let vMajor = data[pos]; let vMinor = data[pos+1]
+        let vMajor = try reader.readUInt8()
+        let vMinor = try reader.readUInt8()
         guard vMajor == 1 && vMinor == 0 else {
-            print("  [Measured] ERROR: Unsupported version \(vMajor).\(vMinor)")
-            return nil
+            throw TensorParseError.unsupportedVersion(vMajor, vMinor)
         }
-        pos += 2
 
-        // Field count: uint32
-        let nFields = readUInt32(data, &pos)
+        let nFields = try reader.readUInt32()
+        guard nFields > 0, nFields <= 256 else {
+            throw TensorParseError.invalidFieldCount(nFields)
+        }
 
-        // Read field directory
         var fields: [String: TensorField] = [:]
         for _ in 0..<nFields {
-            let nameLen = Int(readUInt16(data, &pos))
-            let name = String(data: data[pos..<pos+nameLen], encoding: .ascii) ?? ""
-            pos += nameLen
-            let ndim = Int(readUInt16(data, &pos))
-            let dtype = data[pos]; pos += 1
-            let offset = readUInt64(data, &pos)
+            let nameLen = Int(try reader.readUInt16())
+            guard nameLen > 0, nameLen <= 256 else {
+                throw TensorParseError.invalidFieldNameLength(nameLen)
+            }
+            let name = try reader.readASCII(count: nameLen)
+            guard !name.isEmpty else {
+                throw TensorParseError.invalidFieldNameLength(nameLen)
+            }
+
+            let ndim = Int(try reader.readUInt16())
+            guard ndim > 0, ndim <= 8 else {
+                throw TensorParseError.invalidRank(field: name, rank: ndim)
+            }
+
+            let dtype = try reader.readUInt8()
+            guard dtype == 9 else {
+                throw TensorParseError.unsupportedDType(field: name, dtype: dtype)
+            }
+
+            let offset = try reader.readUInt64()
+            guard offset <= UInt64(Int.max) else {
+                throw TensorParseError.invalidOffset(field: name, offset: offset)
+            }
+
             var shape: [Int] = []
+            shape.reserveCapacity(ndim)
             for _ in 0..<ndim {
-                shape.append(Int(readUInt64(data, &pos)))
+                let dim = try reader.readUInt64()
+                guard dim > 0, dim <= UInt64(Int.max) else {
+                    throw TensorParseError.invalidShape(field: name, shape: shape + [Int(clamping: dim)])
+                }
+                shape.append(Int(dim))
+            }
+
+            guard fields[name] == nil else {
+                throw TensorParseError.duplicateField(name)
             }
             fields[name] = TensorField(name: name, ndim: ndim, shape: shape, dtype: dtype, offset: offset)
         }
@@ -128,17 +160,28 @@ public final class BSDFLoader {
               let sigmaField = fields["sigma"],
               let vndfField = fields["vndf"],
               let lumField = fields["luminance"] else {
-            print("  [Measured] ERROR: Missing required fields in \(path)")
-            return nil
+            throw TensorParseError.missingRequiredFields(path)
         }
 
-        let phiI = readFloats(data, offset: Int(phiField.offset), count: product(phiField.shape))
-        let thetaI = readFloats(data, offset: Int(thetaField.offset), count: product(thetaField.shape))
+        try validateRank(phiField, rank: 1)
+        try validateRank(thetaField, rank: 1)
+        try validateRank(ndfField, rank: 2)
+        try validateRank(sigmaField, rank: 2)
+        try validateRank(vndfField, rank: 4)
+        try validateRank(lumField, rank: 4)
 
-        let ndfData = readFloats(data, offset: Int(ndfField.offset), count: product(ndfField.shape))
-        let sigmaData = readFloats(data, offset: Int(sigmaField.offset), count: product(sigmaField.shape))
-        let vndfData = readFloats(data, offset: Int(vndfField.offset), count: product(vndfField.shape))
-        let lumData = readFloats(data, offset: Int(lumField.offset), count: product(lumField.shape))
+        let phiCount = try product(phiField.shape, field: phiField.name)
+        let thetaCount = try product(thetaField.shape, field: thetaField.name)
+        let phiI = try readFloats(data, field: phiField, count: phiCount)
+        let thetaI = try readFloats(data, field: thetaField, count: thetaCount)
+
+        try validateAngularDimensions(field: vndfField, phiCount: phiCount, thetaCount: thetaCount)
+        try validateAngularDimensions(field: lumField, phiCount: phiCount, thetaCount: thetaCount)
+
+        let ndfData = try readFloats(data, field: ndfField, count: product(ndfField.shape, field: ndfField.name))
+        let sigmaData = try readFloats(data, field: sigmaField, count: product(sigmaField.shape, field: sigmaField.name))
+        let vndfData = try readFloats(data, field: vndfField, count: product(vndfField.shape, field: vndfField.name))
+        let lumData = try readFloats(data, field: lumField, count: product(lumField.shape, field: lumField.name))
 
         let ndfXSize = ndfField.shape[1]
         let ndfYSize = ndfField.shape[0]
@@ -158,16 +201,38 @@ public final class BSDFLoader {
 
         if let rgbField = fields["rgb"] {
             // Direct RGB variant
-            rgbData = readFloats(data, offset: Int(rgbField.offset), count: product(rgbField.shape))
-            rgbXSize = rgbField.shape[3]
-            rgbYSize = rgbField.shape[2]
+            guard rgbField.shape.count == 4 || rgbField.shape.count == 5 else {
+                throw TensorParseError.invalidRank(field: rgbField.name, rank: rgbField.shape.count)
+            }
+            try validateAngularDimensions(field: rgbField, phiCount: phiCount, thetaCount: thetaCount)
+            rgbData = try readFloats(data, field: rgbField, count: product(rgbField.shape, field: rgbField.name))
+            if rgbField.shape.count == 5 {
+                guard rgbField.shape[2] == 3 else {
+                    throw TensorParseError.invalidShape(field: rgbField.name, shape: rgbField.shape)
+                }
+                rgbXSize = rgbField.shape[4]
+                rgbYSize = rgbField.shape[3]
+            } else {
+                rgbXSize = rgbField.shape[3]
+                rgbYSize = rgbField.shape[2]
+            }
             spectraData = []
             spectraXSize = 0
             spectraYSize = 0
         } else if let specField = fields["spectra"], let wlField = fields["wavelengths"] {
             // Spectral variant: keep raw spectra for rendering, plus RGB fallback for previews.
-            wavelengths = readFloats(data, offset: Int(wlField.offset), count: product(wlField.shape))
-            spectraData = readFloats(data, offset: Int(specField.offset), count: product(specField.shape))
+            try validateRank(wlField, rank: 1)
+            try validateRank(specField, rank: 5)
+            try validateAngularDimensions(field: specField, phiCount: phiCount, thetaCount: thetaCount)
+            let wavelengthCount = try product(wlField.shape, field: wlField.name)
+            guard wavelengthCount >= 2 else {
+                throw TensorParseError.invalidShape(field: wlField.name, shape: wlField.shape)
+            }
+            guard specField.shape[2] == wavelengthCount else {
+                throw TensorParseError.dimensionMismatch(field: specField.name)
+            }
+            wavelengths = try readFloats(data, field: wlField, count: wavelengthCount)
+            spectraData = try readFloats(data, field: specField, count: product(specField.shape, field: specField.name))
             let nWl = specField.shape[2]
             let sXSize = specField.shape[4]
             let sYSize = specField.shape[3]
@@ -183,8 +248,7 @@ public final class BSDFLoader {
             spectraXSize = sXSize
             spectraYSize = sYSize
         } else {
-            print("  [Measured] ERROR: No 'rgb' or 'spectra' field in \(path)")
-            return nil
+            throw TensorParseError.missingColorField(path)
         }
 
         let result = BSDFData(
@@ -196,47 +260,170 @@ public final class BSDFLoader {
             spectra: spectraData, spectraXSize: spectraXSize, spectraYSize: spectraYSize)
 
         let totalFloats = ndfData.count + sigmaData.count + vndfData.count + lumData.count + rgbData.count
-        print("  [Measured] Loaded '\((path as NSString).lastPathComponent)': " +
-              "ndf=\(ndfYSize)×\(ndfXSize), vndf=\(vndfYSize)×\(vndfXSize), " +
-              "lum=\(lumYSize)×\(lumXSize), phi=\(phiI.count), theta=\(thetaI.count), " +
-              "isotropic=\(result.isotropic), totalFloats=\(totalFloats)")
+        DiagnosticsLogger().log(.debug, "  [Measured] Loaded '\((path as NSString).lastPathComponent)': " +
+                                "ndf=\(ndfYSize)x\(ndfXSize), vndf=\(vndfYSize)x\(vndfXSize), " +
+                                "lum=\(lumYSize)x\(lumXSize), phi=\(phiI.count), theta=\(thetaI.count), " +
+                                "isotropic=\(result.isotropic), totalFloats=\(totalFloats)")
 
         return result
     }
 
     // MARK: - Binary helpers
 
-    private static func readUInt16(_ data: Data, _ pos: inout Int) -> UInt16 {
-        let v = data[pos...].withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 0, as: UInt16.self) }
-        pos += 2
-        return UInt16(littleEndian: v)
+    private enum TensorParseError: LocalizedError {
+        case truncated(offset: Int, requested: Int, available: Int)
+        case invalidMagic(String)
+        case unsupportedVersion(UInt8, UInt8)
+        case invalidFieldCount(UInt32)
+        case invalidFieldNameLength(Int)
+        case invalidRank(field: String, rank: Int)
+        case unsupportedDType(field: String, dtype: UInt8)
+        case invalidOffset(field: String, offset: UInt64)
+        case invalidShape(field: String, shape: [Int])
+        case duplicateField(String)
+        case missingRequiredFields(String)
+        case missingColorField(String)
+        case fieldOutOfBounds(field: String, offset: UInt64, byteCount: UInt64, fileSize: Int)
+        case shapeProductOverflow(field: String)
+        case dimensionMismatch(field: String)
+
+        var errorDescription: String? {
+            switch self {
+            case .truncated(let offset, let requested, let available):
+                return "Truncated tensor file at byte \(offset): requested \(requested), available \(available)"
+            case .invalidMagic(let magic):
+                return "Bad magic: \(magic)"
+            case .unsupportedVersion(let major, let minor):
+                return "Unsupported version \(major).\(minor)"
+            case .invalidFieldCount(let count):
+                return "Invalid field count \(count)"
+            case .invalidFieldNameLength(let length):
+                return "Invalid field name length \(length)"
+            case .invalidRank(let field, let rank):
+                return "Invalid rank \(rank) for field '\(field)'"
+            case .unsupportedDType(let field, let dtype):
+                return "Unsupported dtype \(dtype) for field '\(field)'"
+            case .invalidOffset(let field, let offset):
+                return "Invalid offset \(offset) for field '\(field)'"
+            case .invalidShape(let field, let shape):
+                return "Invalid shape \(shape) for field '\(field)'"
+            case .duplicateField(let field):
+                return "Duplicate field '\(field)'"
+            case .missingRequiredFields(let path):
+                return "Missing required fields in \(path)"
+            case .missingColorField(let path):
+                return "No 'rgb' or 'spectra' field in \(path)"
+            case .fieldOutOfBounds(let field, let offset, let byteCount, let fileSize):
+                return "Field '\(field)' exceeds file bounds: offset=\(offset), bytes=\(byteCount), fileSize=\(fileSize)"
+            case .shapeProductOverflow(let field):
+                return "Shape product overflow for field '\(field)'"
+            case .dimensionMismatch(let field):
+                return "Dimension mismatch for field '\(field)'"
+            }
+        }
     }
 
-    private static func readUInt32(_ data: Data, _ pos: inout Int) -> UInt32 {
-        let v = data[pos...].withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 0, as: UInt32.self) }
-        pos += 4
-        return UInt32(littleEndian: v)
+    private struct TensorBinaryReader {
+        let data: Data
+        var pos = 0
+
+        mutating func skip(count: Int) throws {
+            try require(count)
+            pos += count
+        }
+
+        mutating func readASCII(count: Int) throws -> String {
+            try require(count)
+            let start = pos
+            pos += count
+            guard let value = String(data: data[start..<pos], encoding: .ascii) else {
+                throw TensorParseError.truncated(offset: start, requested: count, available: data.count - start)
+            }
+            return value
+        }
+
+        mutating func readUInt8() throws -> UInt8 {
+            try require(1)
+            defer { pos += 1 }
+            return data[pos]
+        }
+
+        mutating func readUInt16() throws -> UInt16 {
+            try require(2)
+            defer { pos += 2 }
+            return data.withUnsafeBytes {
+                UInt16(littleEndian: $0.loadUnaligned(fromByteOffset: pos, as: UInt16.self))
+            }
+        }
+
+        mutating func readUInt32() throws -> UInt32 {
+            try require(4)
+            defer { pos += 4 }
+            return data.withUnsafeBytes {
+                UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: pos, as: UInt32.self))
+            }
+        }
+
+        mutating func readUInt64() throws -> UInt64 {
+            try require(8)
+            defer { pos += 8 }
+            return data.withUnsafeBytes {
+                UInt64(littleEndian: $0.loadUnaligned(fromByteOffset: pos, as: UInt64.self))
+            }
+        }
+
+        private func require(_ byteCount: Int) throws {
+            guard byteCount >= 0, pos <= data.count, byteCount <= data.count - pos else {
+                throw TensorParseError.truncated(offset: pos, requested: byteCount, available: max(0, data.count - pos))
+            }
+        }
     }
 
-    private static func readUInt64(_ data: Data, _ pos: inout Int) -> UInt64 {
-        let v = data[pos...].withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 0, as: UInt64.self) }
-        pos += 8
-        return UInt64(littleEndian: v)
+    private static func validateRank(_ field: TensorField, rank: Int) throws {
+        guard field.shape.count == rank else {
+            throw TensorParseError.invalidRank(field: field.name, rank: field.shape.count)
+        }
     }
 
-    private static func readFloats(_ data: Data, offset: Int, count: Int) -> [Float] {
+    private static func validateAngularDimensions(field: TensorField, phiCount: Int, thetaCount: Int) throws {
+        guard field.shape.count >= 2,
+              field.shape[0] == phiCount,
+              field.shape[1] == thetaCount else {
+            throw TensorParseError.dimensionMismatch(field: field.name)
+        }
+    }
+
+    private static func readFloats(_ data: Data, field: TensorField, count: Int) throws -> [Float] {
+        let offset = field.offset
+        let byteCountResult = UInt64(count).multipliedReportingOverflow(by: 4)
+        guard !byteCountResult.overflow else {
+            throw TensorParseError.shapeProductOverflow(field: field.name)
+        }
+        let byteCount = byteCountResult.partialValue
+        guard offset <= UInt64(data.count), byteCount <= UInt64(data.count) - offset else {
+            throw TensorParseError.fieldOutOfBounds(field: field.name, offset: offset, byteCount: byteCount, fileSize: data.count)
+        }
+
+        let intOffset = Int(offset)
         var result = [Float](repeating: 0, count: count)
         data.withUnsafeBytes { raw in
-            let src = raw.baseAddress!.advanced(by: offset).assumingMemoryBound(to: Float.self)
             for i in 0..<count {
-                result[i] = src[i]
+                let bits = raw.loadUnaligned(fromByteOffset: intOffset + i * 4, as: UInt32.self)
+                result[i] = Float(bitPattern: UInt32(littleEndian: bits))
             }
         }
         return result
     }
 
-    private static func product(_ arr: [Int]) -> Int {
-        arr.reduce(1, *)
+    private static func product(_ arr: [Int], field: String) throws -> Int {
+        var result = 1
+        for value in arr {
+            guard value > 0, result <= Int.max / value else {
+                throw TensorParseError.shapeProductOverflow(field: field)
+            }
+            result *= value
+        }
+        return result
     }
 
     // MARK: - Spectra → RGB conversion

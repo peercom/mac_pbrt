@@ -2693,7 +2693,7 @@ public func writeLoomFile(builder: SceneBuilder, state: ParserState, to url: URL
     let writer = LoomWriter(builder: builder, state: state)
     let data = writer.write()
     try data.write(to: url)
-    print("[Loom] Wrote \(data.count) bytes to \(url.lastPathComponent)")
+    DiagnosticsLogger().log(.debug, "[Loom] Wrote \(data.count) bytes to \(url.lastPathComponent)")
 }
 
 /// Read a .loom binary file and return a populated SceneBuilder, ParserState, Camera, and resolution.
@@ -2701,6 +2701,6 @@ public func readLoomFile(from url: URL) throws -> (scene: PBRTScene, camera: Cam
     let reader = try LoomReader(url: url)
     let result = try reader.read()
     let scene = result.builder.build()
-    print("[Loom] Loaded scene: \(result.builder.primitives.count) primitives, \(result.builder.lights.count) lights")
+    DiagnosticsLogger().log(.debug, "[Loom] Loaded scene: \(result.builder.primitives.count) primitives, \(result.builder.lights.count) lights")
     return (scene, result.camera, result.resolution)
 }

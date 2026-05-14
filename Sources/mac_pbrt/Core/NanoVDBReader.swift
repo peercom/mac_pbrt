@@ -48,13 +48,14 @@ struct NanoVDBReader {
     // MARK: - Public API
 
     static func readAndDensify(url: URL, gridName: String = "density") -> DensifyResult? {
+        let diagnostics = DiagnosticsLogger()
         guard let rawData = try? Data(contentsOf: url) else {
-            print("NanoVDB: Cannot read file \(url.path)")
+            diagnostics.log("NanoVDB: Cannot read file \(url.path)")
             return nil
         }
 
         guard rawData.count >= 16 else {
-            print("NanoVDB: File too small")
+            diagnostics.log("NanoVDB: File too small")
             return nil
         }
 
@@ -62,17 +63,17 @@ struct NanoVDBReader {
         let magic: UInt64 = rawData.read(at: 0)
         let expectedMagic: UInt64 = 0x304244566f6e614e  // "NanoVDB0"
         guard magic == expectedMagic else {
-            print("NanoVDB: Bad magic 0x\(String(magic, radix: 16))")
+            diagnostics.log("NanoVDB: Bad magic 0x\(String(magic, radix: 16))")
             return nil
         }
 
         let version: UInt32 = rawData.read(at: 8)
         let gridCount: UInt16 = rawData.read(at: 12)
         let codec: UInt16 = rawData.read(at: 14)
-        print("NanoVDB: version=\(version >> 21).\(version >> 10 & 0x7ff).\(version & 0x3ff), grids=\(gridCount), codec=\(codec)")
+        diagnostics.log(.debug, "NanoVDB: version=\(version >> 21).\(version >> 10 & 0x7ff).\(version & 0x3ff), grids=\(gridCount), codec=\(codec)")
 
         guard gridCount >= 1 else {
-            print("NanoVDB: No grids in file")
+            diagnostics.log("NanoVDB: No grids in file")
             return nil
         }
 
@@ -108,7 +109,7 @@ struct NanoVDBReader {
             let fileSize = Int(entry.fileSize)
 
             guard currentGridOffset + fileSize <= rawData.count else {
-                print("NanoVDB: Grid \(gridIdx) extends past EOF")
+                diagnostics.log("NanoVDB: Grid \(gridIdx) extends past EOF")
                 currentGridOffset += fileSize
                 continue
             }
@@ -123,35 +124,35 @@ struct NanoVDBReader {
                 let zlibStart = currentGridOffset + 8
                 let zlibSize = Int(chunkCompressedSize)
                 guard zlibStart + zlibSize <= rawData.count else {
-                    print("NanoVDB: Compressed data extends past EOF")
+                    diagnostics.log("NanoVDB: Compressed data extends past EOF")
                     currentGridOffset += fileSize
                     continue
                 }
                 let compressed = rawData.subdata(in: zlibStart..<(zlibStart + zlibSize))
-                guard let decompressed = zlibDecompress(data: compressed, uncompressedSize: uncompressedSize) else {
-                    print("NanoVDB: ZIP decompression failed for grid \(gridIdx)")
+                guard let decompressed = zlibDecompress(data: compressed, uncompressedSize: uncompressedSize, diagnostics: diagnostics) else {
+                    diagnostics.log("NanoVDB: ZIP decompression failed for grid \(gridIdx)")
                     currentGridOffset += fileSize
                     continue
                 }
                 gridData = decompressed
             } else {
-                print("NanoVDB: Unsupported codec \(codec)")
+                diagnostics.log("NanoVDB: Unsupported codec \(codec)")
                 return nil
             }
 
             // Check grid name (at offset 40, 256 chars in GridData)
             let name = gridData.readCString(at: gridNameOffset, maxLen: gridNameLen)
             if !gridName.isEmpty && name != gridName {
-                print("NanoVDB: Skipping grid '\(name)' (looking for '\(gridName)')")
+                diagnostics.log(.debug, "NanoVDB: Skipping grid '\(name)' (looking for '\(gridName)')")
                 currentGridOffset += fileSize
                 continue
             }
-            print("NanoVDB: Found grid '\(name)'")
+            diagnostics.log(.debug, "NanoVDB: Found grid '\(name)'")
 
             // Check grid type (must be float = 1)
             let gridType: UInt32 = gridData.read(at: gridTypeOffset)
             guard gridType == 1 else {
-                print("NanoVDB: Grid type \(gridType) not supported (only float=1)")
+                diagnostics.log("NanoVDB: Grid type \(gridType) not supported (only float=1)")
                 currentGridOffset += fileSize
                 continue
             }
@@ -160,14 +161,14 @@ struct NanoVDBReader {
             let indexToWorld = parseMap(from: gridData)
 
             // Parse tree and densify
-            guard let result = densifyGrid(gridData: gridData, indexToWorld: indexToWorld) else {
+            guard let result = densifyGrid(gridData: gridData, indexToWorld: indexToWorld, diagnostics: diagnostics) else {
                 currentGridOffset += fileSize
                 continue
             }
             return result
         }
 
-        print("NanoVDB: Grid '\(gridName)' not found")
+        diagnostics.log("NanoVDB: Grid '\(gridName)' not found")
         return nil
     }
 
@@ -202,11 +203,11 @@ struct NanoVDBReader {
 
     // MARK: - Tree parsing & densification
 
-    private static func densifyGrid(gridData: Data, indexToWorld: simd_float4x4) -> DensifyResult? {
+    private static func densifyGrid(gridData: Data, indexToWorld: simd_float4x4, diagnostics: DiagnosticsLogger) -> DensifyResult? {
         let treeBase = treeDataOffset
 
         guard gridData.count >= treeBase + treeDataSize else {
-            print("NanoVDB: Grid data too small for tree")
+            diagnostics.log("NanoVDB: Grid data too small for tree")
             return nil
         }
 
@@ -221,7 +222,7 @@ struct NanoVDBReader {
         let treeStart = treeBase
         let leafStart = treeStart + Int(leafOffset)
 
-        print("NanoVDB: voxels=\(voxelCount), leaves=\(leafCount)")
+        diagnostics.log(.debug, "NanoVDB: voxels=\(voxelCount), leaves=\(leafCount)")
 
         // Find bounding box from leaf origins
         // (Internal node active tiles are skipped — for fog volumes, all density data is in leaves.
@@ -240,14 +241,14 @@ struct NanoVDBReader {
         }
 
         guard bboxMin.x < bboxMax.x else {
-            print("NanoVDB: Empty grid (no active voxels or tiles)")
+            diagnostics.log("NanoVDB: Empty grid (no active voxels or tiles)")
             return nil
         }
 
         var nx = Int(bboxMax.x - bboxMin.x)
         var ny = Int(bboxMax.y - bboxMin.y)
         var nz = Int(bboxMax.z - bboxMin.z)
-        print("NanoVDB: Active bbox [\(bboxMin.x),\(bboxMin.y),\(bboxMin.z)] -> [\(bboxMax.x),\(bboxMax.y),\(bboxMax.z)] = \(nx)x\(ny)x\(nz)")
+        diagnostics.log(.debug, "NanoVDB: Active bbox [\(bboxMin.x),\(bboxMin.y),\(bboxMin.z)] -> [\(bboxMax.x),\(bboxMax.y),\(bboxMax.z)] = \(nx)x\(ny)x\(nz)")
 
         // Resolution cap
         var downsample = 1
@@ -255,7 +256,7 @@ struct NanoVDBReader {
             downsample *= 2
         }
         if downsample > 1 {
-            print("NanoVDB: Downsampling by \(downsample)x (original \(nx)x\(ny)x\(nz))")
+            diagnostics.log(.debug, "NanoVDB: Downsampling by \(downsample)x (original \(nx)x\(ny)x\(nz))")
             nx = (nx + downsample - 1) / downsample
             ny = (ny + downsample - 1) / downsample
             nz = (nz + downsample - 1) / downsample
@@ -263,7 +264,7 @@ struct NanoVDBReader {
 
         let totalVoxels = nx * ny * nz
         let sizeMB = totalVoxels * 4 / (1024 * 1024)
-        print("NanoVDB: Dense grid \(nx)x\(ny)x\(nz) = \(totalVoxels) voxels (\(sizeMB) MB)")
+        diagnostics.log(.debug, "NanoVDB: Dense grid \(nx)x\(ny)x\(nz) = \(totalVoxels) voxels (\(sizeMB) MB)")
 
         var grid = [Float](repeating: 0, count: totalVoxels)
         var maxVal: Float = 0
@@ -317,7 +318,7 @@ struct NanoVDBReader {
 
         let combinedIndexToWorld = indexToWorld * translateMat * scaleMat
 
-        print("NanoVDB: maxDensity=\(maxVal)")
+        diagnostics.log(.debug, "NanoVDB: maxDensity=\(maxVal)")
 
         return DensifyResult(
             densityGrid: grid,
@@ -329,7 +330,7 @@ struct NanoVDBReader {
 
     // MARK: - Helpers
 
-    private static func zlibDecompress(data: Data, uncompressedSize: Int) -> Data? {
+    private static func zlibDecompress(data: Data, uncompressedSize: Int, diagnostics: DiagnosticsLogger) -> Data? {
         var destLen = UInt(uncompressedSize)
         var dest = [UInt8](repeating: 0, count: uncompressedSize)
         let result = data.withUnsafeBytes { srcBuffer -> Int32 in
@@ -339,7 +340,7 @@ struct NanoVDBReader {
             return uncompress(&dest, &destLen, srcPtr, UInt(data.count))
         }
         guard result == Z_OK else {
-            print("NanoVDB: zlib uncompress failed with code \(result)")
+            diagnostics.log("NanoVDB: zlib uncompress failed with code \(result)")
             return nil
         }
         return Data(dest[0..<Int(destLen)])

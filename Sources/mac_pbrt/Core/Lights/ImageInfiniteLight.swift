@@ -153,20 +153,33 @@ public class ImageInfiniteLight: EnvironmentLight {
         self.worldToLight = lightToWorld.inverse()
         self.L = L
         self.filename = filename
+        let diagnostics = DiagnosticsLogger()
         
         var res = simd_int2(1, 1)
-        var filter = [Float]()
+        var filter: [Float] = [1.0]
+        var loadedImagePixels = [simd_float4(1.0, 1.0, 1.0, 1.0)]
+        var loadedValidImage = false
         
-        let fileURL: URL
+        let fileURL: URL?
         if filename.hasPrefix("file://") || filename.hasPrefix("http") {
-            fileURL = URL(string: filename)!
+            fileURL = URL(string: filename)
         } else {
             fileURL = URL(fileURLWithPath: filename)
         }
         
         var detectedImageColorSpaceName = "srgb"
         let useNativeRGBTable = ProcessInfo.processInfo.environment["PBRT_NATIVE_IMAGE_LIGHT_RGB_TABLE"] == "1"
-        if let src = CGImageSourceCreateWithURL(fileURL as CFURL, nil),
+        func useFallbackImage(reason: String) {
+            diagnostics.log("Warning: \(filename): \(reason); using a 1x1 white image infinite light fallback.")
+            res = simd_int2(1, 1)
+            filter = [1.0]
+            loadedImagePixels = [simd_float4(1.0, 1.0, 1.0, 1.0)]
+            detectedImageColorSpaceName = "srgb"
+            loadedValidImage = false
+        }
+
+        if let fileURL,
+           let src = CGImageSourceCreateWithURL(fileURL as CFURL, nil),
            let cgImage = CGImageSourceCreateImageAtIndex(src, 0, nil),
            let data = cgImage.dataProvider?.data {
             detectedImageColorSpaceName = Self.imageRGBColorSpaceName(from: src)
@@ -174,93 +187,103 @@ public class ImageInfiniteLight: EnvironmentLight {
             let width = cgImage.width
             let height = cgImage.height
             if width != height {
-                fatalError("\(filename): image resolution (\(width), \(height)) is non-square. PBRT v4 image infinite lights require square equal-area maps.")
-            }
-            res = simd_int2(Int32(width), Int32(height))
-            let len = CFDataGetLength(data)
-            let ptr = CFDataGetBytePtr(data)!
-            
-            filter.reserveCapacity(width * height)
-            self.imagePixels = [simd_float4](repeating: simd_float4(), count: width * height)
-            
-            if cgImage.bitsPerComponent == 32 {
-                let floatPtr = ptr.withMemoryRebound(to: Float.self, capacity: len / 4) { $0 }
-                let floatsPerPixel = cgImage.bitsPerPixel / 32
-                for y in 0..<height {
-                    for x in 0..<width {
-                        let idx = (y * cgImage.bytesPerRow / 4) + (x * floatsPerPixel)
-                        let rawR = floatPtr[idx]
-                        let rawG = floatsPerPixel > 1 ? floatPtr[idx+1] : rawR
-                        let rawB = floatsPerPixel > 2 ? floatPtr[idx+2] : rawR
-                        guard rawR.isFinite, rawG.isFinite, rawB.isFinite else {
-                            fatalError("\(filename): image has infinite or not-a-number pixel values and is not suitable as a light.")
-                        }
-                        let r = max(0.0, rawR)
-                        let g = max(0.0, rawG)
-                        let b = max(0.0, rawB)
-                        filter.append((r + g + b) / 3.0)
-                        let gpuRGB = Self.gpuRGBForCurrentSpectrumTable(
-                            simd_float3(r, g, b),
-                            imageColorSpaceName: detectedImageColorSpaceName,
-                            useNativeTable: useNativeRGBTable)
-                        self.imagePixels[y * width + x] = simd_float4(gpuRGB.x, gpuRGB.y, gpuRGB.z, 1.0)
-                    }
-                }
-            } else if cgImage.bitsPerComponent == 16 {
-                let halfPtr = ptr.withMemoryRebound(to: UInt16.self, capacity: len / 2) { $0 }
-                let floatsPerPixel = cgImage.bitsPerPixel / 16
-                for y in 0..<height {
-                    for x in 0..<width {
-                        let idx = (y * cgImage.bytesPerRow / 2) + (x * floatsPerPixel)
-                        let rawR = Self.float16BitsToFloat(halfPtr[idx])
-                        let rawG = floatsPerPixel > 1 ? Self.float16BitsToFloat(halfPtr[idx+1]) : rawR
-                        let rawB = floatsPerPixel > 2 ? Self.float16BitsToFloat(halfPtr[idx+2]) : rawR
-                        guard rawR.isFinite, rawG.isFinite, rawB.isFinite else {
-                            fatalError("\(filename): image has infinite or not-a-number pixel values and is not suitable as a light.")
-                        }
-                        let r = max(0.0, rawR)
-                        let g = max(0.0, rawG)
-                        let b = max(0.0, rawB)
-                        filter.append((r + g + b) / 3.0)
-                        let gpuRGB = Self.gpuRGBForCurrentSpectrumTable(
-                            simd_float3(r, g, b),
-                            imageColorSpaceName: detectedImageColorSpaceName,
-                            useNativeTable: useNativeRGBTable)
-                        self.imagePixels[y * width + x] = simd_float4(gpuRGB.x, gpuRGB.y, gpuRGB.z, 1.0)
-                    }
-                }
+                useFallbackImage(reason: "image resolution (\(width), \(height)) is non-square. PBRT v4 image infinite lights require square equal-area maps")
+            } else if width <= 0 || height <= 0 {
+                useFallbackImage(reason: "image infinite light has no valid pixels")
             } else {
-                let bytePtr = ptr
-                let bytesPerPixel = cgImage.bitsPerPixel / 8
-                for y in 0..<height {
-                    for x in 0..<width {
-                        let idx = (y * cgImage.bytesPerRow) + (x * bytesPerPixel)
-                        let r = Float(bytePtr[idx]) / 255.0
-                        let g = bytesPerPixel > 1 ? Float(bytePtr[idx+1]) / 255.0 : r
-                        let b = bytesPerPixel > 2 ? Float(bytePtr[idx+2]) / 255.0 : r
-                        filter.append((r + g + b) / 3.0)
-                        let gpuRGB = Self.gpuRGBForCurrentSpectrumTable(
-                            simd_float3(r, g, b),
-                            imageColorSpaceName: detectedImageColorSpaceName,
-                            useNativeTable: useNativeRGBTable)
-                        self.imagePixels[y * width + x] = simd_float4(gpuRGB.x, gpuRGB.y, gpuRGB.z, 1.0)
+                loadedValidImage = true
+                filter.removeAll(keepingCapacity: true)
+                res = simd_int2(Int32(width), Int32(height))
+                let len = CFDataGetLength(data)
+                let ptr = CFDataGetBytePtr(data)!
+
+                filter.reserveCapacity(width * height)
+                loadedImagePixels = [simd_float4](repeating: simd_float4(), count: width * height)
+
+                var warnedNonFinite = false
+                func sanitizedRGB(_ r: Float, _ g: Float, _ b: Float) -> (Float, Float, Float) {
+                    guard r.isFinite, g.isFinite, b.isFinite else {
+                        if !warnedNonFinite {
+                            diagnostics.log("Warning: \(filename): image has infinite or not-a-number pixel values; replacing invalid pixels with black.")
+                            warnedNonFinite = true
+                        }
+                        return (r.isFinite ? max(0.0, r) : 0.0,
+                                g.isFinite ? max(0.0, g) : 0.0,
+                                b.isFinite ? max(0.0, b) : 0.0)
+                    }
+                    return (max(0.0, r), max(0.0, g), max(0.0, b))
+                }
+
+                if cgImage.bitsPerComponent == 32 {
+                    let floatPtr = ptr.withMemoryRebound(to: Float.self, capacity: len / 4) { $0 }
+                    let floatsPerPixel = cgImage.bitsPerPixel / 32
+                    for y in 0..<height {
+                        for x in 0..<width {
+                            let idx = (y * cgImage.bytesPerRow / 4) + (x * floatsPerPixel)
+                            let rawR = floatPtr[idx]
+                            let rawG = floatsPerPixel > 1 ? floatPtr[idx+1] : rawR
+                            let rawB = floatsPerPixel > 2 ? floatPtr[idx+2] : rawR
+                            let (r, g, b) = sanitizedRGB(rawR, rawG, rawB)
+                            filter.append((r + g + b) / 3.0)
+                            let gpuRGB = Self.gpuRGBForCurrentSpectrumTable(
+                                simd_float3(r, g, b),
+                                imageColorSpaceName: detectedImageColorSpaceName,
+                                useNativeTable: useNativeRGBTable)
+                            loadedImagePixels[y * width + x] = simd_float4(gpuRGB.x, gpuRGB.y, gpuRGB.z, 1.0)
+                        }
+                    }
+                } else if cgImage.bitsPerComponent == 16 {
+                    let halfPtr = ptr.withMemoryRebound(to: UInt16.self, capacity: len / 2) { $0 }
+                    let floatsPerPixel = cgImage.bitsPerPixel / 16
+                    for y in 0..<height {
+                        for x in 0..<width {
+                            let idx = (y * cgImage.bytesPerRow / 2) + (x * floatsPerPixel)
+                            let rawR = Self.float16BitsToFloat(halfPtr[idx])
+                            let rawG = floatsPerPixel > 1 ? Self.float16BitsToFloat(halfPtr[idx+1]) : rawR
+                            let rawB = floatsPerPixel > 2 ? Self.float16BitsToFloat(halfPtr[idx+2]) : rawR
+                            let (r, g, b) = sanitizedRGB(rawR, rawG, rawB)
+                            filter.append((r + g + b) / 3.0)
+                            let gpuRGB = Self.gpuRGBForCurrentSpectrumTable(
+                                simd_float3(r, g, b),
+                                imageColorSpaceName: detectedImageColorSpaceName,
+                                useNativeTable: useNativeRGBTable)
+                            loadedImagePixels[y * width + x] = simd_float4(gpuRGB.x, gpuRGB.y, gpuRGB.z, 1.0)
+                        }
+                    }
+                } else {
+                    let bytePtr = ptr
+                    let bytesPerPixel = cgImage.bitsPerPixel / 8
+                    for y in 0..<height {
+                        for x in 0..<width {
+                            let idx = (y * cgImage.bytesPerRow) + (x * bytesPerPixel)
+                            let r = Float(bytePtr[idx]) / 255.0
+                            let g = bytesPerPixel > 1 ? Float(bytePtr[idx+1]) / 255.0 : r
+                            let b = bytesPerPixel > 2 ? Float(bytePtr[idx+2]) / 255.0 : r
+                            filter.append((r + g + b) / 3.0)
+                            let gpuRGB = Self.gpuRGBForCurrentSpectrumTable(
+                                simd_float3(r, g, b),
+                                imageColorSpaceName: detectedImageColorSpaceName,
+                                useNativeTable: useNativeRGBTable)
+                            loadedImagePixels[y * width + x] = simd_float4(gpuRGB.x, gpuRGB.y, gpuRGB.z, 1.0)
+                        }
                     }
                 }
             }
         } else {
-            fatalError("\(filename): unable to read image for PBRT v4 image infinite light.")
+            useFallbackImage(reason: "unable to read image for PBRT v4 image infinite light")
         }
         if filter.isEmpty {
-            fatalError("\(filename): image infinite light has no valid pixels.")
+            useFallbackImage(reason: "image infinite light has no valid pixels")
         }
         self.imageColorSpaceName = detectedImageColorSpaceName
         self.gpuRGBColorSpaceIndex = (detectedImageColorSpaceName == "aces2065-1" && useNativeRGBTable) ? 1 : 0
+        self.imagePixels = loadedImagePixels
         if self.gpuRGBColorSpaceIndex == 1 {
             self.L = self.L * (Self.spectrumToPhotometricD65 / Self.spectrumToPhotometricACESD60)
         }
-        if detectedImageColorSpaceName != "srgb" {
+        if loadedValidImage && detectedImageColorSpaceName != "srgb" {
             let mode = useNativeRGBTable ? "native GPU RGB spectrum table" : "converted for current GPU RGB spectrum table"
-            print("ImageInfiniteLight: \(URL(fileURLWithPath: filename).lastPathComponent) uses \(detectedImageColorSpaceName) chromaticities; \(mode).")
+            diagnostics.log("ImageInfiniteLight: \(URL(fileURLWithPath: filename).lastPathComponent) uses \(detectedImageColorSpaceName) chromaticities; \(mode).")
         }
 
         var compensated = filter
@@ -293,7 +316,7 @@ public class ImageInfiniteLight: EnvironmentLight {
             if measuredIlluminance > 0 {
                 self.L = self.L * (illuminance / measuredIlluminance)
             } else {
-                print("ImageInfiniteLight: WARNING: illuminance ignored because map has zero upper-hemisphere luminance.")
+                DiagnosticsLogger().log("ImageInfiniteLight: WARNING: illuminance ignored because map has zero upper-hemisphere luminance.")
             }
         }
 
@@ -318,7 +341,7 @@ public class ImageInfiniteLight: EnvironmentLight {
         let n = simd_normalize(crossProduct)
         self.portalNormal = Vector3f(n.x, n.y, n.z)
         self.portalArea = area
-        print("  [ImageInfiniteLight] Portal: area=\(area), normal=\(n)")
+        DiagnosticsLogger().log(.debug, "[ImageInfiniteLight] Portal: area=\(area), normal=\(n)")
     }
 
     public func unoccluded(scene: PBRTScene, p0: Interaction, p1: Interaction) -> Bool {

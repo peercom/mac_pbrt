@@ -396,7 +396,7 @@ extension SampledSpectrum where T == Float {
         let count = spdFileCache.count
         spdFileCache.removeAll()
         if count > 0 {
-            print("[Memory] Cleared \(count) cached SPD spectra")
+            DiagnosticsLogger().log(.debug, "[Memory] Cleared \(count) cached SPD spectra")
         }
     }
 }

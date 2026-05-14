@@ -174,6 +174,7 @@ enum MainLoader {
                             importOnly: Bool,
                             importDebug: Bool) async {
         do {
+            let diagnosticsLogger = DiagnosticsLogger()
             let ext = sceneURL.pathExtension.lowercased()
             let parsedScene: PBRTScene
             let parsedCamera: Camera
@@ -294,7 +295,7 @@ enum MainLoader {
             do {
                 if let realisticCamera = camera as? RealisticCamera,
                    usesGPUCameraApproximation(integratorName: effectiveIntegratorName) {
-                    print("[Camera Warning] \(realisticCamera.gpuApproximationWarning)")
+                    diagnosticsLogger.log("[Camera Warning] \(realisticCamera.gpuApproximationWarning)")
                 }
                 if effectiveIntegratorName == "bdpt" {
                     integrator = try GPUBDPTIntegrator(camera: camera,
@@ -302,7 +303,8 @@ enum MainLoader {
                                                         film: film,
                                                         maxDepth: effectiveMaxDepth,
                                                         sensorSettings: scene.filmSensorSettings,
-                                                        sceneSPPMSettings: scene.sppmSettings)
+                                                        sceneSPPMSettings: scene.sppmSettings,
+                                                        diagnosticsOptions: diagnosticsLogger.options)
                     print("Using GPU BDPT Integrator")
                 } else if effectiveIntegratorName == "simplepath" {
                     integrator = SimplePathIntegrator(camera: camera,
@@ -337,14 +339,16 @@ enum MainLoader {
                                                      film: film,
                                                      maxDepth: effectiveMaxDepth,
                                                      sensorSettings: scene.filmSensorSettings,
-                                                     sppmSettings: scene.sppmSettings)
+                                                     sppmSettings: scene.sppmSettings,
+                                                     diagnosticsOptions: diagnosticsLogger.options)
                     print("Using SPPM Integrator")
                 } else {
                     integrator = try WavefrontIntegrator(camera: camera,
                                                          sampler: sampler,
                                                          film: film,
                                                          maxDepth: effectiveMaxDepth,
-                                                         sensorSettings: scene.filmSensorSettings)
+                                                         sensorSettings: scene.filmSensorSettings,
+                                                         diagnosticsOptions: diagnosticsLogger.options)
                 }
             } catch {
                 print("A compatible GPU is required.")

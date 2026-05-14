@@ -52,7 +52,7 @@ public enum ImageTextureEncoding: Equatable, CustomStringConvertible {
                 return .gamma(gamma)
             }
         }
-        print("Warning: Unknown image texture encoding '\(raw)' for \(filename); using PBRT default.")
+        DiagnosticsLogger().log("Warning: Unknown image texture encoding '\(raw)' for \(filename); using PBRT default.")
         return .default(for: filename)
     }
 }
@@ -88,7 +88,7 @@ public func clearMIPMapCache() {
         let entryCount = mipmapDataCache.count
         mipmapDataCache.removeAll()
         mipmapResCache.removeAll()
-        print("[Memory] Cleared MIPMap CPU cache (\(entryCount) entries)")
+        DiagnosticsLogger().log("[Memory] Cleared MIPMap CPU cache (\(entryCount) entries)")
     }
 }
 
@@ -150,7 +150,7 @@ public class MIPMap<T> {
         }
 
         if loadedFromCache {
-            print("MIPMap: Loaded texture from cache: \(filename)")
+            DiagnosticsLogger().log(.debug, "MIPMap: Loaded texture from cache: \(filename)")
             return
         }
 
@@ -161,10 +161,10 @@ public class MIPMap<T> {
             url = URL(fileURLWithPath: filename)
         }
 
-        print("MIPMap: Loading texture from \(url.path)")
+        DiagnosticsLogger().log(.debug, "MIPMap: Loading texture from \(url.path)")
         guard let image = NSImage(contentsOf: url),
               let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
-            print("Warning: Could not load texture at \(filename). Using fallback.")
+            DiagnosticsLogger().log("Warning: Could not load texture at \(filename). Using fallback.")
             return
         }
 
@@ -197,7 +197,7 @@ public class MIPMap<T> {
             let invCount = 1.0 / Float(max(1, width * height))
             self.data = [convert(sum * invCount)]
             self.resolution = (1, 1)
-            print("MIPMap: Image textures disabled; collapsed \(width)x\(height) texture to 1x1 average.")
+            DiagnosticsLogger().log(.debug, "MIPMap: Image textures disabled; collapsed \(width)x\(height) texture to 1x1 average.")
         } else {
             var texData = [T]()
             texData.reserveCapacity(width * height)
@@ -218,7 +218,7 @@ public class MIPMap<T> {
                 }
             }
             self.data = texData
-            print("MIPMap: Successfully loaded \(width)x\(height) texture.")
+            DiagnosticsLogger().log(.debug, "MIPMap: Successfully loaded \(width)x\(height) texture.")
         }
 
         mipmapCacheQueue.sync {

@@ -28,7 +28,7 @@ private func floorPowerOfTwo(_ value: Int) -> Int {
 
 private func warnSuboptimalSobolSampleCount(_ samplesPerPixel: Int) {
     guard !isPowerOfTwo(samplesPerPixel) else { return }
-    print("Warning: Sobol samplers with non power-of-two sample counts (\(samplesPerPixel)) are suboptimal.")
+    DiagnosticsLogger().log("Warning: Sobol samplers with non power-of-two sample counts (\(samplesPerPixel)) are suboptimal.")
 }
 
 public class IndependentSampler: Sampler {

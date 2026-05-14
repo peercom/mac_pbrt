@@ -16,11 +16,10 @@ final class RenderTests: XCTestCase {
             XCTFail("Failed to parse scene")
             return
         }
-        print("Test Parsed Quadrics scene!")
         if let agg = parsed.scene.aggregate as? BVHAccel {
-            print("Test Scene BVH has \(agg.primitives.count) primitives")
+            XCTAssertGreaterThan(agg.primitives.count, 0)
         } else if let agg = parsed.scene.aggregate as? SimpleAggregate {
-            print("Test Scene SimpleAgg has \(agg.primitives.count) primitives")
+            XCTAssertGreaterThan(agg.primitives.count, 0)
         }
         
         // Use parsed resolution if available
@@ -33,10 +32,7 @@ final class RenderTests: XCTestCase {
         
         let integrator = try WavefrontIntegrator(camera: parsed.camera, sampler: sampler, film: film, maxDepth: parsed.scene.maxDepth)
         
-        let start = Date()
         integrator.render(scene: parsed.scene) { p in }
-        let end = Date()
-        print("GPU Render finished in \(end.timeIntervalSince(start)) seconds.")
         
         var nonBlackPixels = 0
         if let cgImage = film.makeImage(exposure: 1.0) {
@@ -50,18 +46,8 @@ final class RenderTests: XCTestCase {
                     let b = ptr[i * bytesPerPixel + 2]
                     if r > 0 || g > 0 || b > 0 {
                         nonBlackPixels += 1
-                        if nonBlackPixels <= 20 {
-                            let y = i / bitmapRep.pixelsWide
-                            let x = i % bitmapRep.pixelsWide
-                            print("GPU Lit pixel at (\(x), \(y)) - rgb(\(r),\(g),\(b))")
-                        }
                     }
                 }
-                print("GPU Non-black pixels rendered: \(nonBlackPixels) out of \(totalPixels)")
-            }
-            if let pngData = bitmapRep.representation(using: .png, properties: [:]) {
-                try? pngData.write(to: URL(fileURLWithPath: "/tmp/out_gpu.png"))
-                print("Wrote to /tmp/out_gpu.png")
             }
         }
         

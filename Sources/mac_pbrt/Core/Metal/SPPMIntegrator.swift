@@ -35,6 +35,7 @@ public class SPPMIntegrator: Integrator {
 
     private let wavefront: WavefrontIntegrator
     private let sppmSettings: SPPMSettings
+    private let diagnostics: DiagnosticsLogger
 
     // SPPM pipelines
     private let generateVisiblePointsPipeline: MTLComputePipelineState
@@ -57,7 +58,8 @@ public class SPPMIntegrator: Integrator {
                 maxDepth: Int,
                 sensorSettings: FilmSensorSettings = FilmSensorSettings(),
                 sppmSettings: SPPMSettings = SPPMSettings(),
-                bdptMode: Bool = false) throws {
+                bdptMode: Bool = false,
+                diagnosticsOptions: RendererDiagnosticsOptions = .fromEnvironment()) throws {
         self.sppmSettings = sppmSettings
         self.bdptMode = bdptMode
         self.sppmSampler = sampler
@@ -65,6 +67,7 @@ public class SPPMIntegrator: Integrator {
         self.sppmCamera = camera
         self.sppmMaxDepth = maxDepth
         self.sensorSettings = sensorSettings
+        self.diagnostics = DiagnosticsLogger(options: diagnosticsOptions)
         // Create wavefront integrator with 1-sample sampler for geometry building only
         let warmupSampler = IndependentSampler(samplesPerPixel: 1)
         let warmupFilm = Film(resolution: film.fullResolution,
@@ -77,7 +80,8 @@ public class SPPMIntegrator: Integrator {
                                                   sampler: warmupSampler,
                                                   film: warmupFilm,
                                                   maxDepth: maxDepth,
-                                                  sensorSettings: sensorSettings)
+                                                  sensorSettings: sensorSettings,
+                                                  diagnosticsOptions: diagnosticsOptions)
 
         let context = wavefront.context
         self.generateVisiblePointsPipeline = try context.makeComputePipelineState(functionName: "sppm_generate_visible_points")
@@ -214,9 +218,9 @@ public class SPPMIntegrator: Integrator {
 
         // Phase 0: Build reusable scene resources using WavefrontIntegrator's
         // infrastructure without tracing a separate wavefront sample.
-        print("[SPPM] Building geometry via WavefrontIntegrator...")
+        diagnostics.log("[SPPM] Building geometry via WavefrontIntegrator...")
         wavefront.render(scene: scene, progress: nil, shouldCancel: shouldCancel, buildOnly: true)
-        print("[SPPM] Geometry built.")
+        diagnostics.log("[SPPM] Geometry built.")
         sppmFilm.clear()
 
         if shouldCancel?() == true { return }
@@ -242,7 +246,7 @@ public class SPPMIntegrator: Integrator {
               let emissiveCDFBuf = wavefront.emissiveTriangleCDFBuffer,
               let emissivePrimMapBuf = wavefront.emissivePrimitiveToLightIndexBuffer,
               let rgb2specBuf = wavefront.rgb2specDataBuffer else {
-            print("[SPPM] Error: Required geometry buffers not built.")
+            diagnostics.log("[SPPM] Error: Required geometry buffers not built.")
             return
         }
         let majorantBuf = wavefront.majorantGridBuffer ?? context.device.makeBuffer(length: MemoryLayout<Float>.stride, options: .storageModeShared)!
@@ -288,12 +292,12 @@ public class SPPMIntegrator: Integrator {
         let photonsPerIteration = sppmSettings.photonsPerIteration > 0 ? sppmSettings.photonsPerIteration : nPixels
         let totalIterations = max(1, sppmSampler.samplesPerPixel)
 
-        print("[SPPM] Initial radius: \(initialRadius)")
-        print("[SPPM] Alpha: \(alpha)")
-        print("[SPPM] Seed: \(sppmSettings.seed)")
-        print("[SPPM] Photons/iteration: \(photonsPerIteration)")
-        print("[SPPM] Iterations: \(totalIterations)")
-        print("[SPPM] Resolution: \(res.x)x\(res.y) (\(nPixels) pixels)")
+        diagnostics.log("[SPPM] Initial radius: \(initialRadius)")
+        diagnostics.log("[SPPM] Alpha: \(alpha)")
+        diagnostics.log("[SPPM] Seed: \(sppmSettings.seed)")
+        diagnostics.log("[SPPM] Photons/iteration: \(photonsPerIteration)")
+        diagnostics.log("[SPPM] Iterations: \(totalIterations)")
+        diagnostics.log("[SPPM] Resolution: \(res.x)x\(res.y) (\(nPixels) pixels)")
 
         // Allocate SPPM-specific buffers
         let vpStride = MemoryLayout<GPU_SPPMVisiblePoint>.stride
@@ -305,7 +309,7 @@ public class SPPMIntegrator: Integrator {
         let vpBufferSize = visiblePointCount * vpStride
         let visiblePointOptions: MTLResourceOptions = bdptMode ? .storageModePrivate : .storageModeShared
         guard let visiblePointBuffer = context.device.makeBuffer(length: vpBufferSize, options: visiblePointOptions) else {
-            print("[SPPM] Failed to allocate visible point buffer (\(vpBufferSize) bytes)")
+            diagnostics.log("[SPPM] Failed to allocate visible point buffer (\(vpBufferSize) bytes)")
             return
         }
         MemoryTracker.shared.track("SPPM.visiblePoints", bytes: vpBufferSize)
@@ -337,14 +341,14 @@ public class SPPMIntegrator: Integrator {
         let listNodeStride = MemoryLayout<GPU_SPPMListNode>.stride
         let listNodePoolSize = Int(maxNodes) * listNodeStride
         guard let listNodePoolBuffer = context.device.makeBuffer(length: listNodePoolSize, options: .storageModeShared) else {
-            print("[SPPM] Failed to allocate list node pool buffer (\(listNodePoolSize) bytes)")
+            diagnostics.log("[SPPM] Failed to allocate list node pool buffer (\(listNodePoolSize) bytes)")
             return
         }
         MemoryTracker.shared.track("SPPM.listNodePool", bytes: listNodePoolSize)
 
         // Atomic counter for node pool allocation
         guard let nodeCounterBuffer = context.device.makeBuffer(length: MemoryLayout<UInt32>.stride, options: .storageModeShared) else {
-            print("[SPPM] Failed to allocate node counter buffer")
+            diagnostics.log("[SPPM] Failed to allocate node counter buffer")
             return
         }
 
@@ -354,7 +358,7 @@ public class SPPMIntegrator: Integrator {
         let pixelBufferPixelCount = nPixels
         let pixelBufferSize = pixelBufferPixelCount * MemoryLayout<GPU_FilmPixel>.stride
         guard let pixelBuffer = context.device.makeBuffer(length: pixelBufferSize, options: .storageModeShared) else {
-            print("[SPPM] Failed to allocate pixel buffer")
+            diagnostics.log("[SPPM] Failed to allocate pixel buffer")
             return
         }
 
@@ -468,10 +472,10 @@ public class SPPMIntegrator: Integrator {
         // Build texture argument array (same as wavefront)
         let textureArray = wavefront.textures
         if textureArray.count > 119 {
-            print("[SPPM] Warning: \(textureArray.count) 2D textures present, but SPPM reserves 8 Metal texture slots for grid media. Textures above index 118 will be unavailable in SPPM.")
+            diagnostics.log("[SPPM] Warning: \(textureArray.count) 2D textures present, but SPPM reserves 8 Metal texture slots for grid media. Textures above index 118 will be unavailable in SPPM.")
         }
 
-        print("[SPPM] Starting render loop...")
+        diagnostics.log("[SPPM] Starting render loop...")
         var totalPhotonsEmitted: UInt32 = 0
 
         for iteration in 0..<totalIterations {
@@ -807,7 +811,7 @@ public class SPPMIntegrator: Integrator {
             }
 
             // Diagnostics every 64 iterations
-            if (iteration + 1) % 64 == 0 || iteration == 0 {
+            if diagnostics.allows(.debug) && ((iteration + 1) % 64 == 0 || iteration == 0) {
                 var sumDirect = simd_float3.zero
                 var sumPhoton = simd_float3.zero
                 var totalM: Float = 0
@@ -845,16 +849,16 @@ public class SPPMIntegrator: Integrator {
                 let avgP = sumPhoton / Float(max(nPixels, 1))
                 let avgM = validCount > 0 ? totalM / Float(validCount) : 0
                 let avgR = validCount > 0 ? totalRadius / Float(validCount) : 0
-                print("[SPPM] Iter \(iteration+1): direct=\(avgD) photon=\(avgP) avgM=\(avgM) avgR=\(avgR) maxR=\(maxR) valid=\(validCount)/\(diagVisibleCount)")
+                diagnostics.log(.debug, "[SPPM] Iter \(iteration+1): direct=\(avgD) photon=\(avgP) avgM=\(avgM) avgR=\(avgR) maxR=\(maxR) valid=\(validCount)/\(diagVisibleCount)")
             }
 
             let frac = Double(iteration + 1) / Double(totalIterations)
             progress?(frac)
             let emittedLabel = bdptMode ? "BDPT photon-density pass disabled" : "Total photons: \(totalPhotonsEmitted)"
-            print("[SPPM] Iteration \(iteration + 1)/\(totalIterations) complete. \(emittedLabel)")
+            diagnostics.log(.debug, "[SPPM] Iteration \(iteration + 1)/\(totalIterations) complete. \(emittedLabel)")
         }
 
-        print("[SPPM] Render complete.")
+        diagnostics.log("[SPPM] Render complete.")
     }
 
     private static func defaultScreenWindow(for resolution: (x: Int, y: Int)) -> Bounds3f {

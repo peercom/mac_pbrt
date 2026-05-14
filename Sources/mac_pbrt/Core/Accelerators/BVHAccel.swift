@@ -87,7 +87,7 @@ public class BVHAccel: Primitive {
             if b.pMin.x > 1e10 || b.pMin.y > 1e10 || b.pMin.z > 1e10 || b.pMax.x > 1e10 || b.pMax.y > 1e10 || b.pMax.z > 1e10 ||
                b.pMin.x < -1e10 || b.pMin.y < -1e10 || b.pMin.z < -1e10 || b.pMax.x < -1e10 || b.pMax.y < -1e10 || b.pMax.z < -1e10 ||
                b.pMin.x.isNaN || b.pMax.x.isNaN {
-                print("WARNING: Primitive \(i) has invalid bounds: \(b)")
+                DiagnosticsLogger().log("WARNING: Primitive \(i) has invalid bounds: \(b)")
             }
             primitiveInfo.append(BVHPrimitiveInfo(primitiveNumber: i, bounds: b))
         }

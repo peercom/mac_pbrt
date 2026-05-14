@@ -99,7 +99,7 @@ public final class GltfBufferResolver {
 
     private func debug(_ message: String) {
         if debugLogging {
-            print("[glTF Resolver] \(message)")
+            DiagnosticsLogger().log(.debug, "[glTF Resolver] \(message)")
         }
     }
 
@@ -116,10 +116,13 @@ public final class GltfBufferResolver {
 
         let data = buffers[view.buffer]
         let start = view.byteOffset ?? 0
-        let end = start + view.byteLength
-        guard start >= 0, end <= data.count else {
+        guard start >= 0,
+              view.byteLength >= 0,
+              start <= data.count,
+              view.byteLength <= data.count - start else {
             throw GltfBufferResolverError.outOfBounds
         }
+        let end = start + view.byteLength
         return data.subdata(in: start..<end)
     }
 
@@ -233,11 +236,21 @@ public final class GltfBufferResolver {
         let startOffset = accessor.byteOffset ?? 0
 
         // Validate once here so decode loops can stay branch-light and fast.
-        if startOffset < 0 || startOffset + elementByteSize > data.count {
+        if startOffset < 0 || startOffset > data.count || elementByteSize > data.count - startOffset {
             throw GltfBufferResolverError.outOfBounds
         }
         if stride < elementByteSize {
             throw GltfBufferResolverError.outOfBounds
+        }
+        if accessor.count > 0 {
+            let lastIndex = accessor.count - 1
+            guard lastIndex <= (Int.max - startOffset) / stride else {
+                throw GltfBufferResolverError.outOfBounds
+            }
+            let lastElementOffset = startOffset + lastIndex * stride
+            guard elementByteSize <= data.count - lastElementOffset else {
+                throw GltfBufferResolverError.outOfBounds
+            }
         }
 
         return (data, stride, startOffset)
@@ -321,40 +334,41 @@ public final class GltfBufferResolver {
     }
 
     private func readUInt8(_ data: Data, at offset: Int) throws -> UInt8 {
-        guard offset >= 0, offset + 1 <= data.count else {
+        guard hasBytes(data, at: offset, count: 1) else {
             throw GltfBufferResolverError.outOfBounds
         }
         return data[data.startIndex + offset]
     }
 
     private func readUInt16(_ data: Data, at offset: Int) throws -> UInt16 {
-        guard offset >= 0, offset + 2 <= data.count else {
+        guard hasBytes(data, at: offset, count: 2) else {
             throw GltfBufferResolverError.outOfBounds
         }
         return data.withUnsafeBytes { raw in
-            let ptr = raw.baseAddress!.advanced(by: offset).assumingMemoryBound(to: UInt16.self)
-            return UInt16(littleEndian: ptr.pointee)
+            UInt16(littleEndian: raw.loadUnaligned(fromByteOffset: offset, as: UInt16.self))
         }
     }
 
     private func readUInt32(_ data: Data, at offset: Int) throws -> UInt32 {
-        guard offset >= 0, offset + 4 <= data.count else {
+        guard hasBytes(data, at: offset, count: 4) else {
             throw GltfBufferResolverError.outOfBounds
         }
         return data.withUnsafeBytes { raw in
-            let ptr = raw.baseAddress!.advanced(by: offset).assumingMemoryBound(to: UInt32.self)
-            return UInt32(littleEndian: ptr.pointee)
+            UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: offset, as: UInt32.self))
         }
     }
 
     private func readFloat32(_ data: Data, at offset: Int) throws -> Float {
-        guard offset >= 0, offset + 4 <= data.count else {
+        guard hasBytes(data, at: offset, count: 4) else {
             throw GltfBufferResolverError.outOfBounds
         }
         return data.withUnsafeBytes { raw in
-            let ptr = raw.baseAddress!.advanced(by: offset).assumingMemoryBound(to: UInt32.self)
-            let bits = UInt32(littleEndian: ptr.pointee)
+            let bits = UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: offset, as: UInt32.self))
             return Float(bitPattern: bits)
         }
+    }
+
+    private func hasBytes(_ data: Data, at offset: Int, count: Int) -> Bool {
+        offset >= 0 && count >= 0 && offset <= data.count && count <= data.count - offset
     }
 }

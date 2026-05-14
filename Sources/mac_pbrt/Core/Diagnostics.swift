@@ -31,15 +31,18 @@ public struct RendererDiagnosticsOptions: Sendable {
     public var enableGPUReadbacks: Bool
     public var writeDebugArtifacts: Bool
     public var enableMemoryTracker: Bool
+    public var debugArtifactDirectoryPath: String?
 
     public init(level: RendererDiagnosticsLevel = .off,
                 enableGPUReadbacks: Bool = false,
                 writeDebugArtifacts: Bool = false,
-                enableMemoryTracker: Bool = false) {
+                enableMemoryTracker: Bool = false,
+                debugArtifactDirectoryPath: String? = nil) {
         self.level = level
         self.enableGPUReadbacks = enableGPUReadbacks
         self.writeDebugArtifacts = writeDebugArtifacts
         self.enableMemoryTracker = enableMemoryTracker
+        self.debugArtifactDirectoryPath = debugArtifactDirectoryPath
     }
 
     public static let off = RendererDiagnosticsOptions(level: .off)
@@ -50,7 +53,8 @@ public struct RendererDiagnosticsOptions: Sendable {
         return RendererDiagnosticsOptions(level: level,
                                           enableGPUReadbacks: flag("PBRT_GPU_DEBUG_READBACKS", in: environment),
                                           writeDebugArtifacts: flag("PBRT_WRITE_DEBUG_ARTIFACTS", in: environment),
-                                          enableMemoryTracker: flag("PBRT_MEMORY_TRACKER", in: environment))
+                                          enableMemoryTracker: flag("PBRT_MEMORY_TRACKER", in: environment),
+                                          debugArtifactDirectoryPath: environment["PBRT_DEBUG_ARTIFACT_DIR"] ?? environment["RAYLOOM_DEBUG_ARTIFACT_DIR"])
     }
 
     public func allows(_ requestedLevel: RendererDiagnosticsLevel) -> Bool {
@@ -88,6 +92,20 @@ public struct DiagnosticsLogger: Sendable {
 
     public var memoryTrackerEnabled: Bool {
         options.enableMemoryTracker && options.allows(.debug)
+    }
+
+    public func debugArtifactURL(named filename: String) -> URL? {
+        guard debugArtifactsEnabled else { return nil }
+        let directory: URL
+        if let configuredPath = options.debugArtifactDirectoryPath?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !configuredPath.isEmpty {
+            directory = URL(fileURLWithPath: configuredPath, isDirectory: true)
+        } else {
+            directory = FileManager.default.temporaryDirectory
+                .appendingPathComponent("rayloom-diagnostics-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
+        }
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory.appendingPathComponent(URL(fileURLWithPath: filename).lastPathComponent)
     }
 
     public func log(_ level: RendererDiagnosticsLevel = .summary, _ message: @autoclosure () -> String) {

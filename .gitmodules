@@ -1,0 +1,11 @@
+[submodule "ThirdParty/draco-src"]
+	path = ThirdParty/draco-src
+	url = https://github.com/google/draco.git
+
+[submodule "pbrt-v4"]
+	path = pbrt-v4
+	url = https://github.com/mmp/pbrt-v4.git
+
+[submodule "tungsten_clone"]
+	path = tungsten_clone
+	url = https://github.com/tunabrain/tungsten.git

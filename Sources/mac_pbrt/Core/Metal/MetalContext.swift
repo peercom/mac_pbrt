@@ -2,6 +2,24 @@ import Metal
 import Foundation
 
 public final class MetalContext: Sendable {
+    private final class SharedStorage: @unchecked Sendable {
+        private let lock = NSLock()
+        private var context: MetalContext?
+
+        func get(makeContext: () throws -> MetalContext) throws -> MetalContext {
+            lock.lock()
+            defer { lock.unlock() }
+
+            if let context {
+                return context
+            }
+
+            let context = try makeContext()
+            self.context = context
+            return context
+        }
+    }
+
     public enum Error: LocalizedError {
         case unsupportedGPU
         case commandQueueUnavailable
@@ -25,7 +43,15 @@ public final class MetalContext: Sendable {
         }
     }
 
+    private static let sharedStorage = SharedStorage()
+
     public static func shared() throws -> MetalContext {
+        try sharedStorage.get {
+            try MetalContext()
+        }
+    }
+
+    public static func makeForTesting() throws -> MetalContext {
         try MetalContext()
     }
     

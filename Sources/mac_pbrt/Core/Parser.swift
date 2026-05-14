@@ -238,6 +238,7 @@ public class PBRTParser {
     private let lexer: PBRTLexer
     private var state: ParserState
     public private(set) var builder: SceneBuilder
+    private let diagnostics = DiagnosticsLogger()
     
     private var inWorldBlock = false
     private let overrideResolution: (x: Int, y: Int)?
@@ -346,7 +347,7 @@ public class PBRTParser {
         let camera: Camera
         let fov = realisticFallbackFOV() ?? state.fov
         
-        print("[Parser] cameraType is: '\(state.cameraType)'")
+        diagnostics.log(.debug, "[Parser] cameraType is: '\(state.cameraType)'")
         
         switch state.cameraType {
         case "orthographic":
@@ -385,7 +386,7 @@ public class PBRTParser {
                ) {
                 camera = realisticCamera
             } else {
-                print("Warning: Camera 'realistic' could not load its lens description; using perspective fallback.")
+                diagnostics.log("Warning: Camera 'realistic' could not load its lens description; using perspective fallback.")
                 camera = PerspectiveCamera(
                     cameraToWorld: transform,
                     screenWindow: screenWindow,
@@ -593,7 +594,7 @@ public class PBRTParser {
             let params = state.graphicsState.params(parseParamList(),
                                                     with: state.graphicsState.materialAttributes)
             let matType = (params["type"] as? String) ?? "matte"
-            print("[MakeNamedMaterial] '\(name)' type='\(matType)'")
+            diagnostics.log(.debug, "[MakeNamedMaterial] '\(name)' type='\(matType)'")
             if builder.isNullMaterialName(matType) {
                 builder.nullMaterialNames.insert(name)
                 builder.namedMaterials.removeValue(forKey: name)
@@ -683,7 +684,7 @@ public class PBRTParser {
                                                          worldToMedium: gm.worldToMedium, scale: scale,
                                                          homogeneousMajorantDensity: homogeneousMajorantDensity)
                                 builder.namedMedia[lastKey] = updated
-                                print("Merged trailing params into grid medium '\(lastKey)': sigma_a=\(sigma_a), sigma_s=\(sigma_s)")
+                                diagnostics.log(.debug, "Merged trailing params into grid medium '\(lastKey)': sigma_a=\(sigma_a), sigma_s=\(sigma_s)")
                             } else if let hm = builder.namedMedia[lastKey] as? HomogeneousMedium {
                                 let sigma_a = (trailingParams["sigma_a"] as? Spectrumf) ?? hm.sigma_a
                                 let sigma_s = (trailingParams["sigma_s"] as? Spectrumf) ?? hm.sigma_s
@@ -692,13 +693,13 @@ public class PBRTParser {
                                 let leScale = (trailingParams["Lescale"] as? Float) ?? (trailingParams["lescale"] as? Float) ?? hm.leScale
                                 let updated = HomogeneousMedium(sigma_a: sigma_a, sigma_s: sigma_s, le: le, leScale: leScale, g: g)
                                 builder.namedMedia[lastKey] = updated
-                                print("Merged trailing params into homogeneous medium '\(lastKey)'")
+                                diagnostics.log(.debug, "Merged trailing params into homogeneous medium '\(lastKey)'")
                             }
                         }
                     }
                 }
             } else {
-                print("Warning: Could not open \(isImport ? "import" : "include") file: \(includePath)")
+                diagnostics.log("Warning: Could not open \(isImport ? "import" : "include") file: \(includePath)")
             }
             
         // Object Instancing
@@ -714,7 +715,7 @@ public class PBRTParser {
         case "ObjectInstance":
             let name = parseString()
             if !builder.addObjectInstance(named: name, instanceToWorld: state.graphicsState.currentTransform) {
-                print("Warning: ObjectInstance '\(name)' not found.")
+                diagnostics.log("Warning: ObjectInstance '\(name)' not found.")
             }
 
         case "Sampler":
@@ -846,7 +847,7 @@ public class PBRTParser {
 
     private func normalizeShutterRange() {
         if state.shutterClose < state.shutterOpen {
-            print("Warning: shutterclose \(state.shutterClose) < shutteropen \(state.shutterOpen); swapping to match PBRT.")
+            diagnostics.log("Warning: shutterclose \(state.shutterClose) < shutteropen \(state.shutterOpen); swapping to match PBRT.")
             swap(&state.shutterOpen, &state.shutterClose)
         }
     }

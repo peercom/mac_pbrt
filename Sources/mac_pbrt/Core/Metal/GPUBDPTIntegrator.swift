@@ -9,13 +9,16 @@ import Foundation
 /// connections on the GPU while the exact PBRT endpoint/PDF MIS audit continues.
 public final class GPUBDPTIntegrator: Integrator {
     private let gpuIntegrator: SPPMIntegrator
+    private let diagnostics: DiagnosticsLogger
 
     public init(camera: Camera,
                 sampler: Sampler,
                 film: Film,
                 maxDepth: Int,
                 sensorSettings: FilmSensorSettings = FilmSensorSettings(),
-                sceneSPPMSettings: SPPMSettings = SPPMSettings()) throws {
+                sceneSPPMSettings: SPPMSettings = SPPMSettings(),
+                diagnosticsOptions: RendererDiagnosticsOptions = .fromEnvironment()) throws {
+        self.diagnostics = DiagnosticsLogger(options: diagnosticsOptions)
         let photonsPerIteration = sceneSPPMSettings.photonsPerIteration > 0
             ? sceneSPPMSettings.photonsPerIteration
             : max(1, film.fullResolution.x * film.fullResolution.y * 4)
@@ -29,13 +32,14 @@ public final class GPUBDPTIntegrator: Integrator {
                                                 maxDepth: maxDepth,
                                                 sensorSettings: sensorSettings,
                                                 sppmSettings: bdptSettings,
-                                                bdptMode: true)
+                                                bdptMode: true,
+                                                diagnosticsOptions: diagnosticsOptions)
     }
 
     public func render(scene: PBRTScene,
                        progress: ((Double) -> Void)? = nil,
                        shouldCancel: (() -> Bool)? = nil) {
-        print("[GPU BDPT] Rendering requested bdpt on the Metal bidirectional path.")
+        diagnostics.log("[GPU BDPT] Rendering requested bdpt on the Metal bidirectional path.")
         gpuIntegrator.render(scene: scene, progress: progress, shouldCancel: shouldCancel)
     }
 }

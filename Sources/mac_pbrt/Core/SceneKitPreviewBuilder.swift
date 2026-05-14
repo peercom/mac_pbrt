@@ -7,6 +7,7 @@ struct SceneKitPreviewResult: @unchecked Sendable {
 }
 
 func buildPreviewScene(from pbrtScene: PBRTScene, camera: Camera?) -> SceneKitPreviewResult {
+    let diagnostics = DiagnosticsLogger()
     let scnScene = SCNScene()
     let rootNode = scnScene.rootNode
 
@@ -15,10 +16,10 @@ func buildPreviewScene(from pbrtScene: PBRTScene, camera: Camera?) -> SceneKitPr
     var triangleCount = 0
     let geometryNode = buildNode(from: pbrtScene.aggregate, path: "aggregate", nodeCount: &nodeCount, triangleCount: &triangleCount)
     rootNode.addChildNode(geometryNode)
-    print("[SceneKit Preview] Nodes: \(nodeCount), Triangles: \(triangleCount)")
+    diagnostics.log(.debug, "[SceneKit Preview] Nodes: \(nodeCount), Triangles: \(triangleCount)")
 
     // Add lights
-    addLights(pbrtScene.lights, to: rootNode, scene: scnScene)
+    addLights(pbrtScene.lights, to: rootNode, scene: scnScene, diagnostics: diagnostics)
 
     // Add ambient light if no infinite/environment light
     if pbrtScene.infiniteLights.isEmpty {
@@ -250,7 +251,7 @@ private func clamp01(_ v: Float) -> Float {
 
 // MARK: - Light Mapping
 
-private func addLights(_ lights: [Light], to rootNode: SCNNode, scene: SCNScene) {
+private func addLights(_ lights: [Light], to rootNode: SCNNode, scene: SCNScene, diagnostics: DiagnosticsLogger) {
     for light in lights {
         if let point = light as? PointLight {
             let scnLight = SCNLight()
@@ -293,17 +294,17 @@ private func addLights(_ lights: [Light], to rootNode: SCNNode, scene: SCNScene)
             // Build NSImage from imagePixels for environment map
             let w = Int(imgInf.resolution.x)
             let h = Int(imgInf.resolution.y)
-            print("[SceneKit Preview] ImageInfiniteLight: \(w)x\(h), pixels: \(imgInf.imagePixels.count)")
+            diagnostics.log(.debug, "[SceneKit Preview] ImageInfiniteLight: \(w)x\(h), pixels: \(imgInf.imagePixels.count)")
             if w > 0 && h > 0 && !imgInf.imagePixels.isEmpty {
                 if let nsImage = buildNSImage(from: imgInf.imagePixels, width: w, height: h) {
                     scene.background.contents = nsImage
                     scene.lightingEnvironment.contents = nsImage
                     scene.lightingEnvironment.intensity = 1.0
                 } else {
-                    print("[SceneKit Preview] Warning: buildNSImage returned nil for env map")
+                    diagnostics.log(.debug, "[SceneKit Preview] Warning: buildNSImage returned nil for env map")
                 }
             } else {
-                print("[SceneKit Preview] Warning: env map pixels empty or invalid size")
+                diagnostics.log(.debug, "[SceneKit Preview] Warning: env map pixels empty or invalid size")
             }
 
         } else if let inf = light as? InfiniteAreaLight {

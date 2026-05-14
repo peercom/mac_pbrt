@@ -14,8 +14,9 @@ final class MetalFXDenoiser {
     }
 
     init?(device: MTLDevice, commandQueue: MTLCommandQueue, width: Int, height: Int) {
+        let diagnostics = DiagnosticsLogger()
         guard width >= 64 && height >= 64 else {
-            print("[MetalFXDenoiser] Image too small (\(width)x\(height)), minimum 64x64. Skipping denoiser.")
+            diagnostics.log(.debug, "[MetalFXDenoiser] Image too small (\(width)x\(height)), minimum 64x64. Skipping denoiser.")
             return nil
         }
 
@@ -47,7 +48,7 @@ final class MetalFXDenoiser {
               let colorOut = device.makeTexture(descriptor: colorOutDesc),
               let depth = device.makeTexture(descriptor: depthDesc),
               let motion = device.makeTexture(descriptor: motionDesc) else {
-            print("[MetalFXDenoiser] Failed to create textures.")
+            diagnostics.log("[MetalFXDenoiser] Failed to create textures.")
             return nil
         }
 
@@ -76,12 +77,12 @@ final class MetalFXDenoiser {
         // Note: isAutoExposureEnabled crushes HDR path-traced values to black — leave disabled
 
         guard MTLFXTemporalScalerDescriptor.supportsDevice(device) else {
-            print("[MetalFXDenoiser] Device does not support MetalFX temporal scaling.")
+            diagnostics.log(.debug, "[MetalFXDenoiser] Device does not support MetalFX temporal scaling.")
             return nil
         }
 
         guard let scaler = desc.makeTemporalScaler(device: device) else {
-            print("[MetalFXDenoiser] Failed to create MTLFXTemporalScaler.")
+            diagnostics.log("[MetalFXDenoiser] Failed to create MTLFXTemporalScaler.")
             return nil
         }
 

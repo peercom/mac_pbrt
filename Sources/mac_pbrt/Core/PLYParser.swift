@@ -103,7 +103,7 @@ public class PLYParser {
         do {
             data = try loadPLYData(url)
         } catch {
-            print("Error: Could not read PLY file at \(url): \(error)")
+            DiagnosticsLogger().log("Error: Could not read PLY file at \(url): \(error)")
             return nil
         }
         
@@ -128,7 +128,7 @@ public class PLYParser {
         let endHeaderStr = "end_header"
         guard let endHeaderData = endHeaderStr.data(using: .ascii),
               let endRange = data.range(of: endHeaderData) else {
-            print("Error: Could not find end_header in PLY file")
+            DiagnosticsLogger().log("Error: Could not find end_header in PLY file")
             return false
         }
         
@@ -143,7 +143,7 @@ public class PLYParser {
         let lines = headerString.components(separatedBy: .newlines)
         
         guard lines.first?.trimmingCharacters(in: .whitespaces) == "ply" else {
-            print("Error: Invalid PLY magic number")
+            DiagnosticsLogger().log("Error: Invalid PLY magic number")
             return false
         }
         
@@ -425,14 +425,9 @@ public class PLYParser {
         
         let nTriangles = indices.count / 3
         if nTriangles == 0 {
-            print("Warning: PLY file had no recognizable triangles")
+            DiagnosticsLogger().log("Warning: PLY file had no recognizable triangles")
             return nil
         }
-        
-        let _ = Double(vertices.count * MemoryLayout<Point3f>.stride) / 1_048_576.0
-        let _ = Double(indices.count * MemoryLayout<Int>.stride) / 1_048_576.0
-        
-        //print("[Memory Tracker] PLY Mesh Loaded: \(nTriangles) Triangles, \(vertices.count) Vertices (V: \(String(format: "%.2f", vMB)) MB, I: \(String(format: "%.2f", iMB)) MB)")
         
         return TriangleMesh(
             nTriangles: nTriangles,

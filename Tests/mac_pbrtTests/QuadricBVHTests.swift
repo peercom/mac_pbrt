@@ -22,11 +22,15 @@ final class QuadricBVHTests: XCTestCase {
         let hyp = Hyperboloid(objectToWorld: id, worldToObject: id, reverseOrientation: false, p1: Point3f(0.2, 0.2, -1.0), p2: Point3f(0.5, 0.5, 1.0), phiMax: 360)
         let p5 = GeometricPrimitive(shape: hyp, material: m, areaLight: nil)
         
-        print("Starting BVH Build...")
         let prims: [Primitive] = [p1, p2, p3, p4, p5]
         let bvh = BVHAccel(primitives: prims, maxPrimsInNode: 1, splitMethod: .equalCounts)
-        print("BVH Build Complete!")
+        let hit = bvh.intersect(ray: Ray(o: Point3f(-5, 0, 0), d: Vector3f(1, 0, 0), tMax: .infinity, time: 0))
         
         XCTAssertNotNil(bvh)
+        guard let hit else {
+            XCTFail("Expected BVH intersection hit.")
+            return
+        }
+        XCTAssertEqual(hit.tHit, 4.5, accuracy: 1e-5)
     }
 }

@@ -7,6 +7,7 @@ func simplifyMesh(_ mesh: TriangleMesh, targetTriangles: Int) -> TriangleMesh {
     let nTri = mesh.nTriangles
     if nTri <= targetTriangles { return mesh }
 
+    let diagnostics = DiagnosticsLogger()
     let startTime = CFAbsoluteTimeGetCurrent()
     let nVerts = mesh.p.count
     let hasNormals = mesh.n != nil
@@ -37,8 +38,8 @@ func simplifyMesh(_ mesh: TriangleMesh, targetTriangles: Int) -> TriangleMesh {
     let gx = max(1, Int(ceil(extent.x * invCell)))
     let gy = max(1, Int(ceil(extent.y * invCell)))
     let gz = max(1, Int(ceil(extent.z * invCell)))
-    print(String(format: "[Simplify] %dk tris → target %dk, grid %dx%dx%d (cell %.4f)",
-                 nTri/1000, targetTriangles/1000, gx, gy, gz, cellSize))
+    diagnostics.log(.debug, String(format: "[Simplify] %dk tris → target %dk, grid %dx%dx%d (cell %.4f)",
+                                   nTri/1000, targetTriangles/1000, gx, gy, gz, cellSize))
 
     // --- Map each vertex to a grid cell ---
     // Use a dictionary for sparse grid (most cells will be empty)
@@ -112,8 +113,8 @@ func simplifyMesh(_ mesh: TriangleMesh, targetTriangles: Int) -> TriangleMesh {
     }
 
     let elapsed = CFAbsoluteTimeGetCurrent() - startTime
-    print(String(format: "[Simplify] Done: %dk → %dk tris, %d verts in %.2fs",
-                 nTri/1000, outTriCount/1000, outPos.count, elapsed))
+    diagnostics.log(.debug, String(format: "[Simplify] Done: %dk → %dk tris, %d verts in %.2fs",
+                                   nTri/1000, outTriCount/1000, outPos.count, elapsed))
 
     return TriangleMesh(nTriangles: outTriCount, nVertices: outPos.count,
                         vertexIndices: outIdx, p: outPos, n: outNrm, uv: outUV)

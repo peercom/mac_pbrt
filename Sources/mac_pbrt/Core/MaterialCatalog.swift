@@ -250,7 +250,7 @@ public final class MeasuredMaterialResolver: @unchecked Sendable {
         }
 
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
-        print("[Measured] Downloading \(materialName) \(variant.rawValue) from \(urlString)")
+        DiagnosticsLogger().log("[Measured] Downloading \(materialName) \(variant.rawValue) from \(urlString)")
         do {
             let data = try Data(contentsOf: url)
             try data.write(to: destination, options: .atomic)

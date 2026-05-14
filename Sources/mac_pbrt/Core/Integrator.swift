@@ -317,6 +317,10 @@ public final class FunctionIntegrator: Integrator {
     private let film: Film
     private let settings: FunctionIntegratorSettings
     private let defaultOutputFilename: String?
+    private var evaluatedFunctionName: String {
+        let normalized = settings.functionName.lowercased()
+        return FunctionIntegratorSettings.supportedFunctionNames.contains(normalized) ? normalized : "step"
+    }
 
     public init(sampler: Sampler,
                 film: Film,
@@ -332,7 +336,10 @@ public final class FunctionIntegrator: Integrator {
                        progress: ((Double) -> Void)? = nil,
                        shouldCancel: (() -> Bool)? = nil) {
         if sampler is SobolSampler {
-            fatalError("\"sobol\" sampler should be replaced with \"paddedsobol\" for the \"function\" integrator.")
+            DiagnosticsLogger().log("Warning: \"sobol\" sampler should be replaced with \"paddedsobol\" for the \"function\" integrator; continuing without terminating.")
+        }
+        if evaluatedFunctionName != settings.functionName.lowercased() {
+            DiagnosticsLogger().log("Warning: \(settings.functionName): function for FunctionIntegrator unknown; using \"step\".")
         }
 
         let width = film.fullResolution.x
@@ -397,7 +404,7 @@ public final class FunctionIntegrator: Integrator {
                             sampler.startNextSample(sampleIndex: sampleIndex)
                             u = sampler.get2D()
                         }
-                        let value = evaluateFunction(settings.functionName, u)
+                        let value = evaluateFunction(evaluatedFunctionName, u)
                         sums[y * width + x] += Double(value)
                     }
                 }
@@ -451,7 +458,7 @@ public final class FunctionIntegrator: Integrator {
         case "step":
             return p.x < 0.5 ? 2.0 : 0.0
         default:
-            fatalError("\(name): function for FunctionIntegrator unknown")
+            return evaluateFunction("step", p)
         }
     }
 
@@ -483,7 +490,7 @@ public final class FunctionIntegrator: Integrator {
             for iy in 0..<ny {
                 let u = (Float(ix) + rng.uniform()) / Float(nx)
                 let v = (Float(iy) + rng.uniform()) / Float(ny)
-                value += evaluateFunction(settings.functionName, (x: u, y: v))
+                value += evaluateFunction(evaluatedFunctionName, (x: u, y: v))
             }
         }
         return Double(value) * Double(max(1, takenSamples)) / Double(max(1, nx * ny))
@@ -546,7 +553,7 @@ public final class FunctionIntegrator: Integrator {
 
     private func writeMSEReport(_ text: String) {
         let filename = !settings.filename.isEmpty ? settings.filename :
-                       (defaultOutputFilename?.isEmpty == false ? defaultOutputFilename! : "\(settings.functionName)-mse.txt")
+                       (defaultOutputFilename?.isEmpty == false ? defaultOutputFilename! : "\(evaluatedFunctionName)-mse.txt")
         try? text.write(to: URL(fileURLWithPath: filename), atomically: true, encoding: .utf8)
     }
 
@@ -562,7 +569,7 @@ public final class FunctionIntegrator: Integrator {
                 for _ in 0..<nSamples {
                     let u = (Float(x) + rng.uniform()) / Float(width)
                     let v = (Float(y) + rng.uniform()) / Float(height)
-                    sum += evaluateFunction(settings.functionName, (x: u, y: v))
+                    sum += evaluateFunction(evaluatedFunctionName, (x: u, y: v))
                 }
                 let value = sum / Float(nSamples)
                 var r = value

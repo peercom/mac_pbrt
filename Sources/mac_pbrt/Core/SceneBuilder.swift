@@ -7,6 +7,7 @@ public class SceneBuilder {
     nonisolated(unsafe) private static var implicitAlphaCacheQueue = DispatchQueue(label: "SceneBuilderImplicitAlphaCache")
     nonisolated(unsafe) private static var implicitAlphaCache: [String: Bool] = [:]
     private let verboseParseLogging = ProcessInfo.processInfo.environment["PBRT_VERBOSE_PARSE"] == "1"
+    private let diagnostics = DiagnosticsLogger()
 
     public var state: ParserState
     public var primitives: [Primitive] = []
@@ -49,7 +50,7 @@ public class SceneBuilder {
     }
     
     public func warnUnimplemented(_ message: String) {
-        print("Warning: Unimplemented pbrt-v4 feature: \(message)")
+        diagnostics.log("Warning: Unimplemented pbrt-v4 feature: \(message)")
     }
 
     public func makeAccelerator(name: String, params: [String: Any]) {
@@ -59,7 +60,7 @@ public class SceneBuilder {
             acceleratorName = lower
         case "kdtree":
             acceleratorName = lower
-            print("Info: Accelerator 'kdtree' requested; Metal rendering uses its hardware acceleration structure path.")
+            diagnostics.log("Info: Accelerator 'kdtree' requested; Metal rendering uses its hardware acceleration structure path.")
         default:
             acceleratorName = lower
             warnUnimplemented("Accelerator '\(name)'")
@@ -72,7 +73,7 @@ public class SceneBuilder {
         case "srgb", "dci-p3", "rec2020", "aces2065-1":
             state.graphicsState.colorSpaceName = normalized
         default:
-            print("Warning: Unknown ColorSpace '\(name)'")
+            diagnostics.log("Warning: Unknown ColorSpace '\(name)'")
         }
     }
 
@@ -88,7 +89,7 @@ public class SceneBuilder {
                     sppmSettings.seed = seed
                 }
             } else {
-                print("Warning: Invalid Option seed '\(value)'")
+                diagnostics.log("Warning: Invalid Option seed '\(value)'")
             }
         case "disablepixeljitter":
             disablePixelJitter = optionBool(value)
@@ -105,7 +106,7 @@ public class SceneBuilder {
             if lower == "camera" || lower == "cameraworld" || lower == "world" {
                 renderCoordinateSystem = lower
             } else {
-                print("Warning: Unknown Option rendercoordsys '\(value)'")
+                diagnostics.log("Warning: Unknown Option rendercoordsys '\(value)'")
             }
         case "displacementedgescale", "msereferenceimage", "msereferenceout", "pixelstats", "wavefront":
             break
@@ -118,7 +119,7 @@ public class SceneBuilder {
         let lower = value.lowercased()
         if lower == "true" || lower == "1" { return true }
         if lower == "false" || lower == "0" { return false }
-        print("Warning: Invalid boolean Option value '\(value)'; using false")
+        diagnostics.log("Warning: Invalid boolean Option value '\(value)'; using false")
         return false
     }
 
@@ -134,7 +135,7 @@ public class SceneBuilder {
         case "clamp":
             return .clamp
         default:
-            print("Warning: Unknown imagemap wrap mode '\(wrap)'; using repeat")
+            diagnostics.log("Warning: Unknown imagemap wrap mode '\(wrap)'; using repeat")
             return .repeatMode
         }
     }
@@ -159,7 +160,7 @@ public class SceneBuilder {
             let vdelta = (params["vdelta"] as? Float) ?? 0.0
             return PlanarMapping2D(textureFromRender: state.graphicsState.currentTransform.inverse(), vs: v1, vt: v2, ds: udelta, dt: vdelta)
         default:
-            print("Warning: Unknown 2D texture mapping '\(mapping)'; using uv")
+            diagnostics.log("Warning: Unknown 2D texture mapping '\(mapping)'; using uv")
             return UVMapping2D()
         }
     }
@@ -434,7 +435,7 @@ public class SceneBuilder {
             
             let medium = HomogeneousMedium(sigma_a: sigma_a, sigma_s: sigma_s, le: le, leScale: leScale, g: g)
             namedMedia[name] = medium
-            print("Registered Medium: '\(name)' of type '\(type)'")
+            diagnostics.log(.debug, "Registered Medium: '\(name)' of type '\(type)'")
         } else if type == "uniformgrid" {
             let sigma_a = (params["sigma_a"] as? Spectrumf) ?? Spectrumf(constant: 0.0011)
             let sigma_s = (params["sigma_s"] as? Spectrumf) ?? Spectrumf(constant: 0.255)
@@ -463,25 +464,25 @@ public class SceneBuilder {
                 if cubeRoot * cubeRoot * cubeRoot == density.count {
                     nx = cubeRoot; ny = cubeRoot; nz = cubeRoot
                 } else {
-                    print("Warning: uniformgrid '\(name)' density count \(density.count) is not a perfect cube, cannot infer dimensions")
+                    diagnostics.log("Warning: uniformgrid '\(name)' density count \(density.count) is not a perfect cube, cannot infer dimensions")
                     return
                 }
             }
 
             guard nx * ny * nz == density.count else {
-                print("Warning: uniformgrid '\(name)' density count \(density.count) != nx*ny*nz (\(nx)*\(ny)*\(nz)=\(nx*ny*nz))")
+                diagnostics.log("Warning: uniformgrid '\(name)' density count \(density.count) != nx*ny*nz (\(nx)*\(ny)*\(nz)=\(nx*ny*nz))")
                 return
             }
             if !leScaleGrid.isEmpty, leScaleGrid.count != density.count {
-                print("Warning: uniformgrid '\(name)' Lescale count \(leScaleGrid.count) != density count \(density.count)")
+                diagnostics.log("Warning: uniformgrid '\(name)' Lescale count \(leScaleGrid.count) != density count \(density.count)")
                 return
             }
             if !temperatureGrid.isEmpty, temperatureGrid.count != density.count {
-                print("Warning: uniformgrid '\(name)' temperature count \(temperatureGrid.count) != density count \(density.count)")
+                diagnostics.log("Warning: uniformgrid '\(name)' temperature count \(temperatureGrid.count) != density count \(density.count)")
                 return
             }
             if !temperatureGrid.isEmpty, params["Le"] != nil || params["le"] != nil {
-                print("Warning: uniformgrid '\(name)' cannot specify both Le and temperature")
+                diagnostics.log("Warning: uniformgrid '\(name)' cannot specify both Le and temperature")
                 return
             }
 
@@ -507,7 +508,7 @@ public class SceneBuilder {
                                     densityGrid: density, nx: nx, ny: ny, nz: nz,
                                     mediumToWorld: mediumToWorld, worldToMedium: worldToMedium, scale: scale)
             namedMedia[name] = medium
-            print("Registered Grid Medium: '\(name)' \(nx)x\(ny)x\(nz), scale=\(scale), maxDensity=\(medium.maxDensity)")
+            diagnostics.log(.debug, "Registered Grid Medium: '\(name)' \(nx)x\(ny)x\(nz), scale=\(scale), maxDensity=\(medium.maxDensity)")
         } else if type == "cloud" {
             let sigma_a = (params["sigma_a"] as? Spectrumf) ?? Spectrumf(constant: 1.0)
             let sigma_s = (params["sigma_s"] as? Spectrumf) ?? Spectrumf(constant: 1.0)
@@ -586,7 +587,7 @@ public class SceneBuilder {
                                     scale: 1.0,
                                     homogeneousMajorantDensity: 1.0)
             namedMedia[name] = medium
-            print("Registered Cloud Medium: '\(name)' \(nx)x\(ny)x\(nz), density=\(densityScale), wispiness=\(wispiness), frequency=\(frequency), homogeneousMajorant=true, maxDensity=\(medium.maxDensity)")
+            diagnostics.log(.debug, "Registered Cloud Medium: '\(name)' \(nx)x\(ny)x\(nz), density=\(densityScale), wispiness=\(wispiness), frequency=\(frequency), homogeneousMajorant=true, maxDensity=\(medium.maxDensity)")
         } else if type == "rgbgrid" {
             let sigmaAParam = params["sigma_a"] as? [Spectrumf]
             let sigmaSParam = params["sigma_s"] as? [Spectrumf]
@@ -605,29 +606,29 @@ public class SceneBuilder {
                 if cubeRoot * cubeRoot * cubeRoot == sampleCount {
                     nx = cubeRoot; ny = cubeRoot; nz = cubeRoot
                 } else {
-                    print("Warning: rgbgrid '\(name)' sample count \(sampleCount) is not a perfect cube, cannot infer dimensions")
+                    diagnostics.log("Warning: rgbgrid '\(name)' sample count \(sampleCount) is not a perfect cube, cannot infer dimensions")
                     return
                 }
             }
             guard nx * ny * nz == sampleCount else {
-                print("Warning: rgbgrid '\(name)' sample count \(sampleCount) != nx*ny*nz (\(nx)*\(ny)*\(nz)=\(nx*ny*nz))")
+                diagnostics.log("Warning: rgbgrid '\(name)' sample count \(sampleCount) != nx*ny*nz (\(nx)*\(ny)*\(nz)=\(nx*ny*nz))")
                 return
             }
             if let sigmaAParam, sigmaAParam.count != sampleCount {
-                print("Warning: rgbgrid '\(name)' sigma_a count mismatch")
+                diagnostics.log("Warning: rgbgrid '\(name)' sigma_a count mismatch")
                 return
             }
             if let sigmaSParam, sigmaSParam.count != sampleCount {
-                print("Warning: rgbgrid '\(name)' sigma_s count mismatch")
+                diagnostics.log("Warning: rgbgrid '\(name)' sigma_s count mismatch")
                 return
             }
             if let leParam {
                 guard sigmaAParam != nil else {
-                    print("Warning: rgbgrid '\(name)' requires sigma_a when Le is provided")
+                    diagnostics.log("Warning: rgbgrid '\(name)' requires sigma_a when Le is provided")
                     return
                 }
                 guard leParam.count == sampleCount else {
-                    print("Warning: rgbgrid '\(name)' Le count mismatch")
+                    diagnostics.log("Warning: rgbgrid '\(name)' Le count mismatch")
                     return
                 }
             }
@@ -648,7 +649,7 @@ public class SceneBuilder {
                                        worldToMedium: localToWorld.inverse().m.toSIMD4x4(),
                                        scale: (params["scale"] as? Float) ?? 1.0)
             namedMedia[name] = medium
-            print("Registered RGBGrid Medium: '\(name)' \(nx)x\(ny)x\(nz), scale=\(medium.scale), maxSigmaT=\(medium.maxSigmaT)")
+            diagnostics.log(.debug, "Registered RGBGrid Medium: '\(name)' \(nx)x\(ny)x\(nz), scale=\(medium.scale), maxSigmaT=\(medium.maxSigmaT)")
         } else if type == "nanovdb" {
             let sigma_a = (params["sigma_a"] as? Spectrumf) ?? Spectrumf(constant: 1.0)
             let sigma_s = (params["sigma_s"] as? Spectrumf) ?? Spectrumf(constant: 1.0)
@@ -670,7 +671,7 @@ public class SceneBuilder {
             }
 
             guard let result = NanoVDBReader.readAndDensify(url: fileURL, gridName: gridname) else {
-                print("Warning: Failed to read NanoVDB file '\(filename)'")
+                diagnostics.log("Warning: Failed to read NanoVDB file '\(filename)'")
                 return
             }
 
@@ -693,7 +694,7 @@ public class SceneBuilder {
                                     worldToMedium: worldToMedium.m.toSIMD4x4(),
                                     scale: scale)
             namedMedia[name] = medium
-            print("Registered NanoVDB Medium: '\(name)' grid='\(gridname)' \(result.nx)x\(result.ny)x\(result.nz), maxDensity=\(result.maxDensity)")
+            diagnostics.log(.debug, "Registered NanoVDB Medium: '\(name)' grid='\(gridname)' \(result.nx)x\(result.ny)x\(result.nz), maxDensity=\(result.maxDensity)")
         } else {
             warnUnimplemented("Medium type '\(type)'")
         }
@@ -702,7 +703,7 @@ public class SceneBuilder {
     public func makeMediumInterface(inside: String, outside: String) {
         state.graphicsState.currentInsideMedium = inside
         state.graphicsState.currentOutsideMedium = outside
-        print("Set MediumInterface: inside '\(inside)', outside '\(outside)'")
+        diagnostics.log(.debug, "Set MediumInterface: inside '\(inside)', outside '\(outside)'")
     }
     
     public func makeMaterial(type rawType: String, params: [String: Any]) -> Material {
@@ -718,7 +719,7 @@ public class SceneBuilder {
         default:
             type = requestedType
         }
-        print("makeMaterial called for type: '\(rawType)'")
+        diagnostics.log(.debug, "makeMaterial called for type: '\(rawType)'")
         var material: Material
         if type == "mirror" {
             let kr = getSpectrumTexture(name: "Kr", params: params, defaultVal: Spectrumf(constant: 1))
@@ -995,7 +996,7 @@ public class SceneBuilder {
                 if let brdfData = BSDFLoader.load(path: resolvedPath) {
                     material = MeasuredMaterial(filename: fn, brdfData: brdfData)
                 } else {
-                    print("  [Measured] WARNING: Failed to load '\(fn)', falling back to grey matte")
+                    diagnostics.log("  [Measured] WARNING: Failed to load '\(fn)', falling back to grey matte")
                     material = MatteMaterial(kd: ConstantTexture(value: Spectrumf(constant: 0.5)),
                                            sigma: ConstantTexture(value: 0.0))
                 }
@@ -1024,12 +1025,12 @@ public class SceneBuilder {
                 do {
                     material = try MeasuredMaterialResolver.shared.material(for: reference)
                 } catch {
-                    print("  [Measured] WARNING: Failed to resolve catalog material '\(catalog)/\(id)': \(error.localizedDescription), falling back to grey matte")
+                    diagnostics.log("  [Measured] WARNING: Failed to resolve catalog material '\(catalog)/\(id)': \(error.localizedDescription), falling back to grey matte")
                     material = MatteMaterial(kd: ConstantTexture(value: Spectrumf(constant: 0.5)),
                                            sigma: ConstantTexture(value: 0.0))
                 }
             } else {
-                print("  [Measured] WARNING: No filename or catalog id parameter, falling back to grey matte")
+                diagnostics.log("  [Measured] WARNING: No filename or catalog id parameter, falling back to grey matte")
                 material = MatteMaterial(kd: ConstantTexture(value: Spectrumf(constant: 0.5)),
                                        sigma: ConstantTexture(value: 0.0))
             }
@@ -1166,7 +1167,7 @@ public class SceneBuilder {
             if let spec = Spectrumf.loadSPDSpectrum(from: resolvedPath) {
                 return ConstantTexture(value: spec)
             }
-            print("[WARNING] getSpectrumTexture: '\(texName)' not found in namedSpectrumTextures, named spectra, or SPD files (param '\(name)') — falling back to default \(defaultVal)")
+            diagnostics.log("[WARNING] getSpectrumTexture: '\(texName)' not found in namedSpectrumTextures, named spectra, or SPD files (param '\(name)'); falling back to default \(defaultVal)")
         } else if let val = paramValue(name, params: params) as? Spectrumf {
             return ConstantTexture(value: val)
         } else if let val = paramValue(name, params: params) as? Float {
@@ -1384,7 +1385,7 @@ public class SceneBuilder {
         var shape: Shape?
         let currentTransform = state.graphicsState.currentTransform
         
-        if verboseParseLogging { print("Parsing shape: \(type)") }
+        if verboseParseLogging { diagnostics.log(.debug, "Parsing shape: \(type)") }
         
         switch type {
         case "sphere":
@@ -1468,10 +1469,10 @@ public class SceneBuilder {
                 phiMax: phiMax
             )
         case "bilinearmesh":
-            if verboseParseLogging { print("Parsing bilinearmesh") }
+            if verboseParseLogging { diagnostics.log(.debug, "Parsing bilinearmesh") }
             var indices = params["indices"] as? [Int]
             guard let points = params["P"] as? [Point3f] else {
-                print("Warning: Missing 'P' arrays in bilinear mesh")
+                diagnostics.log("Warning: Missing 'P' arrays in bilinear mesh")
                 return
             }
             
@@ -1480,7 +1481,7 @@ public class SceneBuilder {
                 if points.count == 4 {
                     indices = [0, 1, 2, 3]
                 } else {
-                    print("Error: Vertex indices 'indices' must be provided with bilinear patch mesh shape if points.count != 4.")
+                    diagnostics.log("Error: Vertex indices 'indices' must be provided with bilinear patch mesh shape if points.count != 4.")
                     return
                 }
             }
@@ -1488,7 +1489,7 @@ public class SceneBuilder {
             guard let validIndices = indices else { return }
             
             if validIndices.count % 4 != 0 {
-                print("Error: Bilinear mesh indices count must be a multiple of 4. Got \(validIndices.count)")
+                diagnostics.log("Error: Bilinear mesh indices count must be a multiple of 4. Got \(validIndices.count)")
                 return
             }
             
@@ -1572,11 +1573,11 @@ public class SceneBuilder {
             
             return
         case "curve":
-            if verboseParseLogging { print("Parsing curve") }
+            if verboseParseLogging { diagnostics.log(.debug, "Parsing curve") }
             let curveType = (params["type"] as? String) ?? "flat"
             let basis = (params["basis"] as? String) ?? "bezier"
             guard let P = params["P"] as? [Point3f] else {
-                print("Warning: Missing 'P' array in curve")
+                diagnostics.log("Warning: Missing 'P' array in curve")
                 return
             }
             
@@ -1601,14 +1602,14 @@ public class SceneBuilder {
                 width: widthArray
             )
         case "trianglemesh":
-            if verboseParseLogging { print("Parsing trianglemesh") }
+            if verboseParseLogging { diagnostics.log(.debug, "Parsing trianglemesh") }
             // 1. Extract raw arrays
             if let indices = params["indices"] as? [Int],
                let points = params["P"] as? [Point3f] {
                 
                 // 2. Validate data
                 if indices.count % 3 != 0 {
-                    print("Error: Triangle mesh indices count must be a multiple of 3. Got \(indices.count)")
+                    diagnostics.log("Error: Triangle mesh indices count must be a multiple of 3. Got \(indices.count)")
                     return
                 }
                 
@@ -1664,18 +1665,18 @@ public class SceneBuilder {
                 }
                 
                 if primitives.count % 100_000 == 0 {
-                    print("[Memory Tracker] SceneBuilder holds \(primitives.count) primitives so far...")
+                    diagnostics.log(.debug, "[Memory Tracker] SceneBuilder holds \(primitives.count) primitives so far...")
                 }
                 
                 // 4. Return early since we process an array of shapes rather than a single shape
                 return
             } else {
-                print("Warning: Missing 'indices' or 'P' arrays in triangle mesh")
+                diagnostics.log("Warning: Missing 'indices' or 'P' arrays in triangle mesh")
                 return
             }
         case "plymesh":
             guard let filename = params["filename"] as? String else {
-                print("Warning: Missing 'filename' for plymesh")
+                diagnostics.log("Warning: Missing 'filename' for plymesh")
                 return
             }
             
@@ -1689,12 +1690,12 @@ public class SceneBuilder {
             }
             
             guard let mesh = PLYParser.parse(url: url, reverseOrientation: state.graphicsState.reverseOrientation) else {
-                print("Warning: Failed to parse PLY mesh at \(url)")
+                diagnostics.log("Warning: Failed to parse PLY mesh at \(url)")
                 return
             }
             
             let material = currentMaterialForShape(params: params)
-            if verboseParseLogging { print("Binding PLYMesh to material: \(state.graphicsState.currentMaterial) -> \(String(describing: material)), alpha=\(material?.alphaTexture != nil)") }
+            if verboseParseLogging { diagnostics.log(.debug, "Binding PLYMesh to material: \(state.graphicsState.currentMaterial) -> \(String(describing: material)), alpha=\(material?.alphaTexture != nil)") }
 
             var areaEmission: Spectrumf? = nil
             var areaTwoSided = false
@@ -1734,7 +1735,7 @@ public class SceneBuilder {
             }
             
             if primitives.count % 100_000 == 0 {
-                print("[Memory Tracker] SceneBuilder holds \(primitives.count) primitives so far...")
+                diagnostics.log(.debug, "[Memory Tracker] SceneBuilder holds \(primitives.count) primitives so far...")
             }
             
             return
@@ -1742,7 +1743,7 @@ public class SceneBuilder {
             let nLevels = (params["levels"] as? Int) ?? (params["nlevels"] as? Int) ?? 3
             guard let loopIndices = params["indices"] as? [Int],
                   let loopPoints = params["P"] as? [Point3f] else {
-                print("Warning: Missing 'indices' or 'P' for loopsubdiv")
+                diagnostics.log("Warning: Missing 'indices' or 'P' for loopsubdiv")
                 return
             }
             let mesh = loopSubdivide(
@@ -1795,7 +1796,7 @@ public class SceneBuilder {
         case "nurbs":
             guard let mesh = buildNURBSMesh(params: params,
                                             reverseOrientation: state.graphicsState.reverseOrientation) else {
-                print("Warning: Failed to tessellate nurbs shape")
+                diagnostics.log("Warning: Failed to tessellate nurbs shape")
                 return
             }
 
@@ -1857,13 +1858,13 @@ public class SceneBuilder {
                                              blackbodyTemperature: emission.blackbodyTemperature,
                                              blackbodyScale: emission.blackbodyScale)
                 areaLight = light
-                if verboseParseLogging { print("DEBUG: Attached AreaLight to shape '\(type)' with normalized L=\(emission.L)") }
+                if verboseParseLogging { diagnostics.log(.debug, "DEBUG: Attached AreaLight to shape '\(type)' with normalized L=\(emission.L)") }
                 if activeInstanceName == nil {
                     lights.append(light)
                 }
             }
             
-            if verboseParseLogging { print("Finished Parsing shape: \(type)") }
+            if verboseParseLogging { diagnostics.log(.debug, "Finished Parsing shape: \(type)") }
             let primitive = GeometricPrimitive(shape: s, material: material, areaLight: areaLight, insideMedium: state.graphicsState.currentInsideMedium, outsideMedium: state.graphicsState.currentOutsideMedium)
             if let activeInstance = activeInstanceName {
                 instancedPrimitives[activeInstance, default: []].append(primitive)
@@ -2345,7 +2346,7 @@ public class SceneBuilder {
         let currentTransform = state.graphicsState.currentTransform
         let isBlackbodyI = params["__blackbody_I"] != nil
         let isBlackbodyL = params["__blackbody_L"] != nil
-        print("[Light] type=\(type), isBlackbodyI=\(isBlackbodyI), isBlackbodyL=\(isBlackbodyL), scale=\(params["scale"] ?? "nil")")
+        diagnostics.log(.debug, "[Light] type=\(type), isBlackbodyI=\(isBlackbodyI), isBlackbodyL=\(isBlackbodyL), scale=\(params["scale"] ?? "nil")")
 
         switch type {
         case "point":
@@ -2362,7 +2363,7 @@ public class SceneBuilder {
             }
             let from = (params["from"] as? Point3f) ?? Point3f(0, 0, 0)
             let pLight = currentTransform.apply(from)
-            print("  [Point] pos=\(pLight), I=\(I.toSIMD3())")
+            diagnostics.log(.debug, "  [Point] pos=\(pLight), I=\(I.toSIMD3())")
             lights.append(PointLight(pLight: pLight, i: I, blackbodyTemperature: blackbody.temperature, blackbodyScale: blackbody.scale))
         case "distant":
             var L = (params["L"] as? Spectrumf) ?? Spectrumf(constant: 1)
@@ -2399,7 +2400,7 @@ public class SceneBuilder {
             }
             if let fn = filename {
                 if params["L"] != nil && portalPts == nil {
-                    fatalError("Can't specify both emission \"L\" and \"filename\" with PBRT v4 ImageInfiniteLight.")
+                    diagnostics.log("Warning: PBRT v4 ImageInfiniteLight cannot use both emission \"L\" and \"filename\"; using the image map and scale.")
                 }
                 let light = ImageInfiniteLight(
                     lightToWorld: currentTransform,
@@ -2420,7 +2421,7 @@ public class SceneBuilder {
                     blackbody.scale *= illuminance / Float.pi
                 }
                 L = L * envScale
-                print("  [Infinite] L=\(L.toSIMD3())")
+                diagnostics.log(.debug, "  [Infinite] L=\(L.toSIMD3())")
                 let light = InfiniteAreaLight(lightToWorld: currentTransform, L: L, filename: nil, blackbodyTemperature: blackbody.temperature, blackbodyScale: blackbody.scale)
                 lights.append(light)
             }
@@ -2456,7 +2457,7 @@ public class SceneBuilder {
             let objToWorld = currentTransform * Transform(lightToWorld)
             
             let light = SpotLight(pObjToWorld: objToWorld, I: I, totalWidth: coneAngle, falloffStart: coneAngle - coneDelta, blackbodyTemperature: blackbody.temperature, blackbodyScale: blackbody.scale)
-            print("  [Spot] pos=\(light.pLight), I=\(I.toSIMD3()), cone=\(coneAngle), from=\(from), to=\(to)")
+            diagnostics.log(.debug, "  [Spot] pos=\(light.pLight), I=\(I.toSIMD3()), cone=\(coneAngle), from=\(from), to=\(to)")
             lights.append(light)
         case "goniometric":
             var I = (params["I"] as? Spectrumf) ?? Spectrumf(constant: 1)
@@ -2522,9 +2523,9 @@ public class SceneBuilder {
             let fullRes = simd_int2(Int32(fullResolution.x), Int32(fullResolution.y))
             if announce {
                 if lowerName == "bestcandidate" {
-                    print("Configured legacy BestCandidate sampler as HaltonSampler with \(pixelsamples) samples per pixel.")
+                    diagnostics.log(.debug, "Configured legacy BestCandidate sampler as HaltonSampler with \(pixelsamples) samples per pixel.")
                 } else {
-                    print("Configured HaltonSampler with \(pixelsamples) samples per pixel.")
+                    diagnostics.log(.debug, "Configured HaltonSampler with \(pixelsamples) samples per pixel.")
                 }
             }
             return HaltonSampler(samplesPerPixel: pixelsamples,
@@ -2536,7 +2537,7 @@ public class SceneBuilder {
                                                        samplerName: "SobolSampler")
             let seed = (params["seed"] as? Int) ?? globalSeed
             if announce {
-                print("Configured SobolSampler with \(pixelsamples) samples per pixel.")
+                diagnostics.log(.debug, "Configured SobolSampler with \(pixelsamples) samples per pixel.")
             }
             return SobolSampler(samplesPerPixel: pixelsamples,
                                 fullResolution: fullResolution,
@@ -2547,7 +2548,7 @@ public class SceneBuilder {
                                                        samplerName: "PaddedSobolSampler")
             let seed = (params["seed"] as? Int) ?? globalSeed
             if announce {
-                print("Configured PaddedSobolSampler with \(pixelsamples) samples per pixel.")
+                diagnostics.log(.debug, "Configured PaddedSobolSampler with \(pixelsamples) samples per pixel.")
             }
             return PaddedSobolSampler(samplesPerPixel: pixelsamples, randomization: randomization, seed: seed)
         } else if lowerName == "zsobol" {
@@ -2555,19 +2556,19 @@ public class SceneBuilder {
                                                        samplerName: "ZSobolSampler")
             let seed = (params["seed"] as? Int) ?? globalSeed
             if announce {
-                print("Configured ZSobolSampler with \(pixelsamples) samples per pixel.")
+                diagnostics.log(.debug, "Configured ZSobolSampler with \(pixelsamples) samples per pixel.")
             }
             return ZSobolSampler(samplesPerPixel: pixelsamples,
                                  fullResolution: fullResolution,
                                  randomization: randomization,
                                  seed: seed)
         } else if lowerName == "pmj02bn" {
-            validatePMJ02BNSamples(pixelsamples, announce: announce)
+            let sampleCount = validatedPMJ02BNSamples(pixelsamples, announce: announce)
             let seed = (params["seed"] as? Int) ?? globalSeed
             if announce {
-                print("Configured PMJ02BNSampler with \(pixelsamples) samples per pixel.")
+                diagnostics.log(.debug, "Configured PMJ02BNSampler with \(sampleCount) samples per pixel.")
             }
-            return PMJ02BNSampler(samplesPerPixel: pixelsamples, seed: seed)
+            return PMJ02BNSampler(samplesPerPixel: sampleCount, seed: seed)
         } else if lowerName == "stratified" {
             let defaultSide = max(1, Int((Float(pixelsamples).squareRoot()).rounded(.down)))
             let xSamples = (params["xsamples"] as? Int) ?? defaultSide
@@ -2575,13 +2576,13 @@ public class SceneBuilder {
             let jitter = (params["jitter"] as? Bool) ?? !disablePixelJitter
             let seed = (params["seed"] as? Int) ?? globalSeed
             if announce {
-                print("Configured StratifiedSampler with \(max(1, xSamples))x\(max(1, ySamples)) samples per pixel.")
+                diagnostics.log(.debug, "Configured StratifiedSampler with \(max(1, xSamples))x\(max(1, ySamples)) samples per pixel.")
             }
             return StratifiedSampler(xSamples: xSamples, ySamples: ySamples, jitter: jitter, seed: seed)
         } else if lowerName == "independent" {
             let seed = (params["seed"] as? Int) ?? globalSeed
             if announce {
-                print("Configured IndependentSampler with \(pixelsamples) samples per pixel.")
+                diagnostics.log(.debug, "Configured IndependentSampler with \(pixelsamples) samples per pixel.")
             }
             return IndependentSampler(samplesPerPixel: pixelsamples, seed: seed)
         } else {
@@ -2592,25 +2593,28 @@ public class SceneBuilder {
         }
     }
 
-    private func validatePMJ02BNSamples(_ pixelsamples: Int, announce: Bool) {
-        guard pixelsamples > 0 else { return }
+    private func validatedPMJ02BNSamples(_ pixelsamples: Int, announce: Bool) -> Int {
+        guard pixelsamples > 0 else { return 1 }
         var n = pixelsamples
         while n > 1 && n % 4 == 0 {
             n /= 4
         }
         if announce && n != 1 {
-            print("Warning: PMJ02BNSampler results are best with power-of-4 samples per pixel (1, 4, 16, 64, ...)")
+            diagnostics.log("Warning: PMJ02BNSampler results are best with power-of-4 samples per pixel (1, 4, 16, 64, ...)")
         }
         if pixelsamples > 65_536 {
-            fatalError("PMJ02BNSampler only supports up to 65536 samples per pixel")
+            diagnostics.log("Warning: PMJ02BNSampler only supports up to 65536 samples per pixel; clamping \(pixelsamples) to 65536.")
+            return 65_536
         }
+        return pixelsamples
     }
 
     private func makeHaltonRandomization(_ value: String?) -> SobolRandomization {
         guard let value else { return .permuteDigits }
         let lowerValue = value.lowercased()
         if lowerValue == "fastowen" {
-            fatalError("\"fastowen\" randomization not supported by Halton sampler.")
+            diagnostics.log("Warning: \"fastowen\" randomization is not supported by Halton sampler; using \"permutedigits\".")
+            return .permuteDigits
         }
         switch lowerValue {
         case "none":
@@ -2620,7 +2624,8 @@ public class SceneBuilder {
         case "owen":
             return .owen
         default:
-            fatalError("\(value): unknown randomization strategy given to HaltonSampler")
+            diagnostics.log("Warning: \(value): unknown randomization strategy given to HaltonSampler; using \"permutedigits\".")
+            return .permuteDigits
         }
     }
 
@@ -2636,7 +2641,8 @@ public class SceneBuilder {
         case "owen":
             return .owen
         default:
-            fatalError("\(value): unknown randomization strategy given to \(samplerName)")
+            diagnostics.log("Warning: \(value): unknown randomization strategy given to \(samplerName); using \"fastowen\".")
+            return .fastOwen
         }
     }
     
@@ -2652,30 +2658,30 @@ public class SceneBuilder {
                 filter = GaussianFilter(radius: simd_float2(xradius, yradius), alpha: alpha)
             }
             self.pixelFilter = filter
-            print("Configured GaussianFilter with radius [\(xradius), \(yradius)] and sigma \(filter.sigma)")
+            diagnostics.log(.debug, "Configured GaussianFilter with radius [\(xradius), \(yradius)] and sigma \(filter.sigma)")
         } else if name == "triangle" {
             let xradius = filterRadius(params, radiusName: "xradius", legacyWidthName: "xwidth", defaultValue: 2.0)
             let yradius = filterRadius(params, radiusName: "yradius", legacyWidthName: "ywidth", defaultValue: 2.0)
             self.pixelFilter = TriangleFilter(radius: simd_float2(xradius, yradius))
-            print("Configured TriangleFilter with radius [\(xradius), \(yradius)]")
+            diagnostics.log(.debug, "Configured TriangleFilter with radius [\(xradius), \(yradius)]")
         } else if name == "box" {
             let xr = filterRadius(params, radiusName: "xradius", legacyWidthName: "xwidth", defaultValue: 0.5)
             let yr = filterRadius(params, radiusName: "yradius", legacyWidthName: "ywidth", defaultValue: 0.5)
             self.pixelFilter = BoxFilter(radius: simd_float2(xr, yr))
-            print("Configured BoxFilter with radius [\(xr), \(yr)]")
+            diagnostics.log(.debug, "Configured BoxFilter with radius [\(xr), \(yr)]")
         } else if name == "mitchell" || name == "catmull-rom" {
             let xr = filterRadius(params, radiusName: "xradius", legacyWidthName: "xwidth", defaultValue: 2.0)
             let yr = filterRadius(params, radiusName: "yradius", legacyWidthName: "ywidth", defaultValue: 2.0)
             let B: Float = name == "catmull-rom" ? 0.0 : ((params["B"] as? Float) ?? (1.0/3.0))
             let C: Float = name == "catmull-rom" ? 0.5 : ((params["C"] as? Float) ?? (1.0/3.0))
             self.pixelFilter = MitchellFilter(radius: simd_float2(xr, yr), B: B, C: C)
-            print("Configured MitchellFilter (B=\(B), C=\(C)) with radius [\(xr), \(yr)]")
+            diagnostics.log(.debug, "Configured MitchellFilter (B=\(B), C=\(C)) with radius [\(xr), \(yr)]")
         } else if name == "sinc" || name == "lanczosSinc" {
             let xr = filterRadius(params, radiusName: "xradius", legacyWidthName: "xwidth", defaultValue: 4.0)
             let yr = filterRadius(params, radiusName: "yradius", legacyWidthName: "ywidth", defaultValue: 4.0)
             let tau = (params["tau"] as? Float) ?? 3.0
             self.pixelFilter = LanczosSincFilter(radius: simd_float2(xr, yr), tau: tau)
-            print("Configured LanczosSincFilter (tau=\(tau)) with radius [\(xr), \(yr)]")
+            diagnostics.log(.debug, "Configured LanczosSincFilter (tau=\(tau)) with radius [\(xr), \(yr)]")
         } else {
             warnUnimplemented("PixelFilter '\(name)'")
         }
@@ -2723,7 +2729,7 @@ public class SceneBuilder {
                 sppmSettings.seed = globalSeed
             }
             // SPPM uses its own depth default (typically 5), don't override
-            print("Configured SPPM Integrator: photonsPerIteration=\(sppmSettings.photonsPerIteration), radius=\(sppmSettings.initialRadius), alpha=\(sppmSettings.alpha), seed=\(sppmSettings.seed), maxDepth=\(self.maxDepth)")
+            diagnostics.log(.debug, "Configured SPPM Integrator: photonsPerIteration=\(sppmSettings.photonsPerIteration), radius=\(sppmSettings.initialRadius), alpha=\(sppmSettings.alpha), seed=\(sppmSettings.seed), maxDepth=\(self.maxDepth)")
         } else if name.lowercased() == "simplepath" {
             if let sampleLights = params["samplelights"] as? Bool {
                 simplePathSettings.sampleLights = sampleLights
@@ -2731,7 +2737,7 @@ public class SceneBuilder {
             if let sampleBSDF = params["samplebsdf"] as? Bool {
                 simplePathSettings.sampleBSDF = sampleBSDF
             }
-            print("Configured SimplePath Integrator: sampleLights=\(simplePathSettings.sampleLights), sampleBSDF=\(simplePathSettings.sampleBSDF), maxDepth=\(self.maxDepth)")
+            diagnostics.log(.debug, "Configured SimplePath Integrator: sampleLights=\(simplePathSettings.sampleLights), sampleBSDF=\(simplePathSettings.sampleBSDF), maxDepth=\(self.maxDepth)")
         } else if name.lowercased() == "ambientocclusion" || name.lowercased() == "ao" {
             if let cosSample = params["cossample"] as? Bool {
                 aoSettings.cosSample = cosSample
@@ -2739,14 +2745,16 @@ public class SceneBuilder {
             if let maxDistance = params["maxdistance"] as? Float {
                 aoSettings.maxDistance = maxDistance
             }
-            print("Configured Ambient Occlusion Integrator: cosSample=\(aoSettings.cosSample), maxDistance=\(aoSettings.maxDistance)")
+            diagnostics.log(.debug, "Configured Ambient Occlusion Integrator: cosSample=\(aoSettings.cosSample), maxDistance=\(aoSettings.maxDistance)")
         } else if name.lowercased() == "function" {
             if let functionName = params["function"] as? String {
                 let normalized = functionName.lowercased()
-                guard FunctionIntegratorSettings.supportedFunctionNames.contains(normalized) else {
-                    fatalError("\(functionName): function for FunctionIntegrator unknown")
+                if FunctionIntegratorSettings.supportedFunctionNames.contains(normalized) {
+                    functionSettings.functionName = normalized
+                } else {
+                    diagnostics.log("Warning: \(functionName): function for FunctionIntegrator unknown; using \"step\".")
+                    functionSettings.functionName = "step"
                 }
-                functionSettings.functionName = normalized
             }
             if let filename = params["filename"] as? String {
                 functionSettings.filename = filename
@@ -2757,9 +2765,9 @@ public class SceneBuilder {
             if let skipBad = params["skipbad"] as? Bool {
                 functionSettings.skipBad = skipBad
             }
-            print("Configured Function Integrator: function=\(functionSettings.functionName), filename=\(functionSettings.filename), imageFilename=\(functionSettings.imageFilename), skipBad=\(functionSettings.skipBad)")
+            diagnostics.log(.debug, "Configured Function Integrator: function=\(functionSettings.functionName), filename=\(functionSettings.filename), imageFilename=\(functionSettings.imageFilename), skipBad=\(functionSettings.skipBad)")
         }
-        print("Configured Integrator '\(name)' with max depth \(self.maxDepth).")
+        diagnostics.log(.debug, "Configured Integrator '\(name)' with max depth \(self.maxDepth).")
     }
 
     private func resolveDeferredNamedMaterials() {
@@ -2824,7 +2832,7 @@ public class SceneBuilder {
                 return nil
             }
             if warnedMissing.insert(deferred.name).inserted {
-                print("[WARNING] Named material '\(deferred.name)' was never defined; using fallback")
+                diagnostics.log("[WARNING] Named material '\(deferred.name)' was never defined; using fallback")
             }
             deferred.resolved = deferred.fallback
             return deferred
@@ -2849,7 +2857,7 @@ public class SceneBuilder {
         }
         let dedup = deduplicateMaterials(aggregate: aggregate, existingNamedMaterials: namedMaterials)
         if dedup.totalMaterialCount > dedup.uniqueMaterialCount {
-            print("Material dedup: \(dedup.totalMaterialCount) → \(dedup.uniqueMaterialCount) unique")
+            diagnostics.log(.debug, "Material dedup: \(dedup.totalMaterialCount) -> \(dedup.uniqueMaterialCount) unique")
         }
 
         let sceneSampler: Sampler

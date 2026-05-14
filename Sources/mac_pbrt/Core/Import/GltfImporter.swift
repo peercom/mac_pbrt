@@ -131,7 +131,7 @@ public final class GltfImporter {
 
     private func debug(_ message: String) {
         if debugLogging {
-            print("[glTF Import] \(message)")
+            DiagnosticsLogger().log(.debug, "[glTF Import] \(message)")
         }
     }
 

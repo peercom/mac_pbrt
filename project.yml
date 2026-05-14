@@ -2,6 +2,86 @@ name: mac_pbrt
 options:
   bundleIdPrefix: com.mac-pbrt
 targets:
+  RayLoom_Core:
+    type: framework
+    platform: macOS
+    deploymentTarget: "14.0"
+    sources:
+      - Sources/RayLoom_Core
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.rayloom.core
+      GENERATE_INFOPLIST_FILE: YES
+
+  RayLoom_DracoBridge:
+    type: framework
+    platform: macOS
+    deploymentTarget: "14.0"
+    sources:
+      - Sources/RayLoom_DracoBridge
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.rayloom.dracobridge
+      GENERATE_INFOPLIST_FILE: YES
+      HEADER_SEARCH_PATHS:
+        - $(PROJECT_DIR)/ThirdParty/draco-install/include
+      LIBRARY_SEARCH_PATHS:
+        - $(PROJECT_DIR)/ThirdParty/draco-install/lib
+      OTHER_LDFLAGS:
+        - -ldraco
+      CLANG_CXX_LANGUAGE_STANDARD: gnu++17
+      CLANG_CXX_LIBRARY: libc++
+
+  RayLoom_ArchitectKit:
+    type: framework
+    platform: macOS
+    deploymentTarget: "14.0"
+    sources:
+      - Sources/RayLoom_ArchitectKit
+    dependencies:
+      - target: RayLoom_Core
+      - target: RayLoom_DracoBridge
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.rayloom.architectkit
+      GENERATE_INFOPLIST_FILE: YES
+
+  RayLoom_Architect:
+    type: application
+    platform: macOS
+    deploymentTarget: "14.0"
+    sources:
+      - Sources/RayLoom_Architect
+    dependencies:
+      - target: RayLoom_Core
+      - target: RayLoom_ArchitectKit
+      - target: RayLoom_DracoBridge
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.rayloom.architect
+      INFOPLIST_KEY_CFBundleDisplayName: RayLoom Architect
+      INFOPLIST_KEY_CFBundleName: RayLoom Architect
+      INFOPLIST_KEY_CFBundleDocumentTypes: |
+        [
+          {
+            "CFBundleTypeName": "RayLoom Architect Project",
+            "CFBundleTypeRole": "Editor",
+            "LSHandlerRank": "Owner",
+            "LSItemContentTypes": ["com.rayloom.architect.project"]
+          }
+        ]
+      INFOPLIST_KEY_UTExportedTypeDeclarations: |
+        [
+          {
+            "UTTypeIdentifier": "com.rayloom.architect.project",
+            "UTTypeDescription": "RayLoom Architect Project",
+            "UTTypeConformsTo": ["public.package"],
+            "UTTypeTagSpecification": {
+              "public.filename-extension": ["rla"]
+            }
+          }
+        ]
+      GENERATE_INFOPLIST_FILE: YES
+      ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+      ENABLE_PREVIEWS: YES
+      CODE_SIGN_ENTITLEMENTS: mac_pbrt.entitlements
+
   mac_pbrt:
     type: application
     platform: macOS
@@ -9,6 +89,9 @@ targets:
     sources:
       - path: Sources/mac_pbrt
         excludes:
+          - "**/__pycache__/**"
+          - "**/*.pyc"
+          - "**/*.metal.test"
           - "**/*.metallib"
           - "**/*.air"
     settings:

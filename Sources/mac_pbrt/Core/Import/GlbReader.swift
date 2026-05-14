@@ -88,12 +88,11 @@ public enum GlbReader {
     }
 
     private static func readU32(_ data: Data, at offset: Int) throws -> UInt32 {
-        guard offset + 4 <= data.count else {
+        guard offset >= 0, offset <= data.count, 4 <= data.count - offset else {
             throw GlbReaderError.malformedChunk
         }
         return data.withUnsafeBytes { raw in
-            let base = raw.baseAddress!.advanced(by: offset)
-            return UInt32(littleEndian: base.assumingMemoryBound(to: UInt32.self).pointee)
+            UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: offset, as: UInt32.self))
         }
     }
 }

@@ -11,6 +11,7 @@ public final class MemoryTracker: @unchecked Sendable {
     private var stats: [String: TypeStats] = [:]
     private let lock = NSLock()
     private var timer: DispatchSourceTimer?
+    private let diagnostics = DiagnosticsLogger()
 
     private init() {}
 
@@ -24,7 +25,7 @@ public final class MemoryTracker: @unchecked Sendable {
         }
         t.resume()
         timer = t
-        print("[MemoryTracker] Started — dumping every \(Int(interval))s")
+        diagnostics.log(.debug, "[MemoryTracker] Started — dumping every \(Int(interval))s")
     }
 
     public func stop() {
@@ -61,7 +62,7 @@ public final class MemoryTracker: @unchecked Sendable {
         lock.unlock()
 
         guard !snapshot.isEmpty else {
-            print("[MemoryTracker] No allocations tracked.")
+            diagnostics.log(.debug, "[MemoryTracker] No allocations tracked.")
             return
         }
 
@@ -88,7 +89,7 @@ public final class MemoryTracker: @unchecked Sendable {
         lines.append("│ \(totalName) │ \(totalCountStr) │ \(totalMemStr) │")
         lines.append("└──────────────────────────────┴──────────────┴────────────────────┘")
 
-        print(lines.joined(separator: "\n"))
+        diagnostics.log(.debug, lines.joined(separator: "\n"))
     }
 
     public func reset() {

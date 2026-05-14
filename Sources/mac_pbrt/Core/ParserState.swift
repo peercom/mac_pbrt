@@ -74,7 +74,7 @@ public class GraphicsState {
         case "texture":
             textureAttributes.merge(params) { _, new in new }
         default:
-            print("Warning: Unknown Attribute target '\(target)'")
+            DiagnosticsLogger().log("Warning: Unknown Attribute target '\(target)'")
         }
     }
 
@@ -130,7 +130,7 @@ public class ParserState {
         if let popped = graphicsStateStack.popLast() {
             graphicsState = popped
         } else {
-            print("Warning: Unmatched AttributeEnd")
+            DiagnosticsLogger().log("Warning: Unmatched AttributeEnd")
         }
     }
     
@@ -145,7 +145,7 @@ public class ParserState {
             graphicsState.endTransform = popped.endTransform
             graphicsState.activeTransformBits = popped.activeTransformBits
         } else {
-            print("Warning: Unmatched TransformEnd")
+            DiagnosticsLogger().log("Warning: Unmatched TransformEnd")
         }
     }
     
@@ -163,7 +163,7 @@ public class ParserState {
             graphicsState.activeTransformBits = GraphicsState.ActiveTransformBits.all
             graphicsState.currentTransform = graphicsState.startTransform
         default:
-            print("Warning: Unknown ActiveTransform '\(name)'")
+            DiagnosticsLogger().log("Warning: Unknown ActiveTransform '\(name)'")
         }
     }
 
