@@ -1,0 +1,761 @@
+import Metal
+import MetalKit
+import Foundation
+import simd
+
+struct WavefrontEmissiveTriangleResources {
+    var triangles: [GPU_EmissiveTriangle]
+    var triangleEmitterSlots: [Int32]
+    var emitterTotalArea: [Float]
+    var emitterTotalPower: [simd_float3]
+    var emitterCentroidWeighted: [simd_float3]
+    var emitterAvgNormal: [simd_float3]
+    var emitterShapeType: [Float]
+    var emitterRangeStart: [Int32]
+    var emitterRangeEnd: [Int32]
+    var emitterBoundsMin: [simd_float3]
+    var emitterBoundsMax: [simd_float3]
+    var emitterCosThetaO: [Float]
+}
+
+extension WavefrontIntegrator {
+    func buildAndUploadEmissiveTriangles(
+        gatheredInstances: [PrimitiveInstanceEntry],
+        gpuMaterials: [GPU_Material],
+        allVertices: [Point3f],
+        allNormals: [Normal3f],
+        allIndices: [UInt32],
+        allUVs: [simd_float2]
+    ) -> WavefrontEmissiveTriangleResources {
+        var triangleEmitterSlots: [Int32] = []
+        var emitterTotalArea: [Float] = []
+        var emitterTotalPower: [simd_float3] = []
+        var emitterCentroidWeighted: [simd_float3] = []
+        var emitterAvgNormal: [simd_float3] = []
+        var emitterShapeType: [Float] = []
+        var emitterRangeStart: [Int32] = []
+        var emitterRangeEnd: [Int32] = []
+        var emitterBoundsMin: [simd_float3] = []
+        var emitterBoundsMax: [simd_float3] = []
+        var triangles: [GPU_EmissiveTriangle] = []
+        triangles.reserveCapacity(1024)
+        var primitiveToLightIndex = [Int32](repeating: -1, count: allIndices.count / 3)
+        var emitterSlotForInstance = [Int32](repeating: -1, count: gatheredInstances.count)
+
+        for (instIndex, inst) in gatheredInstances.enumerated() {
+            let matIdx = Int(inst.materialIndex)
+            if matIdx < 0 || matIdx >= gpuMaterials.count { continue }
+            let baseEmission = gpuMaterials[matIdx].emission
+            if length(baseEmission) <= 0 { continue }
+            // Type 8 (coatedConductor) reuses emission.xy for conductor roughness.
+            if gpuMaterials[matIdx].type == 8 { continue }
+
+            if (inst.vertexOffset & 0x8000_0000) != 0 { continue }
+            if inst.areaLightShapeType == 1 { continue }
+
+            let start = Int(inst.indexOffset)
+            let end = start + Int(inst.indexCount)
+            if end <= start { continue }
+
+            let vOffset = Int(inst.vertexOffset)
+            var triBase = start
+            while triBase + 2 < end {
+                let globalPrim = triBase / 3
+                let i0 = Int(allIndices[triBase + 0])
+                let i1 = Int(allIndices[triBase + 1])
+                let i2 = Int(allIndices[triBase + 2])
+
+                let p0 = inst.transform.apply(allVertices[vOffset + i0]).toSIMD3()
+                let p1 = inst.transform.apply(allVertices[vOffset + i1]).toSIMD3()
+                let p2 = inst.transform.apply(allVertices[vOffset + i2]).toSIMD3()
+
+                let e1 = p1 - p0
+                let e2 = p2 - p0
+                let faceCross = cross(e1, e2)
+                let area = 0.5 * length(faceCross)
+                if area > 1e-8 {
+                    var lightNormal = normalize(faceCross)
+                    if allNormals.indices.contains(vOffset + i0),
+                       allNormals.indices.contains(vOffset + i1),
+                       allNormals.indices.contains(vOffset + i2) {
+                        let n0 = allNormals[vOffset + i0]
+                        let n1 = allNormals[vOffset + i1]
+                        let n2 = allNormals[vOffset + i2]
+                        let nObj = Normal3f((n0.x + n1.x + n2.x) / 3.0,
+                                            (n0.y + n1.y + n2.y) / 3.0,
+                                            (n0.z + n1.z + n2.z) / 3.0)
+                        let nWorld = inst.transform.apply(nObj).normalized()
+                        let ns = nWorld.toVector().toSIMD3()
+                        if length(ns) > 1e-8 && dot(lightNormal, ns) < 0 {
+                            lightNormal = -lightNormal
+                        }
+                    } else if inst.transform.swapsHandedness {
+                        lightNormal = -lightNormal
+                    }
+
+                    var emission = baseEmission
+                    if let payload = inst.areaLightImage {
+                        let uv0 = allUVs.indices.contains(vOffset + i0) ? allUVs[vOffset + i0] : simd_float2.zero
+                        let uv1 = allUVs.indices.contains(vOffset + i1) ? allUVs[vOffset + i1] : simd_float2.zero
+                        let uv2 = allUVs.indices.contains(vOffset + i2) ? allUVs[vOffset + i2] : simd_float2.zero
+                        let uvC = (uv0 + uv1 + uv2) * (1.0 / 3.0)
+                        let s0 = payload.image.sample(uv: (uv0.x, uv0.y)).toSIMD3()
+                        let s1 = payload.image.sample(uv: (uv1.x, uv1.y)).toSIMD3()
+                        let s2 = payload.image.sample(uv: (uv2.x, uv2.y)).toSIMD3()
+                        let sc = payload.image.sample(uv: (uvC.x, uvC.y)).toSIMD3()
+                        emission = ((s0 + s1 + s2 + sc) * 0.25) * payload.imageScale.toSIMD3()
+                    }
+
+                    var slot = emitterSlotForInstance[instIndex]
+                    if slot < 0 {
+                        slot = Int32(emitterTotalArea.count)
+                        emitterSlotForInstance[instIndex] = slot
+                        emitterTotalArea.append(0)
+                        emitterTotalPower.append(simd_float3.zero)
+                        emitterCentroidWeighted.append(simd_float3.zero)
+                        emitterAvgNormal.append(simd_float3.zero)
+                        emitterShapeType.append(inst.areaLightShapeType)
+                        emitterRangeStart.append(-1)
+                        emitterRangeEnd.append(-1)
+                        emitterBoundsMin.append(simd_float3(Float.greatestFiniteMagnitude,
+                                                            Float.greatestFiniteMagnitude,
+                                                            Float.greatestFiniteMagnitude))
+                        emitterBoundsMax.append(simd_float3(-Float.greatestFiniteMagnitude,
+                                                            -Float.greatestFiniteMagnitude,
+                                                            -Float.greatestFiniteMagnitude))
+                    }
+
+                    let emissiveIndex = Int32(triangles.count)
+                    let twoSidedFlag: Float = inst.areaLightTwoSided ? 1.0 : 0.0
+                    triangles.append(GPU_EmissiveTriangle(p0: p0, p1: p1, p2: p2, normal: lightNormal, emission: emission, area: area, twoSidedFlag: twoSidedFlag, emitterSlot: Float(slot), outsideMediumIndex: inst.outsideMediumIndex, blackbodyTemperature: inst.areaLightBlackbodyTemperature, blackbodyScale: inst.areaLightBlackbodyScale))
+                    triangleEmitterSlots.append(slot)
+
+                    let slotIndex = Int(slot)
+                    if emitterRangeStart[slotIndex] < 0 {
+                        emitterRangeStart[slotIndex] = emissiveIndex
+                    }
+                    emitterRangeEnd[slotIndex] = emissiveIndex + 1
+                    emitterTotalArea[slotIndex] += area
+                    emitterTotalPower[slotIndex] += emission * area
+                    emitterCentroidWeighted[slotIndex] += ((p0 + p1 + p2) * (1.0 / 3.0)) * area
+                    emitterAvgNormal[slotIndex] += lightNormal * area
+                    emitterBoundsMin[slotIndex] = min(emitterBoundsMin[slotIndex], min(p0, min(p1, p2)))
+                    emitterBoundsMax[slotIndex] = max(emitterBoundsMax[slotIndex], max(p0, max(p1, p2)))
+                    if globalPrim >= 0 && globalPrim < primitiveToLightIndex.count {
+                        primitiveToLightIndex[globalPrim] = emissiveIndex
+                    }
+                }
+                triBase += 3
+            }
+        }
+
+        emissivePrimitiveCount = UInt32(primitiveToLightIndex.count)
+        var emitterCosThetaO = [Float](repeating: 1.0, count: emitterTotalArea.count)
+        for i in triangles.indices {
+            let slot = Int(triangles[i].emitterSlot)
+            if slot >= 0 {
+                let avgN = emitterAvgNormal[slot]
+                let lenAvg = length(avgN)
+                let avgNormal = lenAvg > 1e-8 ? avgN / lenAvg : simd_float3(0, 1, 0)
+
+                let e1 = triangles[i].p1 - triangles[i].p0
+                let e2 = triangles[i].p2 - triangles[i].p0
+                var n = cross(e1, e2)
+                let len = length(n)
+                if len > 1e-8 {
+                    n /= len
+                } else {
+                    n = simd_float3(0, 1, 0)
+                }
+
+                let cosDiff = dot(n, avgNormal)
+                if cosDiff < emitterCosThetaO[slot] {
+                    emitterCosThetaO[slot] = cosDiff
+                }
+            }
+        }
+
+        uploadEmissiveTriangleBuffers(triangles: triangles, primitiveToLightIndex: primitiveToLightIndex)
+
+        return WavefrontEmissiveTriangleResources(
+            triangles: triangles,
+            triangleEmitterSlots: triangleEmitterSlots,
+            emitterTotalArea: emitterTotalArea,
+            emitterTotalPower: emitterTotalPower,
+            emitterCentroidWeighted: emitterCentroidWeighted,
+            emitterAvgNormal: emitterAvgNormal,
+            emitterShapeType: emitterShapeType,
+            emitterRangeStart: emitterRangeStart,
+            emitterRangeEnd: emitterRangeEnd,
+            emitterBoundsMin: emitterBoundsMin,
+            emitterBoundsMax: emitterBoundsMax,
+            emitterCosThetaO: emitterCosThetaO
+        )
+    }
+
+    private func uploadEmissiveTriangleBuffers(triangles: [GPU_EmissiveTriangle], primitiveToLightIndex: [Int32]) {
+        if triangles.isEmpty {
+            let dummyTri = GPU_EmissiveTriangle(
+                p0: simd_float3.zero,
+                p1: simd_float3(1, 0, 0),
+                p2: simd_float3(0, 1, 0),
+                normal: simd_float3(0, 0, 1),
+                emission: simd_float3.zero,
+                area: 0
+            )
+            emissiveTriangleBuffer = context.device.makeBuffer(bytes: [dummyTri], length: MemoryLayout<GPU_EmissiveTriangle>.stride, options: .storageModeShared)
+            emissiveTriangleCount = 0
+            var dummyCDF: Float = 1.0
+            emissiveTriangleCDFBuffer = context.device.makeBuffer(bytes: &dummyCDF, length: MemoryLayout<Float>.stride, options: .storageModeShared)
+            var dummyMap: Int32 = -1
+            emissivePrimitiveToLightIndexBuffer = context.device.makeBuffer(bytes: &dummyMap, length: MemoryLayout<Int32>.stride, options: .storageModeShared)
+            emissiveTriangleToAreaLightIndexBuffer = context.device.makeBuffer(bytes: &dummyMap, length: MemoryLayout<Int32>.stride, options: .storageModeShared)
+            return
+        }
+
+        let emTriSize = triangles.count * MemoryLayout<GPU_EmissiveTriangle>.stride
+        emissiveTriangleBuffer = context.device.makeBuffer(bytes: triangles, length: emTriSize, options: .storageModeShared)
+        emissiveTriangleCount = UInt32(triangles.count)
+        MemoryTracker.shared.track("MTLBuffer.emissiveTris", bytes: emTriSize)
+
+        var cdf = [Float]()
+        cdf.reserveCapacity(triangles.count)
+        var cumulative: Float = 0
+        for tri in triangles {
+            let avgEmission = max(0, (tri.emission.x + tri.emission.y + tri.emission.z) / 3.0)
+            let sideFactor: Float = tri.twoSidedFlag > 0.5 ? 2.0 : 1.0
+            let power = sideFactor * max(0, tri.area) * avgEmission
+            cumulative += max(1e-8, power)
+            cdf.append(cumulative)
+        }
+        if cumulative > 0 {
+            let inv = 1.0 / cumulative
+            for i in cdf.indices {
+                cdf[i] *= inv
+            }
+        }
+        emissiveTriangleCDFBuffer = context.device.makeBuffer(bytes: cdf, length: cdf.count * MemoryLayout<Float>.stride, options: .storageModeShared)
+        emissivePrimitiveToLightIndexBuffer = context.device.makeBuffer(bytes: primitiveToLightIndex, length: primitiveToLightIndex.count * MemoryLayout<Int32>.stride, options: .storageModeShared)
+    }
+
+    func appendEmissiveAreaLights(to gpuLights: inout [GPU_Light], resources: WavefrontEmissiveTriangleResources) {
+        if emissiveTriangleCount > 0 && !resources.emitterTotalArea.isEmpty {
+            let baseIndex = Int32(gpuLights.count)
+            for slot in resources.emitterTotalArea.indices {
+                let totalArea = max(resources.emitterTotalArea[slot], 1e-6)
+                let avgEmission: simd_float3
+                let centroid: simd_float3
+                let avgNormal: simd_float3
+                if resources.emitterTotalArea[slot] > 1e-8 {
+                    avgEmission = resources.emitterTotalPower[slot] / resources.emitterTotalArea[slot]
+                    centroid = resources.emitterCentroidWeighted[slot] / resources.emitterTotalArea[slot]
+                    let nStr = resources.emitterAvgNormal[slot]
+                    let len = length(nStr)
+                    avgNormal = len > 1e-8 ? nStr / len : simd_float3(0, 1, 0)
+                } else {
+                    avgEmission = simd_float3(1, 1, 1)
+                    centroid = simd_float3.zero
+                    avgNormal = simd_float3(0, 1, 0)
+                }
+
+                let start = max(0, resources.emitterRangeStart[slot])
+                let end = max(start, resources.emitterRangeEnd[slot])
+                let boundsMin = resources.emitterBoundsMin[slot]
+                let boundsMax = resources.emitterBoundsMax[slot]
+                let validBounds = boundsMin.x.isFinite && boundsMin.y.isFinite && boundsMin.z.isFinite
+                    && boundsMax.x.isFinite && boundsMax.y.isFinite && boundsMax.z.isFinite
+                let boundsDiagClamp = validBounds
+                    ? max(0.0, length(boundsMax - boundsMin) * 0.5)
+                    : 0.0
+
+                gpuLights.append(
+                    GPU_Light(
+                        color: avgEmission,
+                        position: simd_float3(Float(start), Float(end), boundsDiagClamp),
+                        direction: centroid,
+                        type: 6,
+                        coneAngles: simd_float2(totalArea, resources.emitterShapeType[slot]),
+                        texIndex: Int32(slot),
+                        envMapSizeIntegral: avgNormal,
+                        phi: 0,
+                        cosTheta_o: resources.emitterCosThetaO[slot],
+                        cosTheta_e: 0.0,
+                        twoSided: (resources.triangles.first(where: { Int($0.emitterSlot) == slot })?.twoSidedFlag ?? 0.0) > 0.0
+                    )
+                )
+            }
+
+            if !resources.triangleEmitterSlots.isEmpty {
+                var triToAreaLight = [Int32](repeating: -1, count: resources.triangleEmitterSlots.count)
+                for i in resources.triangleEmitterSlots.indices {
+                    let slot = resources.triangleEmitterSlots[i]
+                    if slot >= 0 {
+                        triToAreaLight[i] = baseIndex + slot
+                    }
+                }
+                emissiveTriangleToAreaLightIndexBuffer = context.device.makeBuffer(bytes: triToAreaLight, length: triToAreaLight.count * MemoryLayout<Int32>.stride, options: .storageModeShared)
+            }
+        }
+
+        if emissiveTriangleCount > 0 && emissiveTriangleToAreaLightIndexBuffer == nil {
+            let fallback = [Int32](repeating: -1, count: resources.triangles.count)
+            emissiveTriangleToAreaLightIndexBuffer = context.device.makeBuffer(bytes: fallback, length: fallback.count * MemoryLayout<Int32>.stride, options: .storageModeShared)
+        }
+    }
+
+    func buildSceneLights(
+        scene: PBRTScene,
+        sceneRadius: Float,
+        textureLoader: MTKTextureLoader,
+        gatheredTextures: inout [MTLTexture]
+    ) -> [GPU_Light] {
+        scene.lights.compactMap { light -> GPU_Light? in
+            if let pt = light as? PointLight {
+                diagnostics.log(.debug, "[GPU_Light] Point: color=\(pt.i.toSIMD3()), pos=\(pt.pLight.toSIMD3())")
+                return GPU_Light(color: pt.i.toSIMD3(), position: pt.pLight.toSIMD3(), direction: simd_float3(0, 0, 0), type: 0,
+                                 portalV0: simd_float3(pt.blackbodyTemperature, pt.blackbodyScale, 0))
+            } else if let dist = light as? DistantLight {
+                return GPU_Light(color: dist.l.toSIMD3(), position: simd_float3(0, 0, 0), direction: dist.wLight.toSIMD3(), type: 1, coneAngles: simd_float2(sceneRadius, 0), phi: sceneRadius,
+                                 portalV0: simd_float3(dist.blackbodyTemperature, dist.blackbodyScale, 0))
+            } else if let envLight = light as? EnvironmentLight {
+                return buildEnvironmentLight(envLight, textureLoader: textureLoader)
+            } else if let spot = light as? SpotLight {
+                let angles = simd_float2(spot.cosTotalWidth, spot.cosFalloffStart)
+                let worldToLight = spot.pWorldToObj.m.toSIMD4x4()
+                return GPU_Light(color: spot.I.toSIMD3(), position: spot.pLight.toSIMD3(), direction: spot.wLight.toSIMD3(), type: 3, worldToLight: worldToLight, coneAngles: angles,
+                                 portalV0: simd_float3(spot.blackbodyTemperature, spot.blackbodyScale, 0))
+            } else if let gonio = light as? GoniometricLight {
+                let mapIndex = appendLightTextureIfPresent(path: gonio.texMapName, textureLoader: textureLoader, textures: &gatheredTextures, label: "Goniometric")
+                let worldToLight = gonio.pWorldToObj.m.toSIMD4x4()
+                return GPU_Light(color: gonio.I.toSIMD3(), position: gonio.pLight.toSIMD3(), direction: simd_float3(0, 0, 0), type: 4, worldToLight: worldToLight, texIndex: mapIndex)
+            } else if let proj = light as? ProjectionLight {
+                let mapIndex = appendLightTextureIfPresent(path: proj.texMapName, textureLoader: textureLoader, textures: &gatheredTextures, label: "Projection")
+                let boundsScale = simd_float2(tan(proj.fov * Float.pi / 180.0 * 0.5), 0)
+                return GPU_Light(color: proj.I.toSIMD3(), position: proj.pLight.toSIMD3(), direction: simd_float3(0, 0, 0), type: 5, worldToLight: proj.worldToLightMatrix(), coneAngles: boundsScale, texIndex: mapIndex)
+            } else if let area = light as? DiffuseAreaLight {
+                return buildAnalyticAreaLight(area)
+            }
+            return nil
+        }
+    }
+
+    private func buildEnvironmentLight(_ envLight: EnvironmentLight, textureLoader: MTKTextureLoader) -> GPU_Light {
+        if let imageLight = envLight as? ImageInfiniteLight {
+            uploadImageInfiniteTextureIfNeeded(imageLight, textureLoader: textureLoader)
+        } else if let infiniteLight = envLight as? InfiniteAreaLight {
+            uploadInfiniteAreaTextureIfPresent(infiniteLight, textureLoader: textureLoader)
+        }
+
+        var lightL = simd_float3(1, 1, 1)
+        var envMapData = simd_float3(0, 0, 0)
+        var portalV0 = simd_float3.zero
+        var portalV1 = simd_float3.zero
+        var portalV2 = simd_float3.zero
+        var portalV3 = simd_float3.zero
+        var portalNormal = simd_float3.zero
+        var portalArea: Float = 0
+        var hasPortal: Int32 = 0
+
+        if let imageLight = envLight as? ImageInfiniteLight {
+            lightL = imageLight.L.toSIMD3()
+            envMapData = uploadEnvironmentCDFs(imageLight)
+
+            if let verts = imageLight.portalVertices, verts.count == 4,
+               let normal = imageLight.portalNormal,
+               let area = imageLight.portalArea {
+                portalV0 = verts[0].toSIMD3()
+                portalV1 = verts[1].toSIMD3()
+                portalV2 = verts[2].toSIMD3()
+                portalV3 = verts[3].toSIMD3()
+                portalNormal = normal.toSIMD3()
+                portalArea = area
+                hasPortal = 1
+                diagnostics.log(.debug, "[DEBUG] Portal encoded: v0=\(portalV0), v1=\(portalV1), v2=\(portalV2), v3=\(portalV3), normal=\(portalNormal), area=\(portalArea)")
+            }
+        } else if let infiniteLight = envLight as? InfiniteAreaLight {
+            lightL = infiniteLight.L.toSIMD3()
+            portalV0 = simd_float3(infiniteLight.blackbodyTemperature, infiniteLight.blackbodyScale, 0)
+        }
+
+        let worldToLight = envLight.worldToLight.m.toSIMD4x4()
+        let rgbColorSpaceIndex: Int32 = (envLight as? ImageInfiniteLight)?.gpuRGBColorSpaceIndex ?? 0
+        diagnostics.log(.debug, "[DEBUG] Infinite light GPU_Light.color = \(lightL), envMapData = \(envMapData), hasEnvMap = \(environmentMap != nil)")
+        return GPU_Light(color: lightL, position: simd_float3(0, 0, 0), direction: simd_float3(0, 1, 0), type: 2, worldToLight: worldToLight, coneAngles: simd_float2(envLight.worldRadius, 0), texIndex: rgbColorSpaceIndex, envMapSizeIntegral: envMapData,
+                         phi: envLight.worldRadius,
+                         portalV0: portalV0, portalV1: portalV1, portalV2: portalV2, portalV3: portalV3,
+                         portalNormal: portalNormal, portalArea: portalArea, hasPortal: hasPortal,
+                         rgbColorSpaceIndex: rgbColorSpaceIndex)
+    }
+
+    private func uploadImageInfiniteTextureIfNeeded(_ imageLight: ImageInfiniteLight, textureLoader: MTKTextureLoader) {
+        if environmentMap != nil {
+            diagnostics.log(.debug, "[WavefrontIntegrator] Reusing cached HDR Environment Map texture.")
+            return
+        }
+
+        let resolution = imageLight.resolution
+        let pixelCount = Int(resolution.x) * Int(resolution.y)
+        let texDesc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: Int(resolution.x), height: Int(resolution.y), mipmapped: false)
+        texDesc.usage = [.shaderRead]
+        texDesc.storageMode = .managed
+
+        if imageLight.imagePixels.count < pixelCount {
+            do {
+                let url = URL(fileURLWithPath: imageLight.filename)
+                let options: [MTKTextureLoader.Option: Any] = [
+                    .generateMipmaps: false,
+                    .origin: MTKTextureLoader.Origin.topLeft
+                ]
+                environmentMap = try textureLoader.newTexture(URL: url, options: options)
+                diagnostics.log(.debug, "[WavefrontIntegrator] Reloaded HDR Environment Map from file: \(imageLight.filename)")
+            } catch {
+                diagnostics.log("Warning: \(imageLight.filename): unable to reload PBRT v4 image infinite light texture: \(error); using a white fallback texture.")
+                uploadWhiteEnvironmentFallback(descriptor: texDesc, resolution: resolution, pixelCount: pixelCount)
+            }
+            return
+        }
+
+        guard let texture = context.device.makeTexture(descriptor: texDesc) else {
+            diagnostics.log("[WavefrontIntegrator] Warning: Failed to allocate environment map texture; infinite light will use shader fallback.")
+            return
+        }
+
+        var maxLum: Float = 0.0
+        var float16Data = [UInt16](repeating: 0, count: pixelCount * 4)
+        for y in 0..<Int(resolution.y) {
+            for x in 0..<Int(resolution.x) {
+                let srcIndex = y * Int(resolution.x) + x
+                let p = imageLight.imagePixels[srcIndex]
+                let lum = max(p.x, max(p.y, p.z))
+                if lum > maxLum {
+                    maxLum = lum
+                }
+                float16Data[srcIndex * 4 + 0] = floatToFloat16(p.x)
+                float16Data[srcIndex * 4 + 1] = floatToFloat16(p.y)
+                float16Data[srcIndex * 4 + 2] = floatToFloat16(p.z)
+                float16Data[srcIndex * 4 + 3] = floatToFloat16(p.w)
+            }
+        }
+
+        let bytesPerRow = Int(resolution.x) * 4 * MemoryLayout<UInt16>.stride
+        float16Data.withUnsafeBytes { rawBuffer in
+            guard let baseAddress = rawBuffer.baseAddress else { return }
+            texture.replace(region: MTLRegionMake2D(0, 0, Int(resolution.x), Int(resolution.y)), mipmapLevel: 0, withBytes: baseAddress, bytesPerRow: bytesPerRow)
+        }
+
+        environmentMap = texture
+        let sizeMB = Double(pixelCount * 8) / (1024 * 1024)
+        diagnostics.log(.debug, "[WavefrontIntegrator] Loaded HDR Environment Map from CPU cache as rgba16Float. Size: \(resolution.x)x\(resolution.y), Max Lum: \(maxLum), \(String(format: "%.1f", sizeMB)) MB")
+
+        let pixelsMB = Double(imageLight.imagePixels.count * MemoryLayout<simd_float4>.stride) / (1024 * 1024)
+        imageLight.imagePixels = []
+        diagnostics.log(.debug, "[Memory] Freed CPU env map pixels (\(String(format: "%.1f", pixelsMB)) MB)")
+    }
+
+    private func uploadWhiteEnvironmentFallback(descriptor: MTLTextureDescriptor, resolution: simd_int2, pixelCount: Int) {
+        guard let fallbackTex = context.device.makeTexture(descriptor: descriptor) else {
+            diagnostics.log("[WavefrontIntegrator] Warning: Failed to allocate white environment fallback texture.")
+            return
+        }
+
+        let white = floatToFloat16(1.0)
+        var float16Data = [UInt16](repeating: white, count: pixelCount * 4)
+        for alphaIndex in stride(from: 3, to: float16Data.count, by: 4) {
+            float16Data[alphaIndex] = white
+        }
+        let bytesPerRow = Int(resolution.x) * 4 * MemoryLayout<UInt16>.stride
+        float16Data.withUnsafeBytes { rawBuffer in
+            guard let baseAddress = rawBuffer.baseAddress else { return }
+            fallbackTex.replace(region: MTLRegionMake2D(0, 0, Int(resolution.x), Int(resolution.y)), mipmapLevel: 0, withBytes: baseAddress, bytesPerRow: bytesPerRow)
+        }
+        environmentMap = fallbackTex
+    }
+
+    private func uploadInfiniteAreaTextureIfPresent(_ light: InfiniteAreaLight, textureLoader: MTKTextureLoader) {
+        let file = light.filename ?? ""
+        if file.isEmpty {
+            return
+        }
+
+        do {
+            let url = URL(fileURLWithPath: file)
+            let options: [MTKTextureLoader.Option: Any] = [
+                .generateMipmaps: false,
+                .origin: MTKTextureLoader.Origin.topLeft
+            ]
+            environmentMap = try textureLoader.newTexture(URL: url, options: options)
+            diagnostics.log(.debug, "[WavefrontIntegrator] Loaded EXR Environment Map fallback: \(file)")
+        } catch {
+            diagnostics.log("[WavefrontIntegrator] Warning: Failed to load EXR Environment Map \(file): \(error)")
+        }
+    }
+
+    private func uploadEnvironmentCDFs(_ imageLight: ImageInfiniteLight) -> simd_float3 {
+        let dist = imageLight.gpuDistribution
+        let marginalBytes = dist.pMarginal.cdf.count * MemoryLayout<Float>.stride
+        envMapMarginalCDF = context.device.makeBuffer(bytes: dist.pMarginal.cdf, length: marginalBytes, options: .storageModeManaged)
+
+        let condBytes = dist.flatConditionalCDF.count * MemoryLayout<Float>.stride
+        envMapConditionalCDF = context.device.makeBuffer(bytes: dist.flatConditionalCDF, length: condBytes, options: .storageModeManaged)
+
+        let compDist = imageLight.gpuCompensatedDistribution
+        let compMarginalBytes = compDist.pMarginal.cdf.count * MemoryLayout<Float>.stride
+        envMapCompensatedMarginalCDF = context.device.makeBuffer(bytes: compDist.pMarginal.cdf, length: compMarginalBytes, options: .storageModeManaged)
+
+        let compCondBytes = compDist.flatConditionalCDF.count * MemoryLayout<Float>.stride
+        envMapCompensatedConditionalCDF = context.device.makeBuffer(bytes: compDist.flatConditionalCDF, length: compCondBytes, options: .storageModeManaged)
+        MemoryTracker.shared.track("MTLBuffer.envMapCDF", bytes: marginalBytes + condBytes + compMarginalBytes + compCondBytes)
+
+        return simd_float3(Float(dist.pConditionalV[0].count), Float(dist.pMarginal.count), dist.integral)
+    }
+
+    private func appendLightTextureIfPresent(
+        path: String,
+        textureLoader: MTKTextureLoader,
+        textures: inout [MTLTexture],
+        label: String
+    ) -> Int32 {
+        if path.isEmpty {
+            return -1
+        }
+
+        do {
+            let url = URL(fileURLWithPath: path)
+            let options: [MTKTextureLoader.Option: Any] = [
+                .generateMipmaps: true,
+                .origin: MTKTextureLoader.Origin.bottomLeft
+            ]
+            let texture = try textureLoader.newTexture(URL: url, options: options)
+            let mapIndex = Int32(textures.count)
+            textures.append(texture)
+            diagnostics.log(.debug, "[WavefrontIntegrator] Loaded \(label) Map: \(path)")
+            return mapIndex
+        } catch {
+            diagnostics.log("[WavefrontIntegrator] Warning: Failed to load \(label) Map \(path): \(error)")
+            return -1
+        }
+    }
+
+    private func buildAnalyticAreaLight(_ area: DiffuseAreaLight) -> GPU_Light? {
+        // Mesh area lights are represented by emissive triangles. Analytic
+        // area lights, notably sphere lights, still need a separate GPU_Light.
+        if emissiveTriangleCount > 0 && !(area.shape is Sphere) {
+            return nil
+        }
+
+        let bounds = area.shape.bounds()
+        let center = simd_float3(
+            (bounds.pMin.x + bounds.pMax.x) * 0.5,
+            (bounds.pMin.y + bounds.pMax.y) * 0.5,
+            (bounds.pMin.z + bounds.pMax.z) * 0.5
+        )
+        let (sampleIt, _) = area.shape.sample(u: (0.5, 0.5))
+        let normal = sampleIt.n.toVector().toSIMD3()
+        let areaValue = max(0.0, area.shape.area())
+        let fallbackShapeType: Float = (area.shape is Sphere) ? 1.0 : 0.0
+
+        return GPU_Light(
+            color: area.Lemit.toSIMD3(),
+            position: center,
+            direction: normal,
+            type: 6,
+            coneAngles: simd_float2(areaValue, fallbackShapeType),
+            texIndex: -1,
+            envMapSizeIntegral: .zero,
+            phi: 0,
+            cosTheta_o: 0,
+            cosTheta_e: 0,
+            twoSided: area.twoSided,
+            portalV0: simd_float3(area.blackbodyTemperature, area.blackbodyScale, 0)
+        )
+    }
+
+    func uploadLightBuffers(
+        gpuLights: inout [GPU_Light],
+        sceneRadius: Float,
+        gpuEmissiveTriangles: [GPU_EmissiveTriangle]
+    ) {
+        if gpuLights.isEmpty {
+            // Create dummy buffers to satisfy Metal function signatures.
+            var dummyLight = GPU_Light(color: .zero, position: .zero, direction: .zero, type: 0)
+            lightBuffer = context.device.makeBuffer(bytes: &dummyLight, length: MemoryLayout<GPU_Light>.stride, options: .storageModeShared)
+            var unit: Float = 1.0
+            lightPMFBuffer = context.device.makeBuffer(bytes: &unit, length: MemoryLayout<Float>.stride, options: .storageModeShared)
+            lightCDFBuffer = context.device.makeBuffer(bytes: &unit, length: MemoryLayout<Float>.stride, options: .storageModeShared)
+            gpuLightCount = 0
+            return
+        }
+
+        var weights = [Float](repeating: 1.0, count: gpuLights.count)
+        let pi = Float.pi
+        let radius2 = sceneRadius * sceneRadius
+
+        @inline(__always) func averageComponent(_ c: simd_float3) -> Float {
+            max(1e-6, (c.x + c.y + c.z) / 3.0)
+        }
+
+        @inline(__always) func maxComponent(_ c: simd_float3) -> Float {
+            max(1e-6, max(c.x, max(c.y, c.z)))
+        }
+
+        for i in gpuLights.indices {
+            var light = gpuLights[i]
+            let avg = averageComponent(light.color)
+            var power = avg
+
+            switch light.type {
+            case 0: // PointLight::Phi ~ 4*pi*I
+                power = (4.0 * pi) * avg
+                // PBRT PointLight::Bounds uses an arbitrary axis with a
+                // full-sphere direction cone and pi/2 emission cutoff.
+                light.cosTheta_o = -1.0
+                light.cosTheta_e = 0.0
+            case 1: // DistantLight::Phi ~ pi*R^2*L
+                power = pi * radius2 * avg
+                light.cosTheta_o = 1.0
+                light.cosTheta_e = -1.0
+            case 2: // InfiniteLight::Phi ~ 4*pi*pi*R^2*L with map integral scale when available
+                let envIntegral = max(1e-6, light.envMapSizeIntegral.z)
+                power = 4.0 * pi * pi * radius2 * avg * envIntegral
+                light.cosTheta_o = 1.0
+                light.cosTheta_e = -1.0
+            case 3: // SpotLight::Phi from cone falloff integral
+                let cosTotalWidth = light.coneAngles.x
+                let cosFalloffStart = light.coneAngles.y
+                // PBRT-v4 SpotLight::Bounds uses a conservative point-light
+                // power bound and a DirectionCone based on the falloff-start
+                // cone, not the full cone-integrated Phi used by Phi().
+                power = (4.0 * pi) * maxComponent(light.color)
+                light.cosTheta_o = cosFalloffStart
+                let totalAngle = acos(max(-1.0, min(1.0, cosTotalWidth)))
+                let falloffAngle = acos(max(-1.0, min(1.0, cosFalloffStart)))
+                var cosThetaE = cos(totalAngle - falloffAngle)
+                if cosThetaE == 1.0 && cosTotalWidth != cosFalloffStart {
+                    cosThetaE = 0.999
+                }
+                light.cosTheta_e = cosThetaE
+            case 4: // Goniometric light (point-like base)
+                power = (4.0 * pi) * avg
+                light.cosTheta_o = -1.0
+                light.cosTheta_e = 0.0
+            case 5: // Projection light (cone-like approximation)
+                let t = max(0.0, light.coneAngles.x)
+                let cosTheta = 1.0 / sqrt(max(1e-6, 1.0 + 2.0 * t * t))
+                let solidAngleApprox = max(1e-4, 2.0 * pi * (1.0 - cosTheta))
+                power = solidAngleApprox * avg
+                light.cosTheta_o = cosTheta
+                light.cosTheta_e = cosTheta
+            case 6: // DiffuseAreaLight::Phi ~ pi * (twoSided ? 2 : 1) * area * Le
+                let area = max(1e-6, light.coneAngles.x)
+                let sideFactor: Float = light.twoSided ? 2.0 : 1.0
+                power = sideFactor * pi * area * avg
+                light.cosTheta_o = 0.0
+                light.cosTheta_e = 0.0
+            default:
+                power = avg
+                light.cosTheta_o = 1.0
+                light.cosTheta_e = -1.0
+            }
+
+            light.phi = power
+            weights[i] = max(1e-6, power)
+            gpuLights[i] = light
+        }
+
+        let lightBufSize = gpuLights.count * MemoryLayout<GPU_Light>.stride
+        lightBuffer = context.device.makeBuffer(bytes: gpuLights, length: lightBufSize, options: .storageModeShared)
+        MemoryTracker.shared.track("MTLBuffer.lights", bytes: lightBufSize)
+
+        let rawLightPower = weights
+        let sumW: Float = weights.reduce(0, +)
+        if sumW <= 0 {
+            weights = [Float](repeating: 1.0 / Float(weights.count), count: weights.count)
+        } else {
+            for i in weights.indices {
+                weights[i] /= sumW
+            }
+        }
+
+        var cdf = [Float](repeating: 0, count: weights.count)
+        var accum: Float = 0
+        for i in weights.indices {
+            accum += weights[i]
+            cdf[i] = accum
+        }
+        if !cdf.isEmpty {
+            cdf[cdf.count - 1] = 1.0
+        }
+
+        lightPMFBuffer = context.device.makeBuffer(bytes: weights, length: weights.count * MemoryLayout<Float>.stride, options: .storageModeShared)
+        lightCDFBuffer = context.device.makeBuffer(bytes: cdf, length: cdf.count * MemoryLayout<Float>.stride, options: .storageModeShared)
+        gpuLightCount = UInt32(gpuLights.count)
+
+        uploadLightBVH(gpuLights: gpuLights, rawLightPower: rawLightPower, sceneRadius: sceneRadius, gpuEmissiveTriangles: gpuEmissiveTriangles)
+    }
+
+    private func uploadLightBVH(
+        gpuLights: [GPU_Light],
+        rawLightPower: [Float],
+        sceneRadius: Float,
+        gpuEmissiveTriangles: [GPU_EmissiveTriangle]
+    ) {
+        var primitives = [LightPrimitive]()
+        for (idx, light) in gpuLights.enumerated() {
+            let minB: simd_float3
+            let maxB: simd_float3
+            let position = light.position
+
+            if light.type == 6 {
+                let radius = max(0.01, sqrt(light.coneAngles.x / .pi))
+                minB = position - simd_float3(radius, radius, radius)
+                maxB = position + simd_float3(radius, radius, radius)
+            } else if light.type == 2 {
+                minB = simd_float3(-sceneRadius, -sceneRadius, -sceneRadius)
+                maxB = simd_float3(sceneRadius, sceneRadius, sceneRadius)
+            } else {
+                minB = position
+                maxB = position
+            }
+
+            let bounds = LightBounds(min: minB, max: maxB)
+            let coneAxis = light.type == 1 ? -light.direction : (light.type == 6 ? light.envMapSizeIntegral : light.direction)
+            let cone = DirectionCone(
+                axis: normalize(coneAxis),
+                cosTheta: light.cosTheta_o,
+                cosThetaW: light.cosTheta_e
+            )
+
+            primitives.append(LightPrimitive(index: idx, bounds: bounds, cone: cone, flux: rawLightPower[idx], centroid: position))
+        }
+
+        for (idx, tri) in gpuEmissiveTriangles.enumerated() {
+            let globalIdx = gpuLights.count + idx
+            let p0 = tri.p0
+            let p1 = tri.p1
+            let p2 = tri.p2
+            let minB = min(min(p0, p1), p2)
+            let maxB = max(max(p0, p1), p2)
+            let centroid = (p0 + p1 + p2) / 3.0
+            let n = normalize(simd_cross(p1 - p0, p2 - p0))
+            let bounds = LightBounds(min: minB, max: maxB)
+            let cone = DirectionCone(axis: n, cosTheta: 0.0, cosThetaW: 0.0)
+            let avgEmission = max(0, (tri.emission.x + tri.emission.y + tri.emission.z) / 3.0)
+            let flux = max(0, tri.area) * Float.pi * avgEmission
+
+            primitives.append(LightPrimitive(index: globalIdx, bounds: bounds, cone: cone, flux: flux, centroid: centroid))
+        }
+
+        let bvh = LightBVH(primitives: primitives)
+        let (flatNodes, lightToNodeMap) = bvh.flatten(lightCount: gpuLights.count + gpuEmissiveTriangles.count)
+        if flatNodes.isEmpty {
+            return
+        }
+
+        let bvhNodeSize = flatNodes.count * MemoryLayout<GPU_LightBVHNode>.stride
+        let bvhMapSize = lightToNodeMap.count * MemoryLayout<UInt32>.stride
+        lightBVHNodeBuffer = context.device.makeBuffer(bytes: flatNodes, length: bvhNodeSize, options: .storageModeShared)
+        lightToBVHIndexBuffer = context.device.makeBuffer(bytes: lightToNodeMap, length: bvhMapSize, options: .storageModeShared)
+        MemoryTracker.shared.track("MTLBuffer.lightBVH", bytes: bvhNodeSize + bvhMapSize)
+        diagnostics.log(.debug, "[WavefrontIntegrator] Built Stochastic LightBVH with \(flatNodes.count) nodes tracking \(primitives.count) total emitters.")
+    }
+}

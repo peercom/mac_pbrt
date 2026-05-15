@@ -1,4 +1,8 @@
 import sys
+from pathlib import Path
+
+repo_root = Path(__file__).resolve().parents[2]
+kernel_path = repo_root / 'Sources/mac_pbrt/Shaders/Kernels.metal'
 
 def find_matching_brace(s, start):
     count = 0
@@ -32,7 +36,7 @@ def extract_body(file_path):
     return content, start_idx, end_idx, content[start_idx:end_idx+1], content[:start_idx], content[end_idx+1:]
 
 
-res = extract_body('/Users/holgervonameln/Projects/mac_pbrt/Sources/mac_pbrt/Shaders/Kernels.metal')
+res = extract_body(kernel_path)
 if not res:
     print("Could not find start")
     sys.exit(1)
@@ -117,7 +121,7 @@ new_kernels += make_func("shade_surface_matte", branches[matte_opt])
 
 new_content = pre_content + new_kernels + post_content
 
-with open('/Users/holgervonameln/Projects/mac_pbrt/Sources/mac_pbrt/Shaders/Kernels.metal', 'w') as f:
+with kernel_path.open('w') as f:
     f.write(new_content)
 
 print("Split completed successfully.")

@@ -562,7 +562,7 @@ public class LoomWriter {
         for (_, prims) in builder.instancedPrimitives { for p in prims { collectPrimitiveTextures(p) } }
     }
 
-    private func collectImageBlob<T>(_ tex: Texture<T>) {
+    private func collectImageBlob<T: MIPMapSample>(_ tex: Texture<T>) {
         if let img = tex as? ImageTexture<Spectrumf> {
             let key = BlobKey(filename: img.filename)
             if blobIndex[key] == nil {

@@ -513,7 +513,7 @@ extension WavefrontIntegrator {
 
         // Create the measured pipeline now that we know we need it
         if shadeSurfaceMeasuredPipeline == nil {
-            shadeSurfaceMeasuredPipeline = try? context.makeComputePipelineState(functionName: "shade_surface_measured")
+            shadeSurfaceMeasuredPipeline = try? context.makeComputePipelineState(functionName: WavefrontKernelNames.shadeSurfaceMeasured)
             if shadeSurfaceMeasuredPipeline == nil {
                 diagnostics.log("[Measured] WARNING: Failed to create shade_surface_measured pipeline")
             }

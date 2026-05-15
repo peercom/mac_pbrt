@@ -7,6 +7,7 @@ struct StatusBar: View {
     let totalSamples: Int
     let renderStartTime: Date?
     let resolution: (x: Int, y: Int)
+    let warnings: [String]
     let memoryBytes: UInt64
 
     var body: some View {
@@ -50,6 +51,11 @@ struct StatusBar: View {
 
             Spacer()
 
+            if !warnings.isEmpty {
+                warningItem(count: warnings.count)
+                    .padding(.trailing, 8)
+            }
+
             // Memory
             if memoryBytes > 0 {
                 statusItem("Memory", formatMemory(memoryBytes))
@@ -70,6 +76,15 @@ struct StatusBar: View {
                 .foregroundStyle(RayLoomColors.textPrimary)
         }
         .padding(.horizontal, 8)
+    }
+
+    private func warningItem(count: Int) -> some View {
+        Label("\(count)", systemImage: "exclamationmark.triangle.fill")
+            .labelStyle(.titleAndIcon)
+            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+            .foregroundStyle(RayLoomColors.accentOrange)
+            .help(warnings.joined(separator: "\n"))
+            .accessibilityLabel("\(count) render warning\(count == 1 ? "" : "s")")
     }
 
     private var statusDivider: some View {

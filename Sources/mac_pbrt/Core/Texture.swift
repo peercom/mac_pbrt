@@ -85,14 +85,15 @@ public class PlanarMapping2D: TextureMapping2D {
     }
 }
 
-open class Texture<T> {
+open class Texture<T: MIPMapSample> {
     public init() {}
     open func evaluate(si: SurfaceInteraction) -> T {
-        fatalError("Must override evaluate(si:)")
+        DiagnosticsLogger().log(.debug, "Warning: Base Texture<\(T.self)> evaluated; returning fallback value.")
+        return T.textureFallback
     }
 }
 
-public class ConstantTexture<T>: Texture<T> {
+public class ConstantTexture<T: MIPMapSample>: Texture<T> {
     public let value: T
     
     public init(value: T) {
@@ -105,7 +106,7 @@ public class ConstantTexture<T>: Texture<T> {
     }
 }
 
-public class ScaleTexture<T>: Texture<T> {
+public class ScaleTexture<T: MIPMapSample>: Texture<T> {
     public let tex: Texture<T>
     public let scale: Texture<T>
     private let multiply: (T, T) -> T
@@ -122,7 +123,7 @@ public class ScaleTexture<T>: Texture<T> {
     }
 }
 
-public class MixTexture<T>: Texture<T> {
+public class MixTexture<T: MIPMapSample>: Texture<T> {
     public let tex1: Texture<T>
     public let tex2: Texture<T>
     public let amount: Texture<Float>
@@ -144,7 +145,7 @@ public class MixTexture<T>: Texture<T> {
     }
 }
 
-public class TransformTexture<T>: Texture<T> {
+public class TransformTexture<T: MIPMapSample>: Texture<T> {
     public let tex: Texture<T>
     private let transform: (T) -> T
 
@@ -223,7 +224,7 @@ public class FloatToSpectrumTexture: Texture<Spectrumf> {
     }
 }
 
-public class DirectionMixTexture<T>: Texture<T> {
+public class DirectionMixTexture<T: MIPMapSample>: Texture<T> {
     public let tex1: Texture<T>
     public let tex2: Texture<T>
     public let dir: Vector3f
@@ -451,7 +452,7 @@ public class MarbleTexture: Texture<Spectrumf> {
     }
 }
 
-public class CheckerboardTexture<T>: Texture<T> {
+public class CheckerboardTexture<T: MIPMapSample>: Texture<T> {
     public let mapping: TextureMapping2D
     public let tex1: Texture<T>
     public let tex2: Texture<T>
@@ -473,7 +474,7 @@ public class CheckerboardTexture<T>: Texture<T> {
     }
 }
 
-public class Checkerboard3DTexture<T>: Texture<T> {
+public class Checkerboard3DTexture<T: MIPMapSample>: Texture<T> {
     public let textureToWorld: Transform
     public let tex1: Texture<T>
     public let tex2: Texture<T>
@@ -492,7 +493,7 @@ public class Checkerboard3DTexture<T>: Texture<T> {
     }
 }
 
-public class DotsTexture<T>: Texture<T> {
+public class DotsTexture<T: MIPMapSample>: Texture<T> {
     public let mapping: TextureMapping2D
     public let inside: Texture<T>
     public let outside: Texture<T>
@@ -510,7 +511,7 @@ public class DotsTexture<T>: Texture<T> {
     }
 }
 
-public class BilerpTexture<T>: Texture<T> {
+public class BilerpTexture<T: MIPMapSample>: Texture<T> {
     public let mapping: TextureMapping2D
     public let v00: T
     public let v01: T

@@ -1,9 +1,11 @@
 import re
+from pathlib import Path
 
-input_file = '/Users/holgervonameln/Projects/mac_pbrt/pbrt-v4/src/pbrt/util/spectrum.cpp'
-output_file = '/Users/holgervonameln/Projects/mac_pbrt/Sources/mac_pbrt/Core/Spectra.swift'
+repo_root = Path(__file__).resolve().parents[2]
+input_file = repo_root / 'pbrt-v4/src/pbrt/util/spectrum.cpp'
+output_file = repo_root / 'Sources/mac_pbrt/Core/Spectra.swift'
 
-with open(input_file, 'r') as f:
+with input_file.open('r') as f:
     content = f.read()
 
 # Try to find all the metal spectra maps
@@ -47,7 +49,7 @@ for name, data in matches:
 swift_code.append("    ]")
 swift_code.append("}")
 
-with open(output_file, 'w') as f:
+with output_file.open('w') as f:
     f.write('\n'.join(swift_code))
 
 print("Successfully written Spectra.swift!")

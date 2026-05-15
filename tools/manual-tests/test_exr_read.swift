@@ -2,7 +2,10 @@ import Foundation
 import CoreGraphics
 import ImageIO
 
-let path = "/Users/holgervonameln/Projects/mac_pbrt/test.exr"
+guard let path = ProcessInfo.processInfo.environment["RAYLOOM_MANUAL_EXR"] else {
+    print("Set RAYLOOM_MANUAL_EXR to the EXR file to inspect.")
+    exit(2)
+}
 let url = URL(fileURLWithPath: path)
 guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else {
     fatalError("Failed to open source")

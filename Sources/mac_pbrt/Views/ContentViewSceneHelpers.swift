@@ -7,11 +7,7 @@ import simd
 // MARK: - Free Functions (Scene Parsing, Stats, etc.)
 
 func cameraFullResolution(_ camera: Camera) -> (x: Int, y: Int) {
-    if let perspective = camera as? PerspectiveCamera { return perspective.fullResolution }
-    if let orthographic = camera as? OrthographicCamera { return orthographic.fullResolution }
-    if let spherical = camera as? SphericalCamera { return spherical.fullResolution }
-    if let realistic = camera as? RealisticCamera { return realistic.fullResolution }
-    return (x: 1280, y: 720)
+    RenderConfigurationResolver.cameraFullResolution(camera)
 }
 
 func previewExposureValue(_ exposure: Double) -> Float {
@@ -195,7 +191,7 @@ class SavePanelDelegateWrapper: NSObject {
         guard let panel = panel else { return }
         let selected = sender.indexOfSelectedItem
         switch selected {
-        case 1: panel.allowedContentTypes = [UTType("com.ilm.openexr-image")!]
+        case 1: panel.allowedContentTypes = [UTType("com.ilm.openexr-image") ?? UTType(filenameExtension: "exr") ?? .data]
         case 2: panel.allowedContentTypes = [UTType(filenameExtension: "hdr") ?? .data]
         case 3: panel.allowedContentTypes = [.tiff]
         default: panel.allowedContentTypes = [.png]

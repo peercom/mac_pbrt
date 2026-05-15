@@ -15,13 +15,15 @@ private final class SDVertex {
     }
 
     func valence() -> Int {
+        guard let startFace else { return 0 }
         if !boundary {
             // Interior vertex: count faces in the one-ring
             var count = 1
-            var f = startFace!.nextFace(vertex: self)
+            var f = startFace.nextFace(vertex: self)
             while f !== startFace {
+                guard let face = f else { return count }
                 count += 1
-                f = f!.nextFace(vertex: self)
+                f = face.nextFace(vertex: self)
             }
             return count
         } else {
@@ -33,7 +35,7 @@ private final class SDVertex {
                 f = face.nextFace(vertex: self)
             }
             // Walk backward
-            f = startFace!.prevFace(vertex: self)
+            f = startFace.prevFace(vertex: self)
             while let face = f {
                 count += 1
                 f = face.prevFace(vertex: self)
@@ -43,12 +45,14 @@ private final class SDVertex {
     }
 
     func oneRing() -> [Point3f] {
+        guard let startFace else { return [] }
         if !boundary {
             var ring = [Point3f]()
             var f: SDFace? = startFace
             repeat {
-                ring.append(f!.nextVert(vertex: self).p)
-                f = f!.nextFace(vertex: self)
+                guard let face = f, let nextVertex = face.nextVert(vertex: self) else { return ring }
+                ring.append(nextVertex.p)
+                f = face.nextFace(vertex: self)
             } while f !== startFace
             return ring
         } else {
@@ -59,10 +63,13 @@ private final class SDVertex {
                 f = face
             }
             // Now f is the last face in the forward direction
-            ring.append(f!.nextVert(vertex: self).p)
+            if let nextVertex = f?.nextVert(vertex: self) {
+                ring.append(nextVertex.p)
+            }
             // Walk backward collecting vertices
             while let face = f {
-                ring.append(face.prevVert(vertex: self).p)
+                guard let previousVertex = face.prevVert(vertex: self) else { break }
+                ring.append(previousVertex.p)
                 f = face.prevFace(vertex: self)
             }
             return ring
@@ -75,34 +82,38 @@ private final class SDFace {
     var f = [SDFace?](repeating: nil, count: 3)
     var children = [SDFace?](repeating: nil, count: 4)
 
-    func vnum(_ vert: SDVertex) -> Int {
+    func vnum(_ vert: SDVertex) -> Int? {
         for i in 0..<3 {
             if v[i] === vert { return i }
         }
-        fatalError("SDFace.vnum: vertex not found in face")
+        return nil
     }
 
     func nextFace(vertex: SDVertex) -> SDFace? {
-        return f[vnum(vertex)]
+        guard let index = vnum(vertex) else { return nil }
+        return f[index]
     }
 
     func prevFace(vertex: SDVertex) -> SDFace? {
-        return f[(vnum(vertex) + 2) % 3]
+        guard let index = vnum(vertex) else { return nil }
+        return f[(index + 2) % 3]
     }
 
-    func nextVert(vertex: SDVertex) -> SDVertex {
-        return v[(vnum(vertex) + 1) % 3]!
+    func nextVert(vertex: SDVertex) -> SDVertex? {
+        guard let index = vnum(vertex) else { return nil }
+        return v[(index + 1) % 3]
     }
 
-    func prevVert(vertex: SDVertex) -> SDVertex {
-        return v[(vnum(vertex) + 2) % 3]!
+    func prevVert(vertex: SDVertex) -> SDVertex? {
+        guard let index = vnum(vertex) else { return nil }
+        return v[(index + 2) % 3]
     }
 
-    func otherVert(v0: SDVertex, v1: SDVertex) -> SDVertex {
+    func otherVert(v0: SDVertex, v1: SDVertex) -> SDVertex? {
         for i in 0..<3 {
-            if v[i] !== v0 && v[i] !== v1 { return v[i]! }
+            if v[i] !== v0 && v[i] !== v1 { return v[i] }
         }
-        fatalError("SDFace.otherVert: couldn't find other vertex")
+        return nil
     }
 }
 
@@ -138,6 +149,55 @@ private struct SDEdge: Hashable {
     }
 }
 
+private struct SelfValidatingLoopSubdivisionInput {
+    let indices: [Int]
+    let pointCount: Int
+
+    var isValid: Bool {
+        var edgeUseCounts = [LoopSubdivisionIndexEdge: Int]()
+        for faceOffset in stride(from: 0, to: indices.count, by: 3) {
+            let i0 = indices[faceOffset]
+            let i1 = indices[faceOffset + 1]
+            let i2 = indices[faceOffset + 2]
+
+            guard (0..<pointCount).contains(i0),
+                  (0..<pointCount).contains(i1),
+                  (0..<pointCount).contains(i2),
+                  i0 != i1,
+                  i1 != i2,
+                  i2 != i0 else {
+                return false
+            }
+
+            for edge in [
+                LoopSubdivisionIndexEdge(i0, i1),
+                LoopSubdivisionIndexEdge(i1, i2),
+                LoopSubdivisionIndexEdge(i2, i0)
+            ] {
+                let newCount = (edgeUseCounts[edge] ?? 0) + 1
+                guard newCount <= 2 else { return false }
+                edgeUseCounts[edge] = newCount
+            }
+        }
+        return true
+    }
+}
+
+private struct LoopSubdivisionIndexEdge: Hashable {
+    let a: Int
+    let b: Int
+
+    init(_ first: Int, _ second: Int) {
+        if first < second {
+            self.a = first
+            self.b = second
+        } else {
+            self.a = second
+            self.b = first
+        }
+    }
+}
+
 // MARK: - Helper Functions
 
 private func beta(_ valence: Int) -> Float {
@@ -155,6 +215,7 @@ private func loopGamma(_ valence: Int) -> Float {
 private func weightOneRing(_ vert: SDVertex, _ beta: Float) -> Point3f {
     let ring = vert.oneRing()
     let valence = ring.count
+    guard valence > 0 else { return vert.p }
     // p = (1 - valence * beta) * vert.p + beta * sum(ring)
     let w0 = 1.0 - Float(valence) * beta
     var sx = w0 * vert.p.x
@@ -171,6 +232,7 @@ private func weightOneRing(_ vert: SDVertex, _ beta: Float) -> Point3f {
 private func weightBoundary(_ vert: SDVertex, _ beta: Float) -> Point3f {
     let ring = vert.oneRing()
     let valence = ring.count
+    guard valence >= 2 else { return vert.p }
     // For boundary: (1-2*beta)*vert.p + beta*(first + last)
     let w0 = 1.0 - 2.0 * beta
     let sx = w0 * vert.p.x + beta * (ring[0].x + ring[valence - 1].x)
@@ -183,6 +245,14 @@ private func weightBoundary(_ vert: SDVertex, _ beta: Float) -> Point3f {
 
 func loopSubdivide(nLevels: Int, indices: [Int], points: [Point3f],
                    reverseOrientation: Bool) -> TriangleMesh {
+    guard nLevels >= 0,
+          !points.isEmpty,
+          indices.count >= 3,
+          indices.count % 3 == 0,
+          SelfValidatingLoopSubdivisionInput(indices: indices, pointCount: points.count).isValid else {
+        return TriangleMesh(nTriangles: 0, nVertices: 0, vertexIndices: [], p: [], reverseOrientation: reverseOrientation)
+    }
+
     // 1. Build initial mesh topology
     let nVertices = points.count
     let nFaces = indices.count / 3
@@ -214,8 +284,7 @@ func loopSubdivide(nLevels: Int, indices: [Int], points: [Point3f],
     for i in 0..<nFaces {
         let f = faces[i]
         for edgeNum in 0..<3 {
-            let v0 = f.v[edgeNum]!
-            let v1 = f.v[(edgeNum + 1) % 3]!
+            guard let v0 = f.v[edgeNum], let v1 = f.v[(edgeNum + 1) % 3] else { continue }
             let edge = SDEdge(v0: v0, v1: v1)
             if let existing = edgeDict[edge] {
                 // Found matching edge — set neighbors
@@ -229,17 +298,22 @@ func loopSubdivide(nLevels: Int, indices: [Int], points: [Point3f],
     }
 
     // 2. Classify vertices as boundary/regular
+    vertices = vertices.filter { $0.startFace != nil }
+
     for v in vertices {
         // Boundary if any adjacent face has a nil neighbor
         var f: SDFace? = v.startFace
         var isBoundary = false
         repeat {
-            let i = f!.vnum(v)
-            if f!.f[i] == nil {
+            guard let face = f, let i = face.vnum(v) else {
                 isBoundary = true
                 break
             }
-            f = f!.nextFace(vertex: v)
+            if face.f[i] == nil {
+                isBoundary = true
+                break
+            }
+            f = face.nextFace(vertex: v)
         } while f !== v.startFace && f != nil
         if f == nil { isBoundary = true }
 
@@ -294,8 +368,7 @@ func loopSubdivide(nLevels: Int, indices: [Int], points: [Point3f],
         var edgeVerts = [SDEdge: SDVertex]()
         for f in currentFaces {
             for k in 0..<3 {
-                let v0 = f.v[k]!
-                let v1 = f.v[(k + 1) % 3]!
+                guard let v0 = f.v[k], let v1 = f.v[(k + 1) % 3] else { continue }
                 let edge = SDEdge(v0: v0, v1: v1)
                 if edgeVerts[edge] == nil {
                     let vert = SDVertex(Point3f(0, 0, 0))
@@ -315,8 +388,17 @@ func loopSubdivide(nLevels: Int, indices: [Int], points: [Point3f],
                         )
                     } else {
                         // Interior edge: 3/8 * (v0+v1) + 1/8 * (v2+v3)
-                        let v2 = f.otherVert(v0: v0, v1: v1)
-                        let v3 = f.f[k]!.otherVert(v0: v0, v1: v1)
+                        guard let v2 = f.otherVert(v0: v0, v1: v1),
+                              let neighbor = f.f[k],
+                              let v3 = neighbor.otherVert(v0: v0, v1: v1) else {
+                            vert.p = Point3f(
+                                0.5 * (v0.p.x + v1.p.x),
+                                0.5 * (v0.p.y + v1.p.y),
+                                0.5 * (v0.p.z + v1.p.z)
+                            )
+                            edgeVerts[edge] = vert
+                            continue
+                        }
                         vert.p = Point3f(
                             3.0/8.0 * (v0.p.x + v1.p.x) + 1.0/8.0 * (v2.p.x + v3.p.x),
                             3.0/8.0 * (v0.p.y + v1.p.y) + 1.0/8.0 * (v2.p.y + v3.p.y),
@@ -331,16 +413,19 @@ func loopSubdivide(nLevels: Int, indices: [Int], points: [Point3f],
         // Update new face topology
         for f in currentFaces {
             for j in 0..<3 {
+                guard let vj = f.v[j],
+                      let vNext = f.v[(j + 1) % 3],
+                      let vPrev = f.v[(j + 2) % 3] else { continue }
                 // Set child vertex pointers
                 // Child face j gets: even vertex j, odd edge j, odd edge (j+2)%3
-                f.children[j]!.v[j] = f.v[j]!.child
-                let edge0 = SDEdge(v0: f.v[j]!, v1: f.v[(j + 1) % 3]!)
+                f.children[j]!.v[j] = vj.child
+                let edge0 = SDEdge(v0: vj, v1: vNext)
                 f.children[j]!.v[(j + 1) % 3] = edgeVerts[edge0]
-                let edge1 = SDEdge(v0: f.v[j]!, v1: f.v[(j + 2) % 3]!)
+                let edge1 = SDEdge(v0: vj, v1: vPrev)
                 f.children[j]!.v[(j + 2) % 3] = edgeVerts[edge1]
 
                 // Center child (child[3]) gets the 3 odd vertices
-                let edgeCenter = SDEdge(v0: f.v[j]!, v1: f.v[(j + 1) % 3]!)
+                let edgeCenter = SDEdge(v0: vj, v1: vNext)
                 f.children[3]!.v[j] = edgeVerts[edgeCenter]
             }
         }
@@ -351,13 +436,17 @@ func loopSubdivide(nLevels: Int, indices: [Int], points: [Point3f],
                 // Child j's neighbor across edge j is in the neighbor face's children
                 if let neighbor = f.f[j] {
                     // Find which edge of the neighbor this corresponds to
-                    f.children[j]!.f[j] = neighbor.children[neighbor.vnum(f.v[j]!)]
+                    if let vertex = f.v[j], let index = neighbor.vnum(vertex) {
+                        f.children[j]!.f[j] = neighbor.children[index]
+                    }
                 }
                 // Child j's neighbor across edge (j+1)%3 is center child
                 f.children[j]!.f[(j + 1) % 3] = f.children[3]
                 // Child j's neighbor across edge (j+2)%3 — check prev face
                 if let prevNeighbor = f.f[(j + 2) % 3] {
-                    f.children[j]!.f[(j + 2) % 3] = prevNeighbor.children[prevNeighbor.vnum(f.v[j]!)]
+                    if let vertex = f.v[j], let index = prevNeighbor.vnum(vertex) {
+                        f.children[j]!.f[(j + 2) % 3] = prevNeighbor.children[index]
+                    }
                 }
                 // Center child's neighbors (edge j of center goes from edgeVert(j) to
                 // edgeVert((j+1)%3), shared with corner child (j+1)%3)
@@ -367,8 +456,8 @@ func loopSubdivide(nLevels: Int, indices: [Int], points: [Point3f],
 
         // Update vertex startFace pointers
         for v in currentVertices {
-            let faceIdx = v.startFace!.vnum(v)
-            v.child!.startFace = v.startFace!.children[faceIdx]
+            guard let startFace = v.startFace, let faceIdx = startFace.vnum(v) else { continue }
+            v.child!.startFace = startFace.children[faceIdx]
         }
 
         currentVertices = newVertices
@@ -457,12 +546,14 @@ func loopSubdivide(nLevels: Int, indices: [Int], points: [Point3f],
 
     for f in currentFaces {
         for j in 0..<3 {
-            triIndices.append(vertexIndex[ObjectIdentifier(f.v[j]!)]!)
+            if let vertex = f.v[j], let index = vertexIndex[ObjectIdentifier(vertex)] {
+                triIndices.append(index)
+            }
         }
     }
 
     return TriangleMesh(
-        nTriangles: nTris,
+        nTriangles: triIndices.count / 3,
         nVertices: pLimit.count,
         vertexIndices: triIndices,
         p: pLimit,

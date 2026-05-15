@@ -1,17 +1,13 @@
 import XCTest
 import Foundation
-import AppKit
 @testable import mac_pbrt
 
 final class RenderTests: XCTestCase {
-    func testHeadlessRenderGPU() throws {
-        let url = URL(fileURLWithPath: "/Users/holgervonameln/Desktop/quadrics.pbrt")
-        guard FileManager.default.fileExists(atPath: url.path) else {
-            throw XCTSkip("External render fixture not available at \(url.path)")
-        }
+    func testCheckedInRenderFixtureProducesNonBlackImage() throws {
+        let url = fixtureURL("direct_red_sphere.pbrt")
         let lexer = try PBRTLexer(contentsOf: url)
         let parser = PBRTParser(lexer: lexer)
-        
+
         guard let parsed = parser.parse() else {
             XCTFail("Failed to parse scene")
             return
@@ -21,36 +17,30 @@ final class RenderTests: XCTestCase {
         } else if let agg = parsed.scene.aggregate as? SimpleAggregate {
             XCTAssertGreaterThan(agg.primitives.count, 0)
         }
-        
-        // Use parsed resolution if available
-        var res = (x: 400, y: 300)
-        if let perspCamera = parsed.camera as? PerspectiveCamera {
-            res = perspCamera.fullResolution
-        }
-        let film = Film(resolution: res, diagonal: 1.0, filename: "out_gpu.png")
-        let sampler = IndependentSampler(samplesPerPixel: 25)
-        
-        let integrator = try WavefrontIntegrator(camera: parsed.camera, sampler: sampler, film: film, maxDepth: parsed.scene.maxDepth)
-        
+        let res = RenderConfigurationResolver.cameraFullResolution(parsed.camera, fallback: (16, 16))
+        let film = RenderConfigurationResolver.makeFilm(scene: parsed.scene,
+                                                        camera: parsed.camera,
+                                                        resolution: res)
+        let sampler = IndependentSampler(samplesPerPixel: 4)
+        let integrator = SimplePathIntegrator(camera: parsed.camera,
+                                              sampler: sampler,
+                                              film: film,
+                                              maxDepth: parsed.scene.maxDepth,
+                                              sampleLights: parsed.scene.simplePathSettings.sampleLights,
+                                              sampleBSDF: parsed.scene.simplePathSettings.sampleBSDF)
+
         integrator.render(scene: parsed.scene) { p in }
-        
-        var nonBlackPixels = 0
-        if let cgImage = film.makeImage(exposure: 1.0) {
-            let bitmapRep = NSBitmapImageRep(cgImage: cgImage)
-            if let ptr = bitmapRep.bitmapData {
-                let bytesPerPixel = bitmapRep.bitsPerPixel / 8
-                let totalPixels = bitmapRep.pixelsWide * bitmapRep.pixelsHigh
-                for i in 0..<totalPixels {
-                    let r = ptr[i * bytesPerPixel]
-                    let g = ptr[i * bytesPerPixel + 1]
-                    let b = ptr[i * bytesPerPixel + 2]
-                    if r > 0 || g > 0 || b > 0 {
-                        nonBlackPixels += 1
-                    }
-                }
-            }
-        }
-        
-        XCTAssertTrue(nonBlackPixels > 0, "GPU Scene produced a completely black image!")
+
+        let summary = film.radianceSummary()
+        XCTAssertGreaterThan(summary.nonZeroPixels, 0, "Checked-in render fixture produced a completely black image.")
+        XCTAssertGreaterThan(summary.avg.x + summary.avg.y + summary.avg.z, 0)
+    }
+
+    private func fixtureURL(_ filename: String) -> URL {
+        URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/render")
+            .appendingPathComponent(filename)
     }
 }

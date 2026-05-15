@@ -1,7 +1,9 @@
 import sys
+from pathlib import Path
 
-file_path = '/Users/holgervonameln/Projects/mac_pbrt/Sources/mac_pbrt/Shaders/Kernels.metal'
-with open(file_path, 'r') as f:
+repo_root = Path(__file__).resolve().parents[2]
+file_path = repo_root / 'Sources/mac_pbrt/Shaders/Kernels.metal'
+with file_path.open('r') as f:
     content = f.read()
 
 def find_matching_brace(s, start):
@@ -77,6 +79,6 @@ new_k += make_kernel('shade_surface_plastic_coated', plast_body, add_fallthrough
 new_k += make_kernel('shade_surface_hair', hair_body, add_fallthrough=True)
 new_k += make_kernel('shade_surface_matte', matte_body, add_fallthrough=True)
 
-with open(file_path, 'w') as f:
+with file_path.open('w') as f:
     f.write(pre_content + new_k + post_content)
 print('Done!')

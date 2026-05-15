@@ -12,7 +12,9 @@ elif [[ $# -gt 0 ]]; then
   exit 2
 fi
 
+tools/maintenance/check_git_submodules.sh
 tools/maintenance/check_draco_dependency.sh
+tools/maintenance/check_portable_test_fixtures.sh
 git diff --check
 swift build
 swift test

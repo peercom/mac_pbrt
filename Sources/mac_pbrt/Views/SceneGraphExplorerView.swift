@@ -512,7 +512,7 @@ private func buildShapeNode(shape: Shape, path: String) -> SceneGraphNode {
     let bounds = shape.bounds()
     var properties: [SceneGraphProperty] = [
         SceneGraphProperty(key: "Type", value: "\(type(of: shape))"),
-        SceneGraphProperty(key: "Area", value: format(shape.area())),
+        SceneGraphProperty(key: "Area", value: shapeAreaSummary(shape)),
         SceneGraphProperty(key: "Bounds Min", value: pointString(bounds.pMin)),
         SceneGraphProperty(key: "Bounds Max", value: pointString(bounds.pMax)),
         SceneGraphProperty(key: "ObjectToWorld", value: matrixString(shape.objectToWorld.m))
@@ -548,6 +548,33 @@ private func buildShapeNode(shape: Shape, path: String) -> SceneGraphNode {
         properties: properties,
         children: []
     )
+}
+
+private func shapeAreaSummary(_ shape: Shape) -> String {
+    guard let curve = shape as? Curve else {
+        return format(shape.area())
+    }
+
+    let area = Float.pi * approximateCurveWidth(curve) * approximateCurveLength(curve)
+    return "\(format(area)) (approx.)"
+}
+
+private func approximateCurveLength(_ curve: Curve) -> Float {
+    guard curve.p.count > 1 else { return 0 }
+
+    var length: Float = 0
+    for index in 1..<curve.p.count {
+        let p0 = curve.objectToWorld.apply(curve.p[index - 1])
+        let p1 = curve.objectToWorld.apply(curve.p[index])
+        length += (p1 - p0).length
+    }
+    return length
+}
+
+private func approximateCurveWidth(_ curve: Curve) -> Float {
+    guard !curve.width.isEmpty else { return 0.05 }
+    let total = curve.width.reduce(Float(0), +)
+    return max(0, total / Float(curve.width.count))
 }
 
 private func buildLightsNode(lights: [Light], path: String) -> SceneGraphNode {
@@ -719,7 +746,7 @@ private func matrixString(_ m: Matrix4x4) -> String {
         .joined(separator: " | ")
 }
 
-func describeTexture<T>(_ tex: Texture<T>) -> String {
+func describeTexture<T: MIPMapSample>(_ tex: Texture<T>) -> String {
     if let ct = tex as? ConstantTexture<Spectrumf> {
         let v = ct.value
         return String(format: "(%.3g, %.3g, %.3g)", v.values[0], v.values[1], v.values[2])

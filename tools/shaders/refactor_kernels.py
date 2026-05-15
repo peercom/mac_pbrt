@@ -1,8 +1,9 @@
-import os
 import re
+from pathlib import Path
 
-file_path = '/Users/holgervonameln/Projects/mac_pbrt/Sources/mac_pbrt/Shaders/Kernels.metal'
-with open(file_path, 'r') as f:
+repo_root = Path(__file__).resolve().parents[2]
+file_path = repo_root / 'Sources/mac_pbrt/Shaders/Kernels.metal'
+with file_path.open('r') as f:
     content = f.read()
 
 start_idx = content.find('kernel void shade_surface(')
@@ -83,7 +84,8 @@ new_kernels += make_func("shade_surface_matte", b_matte)
 
 new_content = content[:start_idx] + new_kernels + content[end_idx+1:]
 
-with open(file_path + '.new', 'w') as f:
+new_file_path = Path(str(file_path) + '.new')
+with new_file_path.open('w') as f:
     f.write(new_content)
 
-print(f"File processed and saved to {file_path}.new")
+print(f"File processed and saved to {new_file_path}")

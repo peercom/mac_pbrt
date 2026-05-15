@@ -3,6 +3,16 @@ import AppKit
 @testable import mac_pbrt
 
 final class TextureTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        clearMIPMapCache()
+    }
+
+    override func tearDown() {
+        clearMIPMapCache()
+        super.tearDown()
+    }
+
     private func makeTestEnvironmentPNG() throws -> URL {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("mac_pbrt_test_env_\(UUID().uuidString).png")
@@ -38,6 +48,69 @@ final class TextureTests: XCTestCase {
             dndv: Normal3f(0, 0, 0),
             time: 0
         )
+    }
+
+    func testBaseFloatTextureReturnsFallbackInsteadOfTerminating() {
+        let texture = Texture<Float>()
+        XCTAssertEqual(texture.evaluate(si: makeSurfaceInteraction(u: 0.5, v: 0.5)), 0, accuracy: 1e-6)
+    }
+
+    func testBaseSpectrumTextureReturnsFallbackInsteadOfTerminating() {
+        let texture = Texture<Spectrumf>()
+        let value = texture.evaluate(si: makeSurfaceInteraction(u: 0.5, v: 0.5))
+        XCTAssertEqual(value.values[0], 0, accuracy: 1e-6)
+        XCTAssertEqual(value.values[1], 0, accuracy: 1e-6)
+        XCTAssertEqual(value.values[2], 0, accuracy: 1e-6)
+    }
+
+    func testWhiteHairColorMapsToZeroAbsorption() {
+        let sigmaA = HairMaterial.sigmaAFromReflectance(
+            c: Spectrumf(values: [1, 1, 1, 1]),
+            betaN: 0.3
+        )
+
+        XCTAssertEqual(sigmaA.values[0], 0, accuracy: 1e-6)
+        XCTAssertEqual(sigmaA.values[1], 0, accuracy: 1e-6)
+        XCTAssertEqual(sigmaA.values[2], 0, accuracy: 1e-6)
+    }
+
+    func testHairReflectanceToAbsorptionMatchesPBRTFormula() {
+        let betaN: Float = 0.1
+        let color = Spectrumf(values: [0.85, 0.6, 0.2, 1])
+        let sigmaA = HairMaterial.sigmaAFromReflectance(c: color, betaN: betaN)
+        let denom = 5.969
+            - 0.215 * betaN
+            + 2.532 * betaN * betaN
+            - 10.73 * betaN * betaN * betaN
+            + 5.574 * betaN * betaN * betaN * betaN
+            + 0.245 * betaN * betaN * betaN * betaN * betaN
+
+        XCTAssertEqual(sigmaA.values[0], pow(log(0.85) / denom, 2), accuracy: 1e-6)
+        XCTAssertEqual(sigmaA.values[1], pow(log(0.6) / denom, 2), accuracy: 1e-6)
+        XCTAssertEqual(sigmaA.values[2], pow(log(0.2) / denom, 2), accuracy: 1e-6)
+    }
+
+    func testCPUHairMaterialBuildsNonBlackBSDFForWhiteColor() {
+        var si = makeSurfaceInteraction(u: 0.5, v: 0.5)
+        let material = HairMaterial(
+            sigmaA: nil,
+            color: ConstantTexture(value: Spectrumf(values: [1, 1, 1, 1])),
+            eumelanin: nil,
+            pheomelanin: nil,
+            eta: ConstantTexture(value: Float(1.55)),
+            betaM: ConstantTexture(value: Float(0.3)),
+            betaN: ConstantTexture(value: Float(0.3)),
+            alpha: ConstantTexture(value: Float(2.0))
+        )
+
+        material.computeBSDF(si: &si)
+
+        guard let bsdf = si.bsdf else {
+            XCTFail("Expected hair material to attach a BSDF")
+            return
+        }
+        let f = bsdf.f(woW: Vector3f(0, 0, 1), wiW: Vector3f(0, 0, 1))
+        XCTAssertFalse(f.isBlack())
     }
 
     func testFloatBilerpTextureEvaluatesCornersAndCenter() {
@@ -83,6 +156,35 @@ final class TextureTests: XCTestCase {
         ) { spec in spec.values[0] }
 
         XCTAssertEqual(mipmap.lookup(s: 0.5, t: 0.5), 30, accuracy: 1e-6)
+    }
+
+    func testSpectrumMIPMapLookupFiltersWithoutRuntimeCasts() {
+        let mipmap = MIPMap<Spectrumf>(
+            data: [
+                Spectrumf(values: [0, 0, 0, 1]),
+                Spectrumf(values: [10, 10, 10, 1]),
+                Spectrumf(values: [20, 20, 20, 1]),
+                Spectrumf(values: [30, 30, 30, 1])
+            ],
+            width: 2,
+            height: 2,
+            wrapMode: .clamp,
+            disableFiltering: false
+        ) { $0 }
+
+        let sample = mipmap.lookup(s: 0.5, t: 0.5)
+        XCTAssertEqual(sample.values[0], 15, accuracy: 1e-6)
+        XCTAssertEqual(sample.values[1], 15, accuracy: 1e-6)
+        XCTAssertEqual(sample.values[2], 15, accuracy: 1e-6)
+    }
+
+    func testMIPMapInvalidURLUsesFallback() {
+        let mipmap = MIPMap<Float>(
+            filename: "http://[not-a-valid-url",
+            wrapMode: .clamp
+        ) { spec in spec.values[0] }
+
+        XCTAssertEqual(mipmap.lookup(s: 0.5, t: 0.5), 0, accuracy: 1e-6)
     }
 
     func testSceneBuilderImageMapMappingKeepsReferenceScaleAndOffset() {

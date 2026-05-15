@@ -22,6 +22,7 @@ extension ContentView {
         releasePreviewResourcesForRender()
         renderedImage = nil
         currentFilm = nil
+        renderWarnings = []
         progress = 0
         renderStartTime = Date()
 
@@ -37,9 +38,12 @@ extension ContentView {
         let currentUseACES = useACESToneMap
         let customSceneURL = loadedSceneURL
         let cached = cachedParse
-        let taskEditedCamera = (cameraEdited && cameraState != nil)
-            ? SendableCameraBox(camera: cameraState!.reconstructCamera())
-            : nil
+        let taskEditedCamera: SendableCameraBox?
+        if cameraEdited, let cameraState {
+            taskEditedCamera = SendableCameraBox(camera: cameraState.reconstructCamera())
+        } else {
+            taskEditedCamera = nil
+        }
 
         Task.detached(priority: .userInitiated) { @Sendable in
             var scene: PBRTScene
@@ -94,19 +98,14 @@ extension ContentView {
                 }
             } catch {
                 await MainActor.run {
-                    self.isRendering = false
-                    self.renderCancellation = nil
-                    self.currentStep = "Scene parse failed: \(error.localizedDescription)"
+                    self.finishRender(status: "Scene parse failed: \(error.localizedDescription)")
                 }
                 return
             }
 
             if cancellationToken.isCancelled() {
                 await MainActor.run {
-                    self.isRendering = false
-                    self.renderCancellation = nil
-                    self.currentStep = "Cancelled"
-                    self.appResidentMemoryBytes = currentResidentMemoryBytes()
+                    self.finishRender(status: "Cancelled")
                 }
                 return
             }
@@ -114,11 +113,8 @@ extension ContentView {
             let stats = buildSceneStats(scene: scene, sceneName: customSceneURL?.lastPathComponent ?? "Demo Scene")
             if stats.meshCount == 0 && stats.triangleCount == 0 {
                 await MainActor.run {
-                    self.isRendering = false
-                    self.renderCancellation = nil
                     self.sceneStats = stats
-                    self.currentStep = "Render aborted: parsed scene contains no geometry."
-                    self.appResidentMemoryBytes = currentResidentMemoryBytes()
+                    self.finishRender(status: "Render aborted: parsed scene contains no geometry.")
                 }
                 return
             }
@@ -143,110 +139,50 @@ extension ContentView {
                 self.currentStep = "Building acceleration structures..."
             }
 
-            let film = Film(resolution: resolvedRes,
-                            diagonal: scene.filmSettings.diagonal,
-                            filename: scene.filmSettings.filename,
-                            filter: scene.pixelFilter,
-                            outputColorSpaceName: scene.filmSensorSettings.outputColorSpaceName,
-                            sampleBoundsMin: scene.filmCropWindow.sampleBoundsMin(fullResolution: cameraFullResolution(camera)))
+            let film = RenderConfigurationResolver.makeFilm(scene: scene,
+                                                            camera: camera,
+                                                            resolution: resolvedRes)
             let samplerOverride = UserDefaults.standard.string(forKey: "samplerOverride") ?? "scene"
-            let fullCameraRes = cameraFullResolution(camera)
-            let sampler: Sampler
-            if samplerOverride == "halton" {
-                sampler = HaltonSampler(samplesPerPixel: samplesPerPixel,
-                                        fullResolution: simd_int2(Int32(fullCameraRes.x), Int32(fullCameraRes.y)))
-            } else if samplerOverride == "sobol" {
-                sampler = SobolSampler(samplesPerPixel: samplesPerPixel, fullResolution: fullCameraRes)
-            } else if samplerOverride == "stratified" {
-                let side = max(1, Int((Float(samplesPerPixel).squareRoot()).rounded(.down)))
-                sampler = StratifiedSampler(xSamples: side,
-                                            ySamples: max(1, samplesPerPixel / side),
-                                            seed: scene.renderOptions.seed)
-            } else if samplerOverride == "independent" {
-                sampler = IndependentSampler(samplesPerPixel: samplesPerPixel, seed: scene.renderOptions.seed)
-            } else {
-                sampler = samplerLike(scene.sampler,
-                                      samplesPerPixel: samplesPerPixel,
-                                      fullResolution: fullCameraRes,
-                                      defaultSeed: scene.renderOptions.seed)
-            }
+            let fullCameraRes = RenderConfigurationResolver.cameraFullResolution(camera)
+            let sampler = RenderConfigurationResolver.makeSampler(sceneSampler: scene.sampler,
+                                                                  samplesPerPixel: samplesPerPixel,
+                                                                  fullResolution: fullCameraRes,
+                                                                  samplerOverrideName: samplerOverride,
+                                                                  preserveSceneStratifiedShape: false,
+                                                                  defaultSeed: scene.renderOptions.seed)
 
             await MainActor.run { self.currentFilm = film }
 
             let integratorOverride = UserDefaults.standard.string(forKey: "integratorOverride") ?? "scene"
-            let sceneIntegrator = scene.integratorName.lowercased()
-            let mappedIntegrator: String
-            switch sceneIntegrator {
-            case "mlt":
-                mappedIntegrator = "sppm"
-            case "lightpath":
-                mappedIntegrator = "bdpt"
-            default:
-                mappedIntegrator = sceneIntegrator
+            let resolvedIntegrator = RenderConfigurationResolver.resolveIntegratorName(sceneName: scene.integratorName,
+                                                                                       overrideName: integratorOverride)
+            let effectiveIntegratorName = resolvedIntegrator.effectiveName
+            if resolvedIntegrator.wasMapped {
+                diagnosticsLogger.log("Mapping integrator '\(resolvedIntegrator.sceneName)' -> '\(resolvedIntegrator.mappedName)' (closest available estimator)")
             }
-            let effectiveIntegratorName = (integratorOverride == "scene") ? mappedIntegrator : integratorOverride
-            if mappedIntegrator != sceneIntegrator {
-                diagnosticsLogger.log("Mapping integrator '\(sceneIntegrator)' -> '\(mappedIntegrator)' (closest available estimator)")
+            let effectiveMaxDepth = RenderConfigurationResolver.resolveMaxDepth(sceneMaxDepth: scene.maxDepth,
+                                                                                overrideDepth: shouldOverrideMaxDepth ? maxDepthSetting : nil)
+            let setupWarnings = RenderConfigurationResolver.setupWarnings(camera: camera,
+                                                                          integratorName: effectiveIntegratorName)
+            for warning in setupWarnings {
+                diagnosticsLogger.log(warning.logMessage)
             }
-            let effectiveMaxDepth = shouldOverrideMaxDepth ? max(maxDepthSetting, 1) : scene.maxDepth
 
             let integrator: Integrator
             do {
-                if let realisticCamera = camera as? RealisticCamera,
-                   Self.usesGPUCameraApproximation(integratorName: effectiveIntegratorName) {
-                    diagnosticsLogger.log("[Camera Warning] \(realisticCamera.gpuApproximationWarning)")
-                }
-                if effectiveIntegratorName == "bdpt" {
-                    integrator = try GPUBDPTIntegrator(camera: camera,
-                                                        sampler: sampler,
-                                                        film: film,
-                                                        maxDepth: effectiveMaxDepth,
-                                                        sensorSettings: scene.filmSensorSettings,
-                                                        sceneSPPMSettings: scene.sppmSettings,
-                                                        diagnosticsOptions: diagnosticsLogger.options)
-                } else if effectiveIntegratorName == "simplepath" {
-                    integrator = SimplePathIntegrator(camera: camera,
-                                                      sampler: sampler,
-                                                      film: film,
-                                                      maxDepth: effectiveMaxDepth,
-                                                      sampleLights: scene.simplePathSettings.sampleLights,
-                                                      sampleBSDF: scene.simplePathSettings.sampleBSDF)
-                } else if effectiveIntegratorName == "randomwalk" {
-                    integrator = RandomWalkIntegrator(camera: camera,
-                                                      sampler: sampler,
-                                                      film: film,
-                                                      maxDepth: effectiveMaxDepth)
-                } else if effectiveIntegratorName == "function" {
-                    integrator = FunctionIntegrator(sampler: sampler,
-                                                    film: film,
-                                                    settings: scene.functionSettings)
-                } else if effectiveIntegratorName == "ambientocclusion" || effectiveIntegratorName == "ao" {
-                    integrator = AmbientOcclusionIntegrator(camera: camera,
-                                                            sampler: sampler,
-                                                            film: film,
-                                                            cosSample: scene.aoSettings.cosSample,
-                                                            maxDistance: scene.aoSettings.maxDistance)
-                } else if effectiveIntegratorName == "sppm" {
-                    integrator = try SPPMIntegrator(camera: camera, sampler: sampler, film: film,
-                                                     maxDepth: effectiveMaxDepth,
-                                                     sensorSettings: scene.filmSensorSettings,
-                                                     sppmSettings: scene.sppmSettings,
-                                                     diagnosticsOptions: diagnosticsLogger.options)
-                } else {
-                    integrator = try WavefrontIntegrator(camera: camera, sampler: sampler, film: film,
-                                                         maxDepth: effectiveMaxDepth,
-                                                         sensorSettings: scene.filmSensorSettings,
-                                                         diagnosticsOptions: diagnosticsLogger.options)
-                }
+                integrator = try RenderConfigurationResolver.makeIntegrator(effectiveIntegratorName: effectiveIntegratorName,
+                                                                            scene: scene,
+                                                                            camera: camera,
+                                                                            sampler: sampler,
+                                                                            film: film,
+                                                                            maxDepth: effectiveMaxDepth,
+                                                                            diagnosticsOptions: diagnosticsLogger.options)
             } catch {
                 let message = Self.gpuSetupMessage(for: error)
                 await MainActor.run {
-                    self.isRendering = false
-                    self.renderCancellation = nil
+                    self.finishRender(status: message)
                     self.isGPUCompatible = false
                     self.gpuCompatibilityMessage = message
-                    self.currentStep = message
-                    self.appResidentMemoryBytes = currentResidentMemoryBytes()
                 }
                 return
             }
@@ -279,12 +215,18 @@ extension ContentView {
                 cancellationToken.isCancelled()
             })
 
+            let completionReport = RenderConfigurationResolver.completionReport(for: integrator,
+                                                                               setupWarnings: setupWarnings)
+            if let failureMessage = completionReport.failureMessage {
+                await MainActor.run {
+                    self.finishRender(status: failureMessage)
+                }
+                return
+            }
+
             if cancellationToken.isCancelled() {
                 await MainActor.run {
-                    self.isRendering = false
-                    self.renderCancellation = nil
-                    self.currentStep = "Cancelled"
-                    self.appResidentMemoryBytes = currentResidentMemoryBytes()
+                    self.finishRender(status: "Cancelled")
                 }
                 return
             }
@@ -317,37 +259,50 @@ extension ContentView {
                 }
             }
 
-            let outPath = UserDefaults.standard.string(forKey: "cli_out") ?? "/tmp/output.png"
-            let outExt = URL(fileURLWithPath: outPath).pathExtension.lowercased()
-            if outExt == "exr" {
-                if let hdrCGImage = film.makeHDRImage() {
-                    if let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: outPath) as CFURL, "com.ilm.openexr-image" as CFString, 1, nil) {
-                        CGImageDestinationAddImage(dest, hdrCGImage, nil)
-                        CGImageDestinationFinalize(dest)
-                    }
-                }
-            } else if let cgImage = film.makeImage(exposure: currentExposure, useACES: currentUseACES) {
-                let bitmapRep = NSBitmapImageRep(cgImage: cgImage)
-                if let pngData = bitmapRep.representation(using: .png, properties: [:]) {
-                    try? pngData.write(to: URL(fileURLWithPath: outPath))
-                }
-            }
+            let outPath = UserDefaults.standard.string(forKey: "cli_out")
+                ?? RenderOutputWriter.defaultOutputURL.path
+            try? RenderOutputWriter.writeRenderOutput(to: URL(fileURLWithPath: outPath),
+                                                      film: film,
+                                                      exposure: currentExposure,
+                                                      useACES: currentUseACES)
 
             let finalImage = film.makeImage(exposure: currentExposure, useACES: currentUseACES)
             await MainActor.run {
-                if let cgImage = finalImage {
-                    self.renderedImage = NSImage(cgImage: cgImage, size: NSSize(width: resX, height: resY))
-                }
-                self.isRendering = false
-                self.renderCancellation = nil
-                self.currentStep = "Finished"
-                self.progress = 1.0
-                self.appResidentMemoryBytes = currentResidentMemoryBytes()
+                self.finishRender(image: finalImage,
+                                  resolution: (x: resX, y: resY),
+                                  report: completionReport)
                 if UserDefaults.standard.string(forKey: "cli_file") != nil {
                     exit(0)
                 }
             }
         }
+    }
+
+    @MainActor
+    private func finishRender(status: String,
+                              warnings: [String] = [],
+                              progress finalProgress: Double? = nil) {
+        isRendering = false
+        renderCancellation = nil
+        currentStep = status
+        renderWarnings = warnings
+        if let finalProgress {
+            progress = finalProgress
+        }
+        appResidentMemoryBytes = currentResidentMemoryBytes()
+    }
+
+    @MainActor
+    private func finishRender(image: CGImage?,
+                              resolution: (x: Int, y: Int),
+                              report: RenderCompletionReport) {
+        if let image {
+            renderedImage = NSImage(cgImage: image,
+                                    size: NSSize(width: resolution.x, height: resolution.y))
+        }
+        finishRender(status: report.finishedStatusMessage,
+                     warnings: report.warningMessages,
+                     progress: 1.0)
     }
 
     // MARK: - GPU Compatibility
@@ -388,15 +343,5 @@ extension ContentView {
         }
         return "GPU setup failed: \(error.localizedDescription)"
     }
-
-    nonisolated static func usesGPUCameraApproximation(integratorName: String) -> Bool {
-        switch integratorName.lowercased() {
-        case "simplepath", "randomwalk", "function", "ambientocclusion", "ao":
-            return false
-        default:
-            return true
-        }
-    }
-
 
 }

@@ -1,6 +1,8 @@
 import AppKit
 
-let url = URL(fileURLWithPath: "/tmp/out_gpu.png")
+let path = ProcessInfo.processInfo.environment["RAYLOOM_MANUAL_IMAGE"]
+    ?? FileManager.default.temporaryDirectory.appendingPathComponent("out_gpu.png").path
+let url = URL(fileURLWithPath: path)
 if let image = NSImage(contentsOf: url),
    let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
     let rep = NSBitmapImageRep(cgImage: cgImage)

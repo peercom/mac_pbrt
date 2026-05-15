@@ -1,7 +1,11 @@
 import Foundation
 import MetalKit
 
-let url = URL(fileURLWithPath: "/Users/holgervonameln/Downloads/bmw-m6/textures/sunflowers_equiarea.exr")
+guard let path = ProcessInfo.processInfo.environment["RAYLOOM_MANUAL_EXR"] else {
+    print("Set RAYLOOM_MANUAL_EXR to the EXR file to load with MTKTextureLoader.")
+    exit(2)
+}
+let url = URL(fileURLWithPath: path)
 
 guard let device = MTLCreateSystemDefaultDevice() else {
     print("No Metal device.")

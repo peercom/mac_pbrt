@@ -51,4 +51,19 @@ final class SpectralTests: XCTestCase {
         XCTAssertTrue((0.0...1.0).contains(blueAt400))
         XCTAssertTrue((0.0...1.0).contains(blueAt700))
     }
+
+    func testRGBToSpectrumTableRejectsTruncatedPayload() {
+        XCTAssertThrowsError(try RGBToSpectrumTable(data: Data([0x40, 0x00, 0x00])))
+    }
+
+    func testRGBToSpectrumTableRejectsInvalidResolution() {
+        var invalidResolution = Int32(1)
+        let payload = Data(bytes: &invalidResolution, count: MemoryLayout<Int32>.size)
+
+        XCTAssertThrowsError(try RGBToSpectrumTable(data: payload)) { error in
+            guard case RGBToSpectrumTable.LoadError.invalidResolution = error else {
+                return XCTFail("Expected invalidResolution, got \(error)")
+            }
+        }
+    }
 }

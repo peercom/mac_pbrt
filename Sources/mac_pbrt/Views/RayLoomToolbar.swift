@@ -3,6 +3,7 @@ import SwiftUI
 struct RayLoomToolbar: View {
     let renderState: RenderState
     let hasScene: Bool
+    let canSaveImage: Bool
     let isGPUCompatible: Bool
     let hasSceneAccess: Bool
 
@@ -71,7 +72,7 @@ struct RayLoomToolbar: View {
             }
             .buttonStyle(.borderless)
             .help("Save Image")
-            .disabled(!hasScene)
+            .disabled(!canSaveImage)
         }
     }
 

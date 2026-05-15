@@ -2,17 +2,22 @@ import XCTest
 @testable import mac_pbrt
 
 final class PLYParserTests: XCTestCase {
-    func testParseBMWMesh() throws {
-        let url = URL(fileURLWithPath: "/Users/holgervonameln/Downloads/pbrt-v4-scenes-master/bmw-m6/geometry/mesh_00095.ply")
-        guard FileManager.default.fileExists(atPath: url.path) else {
-            throw XCTSkip("External PLY fixture not available at \(url.path)")
-        }
-        let mesh = PLYParser.parse(url: url)
-        XCTAssertNotNil(mesh)
-        
-        if let m = mesh {
-            XCTAssertGreaterThan(m.nTriangles, 0)
-            XCTAssertGreaterThan(m.nVertices, 0)
-        }
+    func testParseCheckedInQuadFixture() throws {
+        let mesh = try XCTUnwrap(PLYParser.parse(url: fixtureURL("simple_quad.ply")))
+
+        XCTAssertEqual(mesh.nTriangles, 2)
+        XCTAssertEqual(mesh.nVertices, 4)
+        XCTAssertEqual(mesh.vertexIndices, [0, 1, 2, 0, 2, 3])
+        XCTAssertEqual(mesh.p.count, 4)
+        XCTAssertEqual(mesh.n?.count, 4)
+        XCTAssertEqual(mesh.uv?.count, 4)
+    }
+
+    private func fixtureURL(_ filename: String) -> URL {
+        URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/ply")
+            .appendingPathComponent(filename)
     }
 }

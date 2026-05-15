@@ -224,9 +224,12 @@ extension ContentView {
     func releasePreviewResourcesForRender() {
         previewBuildTask?.cancel()
         previewBuildTask = nil
+        sceneGraphBuildTask?.cancel()
+        sceneGraphBuildTask = nil
         previewScene = nil
         previewCameraNode = nil
         isPreviewLoading = false
+        isSceneGraphLoading = false
     }
 
     // MARK: - Render

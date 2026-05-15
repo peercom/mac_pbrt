@@ -42,33 +42,49 @@ public struct BSDFData {
 /// Loads RGL .bsdf (tensor_file) binary files.
 public final class BSDFLoader {
 
-    private static let cacheLock = NSLock()
-    nonisolated(unsafe) private static var _cache: [String: BSDFData] = [:]
+    private final class Cache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var values: [String: BSDFData] = [:]
+
+        func value(for path: String) -> BSDFData? {
+            lock.lock()
+            defer { lock.unlock() }
+            return values[path]
+        }
+
+        func insert(_ data: BSDFData, for path: String) {
+            lock.lock()
+            values[path] = data
+            lock.unlock()
+        }
+
+        func clear() -> Int {
+            lock.lock()
+            defer { lock.unlock() }
+            let count = values.count
+            values.removeAll()
+            return count
+        }
+    }
+
+    private static let cache = Cache()
 
     public static func clearCache() {
-        cacheLock.lock()
-        let count = _cache.count
-        _cache.removeAll()
-        cacheLock.unlock()
+        let count = cache.clear()
         if count > 0 {
             DiagnosticsLogger().log("[Memory] Cleared \(count) cached BSDF datasets")
         }
     }
 
     public static func load(path: String) -> BSDFData? {
-        cacheLock.lock()
-        let cached = _cache[path]
-        cacheLock.unlock()
-        if let cached = cached { return cached }
+        if let cached = cache.value(for: path) { return cached }
 
         guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else {
             DiagnosticsLogger().log("  [Measured] ERROR: Cannot read file: \(path)")
             return nil
         }
         guard let result = parse(data: data, path: path) else { return nil }
-        cacheLock.lock()
-        _cache[path] = result
-        cacheLock.unlock()
+        cache.insert(result, for: path)
         return result
     }
 

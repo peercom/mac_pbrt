@@ -24,7 +24,7 @@ extension WavefrontIntegrator {
                 let idx = y * res.x + x
                 let gpuPixel = pixelPtr[idx]
                 let rawAccum = simd_float3(gpuPixel.color.x, gpuPixel.color.y, gpuPixel.color.z)
-                let sampleContribution = rawAccum
+                let sampleContribution = rawAccum - rawPixelAccum[idx]
                 rawPixelAccum[idx] = rawAccum
                 filmPixelAccum[idx] += clampMaxComponent(sampleContribution, clampParameters: clampParameters)
                 

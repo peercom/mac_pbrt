@@ -4,8 +4,24 @@ import ImageIO
 import simd
 
 public class SceneBuilder {
-    nonisolated(unsafe) private static var implicitAlphaCacheQueue = DispatchQueue(label: "SceneBuilderImplicitAlphaCache")
-    nonisolated(unsafe) private static var implicitAlphaCache: [String: Bool] = [:]
+    private final class ImplicitAlphaCache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var values: [String: Bool] = [:]
+
+        func value(for filename: String) -> Bool? {
+            lock.lock()
+            defer { lock.unlock() }
+            return values[filename]
+        }
+
+        func insert(_ value: Bool, for filename: String) {
+            lock.lock()
+            values[filename] = value
+            lock.unlock()
+        }
+    }
+
+    private static let implicitAlphaCache = ImplicitAlphaCache()
     private let verboseParseLogging = ProcessInfo.processInfo.environment["PBRT_VERBOSE_PARSE"] == "1"
     private let diagnostics = DiagnosticsLogger()
 
@@ -193,11 +209,7 @@ public class SceneBuilder {
     }
 
     private func imageHasMeaningfulAlpha(at filename: String) -> Bool {
-        var cached: Bool?
-        Self.implicitAlphaCacheQueue.sync {
-            cached = Self.implicitAlphaCache[filename]
-        }
-        if let cached {
+        if let cached = Self.implicitAlphaCache.value(for: filename) {
             return cached
         }
 
@@ -217,9 +229,7 @@ public class SceneBuilder {
             return false
         }()
 
-        Self.implicitAlphaCacheQueue.sync {
-            Self.implicitAlphaCache[filename] = hasMeaningfulAlpha
-        }
+        Self.implicitAlphaCache.insert(hasMeaningfulAlpha, for: filename)
         return hasMeaningfulAlpha
     }
 

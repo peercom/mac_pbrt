@@ -69,6 +69,7 @@ struct ContentView: View {
     @State var sceneGraphBuildTask: Task<Void, Never>?
     @State var progress: Double = 0.0
     @State var currentStep: String = "Idle"
+    @State var renderWarnings: [String] = []
     @State var renderedImage: NSImage?
     @State var currentFilm: Film?
 
@@ -230,6 +231,7 @@ struct ContentView: View {
             RayLoomToolbar(
                 renderState: renderState,
                 hasScene: loadedSceneURL != nil,
+                canSaveImage: currentFilm != nil || renderedImage != nil,
                 isGPUCompatible: isGPUCompatible,
                 hasSceneAccess: hasSceneAssetAccess,
                 denoiserEnabled: $denoiserEnabled,
@@ -333,6 +335,7 @@ struct ContentView: View {
                 totalSamples: activeSamples,
                 renderStartTime: renderStartTime,
                 resolution: activeResolution,
+                warnings: renderWarnings,
                 memoryBytes: appResidentMemoryBytes
             )
         }

@@ -16,6 +16,36 @@ private struct SPPMSceneLaunch {
 /// Reuses WavefrontIntegrator for geometry/AS building, then runs 5-phase
 /// SPPM kernel loop: visible points → hash grid → photon tracing → stats update → film write.
 public class SPPMIntegrator: Integrator {
+    public enum RenderFailure: Equatable, LocalizedError {
+        case wavefrontSetup(WavefrontIntegrator.RenderSetupFailure)
+        case missingWavefrontResources([String])
+        case bufferAllocation(String)
+        case textureAllocation(String)
+        case commandBuffer(String)
+        case blitEncoder(String)
+        case computeEncoder(String)
+
+        public var errorDescription: String? {
+            switch self {
+            case .wavefrontSetup(let failure):
+                return "Wavefront setup failed before SPPM could render: \(failure.localizedDescription)"
+            case .missingWavefrontResources(let names):
+                let joinedNames = names.isEmpty ? "unknown resources" : names.joined(separator: ", ")
+                return "Missing required Wavefront GPU resources for SPPM: \(joinedNames)."
+            case .bufferAllocation(let label):
+                return "Failed to allocate \(label)."
+            case .textureAllocation(let label):
+                return "Failed to allocate \(label)."
+            case .commandBuffer(let label):
+                return "Failed to create \(label) command buffer."
+            case .blitEncoder(let label):
+                return "Failed to create \(label) blit encoder."
+            case .computeEncoder(let label):
+                return "Failed to create \(label) compute encoder."
+            }
+        }
+    }
+
     private static let rgb2specScaleCount = 64
     private static let rgb2specCoeffCount = 3 * 64 * 64 * 64 * 3
     private static let rgb2specTableStride = rgb2specScaleCount + rgb2specCoeffCount
@@ -51,6 +81,10 @@ public class SPPMIntegrator: Integrator {
     private let sppmCamera: Camera
     private let sppmMaxDepth: Int
     private let sensorSettings: FilmSensorSettings
+    public private(set) var lastRenderFailure: RenderFailure?
+    public var textureUploadIssues: [WavefrontIntegrator.TextureUploadIssue] {
+        wavefront.textureUploadIssues
+    }
 
     public init(camera: Camera,
                 sampler: Sampler,
@@ -84,16 +118,113 @@ public class SPPMIntegrator: Integrator {
                                                   diagnosticsOptions: diagnosticsOptions)
 
         let context = wavefront.context
-        self.generateVisiblePointsPipeline = try context.makeComputePipelineState(functionName: "sppm_generate_visible_points")
-        self.buildHashGridPipeline = try context.makeComputePipelineState(functionName: "sppm_build_hash_grid")
-        self.tracePhotonsPipeline = try context.makeComputePipelineState(functionName: "sppm_trace_photons")
-        self.bdptConnectVisiblePointsPipeline = try context.makeComputePipelineState(functionName: "bdpt_connect_visible_points")
-        self.updateStatisticsPipeline = try context.makeComputePipelineState(functionName: "sppm_update_statistics")
-        self.writeFilmPipeline = try context.makeComputePipelineState(functionName: "sppm_write_film")
+        self.generateVisiblePointsPipeline = try context.makeComputePipelineState(functionName: SPPMKernelNames.generateVisiblePoints)
+        self.buildHashGridPipeline = try context.makeComputePipelineState(functionName: SPPMKernelNames.buildHashGrid)
+        self.tracePhotonsPipeline = try context.makeComputePipelineState(functionName: SPPMKernelNames.tracePhotons)
+        self.bdptConnectVisiblePointsPipeline = try context.makeComputePipelineState(functionName: SPPMKernelNames.bdptConnectVisiblePoints)
+        self.updateStatisticsPipeline = try context.makeComputePipelineState(functionName: SPPMKernelNames.updateStatistics)
+        self.writeFilmPipeline = try context.makeComputePipelineState(functionName: SPPMKernelNames.writeFilm)
     }
 
     private func threadgroupWidth1D(for pipeline: MTLComputePipelineState) -> Int {
         max(1, pipeline.threadExecutionWidth)
+    }
+
+    private func makeFallbackBuffer(device: MTLDevice, length: Int, label: String) -> MTLBuffer? {
+        guard let buffer = device.makeBuffer(length: length, options: .storageModeShared) else {
+            recordRenderFailure(.bufferAllocation("\(label) fallback buffer"))
+            return nil
+        }
+        return buffer
+    }
+
+    private func makeDummyDensityTexture(device: MTLDevice) -> MTLTexture? {
+        let desc = MTLTextureDescriptor()
+        desc.textureType = .type3D
+        desc.pixelFormat = .r32Float
+        desc.width = 1
+        desc.height = 1
+        desc.depth = 1
+        desc.usage = [.shaderRead]
+        desc.storageMode = .shared
+        guard let texture = device.makeTexture(descriptor: desc) else {
+            recordRenderFailure(.textureAllocation("dummy density texture"))
+            return nil
+        }
+        var zero: Float = 0
+        texture.replace(region: MTLRegion(origin: MTLOrigin(), size: MTLSize(width: 1, height: 1, depth: 1)),
+                        mipmapLevel: 0, slice: 0, withBytes: &zero,
+                        bytesPerRow: MemoryLayout<Float>.stride, bytesPerImage: MemoryLayout<Float>.stride)
+        return texture
+    }
+
+    private func makeDummyEnvironmentMap(device: MTLDevice) -> MTLTexture? {
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm,
+                                                            width: 1,
+                                                            height: 1,
+                                                            mipmapped: false)
+        desc.usage = .shaderRead
+        guard let texture = device.makeTexture(descriptor: desc) else {
+            recordRenderFailure(.textureAllocation("dummy environment map"))
+            return nil
+        }
+        return texture
+    }
+
+    @discardableResult
+    private func recordRenderFailure(_ failure: RenderFailure, message: String? = nil) -> Bool {
+        lastRenderFailure = failure
+        diagnostics.log(message ?? "[SPPM] \(failure.errorDescription ?? "Render failed.")")
+        return false
+    }
+
+    private func missingWavefrontResourceNames() -> [String] {
+        var missing: [String] = []
+
+        func appendIfMissing<T>(_ resource: T?, name: String) {
+            if resource == nil {
+                missing.append(name)
+            }
+        }
+
+        appendIfMissing(wavefront.ias, name: "ias")
+        appendIfMissing(wavefront.vertexBuffer, name: "vertexBuffer")
+        appendIfMissing(wavefront.normalBuffer, name: "normalBuffer")
+        appendIfMissing(wavefront.indexBuffer, name: "indexBuffer")
+        appendIfMissing(wavefront.uvBuffer, name: "uvBuffer")
+        appendIfMissing(wavefront.materialBuffer, name: "materialBuffer")
+        appendIfMissing(wavefront.instanceDataBuffer, name: "instanceDataBuffer")
+        appendIfMissing(wavefront.lightBuffer, name: "lightBuffer")
+        appendIfMissing(wavefront.lightPMFBuffer, name: "lightPMFBuffer")
+        appendIfMissing(wavefront.emissiveTriangleBuffer, name: "emissiveTriangleBuffer")
+        appendIfMissing(wavefront.emissiveTriangleCDFBuffer, name: "emissiveTriangleCDFBuffer")
+        appendIfMissing(wavefront.emissivePrimitiveToLightIndexBuffer, name: "emissivePrimitiveToLightIndexBuffer")
+        appendIfMissing(wavefront.rgb2specDataBuffer, name: "rgb2specDataBuffer")
+        return missing
+    }
+
+    private func makeCommandBuffer(label: String) -> MTLCommandBuffer? {
+        guard let commandBuffer = wavefront.context.commandQueue.makeCommandBuffer() else {
+            recordRenderFailure(.commandBuffer(label))
+            return nil
+        }
+        return commandBuffer
+    }
+
+    private func makeBlitEncoder(commandBuffer: MTLCommandBuffer, label: String) -> MTLBlitCommandEncoder? {
+        guard let encoder = commandBuffer.makeBlitCommandEncoder() else {
+            recordRenderFailure(.blitEncoder(label))
+            return nil
+        }
+        return encoder
+    }
+
+    private func makeComputeEncoder(commandBuffer: MTLCommandBuffer, label: String) -> MTLComputeCommandEncoder? {
+        guard let encoder = commandBuffer.makeComputeCommandEncoder() else {
+            recordRenderFailure(.computeEncoder(label))
+            return nil
+        }
+        return encoder
     }
 
     private static func lightSamplerModeBits(_ strategy: String) -> UInt32 {
@@ -215,11 +346,16 @@ public class SPPMIntegrator: Integrator {
 
     public func render(scene: PBRTScene, progress: ((Double) -> Void)?, shouldCancel: (() -> Bool)? = nil) {
         if shouldCancel?() == true { return }
+        lastRenderFailure = nil
 
         // Phase 0: Build reusable scene resources using WavefrontIntegrator's
         // infrastructure without tracing a separate wavefront sample.
         diagnostics.log("[SPPM] Building geometry via WavefrontIntegrator...")
         wavefront.render(scene: scene, progress: nil, shouldCancel: shouldCancel, buildOnly: true)
+        if let failure = wavefront.lastRenderSetupFailure {
+            recordRenderFailure(.wavefrontSetup(failure))
+            return
+        }
         diagnostics.log("[SPPM] Geometry built.")
         sppmFilm.clear()
 
@@ -246,27 +382,18 @@ public class SPPMIntegrator: Integrator {
               let emissiveCDFBuf = wavefront.emissiveTriangleCDFBuffer,
               let emissivePrimMapBuf = wavefront.emissivePrimitiveToLightIndexBuffer,
               let rgb2specBuf = wavefront.rgb2specDataBuffer else {
-            diagnostics.log("[SPPM] Error: Required geometry buffers not built.")
+            recordRenderFailure(.missingWavefrontResources(missingWavefrontResourceNames()))
             return
         }
-        let majorantBuf = wavefront.majorantGridBuffer ?? context.device.makeBuffer(length: MemoryLayout<Float>.stride, options: .storageModeShared)!
-        let spectralMediumBuf = wavefront.spectralConductorBuffer ?? context.device.makeBuffer(length: MemoryLayout<Float>.stride, options: .storageModeShared)!
-        let dummyDensityTex = wavefront.dummyDensityTexture3D ?? {
-            let desc = MTLTextureDescriptor()
-            desc.textureType = .type3D
-            desc.pixelFormat = .r32Float
-            desc.width = 1
-            desc.height = 1
-            desc.depth = 1
-            desc.usage = [.shaderRead]
-            desc.storageMode = .shared
-            let tex = context.device.makeTexture(descriptor: desc)!
-            var zero: Float = 0
-            tex.replace(region: MTLRegion(origin: MTLOrigin(), size: MTLSize(width: 1, height: 1, depth: 1)),
-                        mipmapLevel: 0, slice: 0, withBytes: &zero,
-                        bytesPerRow: MemoryLayout<Float>.stride, bytesPerImage: MemoryLayout<Float>.stride)
-            return tex
-        }()
+        guard let majorantBuf = wavefront.majorantGridBuffer ?? makeFallbackBuffer(device: context.device,
+                                                                                   length: MemoryLayout<Float>.stride,
+                                                                                   label: "majorant grid"),
+              let spectralMediumBuf = wavefront.spectralConductorBuffer ?? makeFallbackBuffer(device: context.device,
+                                                                                               length: MemoryLayout<Float>.stride,
+                                                                                               label: "spectral medium"),
+              let dummyDensityTex = wavefront.dummyDensityTexture3D ?? makeDummyDensityTexture(device: context.device) else {
+            return
+        }
 
         // Compute scene bounds for grid and initial radius
         let worldBounds = scene.worldBound()
@@ -309,7 +436,7 @@ public class SPPMIntegrator: Integrator {
         let vpBufferSize = visiblePointCount * vpStride
         let visiblePointOptions: MTLResourceOptions = bdptMode ? .storageModePrivate : .storageModeShared
         guard let visiblePointBuffer = context.device.makeBuffer(length: vpBufferSize, options: visiblePointOptions) else {
-            diagnostics.log("[SPPM] Failed to allocate visible point buffer (\(vpBufferSize) bytes)")
+            recordRenderFailure(.bufferAllocation("visible point buffer (\(vpBufferSize) bytes)"))
             return
         }
         MemoryTracker.shared.track("SPPM.visiblePoints", bytes: vpBufferSize)
@@ -333,7 +460,10 @@ public class SPPMIntegrator: Integrator {
         let hashSize = bdptMode ? UInt32(1) : UInt32(nextPrime(after: nPixels))
         let hashCellStride = MemoryLayout<GPU_SPPMHashCell>.stride
         let hashGridBufferSize = Int(hashSize) * hashCellStride
-        let hashGridBuffer = context.device.makeBuffer(length: hashGridBufferSize, options: .storageModeShared)!
+        guard let hashGridBuffer = context.device.makeBuffer(length: hashGridBufferSize, options: .storageModeShared) else {
+            recordRenderFailure(.bufferAllocation("hash grid buffer (\(hashGridBufferSize) bytes)"))
+            return
+        }
         MemoryTracker.shared.track("SPPM.hashGrid", bytes: hashGridBufferSize)
 
         // List node pool for multi-cell VP insertion (each VP can be in up to 27 cells)
@@ -341,14 +471,14 @@ public class SPPMIntegrator: Integrator {
         let listNodeStride = MemoryLayout<GPU_SPPMListNode>.stride
         let listNodePoolSize = Int(maxNodes) * listNodeStride
         guard let listNodePoolBuffer = context.device.makeBuffer(length: listNodePoolSize, options: .storageModeShared) else {
-            diagnostics.log("[SPPM] Failed to allocate list node pool buffer (\(listNodePoolSize) bytes)")
+            recordRenderFailure(.bufferAllocation("list node pool buffer (\(listNodePoolSize) bytes)"))
             return
         }
         MemoryTracker.shared.track("SPPM.listNodePool", bytes: listNodePoolSize)
 
         // Atomic counter for node pool allocation
         guard let nodeCounterBuffer = context.device.makeBuffer(length: MemoryLayout<UInt32>.stride, options: .storageModeShared) else {
-            diagnostics.log("[SPPM] Failed to allocate node counter buffer")
+            recordRenderFailure(.bufferAllocation("node counter buffer"))
             return
         }
 
@@ -358,7 +488,7 @@ public class SPPMIntegrator: Integrator {
         let pixelBufferPixelCount = nPixels
         let pixelBufferSize = pixelBufferPixelCount * MemoryLayout<GPU_FilmPixel>.stride
         guard let pixelBuffer = context.device.makeBuffer(length: pixelBufferSize, options: .storageModeShared) else {
-            diagnostics.log("[SPPM] Failed to allocate pixel buffer")
+            recordRenderFailure(.bufferAllocation("pixel buffer"))
             return
         }
 
@@ -444,20 +574,32 @@ public class SPPMIntegrator: Integrator {
         var maxDepthVal = UInt32(maxDepth)
         var resValue = simd_uint2(UInt32(res.x), UInt32(res.y))
 
-        let analyticBuf = wavefront.analyticShapeBuffer ?? context.device.makeBuffer(length: MemoryLayout<GPU_AnalyticShape>.stride, options: .storageModeShared)!
+        guard let analyticBuf = wavefront.analyticShapeBuffer ?? makeFallbackBuffer(device: context.device,
+                                                                                    length: MemoryLayout<GPU_AnalyticShape>.stride,
+                                                                                    label: "analytic shape"),
+              let mediumBuf = wavefront.mediumBuffer ?? makeFallbackBuffer(device: context.device,
+                                                                           length: MemoryLayout<GPU_Medium>.stride,
+                                                                           label: "medium"),
+              let envMapMargCDF = wavefront.envMapMarginalCDF ?? makeFallbackBuffer(device: context.device,
+                                                                                    length: MemoryLayout<Float>.stride,
+                                                                                    label: "environment marginal CDF"),
+              let envMapCondCDF = wavefront.envMapConditionalCDF ?? makeFallbackBuffer(device: context.device,
+                                                                                       length: MemoryLayout<Float>.stride,
+                                                                                       label: "environment conditional CDF"),
+              let measuredBRDFBuf = wavefront.measuredBRDFBuffer ?? makeFallbackBuffer(device: context.device,
+                                                                                       length: MemoryLayout<Float>.stride,
+                                                                                       label: "measured BRDF") else {
+            return
+        }
 
         // Dummy environment map if none exists
         let envMap: MTLTexture
         if let existingEnvMap = wavefront.environmentMap {
             envMap = existingEnvMap
         } else {
-            let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 1, height: 1, mipmapped: false)
-            desc.usage = .shaderRead
-            envMap = context.device.makeTexture(descriptor: desc)!
+            guard let fallbackEnvMap = makeDummyEnvironmentMap(device: context.device) else { return }
+            envMap = fallbackEnvMap
         }
-        let envMapMargCDF = wavefront.envMapMarginalCDF ?? context.device.makeBuffer(length: MemoryLayout<Float>.stride, options: .storageModeShared)!
-        let envMapCondCDF = wavefront.envMapConditionalCDF ?? context.device.makeBuffer(length: MemoryLayout<Float>.stride, options: .storageModeShared)!
-        let measuredBRDFBuf = wavefront.measuredBRDFBuffer ?? context.device.makeBuffer(length: MemoryLayout<Float>.stride, options: .storageModeShared)!
 
         // SPPM needs a CPU direct-light accumulator to combine with progressive
         // photon flux. BDPT has no photon-density pass, so it can update the
@@ -480,14 +622,17 @@ public class SPPMIntegrator: Integrator {
 
         for iteration in 0..<totalIterations {
             if shouldCancel?() == true { return }
+            var iterationCancelled = false
 
             autoreleasepool {
                 var iterationIndex = UInt32(iteration)
 
-                guard let cmdBuf = context.commandQueue.makeCommandBuffer() else { return }
+                guard let cmdBuf = makeCommandBuffer(label: "SPPM iteration") else {
+                    return
+                }
 
                 // Blit: clear pixel buffer, hash grid, and node counter
-                let blit = cmdBuf.makeBlitCommandEncoder()!
+                guard let blit = makeBlitEncoder(commandBuffer: cmdBuf, label: "iteration clear") else { return }
                 blit.fill(buffer: pixelBuffer, range: 0..<pixelBufferSize, value: 0)
                 blit.fill(buffer: hashGridBuffer, range: 0..<hashGridBufferSize, value: 0xFF)
                 blit.fill(buffer: nodeCounterBuffer, range: 0..<MemoryLayout<UInt32>.stride, value: 0)
@@ -495,53 +640,52 @@ public class SPPMIntegrator: Integrator {
 
                 // === Phase 1: Generate visible points ===
                 do {
-                    let enc = cmdBuf.makeComputeCommandEncoder()!
+                    guard let enc = makeComputeEncoder(commandBuffer: cmdBuf, label: "visible point generation") else { return }
                     enc.setComputePipelineState(generateVisiblePointsPipeline)
-                    enc.setBuffer(visiblePointBuffer, offset: 0, index: 0)
-                    enc.setBuffer(pixelBuffer, offset: 0, index: 1)
-                    enc.setBytes(&resValue, length: MemoryLayout<simd_uint2>.stride, index: 2)
-                    enc.setBytes(&iterationIndex, length: MemoryLayout<UInt32>.stride, index: 3)
-                    enc.setBytes(&gpuCamera, length: MemoryLayout<GPU_Camera>.stride, index: 4)
-                    enc.setBytes(&initialRadiusVal, length: MemoryLayout<Float>.stride, index: 5)
-                    enc.setBuffer(matBuf, offset: 0, index: 6)
-                    enc.setAccelerationStructure(accel, bufferIndex: 7)
-                    enc.setBuffer(instBuf, offset: 0, index: 8)
-                    enc.setBuffer(vBuf, offset: 0, index: 9)
-                    enc.setBuffer(iBuf, offset: 0, index: 10)
-                    enc.setBuffer(nBuf, offset: 0, index: 11)
-                    enc.setBuffer(uvBuf, offset: 0, index: 12)
-                    enc.setBuffer(lightBuf, offset: 0, index: 13)
-                    enc.setBytes(&lightCount, length: MemoryLayout<UInt32>.stride, index: 14)
-                    enc.setBuffer(analyticBuf, offset: 0, index: 15)
-                    enc.setBytes(&analyticShapeCount, length: MemoryLayout<UInt32>.stride, index: 16)
-                    enc.setBytes(&initialMediumIndex, length: MemoryLayout<Int32>.stride, index: 17)
+                    enc.setBuffer(visiblePointBuffer, offset: 0, index: SPPMVisiblePointGenerationBindings.visiblePoints)
+                    enc.setBuffer(pixelBuffer, offset: 0, index: SPPMVisiblePointGenerationBindings.pixels)
+                    enc.setBytes(&resValue, length: MemoryLayout<simd_uint2>.stride, index: SPPMVisiblePointGenerationBindings.resolution)
+                    enc.setBytes(&iterationIndex, length: MemoryLayout<UInt32>.stride, index: SPPMVisiblePointGenerationBindings.iterationIndex)
+                    enc.setBytes(&gpuCamera, length: MemoryLayout<GPU_Camera>.stride, index: SPPMVisiblePointGenerationBindings.camera)
+                    enc.setBytes(&initialRadiusVal, length: MemoryLayout<Float>.stride, index: SPPMVisiblePointGenerationBindings.initialRadius)
+                    enc.setBuffer(matBuf, offset: 0, index: SPPMVisiblePointGenerationBindings.materials)
+                    enc.setAccelerationStructure(accel, bufferIndex: SPPMVisiblePointGenerationBindings.accelerationStructure)
+                    enc.setBuffer(instBuf, offset: 0, index: SPPMVisiblePointGenerationBindings.instanceData)
+                    enc.setBuffer(vBuf, offset: 0, index: SPPMVisiblePointGenerationBindings.vertices)
+                    enc.setBuffer(iBuf, offset: 0, index: SPPMVisiblePointGenerationBindings.indices)
+                    enc.setBuffer(nBuf, offset: 0, index: SPPMVisiblePointGenerationBindings.normals)
+                    enc.setBuffer(uvBuf, offset: 0, index: SPPMVisiblePointGenerationBindings.uvs)
+                    enc.setBuffer(lightBuf, offset: 0, index: SPPMVisiblePointGenerationBindings.lights)
+                    enc.setBytes(&lightCount, length: MemoryLayout<UInt32>.stride, index: SPPMVisiblePointGenerationBindings.lightCount)
+                    enc.setBuffer(analyticBuf, offset: 0, index: SPPMVisiblePointGenerationBindings.analyticShapes)
+                    enc.setBytes(&analyticShapeCount, length: MemoryLayout<UInt32>.stride, index: SPPMVisiblePointGenerationBindings.analyticShapeCount)
+                    enc.setBytes(&initialMediumIndex, length: MemoryLayout<Int32>.stride, index: SPPMVisiblePointGenerationBindings.initialMediumIndex)
                     var generateMaxDepthVal = maxDepthVal | (bdptMode ? 0x8000_0000 : 0)
-                    enc.setBytes(&generateMaxDepthVal, length: MemoryLayout<UInt32>.stride, index: 18)
-                    enc.setBuffer(rgb2specBuf, offset: 0, index: 19)
-                    enc.setBuffer(envMapMargCDF, offset: 0, index: 20)
-                    enc.setBuffer(envMapCondCDF, offset: 0, index: 21)
-                    enc.setBuffer(lightPMFBuf, offset: 0, index: 22)
-                    enc.setBuffer(emissiveTriBuf, offset: 0, index: 23)
-                    enc.setBytes(&emissiveTriCount, length: MemoryLayout<UInt32>.stride, index: 24)
-                    enc.setBuffer(emissiveCDFBuf, offset: 0, index: 25)
+                    enc.setBytes(&generateMaxDepthVal, length: MemoryLayout<UInt32>.stride, index: SPPMVisiblePointGenerationBindings.maxDepth)
+                    enc.setBuffer(rgb2specBuf, offset: 0, index: SPPMVisiblePointGenerationBindings.rgb2specData)
+                    enc.setBuffer(envMapMargCDF, offset: 0, index: SPPMVisiblePointGenerationBindings.envMapMarginalCDF)
+                    enc.setBuffer(envMapCondCDF, offset: 0, index: SPPMVisiblePointGenerationBindings.envMapConditionalCDF)
+                    enc.setBuffer(lightPMFBuf, offset: 0, index: SPPMVisiblePointGenerationBindings.lightPMF)
+                    enc.setBuffer(emissiveTriBuf, offset: 0, index: SPPMVisiblePointGenerationBindings.emissiveTriangles)
+                    enc.setBytes(&emissiveTriCount, length: MemoryLayout<UInt32>.stride, index: SPPMVisiblePointGenerationBindings.emissiveTriangleCount)
+                    enc.setBuffer(emissiveCDFBuf, offset: 0, index: SPPMVisiblePointGenerationBindings.emissiveTriangleCDF)
 
                     // Medium data for volumetric scattering
-                    let medBuf = wavefront.mediumBuffer ?? context.device.makeBuffer(length: MemoryLayout<GPU_Medium>.stride, options: .storageModeShared)!
-                    enc.setBuffer(medBuf, offset: 0, index: 26)
+                    enc.setBuffer(mediumBuf, offset: 0, index: SPPMVisiblePointGenerationBindings.media)
                     var medSlotCount = wavefront.mediumSlotCount
-                    enc.setBytes(&medSlotCount, length: MemoryLayout<UInt32>.stride, index: 27)
-                    enc.setBuffer(measuredBRDFBuf, offset: 0, index: 28)
-                    enc.setBuffer(majorantBuf, offset: 0, index: 29)
-                    enc.setBuffer(emissivePrimMapBuf, offset: 0, index: 30)
+                    enc.setBytes(&medSlotCount, length: MemoryLayout<UInt32>.stride, index: SPPMVisiblePointGenerationBindings.mediumSlotCount)
+                    enc.setBuffer(measuredBRDFBuf, offset: 0, index: SPPMVisiblePointGenerationBindings.measuredBRDFData)
+                    enc.setBuffer(majorantBuf, offset: 0, index: SPPMVisiblePointGenerationBindings.majorantGridData)
+                    enc.setBuffer(emissivePrimMapBuf, offset: 0, index: SPPMVisiblePointGenerationBindings.emissivePrimitiveToLightIndex)
 
                     if !textureArray.isEmpty {
-                        enc.setTextures(textureArray, range: 0..<min(textureArray.count, 119))
+                        enc.setTextures(textureArray, range: SPPMTextureBindings.materialTextureStart..<min(textureArray.count, SPPMTextureBindings.materialTextureCount))
                     }
-                    for i in 0..<8 {
+                    for i in 0..<SPPMTextureBindings.mediumTextureCount {
                         let tex = i < wavefront.densityTextures3D.count ? wavefront.densityTextures3D[i] : dummyDensityTex
-                        enc.setTexture(tex, index: 119 + i)
+                        enc.setTexture(tex, index: SPPMTextureBindings.mediumTextureStart + i)
                     }
-                    enc.setTexture(envMap, index: 127)
+                    enc.setTexture(envMap, index: SPPMTextureBindings.environmentMap)
 
                     if #available(macOS 13.0, iOS 16.0, *) {
                         enc.useResources(wavefront.primitiveAccelerationStructures, usage: .read)
@@ -558,50 +702,49 @@ public class SPPMIntegrator: Integrator {
                 }
 
                 if bdptMode {
-                    let enc = cmdBuf.makeComputeCommandEncoder()!
+                    guard let enc = makeComputeEncoder(commandBuffer: cmdBuf, label: "BDPT visible point connection") else { return }
                     enc.setComputePipelineState(bdptConnectVisiblePointsPipeline)
-                    enc.setBuffer(visiblePointBuffer, offset: 0, index: 0)
-                    enc.setBuffer(pixelBuffer, offset: 0, index: 1)
-                    enc.setBytes(&nPixelsVal, length: MemoryLayout<UInt32>.stride, index: 2)
-                    enc.setBuffer(matBuf, offset: 0, index: 3)
-                    enc.setAccelerationStructure(accel, bufferIndex: 4)
-                    enc.setBuffer(instBuf, offset: 0, index: 5)
-                    enc.setBuffer(vBuf, offset: 0, index: 6)
-                    enc.setBuffer(iBuf, offset: 0, index: 7)
-                    enc.setBuffer(nBuf, offset: 0, index: 8)
-                    enc.setBuffer(uvBuf, offset: 0, index: 9)
-                    enc.setBuffer(lightBuf, offset: 0, index: 10)
-                    enc.setBytes(&lightCount, length: MemoryLayout<UInt32>.stride, index: 11)
-                    enc.setBuffer(lightPMFBuf, offset: 0, index: 12)
-                    enc.setBuffer(emissiveTriBuf, offset: 0, index: 13)
-                    enc.setBytes(&emissiveTriCount, length: MemoryLayout<UInt32>.stride, index: 14)
-                    enc.setBuffer(emissiveCDFBuf, offset: 0, index: 15)
-                    enc.setBytes(&iterationIndex, length: MemoryLayout<UInt32>.stride, index: 16)
-                    enc.setBytes(&maxDepthVal, length: MemoryLayout<UInt32>.stride, index: 17)
-                    enc.setBuffer(analyticBuf, offset: 0, index: 18)
-                    enc.setBytes(&analyticShapeCount, length: MemoryLayout<UInt32>.stride, index: 19)
-                    enc.setBuffer(rgb2specBuf, offset: 0, index: 20)
-                    enc.setBuffer(measuredBRDFBuf, offset: 0, index: 21)
-                    let bdptMedBuf = wavefront.mediumBuffer ?? context.device.makeBuffer(length: MemoryLayout<GPU_Medium>.stride, options: .storageModeShared)!
-                    enc.setBuffer(bdptMedBuf, offset: 0, index: 22)
+                    enc.setBuffer(visiblePointBuffer, offset: 0, index: SPPMBDPTVisiblePointConnectionBindings.visiblePoints)
+                    enc.setBuffer(pixelBuffer, offset: 0, index: SPPMBDPTVisiblePointConnectionBindings.pixels)
+                    enc.setBytes(&nPixelsVal, length: MemoryLayout<UInt32>.stride, index: SPPMBDPTVisiblePointConnectionBindings.pixelCount)
+                    enc.setBuffer(matBuf, offset: 0, index: SPPMBDPTVisiblePointConnectionBindings.materials)
+                    enc.setAccelerationStructure(accel, bufferIndex: SPPMBDPTVisiblePointConnectionBindings.accelerationStructure)
+                    enc.setBuffer(instBuf, offset: 0, index: SPPMBDPTVisiblePointConnectionBindings.instanceData)
+                    enc.setBuffer(vBuf, offset: 0, index: SPPMBDPTVisiblePointConnectionBindings.vertices)
+                    enc.setBuffer(iBuf, offset: 0, index: SPPMBDPTVisiblePointConnectionBindings.indices)
+                    enc.setBuffer(nBuf, offset: 0, index: SPPMBDPTVisiblePointConnectionBindings.normals)
+                    enc.setBuffer(uvBuf, offset: 0, index: SPPMBDPTVisiblePointConnectionBindings.uvs)
+                    enc.setBuffer(lightBuf, offset: 0, index: SPPMBDPTVisiblePointConnectionBindings.lights)
+                    enc.setBytes(&lightCount, length: MemoryLayout<UInt32>.stride, index: SPPMBDPTVisiblePointConnectionBindings.lightCount)
+                    enc.setBuffer(lightPMFBuf, offset: 0, index: SPPMBDPTVisiblePointConnectionBindings.lightPMF)
+                    enc.setBuffer(emissiveTriBuf, offset: 0, index: SPPMBDPTVisiblePointConnectionBindings.emissiveTriangles)
+                    enc.setBytes(&emissiveTriCount, length: MemoryLayout<UInt32>.stride, index: SPPMBDPTVisiblePointConnectionBindings.emissiveTriangleCount)
+                    enc.setBuffer(emissiveCDFBuf, offset: 0, index: SPPMBDPTVisiblePointConnectionBindings.emissiveTriangleCDF)
+                    enc.setBytes(&iterationIndex, length: MemoryLayout<UInt32>.stride, index: SPPMBDPTVisiblePointConnectionBindings.iterationIndex)
+                    enc.setBytes(&maxDepthVal, length: MemoryLayout<UInt32>.stride, index: SPPMBDPTVisiblePointConnectionBindings.maxDepth)
+                    enc.setBuffer(analyticBuf, offset: 0, index: SPPMBDPTVisiblePointConnectionBindings.analyticShapes)
+                    enc.setBytes(&analyticShapeCount, length: MemoryLayout<UInt32>.stride, index: SPPMBDPTVisiblePointConnectionBindings.analyticShapeCount)
+                    enc.setBuffer(rgb2specBuf, offset: 0, index: SPPMBDPTVisiblePointConnectionBindings.rgb2specData)
+                    enc.setBuffer(measuredBRDFBuf, offset: 0, index: SPPMBDPTVisiblePointConnectionBindings.measuredBRDFData)
+                    enc.setBuffer(mediumBuf, offset: 0, index: SPPMBDPTVisiblePointConnectionBindings.media)
                     var bdptMedSlotCount = wavefront.mediumSlotCount
-                    enc.setBytes(&bdptMedSlotCount, length: MemoryLayout<UInt32>.stride, index: 23)
-                    enc.setBuffer(majorantBuf, offset: 0, index: 24)
-                    enc.setBytes(&sceneLaunch, length: MemoryLayout<SPPMSceneLaunch>.stride, index: 25)
-                    enc.setBuffer(envMapMargCDF, offset: 0, index: 26)
-                    enc.setBuffer(envMapCondCDF, offset: 0, index: 27)
-                    enc.setBytes(&gpuCamera, length: MemoryLayout<GPU_Camera>.stride, index: 28)
-                    enc.setBytes(&resValue, length: MemoryLayout<simd_uint2>.stride, index: 29)
-                    enc.setBuffer(spectralMediumBuf, offset: 0, index: 30)
+                    enc.setBytes(&bdptMedSlotCount, length: MemoryLayout<UInt32>.stride, index: SPPMBDPTVisiblePointConnectionBindings.mediumSlotCount)
+                    enc.setBuffer(majorantBuf, offset: 0, index: SPPMBDPTVisiblePointConnectionBindings.majorantGridData)
+                    enc.setBytes(&sceneLaunch, length: MemoryLayout<SPPMSceneLaunch>.stride, index: SPPMBDPTVisiblePointConnectionBindings.sceneLaunch)
+                    enc.setBuffer(envMapMargCDF, offset: 0, index: SPPMBDPTVisiblePointConnectionBindings.envMapMarginalCDF)
+                    enc.setBuffer(envMapCondCDF, offset: 0, index: SPPMBDPTVisiblePointConnectionBindings.envMapConditionalCDF)
+                    enc.setBytes(&gpuCamera, length: MemoryLayout<GPU_Camera>.stride, index: SPPMBDPTVisiblePointConnectionBindings.camera)
+                    enc.setBytes(&resValue, length: MemoryLayout<simd_uint2>.stride, index: SPPMBDPTVisiblePointConnectionBindings.activeResolution)
+                    enc.setBuffer(spectralMediumBuf, offset: 0, index: SPPMBDPTVisiblePointConnectionBindings.spectralMediumData)
 
                     if !textureArray.isEmpty {
-                        enc.setTextures(textureArray, range: 0..<min(textureArray.count, 119))
+                        enc.setTextures(textureArray, range: SPPMTextureBindings.materialTextureStart..<min(textureArray.count, SPPMTextureBindings.materialTextureCount))
                     }
-                    for i in 0..<8 {
+                    for i in 0..<SPPMTextureBindings.mediumTextureCount {
                         let tex = i < wavefront.densityTextures3D.count ? wavefront.densityTextures3D[i] : dummyDensityTex
-                        enc.setTexture(tex, index: 119 + i)
+                        enc.setTexture(tex, index: SPPMTextureBindings.mediumTextureStart + i)
                     }
-                    enc.setTexture(envMap, index: 127)
+                    enc.setTexture(envMap, index: SPPMTextureBindings.environmentMap)
                     if #available(macOS 13.0, iOS 16.0, *) {
                         enc.useResources(wavefront.primitiveAccelerationStructures, usage: .read)
                     } else {
@@ -618,10 +761,16 @@ public class SPPMIntegrator: Integrator {
                 if !bdptMode {
                     // PBRT builds the SPPM grid from this iteration's freshly generated
                     // visible points. Finish the camera pass before reading them back.
-                    if shouldCancel?() == true { return }
+                    if shouldCancel?() == true {
+                        iterationCancelled = true
+                        return
+                    }
                     cmdBuf.commit()
                     cmdBuf.waitUntilCompleted()
-                    if shouldCancel?() == true { return }
+                    if shouldCancel?() == true {
+                        iterationCancelled = true
+                        return
+                    }
 
                     let vpPtr = visiblePointBuffer.contents().assumingMemoryBound(to: GPU_SPPMVisiblePoint.self)
                     var maxR: Float = 0
@@ -641,25 +790,27 @@ public class SPPMIntegrator: Integrator {
                         gridMin = boundsMin - simd_float3(repeating: maxR)
                     }
 
-                    guard let photonCmdBuf = context.commandQueue.makeCommandBuffer() else { return }
-                    let photonBlit = photonCmdBuf.makeBlitCommandEncoder()!
+                    guard let photonCmdBuf = makeCommandBuffer(label: "SPPM photon") else {
+                        return
+                    }
+                    guard let photonBlit = makeBlitEncoder(commandBuffer: photonCmdBuf, label: "photon grid clear") else { return }
                     photonBlit.fill(buffer: hashGridBuffer, range: 0..<hashGridBufferSize, value: 0xFF)
                     photonBlit.fill(buffer: nodeCounterBuffer, range: 0..<MemoryLayout<UInt32>.stride, value: 0)
                     photonBlit.endEncoding()
 
                     // === Phase 2: Build hash grid ===
                     do {
-                        let enc = photonCmdBuf.makeComputeCommandEncoder()!
+                        guard let enc = makeComputeEncoder(commandBuffer: photonCmdBuf, label: "hash grid build") else { return }
                         enc.setComputePipelineState(buildHashGridPipeline)
-                        enc.setBuffer(visiblePointBuffer, offset: 0, index: 0)
-                        enc.setBuffer(hashGridBuffer, offset: 0, index: 1)
-                        enc.setBytes(&nPixelsVal, length: MemoryLayout<UInt32>.stride, index: 2)
-                        enc.setBytes(&gridSizeVal, length: MemoryLayout<UInt32>.stride, index: 3)
-                        enc.setBytes(&gridMin, length: MemoryLayout<simd_float3>.stride, index: 4)
-                        enc.setBytes(&invCellSizeVal, length: MemoryLayout<Float>.stride, index: 5)
-                        enc.setBuffer(listNodePoolBuffer, offset: 0, index: 6)
-                        enc.setBuffer(nodeCounterBuffer, offset: 0, index: 7)
-                        enc.setBytes(&maxNodesVal, length: MemoryLayout<UInt32>.stride, index: 8)
+                        enc.setBuffer(visiblePointBuffer, offset: 0, index: SPPMHashGridBuildBindings.visiblePoints)
+                        enc.setBuffer(hashGridBuffer, offset: 0, index: SPPMHashGridBuildBindings.hashGrid)
+                        enc.setBytes(&nPixelsVal, length: MemoryLayout<UInt32>.stride, index: SPPMHashGridBuildBindings.pixelCount)
+                        enc.setBytes(&gridSizeVal, length: MemoryLayout<UInt32>.stride, index: SPPMHashGridBuildBindings.gridSize)
+                        enc.setBytes(&gridMin, length: MemoryLayout<simd_float3>.stride, index: SPPMHashGridBuildBindings.gridMin)
+                        enc.setBytes(&invCellSizeVal, length: MemoryLayout<Float>.stride, index: SPPMHashGridBuildBindings.inverseCellSize)
+                        enc.setBuffer(listNodePoolBuffer, offset: 0, index: SPPMHashGridBuildBindings.listNodePool)
+                        enc.setBuffer(nodeCounterBuffer, offset: 0, index: SPPMHashGridBuildBindings.nodeCounter)
+                        enc.setBytes(&maxNodesVal, length: MemoryLayout<UInt32>.stride, index: SPPMHashGridBuildBindings.maxNodes)
 
                         let tw = threadgroupWidth1D(for: buildHashGridPipeline)
                         enc.dispatchThreads(MTLSize(width: nPixels, height: 1, depth: 1),
@@ -669,52 +820,51 @@ public class SPPMIntegrator: Integrator {
 
                     // === Phase 3: Trace photons ===
                     do {
-                        let enc = photonCmdBuf.makeComputeCommandEncoder()!
+                        guard let enc = makeComputeEncoder(commandBuffer: photonCmdBuf, label: "photon tracing") else { return }
                         enc.setComputePipelineState(tracePhotonsPipeline)
-                        enc.setBuffer(visiblePointBuffer, offset: 0, index: 0)
-                        enc.setBuffer(hashGridBuffer, offset: 0, index: 1)
-                        enc.setBytes(&nPixelsVal, length: MemoryLayout<UInt32>.stride, index: 2)
-                        enc.setBytes(&gridSizeVal, length: MemoryLayout<UInt32>.stride, index: 3)
-                        enc.setBytes(&gridMin, length: MemoryLayout<simd_float3>.stride, index: 4)
-                        enc.setBytes(&invCellSizeVal, length: MemoryLayout<Float>.stride, index: 5)
-                        enc.setBuffer(listNodePoolBuffer, offset: 0, index: 6)
-                        enc.setBytes(&maxNodesVal, length: MemoryLayout<UInt32>.stride, index: 7)
-                        enc.setBuffer(matBuf, offset: 0, index: 8)
-                        enc.setAccelerationStructure(accel, bufferIndex: 9)
-                        enc.setBuffer(instBuf, offset: 0, index: 10)
-                        enc.setBuffer(vBuf, offset: 0, index: 11)
-                        enc.setBuffer(iBuf, offset: 0, index: 12)
-                        enc.setBuffer(nBuf, offset: 0, index: 13)
-                        enc.setBuffer(uvBuf, offset: 0, index: 14)
-                        enc.setBuffer(lightBuf, offset: 0, index: 15)
-                        enc.setBytes(&lightCount, length: MemoryLayout<UInt32>.stride, index: 16)
-                        enc.setBuffer(lightPMFBuf, offset: 0, index: 17)
-                        enc.setBuffer(emissiveTriBuf, offset: 0, index: 18)
-                        enc.setBytes(&emissiveTriCount, length: MemoryLayout<UInt32>.stride, index: 19)
-                        enc.setBuffer(emissiveCDFBuf, offset: 0, index: 20)
-                        enc.setBytes(&iterationIndex, length: MemoryLayout<UInt32>.stride, index: 21)
-                        enc.setBytes(&maxDepthVal, length: MemoryLayout<UInt32>.stride, index: 22)
-                        enc.setBuffer(analyticBuf, offset: 0, index: 23)
-                        enc.setBytes(&analyticShapeCount, length: MemoryLayout<UInt32>.stride, index: 24)
-                        enc.setBytes(&sceneLaunch, length: MemoryLayout<SPPMSceneLaunch>.stride, index: 25)
-                        enc.setBuffer(rgb2specBuf, offset: 0, index: 26)
+                        enc.setBuffer(visiblePointBuffer, offset: 0, index: SPPMPhotonTraceBindings.visiblePoints)
+                        enc.setBuffer(hashGridBuffer, offset: 0, index: SPPMPhotonTraceBindings.hashGrid)
+                        enc.setBytes(&nPixelsVal, length: MemoryLayout<UInt32>.stride, index: SPPMPhotonTraceBindings.pixelCount)
+                        enc.setBytes(&gridSizeVal, length: MemoryLayout<UInt32>.stride, index: SPPMPhotonTraceBindings.gridSize)
+                        enc.setBytes(&gridMin, length: MemoryLayout<simd_float3>.stride, index: SPPMPhotonTraceBindings.gridMin)
+                        enc.setBytes(&invCellSizeVal, length: MemoryLayout<Float>.stride, index: SPPMPhotonTraceBindings.inverseCellSize)
+                        enc.setBuffer(listNodePoolBuffer, offset: 0, index: SPPMPhotonTraceBindings.listNodePool)
+                        enc.setBytes(&maxNodesVal, length: MemoryLayout<UInt32>.stride, index: SPPMPhotonTraceBindings.maxNodes)
+                        enc.setBuffer(matBuf, offset: 0, index: SPPMPhotonTraceBindings.materials)
+                        enc.setAccelerationStructure(accel, bufferIndex: SPPMPhotonTraceBindings.accelerationStructure)
+                        enc.setBuffer(instBuf, offset: 0, index: SPPMPhotonTraceBindings.instanceData)
+                        enc.setBuffer(vBuf, offset: 0, index: SPPMPhotonTraceBindings.vertices)
+                        enc.setBuffer(iBuf, offset: 0, index: SPPMPhotonTraceBindings.indices)
+                        enc.setBuffer(nBuf, offset: 0, index: SPPMPhotonTraceBindings.normals)
+                        enc.setBuffer(uvBuf, offset: 0, index: SPPMPhotonTraceBindings.uvs)
+                        enc.setBuffer(lightBuf, offset: 0, index: SPPMPhotonTraceBindings.lights)
+                        enc.setBytes(&lightCount, length: MemoryLayout<UInt32>.stride, index: SPPMPhotonTraceBindings.lightCount)
+                        enc.setBuffer(lightPMFBuf, offset: 0, index: SPPMPhotonTraceBindings.lightPMF)
+                        enc.setBuffer(emissiveTriBuf, offset: 0, index: SPPMPhotonTraceBindings.emissiveTriangles)
+                        enc.setBytes(&emissiveTriCount, length: MemoryLayout<UInt32>.stride, index: SPPMPhotonTraceBindings.emissiveTriangleCount)
+                        enc.setBuffer(emissiveCDFBuf, offset: 0, index: SPPMPhotonTraceBindings.emissiveTriangleCDF)
+                        enc.setBytes(&iterationIndex, length: MemoryLayout<UInt32>.stride, index: SPPMPhotonTraceBindings.iterationIndex)
+                        enc.setBytes(&maxDepthVal, length: MemoryLayout<UInt32>.stride, index: SPPMPhotonTraceBindings.maxDepth)
+                        enc.setBuffer(analyticBuf, offset: 0, index: SPPMPhotonTraceBindings.analyticShapes)
+                        enc.setBytes(&analyticShapeCount, length: MemoryLayout<UInt32>.stride, index: SPPMPhotonTraceBindings.analyticShapeCount)
+                        enc.setBytes(&sceneLaunch, length: MemoryLayout<SPPMSceneLaunch>.stride, index: SPPMPhotonTraceBindings.sceneLaunch)
+                        enc.setBuffer(rgb2specBuf, offset: 0, index: SPPMPhotonTraceBindings.rgb2specData)
 
                         // Medium data for volumetric scattering
-                        let photonMedBuf = wavefront.mediumBuffer ?? context.device.makeBuffer(length: MemoryLayout<GPU_Medium>.stride, options: .storageModeShared)!
-                        enc.setBuffer(photonMedBuf, offset: 0, index: 27)
+                        enc.setBuffer(mediumBuf, offset: 0, index: SPPMPhotonTraceBindings.media)
                         var photonMedSlotCount = wavefront.mediumSlotCount
-                        enc.setBytes(&photonMedSlotCount, length: MemoryLayout<UInt32>.stride, index: 28)
-                        enc.setBuffer(measuredBRDFBuf, offset: 0, index: 29)
-                        enc.setBuffer(majorantBuf, offset: 0, index: 30)
+                        enc.setBytes(&photonMedSlotCount, length: MemoryLayout<UInt32>.stride, index: SPPMPhotonTraceBindings.mediumSlotCount)
+                        enc.setBuffer(measuredBRDFBuf, offset: 0, index: SPPMPhotonTraceBindings.measuredBRDFData)
+                        enc.setBuffer(majorantBuf, offset: 0, index: SPPMPhotonTraceBindings.majorantGridData)
 
                         if !textureArray.isEmpty {
-                            enc.setTextures(textureArray, range: 0..<min(textureArray.count, 119))
+                            enc.setTextures(textureArray, range: SPPMTextureBindings.materialTextureStart..<min(textureArray.count, SPPMTextureBindings.materialTextureCount))
                         }
-                        for i in 0..<8 {
+                        for i in 0..<SPPMTextureBindings.mediumTextureCount {
                             let tex = i < wavefront.densityTextures3D.count ? wavefront.densityTextures3D[i] : dummyDensityTex
-                            enc.setTexture(tex, index: 119 + i)
+                            enc.setTexture(tex, index: SPPMTextureBindings.mediumTextureStart + i)
                         }
-                        enc.setTexture(envMap, index: 127)
+                        enc.setTexture(envMap, index: SPPMTextureBindings.environmentMap)
 
                         if #available(macOS 13.0, iOS 16.0, *) {
                             enc.useResources(wavefront.primitiveAccelerationStructures, usage: .read)
@@ -732,11 +882,11 @@ public class SPPMIntegrator: Integrator {
 
                     // === Phase 4: Update statistics ===
                     do {
-                        let enc = photonCmdBuf.makeComputeCommandEncoder()!
+                        guard let enc = makeComputeEncoder(commandBuffer: photonCmdBuf, label: "SPPM statistics update") else { return }
                         enc.setComputePipelineState(updateStatisticsPipeline)
-                        enc.setBuffer(visiblePointBuffer, offset: 0, index: 0)
-                        enc.setBytes(&nPixelsVal, length: MemoryLayout<UInt32>.stride, index: 1)
-                        enc.setBytes(&alphaVal, length: MemoryLayout<Float>.stride, index: 2)
+                        enc.setBuffer(visiblePointBuffer, offset: 0, index: SPPMStatisticsUpdateBindings.visiblePoints)
+                        enc.setBytes(&nPixelsVal, length: MemoryLayout<UInt32>.stride, index: SPPMStatisticsUpdateBindings.pixelCount)
+                        enc.setBytes(&alphaVal, length: MemoryLayout<Float>.stride, index: SPPMStatisticsUpdateBindings.alpha)
 
                         let tw = threadgroupWidth1D(for: updateStatisticsPipeline)
                         enc.dispatchThreads(MTLSize(width: nPixels, height: 1, depth: 1),
@@ -744,25 +894,44 @@ public class SPPMIntegrator: Integrator {
                         enc.endEncoding()
                     }
 
-                    if shouldCancel?() == true { return }
+                    if shouldCancel?() == true {
+                        iterationCancelled = true
+                        return
+                    }
                     photonCmdBuf.commit()
                     photonCmdBuf.waitUntilCompleted()
-                    if shouldCancel?() == true { return }
+                    if shouldCancel?() == true {
+                        iterationCancelled = true
+                        return
+                    }
                 }
 
                 if bdptMode {
                     // BDPT has no photon-density pass, so its camera/connect phases
                     // remain together in the first command buffer.
-                    if shouldCancel?() == true { return }
+                    if shouldCancel?() == true {
+                        iterationCancelled = true
+                        return
+                    }
                     cmdBuf.commit()
                     cmdBuf.waitUntilCompleted()
-                    if shouldCancel?() == true { return }
+                    if shouldCancel?() == true {
+                        iterationCancelled = true
+                        return
+                    }
                 }
 
                 if !bdptMode {
                     totalPhotonsEmitted += UInt32(photonsPerIteration)
                 }
 
+            }
+
+            if lastRenderFailure != nil {
+                return
+            }
+            if iterationCancelled {
+                return
             }
 
             // Read back pixel buffer and accumulate direct lighting

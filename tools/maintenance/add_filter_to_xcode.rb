@@ -1,6 +1,7 @@
 require 'xcodeproj'
 
-project_path = '/Users/holgervonameln/Projects/mac_pbrt/mac_pbrt.xcodeproj'
+repo_root = File.expand_path('../..', __dir__)
+project_path = File.join(repo_root, 'mac_pbrt.xcodeproj')
 project = Xcodeproj::Project.open(project_path)
 target = project.targets.first
 

@@ -74,8 +74,9 @@ enum MainLoader {
             Options:
               --file <path>       Scene file to load
               --import <path>     Alias for --file
-              --out <path>        Output image path (default: /tmp/output.png)
+              --out <path>        Output image path (default: \(RenderOutputWriter.defaultOutputURL.path))
               --samples <N>       Override samples per pixel
+              --build-only        Build GPU render resources and report setup warnings without writing an image
               --import-only       Parse and validate the scene without rendering
               --import-debug      Enable verbose glTF import diagnostics
               PBRT_DIAGNOSTICS    off, summary, debug, or trace
@@ -143,19 +144,23 @@ enum MainLoader {
         if let rawPath = filePath, let fileURL = resolveSceneURL(rawPath) {
             let importOnly = args.contains("--import-only")
             let importDebug = args.contains("--import-debug")
-            let outPath = value(after: "--out") ?? "/tmp/output.png"
+            let buildOnly = args.contains("--build-only")
+            let outPath = value(after: "--out") ?? RenderOutputWriter.defaultOutputURL.path
 
-            print("Starting Headless CLI \(importOnly ? "Import" : "Render") for: \(fileURL.path)")
+            print("Starting Headless CLI \(importOnly ? "Import" : (buildOnly ? "Build" : "Render")) for: \(fileURL.path)")
             print("Output Path: \(outPath)")
             print("Import Debug: \(importDebug)")
             if importOnly {
                 print("Mode: import-only")
+            } else if buildOnly {
+                print("Mode: build-only")
             }
             
             // Render headlessly
             await runHeadless(sceneURL: fileURL,
                               outPath: outPath,
                               samplesOverride: samplesOpt,
+                              buildOnly: buildOnly,
                               importOnly: importOnly,
                               importDebug: importDebug)
             exit(0)
@@ -171,6 +176,7 @@ enum MainLoader {
     static func runHeadless(sceneURL: URL,
                             outPath: String,
                             samplesOverride: Int?,
+                            buildOnly: Bool,
                             importOnly: Bool,
                             importDebug: Bool) async {
         do {
@@ -245,14 +251,7 @@ enum MainLoader {
                 return
             }
             
-            var fullCameraRes = (x: 400, y: 300)
-            if let perspCamera = camera as? PerspectiveCamera {
-                fullCameraRes = perspCamera.fullResolution
-            } else if let orthoCamera = camera as? OrthographicCamera {
-                fullCameraRes = orthoCamera.fullResolution
-            } else if let sphCamera = camera as? SphericalCamera {
-                fullCameraRes = sphCamera.fullResolution
-            }
+            let fullCameraRes = RenderConfigurationResolver.cameraFullResolution(camera, fallback: (400, 300))
             let res = scene.filmCropWindow.croppedResolution(fullResolution: fullCameraRes)
             
             let sceneSamples = scene.sampler?.samplesPerPixel ?? 16
@@ -262,97 +261,66 @@ enum MainLoader {
                 print("[Film Warning] \(filmWarning)")
             }
             
-            let film = Film(resolution: res,
-                            diagonal: scene.filmSettings.diagonal,
-                            filename: scene.filmSettings.filename,
-                            filter: scene.pixelFilter,
-                            outputColorSpaceName: scene.filmSensorSettings.outputColorSpaceName,
-                            sampleBoundsMin: scene.filmCropWindow.sampleBoundsMin(fullResolution: fullCameraRes))
+            let film = RenderConfigurationResolver.makeFilm(scene: scene,
+                                                            camera: camera,
+                                                            resolution: res,
+                                                            cameraResolutionFallback: (400, 300))
 
-            let sampler = samplerLike(scene.sampler,
-                                      samplesPerPixel: samplesPerPixel,
-                                      fullResolution: fullCameraRes,
-                                      preserveStratifiedShape: samplesOverride == nil,
-                                      defaultSeed: scene.renderOptions.seed)
+            let sampler = RenderConfigurationResolver.makeSampler(sceneSampler: scene.sampler,
+                                                                  samplesPerPixel: samplesPerPixel,
+                                                                  fullResolution: fullCameraRes,
+                                                                  preserveSceneStratifiedShape: samplesOverride == nil,
+                                                                  defaultSeed: scene.renderOptions.seed)
 
-            let sceneIntegrator = scene.integratorName.lowercased()
-            let mappedIntegrator: String
-            switch sceneIntegrator {
-            case "mlt":
-                mappedIntegrator = "sppm"
-            case "lightpath":
-                mappedIntegrator = "bdpt"
-            default:
-                mappedIntegrator = sceneIntegrator
+            let resolvedIntegrator = RenderConfigurationResolver.resolveIntegratorName(sceneName: scene.integratorName)
+            let effectiveIntegratorName = resolvedIntegrator.effectiveName
+            if resolvedIntegrator.wasMapped {
+                print("Mapping integrator '\(resolvedIntegrator.sceneName)' → '\(resolvedIntegrator.mappedName)' (closest available estimator)")
             }
-            let effectiveIntegratorName = mappedIntegrator
-            if mappedIntegrator != sceneIntegrator {
-                print("Mapping integrator '\(sceneIntegrator)' → '\(mappedIntegrator)' (closest available estimator)")
+            let effectiveMaxDepth = RenderConfigurationResolver.resolveMaxDepth(sceneMaxDepth: scene.maxDepth)
+            let setupWarnings = RenderConfigurationResolver.setupWarnings(camera: camera,
+                                                                          integratorName: effectiveIntegratorName)
+            for warning in setupWarnings {
+                diagnosticsLogger.log(warning.logMessage)
             }
-            let effectiveMaxDepth = scene.maxDepth
 
             let integrator: Integrator
             do {
-                if let realisticCamera = camera as? RealisticCamera,
-                   usesGPUCameraApproximation(integratorName: effectiveIntegratorName) {
-                    diagnosticsLogger.log("[Camera Warning] \(realisticCamera.gpuApproximationWarning)")
-                }
-                if effectiveIntegratorName == "bdpt" {
-                    integrator = try GPUBDPTIntegrator(camera: camera,
-                                                        sampler: sampler,
-                                                        film: film,
-                                                        maxDepth: effectiveMaxDepth,
-                                                        sensorSettings: scene.filmSensorSettings,
-                                                        sceneSPPMSettings: scene.sppmSettings,
-                                                        diagnosticsOptions: diagnosticsLogger.options)
-                    print("Using GPU BDPT Integrator")
-                } else if effectiveIntegratorName == "simplepath" {
-                    integrator = SimplePathIntegrator(camera: camera,
-                                                      sampler: sampler,
-                                                      film: film,
-                                                      maxDepth: effectiveMaxDepth,
-                                                      sampleLights: scene.simplePathSettings.sampleLights,
-                                                      sampleBSDF: scene.simplePathSettings.sampleBSDF)
-                    print("Using SimplePath Integrator")
-                } else if effectiveIntegratorName == "randomwalk" {
-                    integrator = RandomWalkIntegrator(camera: camera,
-                                                      sampler: sampler,
-                                                      film: film,
-                                                      maxDepth: effectiveMaxDepth)
-                    print("Using RandomWalk Integrator")
-                } else if effectiveIntegratorName == "function" {
-                    integrator = FunctionIntegrator(sampler: sampler,
-                                                    film: film,
-                                                    settings: scene.functionSettings,
-                                                    defaultOutputFilename: outPath)
-                    print("Using Function Integrator")
-                } else if effectiveIntegratorName == "ambientocclusion" || effectiveIntegratorName == "ao" {
-                    integrator = AmbientOcclusionIntegrator(camera: camera,
-                                                            sampler: sampler,
-                                                            film: film,
-                                                            cosSample: scene.aoSettings.cosSample,
-                                                            maxDistance: scene.aoSettings.maxDistance)
-                    print("Using Ambient Occlusion Integrator")
-                } else if effectiveIntegratorName == "sppm" {
-                    integrator = try SPPMIntegrator(camera: camera,
-                                                     sampler: sampler,
-                                                     film: film,
-                                                     maxDepth: effectiveMaxDepth,
-                                                     sensorSettings: scene.filmSensorSettings,
-                                                     sppmSettings: scene.sppmSettings,
-                                                     diagnosticsOptions: diagnosticsLogger.options)
-                    print("Using SPPM Integrator")
-                } else {
-                    integrator = try WavefrontIntegrator(camera: camera,
-                                                         sampler: sampler,
-                                                         film: film,
-                                                         maxDepth: effectiveMaxDepth,
-                                                         sensorSettings: scene.filmSensorSettings,
-                                                         diagnosticsOptions: diagnosticsLogger.options)
+                integrator = try RenderConfigurationResolver.makeIntegrator(effectiveIntegratorName: effectiveIntegratorName,
+                                                                            scene: scene,
+                                                                            camera: camera,
+                                                                            sampler: sampler,
+                                                                            film: film,
+                                                                            maxDepth: effectiveMaxDepth,
+                                                                            diagnosticsOptions: diagnosticsLogger.options,
+                                                                            functionDefaultOutputFilename: outPath)
+                if let displayName = RenderConfigurationResolver.integratorDisplayName(for: effectiveIntegratorName) {
+                    print("Using \(displayName) Integrator")
                 }
             } catch {
                 print("A compatible GPU is required.")
                 print("GPU setup failed: \(error.localizedDescription)")
+                return
+            }
+
+            if buildOnly {
+                guard let wavefront = integrator as? WavefrontIntegrator else {
+                    print("Build-only mode is only supported for the Wavefront integrator.")
+                    return
+                }
+
+                print("Building GPU render resources...")
+                wavefront.render(scene: scene, progress: nil, shouldCancel: nil, buildOnly: true)
+                let completionReport = RenderConfigurationResolver.completionReport(for: wavefront,
+                                                                                   setupWarnings: setupWarnings)
+                if let failureMessage = completionReport.failureMessage {
+                    print(failureMessage)
+                    return
+                }
+                for message in completionReport.warningMessages {
+                    print("Render warning: \(message)")
+                }
+                print("Build-only complete.")
                 return
             }
             
@@ -361,32 +329,28 @@ enum MainLoader {
                 print("Render Progress: \(String(format: "%.1f", p * 100))%")
             }
 
+            let completionReport = RenderConfigurationResolver.completionReport(for: integrator,
+                                                                               setupWarnings: setupWarnings)
+            if let failureMessage = completionReport.failureMessage {
+                print(failureMessage)
+                return
+            }
+            for message in completionReport.warningMessages {
+                print("Render warning: \(message)")
+            }
+
             if effectiveIntegratorName == "function" {
                 let functionOut = scene.functionSettings.filename.isEmpty ? outPath : scene.functionSettings.filename
                 print("Finished Function Integrator. MSE report saved to \(functionOut)")
                 return
             }
             
-            let outputExt = URL(fileURLWithPath: outPath).pathExtension.lowercased()
-            if outputExt == "exr" {
-                if let hdrCGImage = film.makeHDRImage() {
-                    if let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: outPath) as CFURL, "com.ilm.openexr-image" as CFString, 1, nil) {
-                        CGImageDestinationAddImage(dest, hdrCGImage, nil)
-                        if CGImageDestinationFinalize(dest) {
-                            print("Finished Render. Output saved to \(outPath)")
-                        }
-                    }
-                }
-            } else {
-                let cliExposure = Float(ProcessInfo.processInfo.environment["PBRT_EXPOSURE"] ?? "1.0") ?? 1.0
-                if let cgImage = film.makeImage(exposure: cliExposure, useACES: false) {
-                    let bitmapRep = NSBitmapImageRep(cgImage: cgImage)
-                    if let pngData = bitmapRep.representation(using: .png, properties: [:]) {
-                        try? pngData.write(to: URL(fileURLWithPath: outPath))
-                        print("Finished Render. Output saved to \(outPath)")
-                    }
-                }
-            }
+            let cliExposure = Float(ProcessInfo.processInfo.environment["PBRT_EXPOSURE"] ?? "1.0") ?? 1.0
+            try RenderOutputWriter.writeRenderOutput(to: URL(fileURLWithPath: outPath),
+                                                     film: film,
+                                                     exposure: cliExposure,
+                                                     useACES: false)
+            print("Finished Render. Output saved to \(outPath)")
         } catch {
             print("CLI Render Error: \(error)")
         }
@@ -414,12 +378,4 @@ enum MainLoader {
         return URL(fileURLWithPath: path).standardizedFileURL
     }
 
-    static func usesGPUCameraApproximation(integratorName: String) -> Bool {
-        switch integratorName.lowercased() {
-        case "simplepath", "randomwalk", "function", "ambientocclusion", "ao":
-            return false
-        default:
-            return true
-        }
-    }
 }

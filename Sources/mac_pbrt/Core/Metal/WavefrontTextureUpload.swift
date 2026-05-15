@@ -5,6 +5,11 @@ import Foundation
 import simd
 
 extension WavefrontIntegrator {
+    func recordTextureUploadIssue(_ issue: TextureUploadIssue) {
+        textureUploadIssues.append(issue)
+        diagnostics.log("[Texture] \(issue.errorDescription ?? "Texture upload issue.")")
+    }
+
     static func daylightWhitePointXY(temperature: Float) -> simd_float2 {
         let t = max(4000.0, min(25000.0, temperature * (1.4388 / 1.4380)))
         let x: Float
@@ -654,7 +659,7 @@ extension WavefrontIntegrator {
         }
     }
 
-    func gpuWrapMode<T>(for tex: Texture<T>) -> Int32 {
+    func gpuWrapMode<T: MIPMapSample>(for tex: Texture<T>) -> Int32 {
         let imageTex: ImageTexture<T>?
         if let img = tex as? ImageTexture<T> {
             imageTex = img
@@ -756,15 +761,24 @@ extension WavefrontIntegrator {
         let targetW = max(1, Int(Float(texture.width) * scale))
         let targetH = max(1, Int(Float(texture.height) * scale))
 
-        guard let cmdBuf = context.commandQueue.makeCommandBuffer() else { return texture }
+        guard let cmdBuf = context.commandQueue.makeCommandBuffer() else {
+            recordTextureUploadIssue(.textureOptimizationSkipped("command buffer for \(texture.width)x\(texture.height) texture downscale"))
+            return texture
+        }
         let scaledDesc = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: texture.pixelFormat, width: targetW, height: targetH, mipmapped: true)
         scaledDesc.usage = [.shaderRead, .shaderWrite]
         scaledDesc.storageMode = .private
-        guard let scaledTex = context.device.makeTexture(descriptor: scaledDesc) else { return texture }
+        guard let scaledTex = context.device.makeTexture(descriptor: scaledDesc) else {
+            recordTextureUploadIssue(.textureOptimizationSkipped("scaled \(targetW)x\(targetH) texture allocation"))
+            return texture
+        }
         let scaler = MPSImageBilinearScale(device: context.device)
         scaler.encode(commandBuffer: cmdBuf, sourceTexture: texture, destinationTexture: scaledTex)
-        guard let blit = cmdBuf.makeBlitCommandEncoder() else { return texture }
+        guard let blit = cmdBuf.makeBlitCommandEncoder() else {
+            recordTextureUploadIssue(.textureOptimizationSkipped("mipmap blit encoder for scaled \(targetW)x\(targetH) texture"))
+            return texture
+        }
         blit.generateMipmaps(for: scaledTex)
         blit.endEncoding()
         cmdBuf.commit()
@@ -786,7 +800,10 @@ extension WavefrontIntegrator {
             mipmapped: true)
         desc.usage = [.shaderRead]
         desc.storageMode = .managed
-        guard let tex = context.device.makeTexture(descriptor: desc) else { return nil }
+        guard let tex = context.device.makeTexture(descriptor: desc) else {
+            recordTextureUploadIssue(.textureAllocation("RGBA8 texture \(label) (\(image.width)x\(image.height))"))
+            return nil
+        }
 
         var flipped = [UInt8](repeating: 0, count: image.width * image.height * 4)
         flipped.withUnsafeMutableBytes { dstBytes in
@@ -817,6 +834,8 @@ extension WavefrontIntegrator {
             blit.endEncoding()
             cmdBuf.commit()
             cmdBuf.waitUntilCompleted()
+        } else {
+            recordTextureUploadIssue(.mipmapGenerationSkipped(label))
         }
         tex.label = label
         return optimizeTexture(tex, srgb: srgb)
@@ -845,7 +864,7 @@ extension WavefrontIntegrator {
             return existingTexIdx
         }
         guard textures.count < Self.maxMaterialTextureSlots else {
-            diagnostics.log("[Texture] Material texture slot table full; skipping color texture \(filename)")
+            recordTextureUploadIssue(.materialTextureTableFull(kind: "color", filename: filename))
             return -1
         }
         
@@ -888,7 +907,7 @@ extension WavefrontIntegrator {
                     diagnostics.log(.debug, "GPU Texture ImageIO fallback loaded Image: \(filename)")
                     return albedoTexIndex
                 }
-                diagnostics.log("Error loading GPU texture \(filename): \(error)")
+                recordTextureUploadIssue(.imageTextureLoad(filename: filename, reason: error.localizedDescription))
                 return -1
             }
         }
@@ -896,7 +915,10 @@ extension WavefrontIntegrator {
     
     // Rasterize procedural Textures like Checkerboard to Metal Maps instantly
     func bakeProceduralTextureGPU(tex: Texture<Spectrumf>, textures: inout [MTLTexture]) -> Int32 {
-        guard textures.count < Self.maxMaterialTextureSlots else { return -1 }
+        guard textures.count < Self.maxMaterialTextureSlots else {
+            recordTextureUploadIssue(.materialTextureTableFull(kind: "procedural color", filename: String(describing: type(of: tex))))
+            return -1
+        }
         let texRes = 256
         let ptr = UnsafeMutablePointer<Float>.allocate(capacity: texRes * texRes * 4)
         defer { ptr.deallocate() }
@@ -922,7 +944,10 @@ extension WavefrontIntegrator {
         desc.usage = .shaderRead
         desc.storageMode = .shared
 
-        guard let mtlTex = self.context.device.makeTexture(descriptor: desc) else { return -1 }
+        guard let mtlTex = self.context.device.makeTexture(descriptor: desc) else {
+            recordTextureUploadIssue(.textureAllocation("procedural color texture \(texRes)x\(texRes)"))
+            return -1
+        }
 
         let region = MTLRegionMake2D(0, 0, texRes, texRes)
         mtlTex.replace(region: region, mipmapLevel: 0, withBytes: ptr, bytesPerRow: texRes * 4 * MemoryLayout<Float>.stride)
@@ -945,7 +970,10 @@ extension WavefrontIntegrator {
 
         guard let imgTex = targetImgTex else {
             // Bake procedural float texture to GPU as single-channel r8Unorm
-            guard textures.count < Self.maxMaterialTextureSlots else { return -1 }
+            guard textures.count < Self.maxMaterialTextureSlots else {
+                recordTextureUploadIssue(.materialTextureTableFull(kind: "procedural float", filename: String(describing: type(of: tex))))
+                return -1
+            }
             let texRes = 256
             let ptr = UnsafeMutablePointer<UInt8>.allocate(capacity: texRes * texRes)
             defer { ptr.deallocate() }
@@ -963,7 +991,10 @@ extension WavefrontIntegrator {
             let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm, width: texRes, height: texRes, mipmapped: false)
             desc.usage = .shaderRead
             desc.storageMode = .shared
-            guard let mtlTex = self.context.device.makeTexture(descriptor: desc) else { return -1 }
+            guard let mtlTex = self.context.device.makeTexture(descriptor: desc) else {
+                recordTextureUploadIssue(.textureAllocation("procedural float texture \(texRes)x\(texRes)"))
+                return -1
+            }
             let region = MTLRegionMake2D(0, 0, texRes, texRes)
             mtlTex.replace(region: region, mipmapLevel: 0, withBytes: ptr, bytesPerRow: texRes)
             diagnostics.log(.debug, "[TextureCache] Baked procedural float texture \(texRes)x\(texRes) as r8Unorm (\(texRes * texRes / 1024) KB)")
@@ -979,7 +1010,10 @@ extension WavefrontIntegrator {
             let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm, width: 1, height: 1, mipmapped: false)
             desc.usage = .shaderRead
             desc.storageMode = .shared
-            guard let mtlTex = self.context.device.makeTexture(descriptor: desc) else { return -1 }
+            guard let mtlTex = self.context.device.makeTexture(descriptor: desc) else {
+                recordTextureUploadIssue(.textureAllocation("disabled image float fallback texture"))
+                return -1
+            }
             let region = MTLRegionMake2D(0, 0, 1, 1)
             mtlTex.replace(region: region, mipmapLevel: 0, withBytes: &byte, bytesPerRow: 1)
             let targetIndex = Int32(textures.count)
@@ -993,7 +1027,7 @@ extension WavefrontIntegrator {
             return existingTexIdx
         }
         guard textures.count < Self.maxMaterialTextureSlots else {
-            diagnostics.log("[Texture] Material texture slot table full; skipping float texture \(imgTex.filename)")
+            recordTextureUploadIssue(.materialTextureTableFull(kind: "float", filename: imgTex.filename))
             return -1
         }
 
@@ -1009,7 +1043,7 @@ extension WavefrontIntegrator {
             do {
                 if imgTex.channelHint == .alpha {
                     guard let image = decodeImageRGBA(url: url) else {
-                        diagnostics.log("Error loading GPU alpha texture \(imgTex.filename): could not decode image")
+                        recordTextureUploadIssue(.imageTextureLoad(filename: imgTex.filename, reason: "could not decode alpha image"))
                         return -1
                     }
                     let width = image.width
@@ -1026,7 +1060,10 @@ extension WavefrontIntegrator {
                     let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm, width: width, height: height, mipmapped: false)
                     desc.usage = .shaderRead
                     desc.storageMode = .shared
-                    guard let alphaTex = self.context.device.makeTexture(descriptor: desc) else { return -1 }
+                    guard let alphaTex = self.context.device.makeTexture(descriptor: desc) else {
+                        recordTextureUploadIssue(.textureAllocation("alpha texture \(imgTex.filename) (\(width)x\(height))"))
+                        return -1
+                    }
                     let region = MTLRegionMake2D(0, 0, width, height)
                     alphaTex.replace(region: region, mipmapLevel: 0, withBytes: alphaBytes, bytesPerRow: width)
                     GlobalMetalTextureCache.shared.insert(alphaTex, forKey: cacheKey)
@@ -1062,7 +1099,7 @@ extension WavefrontIntegrator {
                     diagnostics.log(.debug, "GPU Bump Texture ImageIO fallback loaded: \(imgTex.filename)")
                     return idx
                 }
-                diagnostics.log("Error loading GPU bump texture \(imgTex.filename): \(error)")
+                recordTextureUploadIssue(.imageTextureLoad(filename: imgTex.filename, reason: error.localizedDescription))
                 return -1
             }
         }

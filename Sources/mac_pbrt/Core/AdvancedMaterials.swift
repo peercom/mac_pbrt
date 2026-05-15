@@ -289,15 +289,19 @@ public class HairMaterial: Material {
     }
 
     public static func sigmaAFromReflectance(c: Spectrumf, betaN: Float) -> Spectrumf {
-        let cPow = Spectrumf(values: [
-            pow(max(c.values[0], 0.0), 1.0 / 5.29),
-            pow(max(c.values[1], 0.0), 1.0 / 5.29),
-            pow(max(c.values[2], 0.0), 1.0 / 5.29),
+        let bn = min(max(betaN, 1e-2), 1.0)
+        let denom = 5.969
+            - 0.215 * bn
+            + 2.532 * bn * bn
+            - 10.73 * bn * bn * bn
+            + 5.574 * bn * bn * bn * bn
+            + 0.245 * bn * bn * bn * bn * bn
+        return Spectrumf(values: [
+            pow(log(max(c.values[0], 1e-5)) / denom, 2),
+            pow(log(max(c.values[1], 1e-5)) / denom, 2),
+            pow(log(max(c.values[2], 1e-5)) / denom, 2),
             1.0
         ])
-        let scale = 5.969 - 0.215 * betaN + 2.432 * betaN * betaN
-        let num = Spectrumf(values: [log(max(cPow.values[0], 1e-5)), log(max(cPow.values[1], 1e-5)), log(max(cPow.values[2], 1e-5)), 1.0])
-        return ((num * -1.0) * scale)
     }
     
     public func getSigmaA(si: SurfaceInteraction) -> simd_float3 {
@@ -325,7 +329,14 @@ public class HairMaterial: Material {
     public func computeBSDF(si: inout SurfaceInteraction) {
         let e = eta.evaluate(si: si)
         let bsdf = BSDF(si: si, eta: e)
-        
+        let sigA = getSigmaA(si: si)
+        let reflectance = Spectrumf(values: [
+            exp(-2.0 * sigA.x),
+            exp(-2.0 * sigA.y),
+            exp(-2.0 * sigA.z),
+            1.0
+        ]).clamped()
+        bsdf.add(LambertianReflection(r: reflectance))
         si.bsdf = bsdf
     }
 }

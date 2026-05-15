@@ -1,0 +1,279 @@
+import Metal
+import Foundation
+import simd
+
+struct WavefrontMediumResources {
+    var mediumNameToSlot: [String: Int32]
+    var gpuMedia: [GPU_Medium]
+    var densityTextures: [MTLTexture]
+    var dummyDensityTexture: MTLTexture
+    var allMajorantData: [Float]
+    var initialCameraMediumIndex: Int32
+}
+
+extension WavefrontIntegrator {
+    func buildMediumResources(scene: PBRTScene) -> WavefrontMediumResources? {
+        let sortedMediaNames = scene.namedMedia.keys.sorted()
+        var mediumNameToSlot: [String: Int32] = [:]
+        var gpuMedia: [GPU_Medium] = []
+        var densityTextures: [MTLTexture] = []
+        var allMajorantData: [Float] = []
+
+        gpuMedia.reserveCapacity(sortedMediaNames.count)
+        for (slot, name) in sortedMediaNames.enumerated() {
+            guard let medium = scene.namedMedia[name] else { continue }
+            mediumNameToSlot[name] = Int32(slot)
+            if let hm = medium as? HomogeneousMedium {
+                var m = GPU_Medium()
+                m.sigma_a = hm.sigma_a.toSIMD3()
+                m.sigma_s = hm.sigma_s.toSIMD3()
+                m.g = hm.g
+                m.type = 0
+                m.densityTexIndex = -1
+                m.le = hm.le.toSIMD3()
+                m.leScale = hm.leScale
+                m.pad3 = packMediumSpectralData(sigmaA: hm.sigma_a, sigmaS: hm.sigma_s)
+                m.maxDensity = 0
+                m.scale = 1.0
+                m.worldToMedium = matrix_identity_float4x4
+                gpuMedia.append(m)
+            } else if let gm = medium as? GridMedium {
+                let texDesc = MTLTextureDescriptor()
+                texDesc.textureType = .type3D
+                texDesc.pixelFormat = .r32Float
+                texDesc.width = gm.nx
+                texDesc.height = gm.ny
+                texDesc.depth = gm.nz
+                texDesc.usage = [.shaderRead]
+                texDesc.storageMode = .shared
+                guard let tex = context.device.makeTexture(descriptor: texDesc) else {
+                    diagnostics.log("Failed to create 3D density texture for medium '\(name)'")
+                    gpuMedia.append(GPU_Medium())
+                    continue
+                }
+                let region = MTLRegion(origin: MTLOrigin(x: 0, y: 0, z: 0),
+                                       size: MTLSize(width: gm.nx, height: gm.ny, depth: gm.nz))
+                gm.densityGrid.withUnsafeBufferPointer { ptr in
+                    tex.replace(region: region, mipmapLevel: 0, slice: 0,
+                                withBytes: ptr.baseAddress!,
+                                bytesPerRow: gm.nx * MemoryLayout<Float>.stride,
+                                bytesPerImage: gm.nx * gm.ny * MemoryLayout<Float>.stride)
+                }
+                let texIndex = Int32(densityTextures.count)
+                densityTextures.append(tex)
+                MemoryTracker.shared.track("MTLTexture.density3D", bytes: gm.nx * gm.ny * gm.nz * MemoryLayout<Float>.stride)
+
+                var leTexIndex: Int32 = -1
+                func makeGridFloatTexture(_ values: [Float], label: String) -> MTLTexture? {
+                    guard let leTex = context.device.makeTexture(descriptor: texDesc) else {
+                        diagnostics.log("Failed to create 3D \(label) texture for medium '\(name)'")
+                        return nil
+                    }
+                    values.withUnsafeBufferPointer { ptr in
+                        leTex.replace(region: region, mipmapLevel: 0, slice: 0,
+                                      withBytes: ptr.baseAddress!,
+                                      bytesPerRow: gm.nx * MemoryLayout<Float>.stride,
+                                      bytesPerImage: gm.nx * gm.ny * MemoryLayout<Float>.stride)
+                    }
+                    MemoryTracker.shared.track("MTLTexture.grid.\(label)3D", bytes: values.count * MemoryLayout<Float>.stride)
+                    return leTex
+                }
+                if !gm.leScaleGrid.isEmpty {
+                    guard let leTex = makeGridFloatTexture(gm.leScaleGrid, label: "LeScale") else {
+                        gpuMedia.append(GPU_Medium())
+                        continue
+                    }
+                    leTexIndex = Int32(densityTextures.count)
+                    densityTextures.append(leTex)
+                }
+                var temperatureTexIndex: Int32 = -1
+                if !gm.temperatureGrid.isEmpty {
+                    guard let tempTex = makeGridFloatTexture(gm.temperatureGrid, label: "temperature") else {
+                        gpuMedia.append(GPU_Medium())
+                        continue
+                    }
+                    temperatureTexIndex = Int32(densityTextures.count)
+                    densityTextures.append(tempTex)
+                }
+
+                var m = GPU_Medium()
+                m.sigma_a = gm.sigma_a.toSIMD3()
+                m.sigma_s = gm.sigma_s.toSIMD3()
+                m.pad3 = packMediumSpectralData(sigmaA: gm.sigma_a, sigmaS: gm.sigma_s)
+                m.le = gm.le.toSIMD3()
+                m.leScale = gm.leScale
+                m.leTexIndex = leTexIndex
+                m.temperatureTexIndex = temperatureTexIndex
+                m.temperatureScale = gm.temperatureScale
+                m.temperatureOffset = gm.temperatureOffset
+                m.g = gm.g
+                m.type = 1
+                m.densityTexIndex = texIndex
+                m.maxDensity = gm.maxDensity
+                m.scale = gm.scale
+                m.worldToMedium = gm.worldToMedium
+                let byteOffset = allMajorantData.count * MemoryLayout<Float>.stride
+                m.majorantGridBufferOffset = Int32(byteOffset)
+                m.majorantRes = simd_int3(Int32(gm.majorantRes.0), Int32(gm.majorantRes.1), Int32(gm.majorantRes.2))
+                allMajorantData.append(contentsOf: gm.majorantGrid)
+                gpuMedia.append(m)
+                diagnostics.log(.debug, "[GridMedium] '\(name)': \(gm.nx)x\(gm.ny)x\(gm.nz), majorant grid \(gm.majorantRes.0)x\(gm.majorantRes.1)x\(gm.majorantRes.2), homogeneousMajorant=\(gm.usesHomogeneousMajorant)")
+                diagnostics.log(.debug, "  sigma_a=\(m.sigma_a), sigma_s=\(m.sigma_s), g=\(m.g)")
+                diagnostics.log(.debug, "  maxDensity=\(gm.maxDensity), scale=\(gm.scale), texIndex=\(texIndex)")
+                diagnostics.log(.debug, "  worldToMedium col0=\(m.worldToMedium.columns.0)")
+                diagnostics.log(.debug, "  worldToMedium col1=\(m.worldToMedium.columns.1)")
+                diagnostics.log(.debug, "  worldToMedium col2=\(m.worldToMedium.columns.2)")
+                diagnostics.log(.debug, "  worldToMedium col3=\(m.worldToMedium.columns.3)")
+                diagnostics.log(.debug, "  GPU_Medium type=\(m.type), densityTexIdx=\(m.densityTexIndex)")
+                diagnostics.log(.debug, "  MemoryLayout<GPU_Medium>.size=\(MemoryLayout<GPU_Medium>.size), stride=\(MemoryLayout<GPU_Medium>.stride)")
+            } else if let rgm = medium as? RGBGridMedium {
+                func makeRGBGridTexture(_ values: [Spectrumf], label: String) -> MTLTexture? {
+                    let texDesc = MTLTextureDescriptor()
+                    texDesc.textureType = .type3D
+                    texDesc.pixelFormat = .rgba32Float
+                    texDesc.width = rgm.nx
+                    texDesc.height = rgm.ny
+                    texDesc.depth = rgm.nz
+                    texDesc.usage = [.shaderRead]
+                    texDesc.storageMode = .shared
+                    guard let tex = context.device.makeTexture(descriptor: texDesc) else {
+                        diagnostics.log("Failed to create 3D \(label) texture for rgbgrid medium '\(name)'")
+                        return nil
+                    }
+                    let packed = values.map { s -> simd_float4 in
+                        let v = s.toSIMD3()
+                        return simd_float4(v.x, v.y, v.z, 0)
+                    }
+                    let region = MTLRegion(origin: MTLOrigin(x: 0, y: 0, z: 0),
+                                           size: MTLSize(width: rgm.nx, height: rgm.ny, depth: rgm.nz))
+                    packed.withUnsafeBufferPointer { ptr in
+                        tex.replace(region: region, mipmapLevel: 0, slice: 0,
+                                    withBytes: ptr.baseAddress!,
+                                    bytesPerRow: rgm.nx * MemoryLayout<simd_float4>.stride,
+                                    bytesPerImage: rgm.nx * rgm.ny * MemoryLayout<simd_float4>.stride)
+                    }
+                    MemoryTracker.shared.track("MTLTexture.rgbgrid.\(label)", bytes: packed.count * MemoryLayout<simd_float4>.stride)
+                    return tex
+                }
+
+                guard let sigmaATex = makeRGBGridTexture(rgm.sigmaAGrid, label: "sigmaA"),
+                      let sigmaSTex = makeRGBGridTexture(rgm.sigmaSGrid, label: "sigmaS") else {
+                    gpuMedia.append(GPU_Medium())
+                    continue
+                }
+                let sigmaATexIndex = Int32(densityTextures.count)
+                densityTextures.append(sigmaATex)
+                let sigmaSTexIndex = Int32(densityTextures.count)
+                densityTextures.append(sigmaSTex)
+                var leTexIndex: Int32 = -1
+                if !rgm.leGrid.isEmpty, rgm.leScale > 0, let leTex = makeRGBGridTexture(rgm.leGrid, label: "Le") {
+                    leTexIndex = Int32(densityTextures.count)
+                    densityTextures.append(leTex)
+                }
+
+                var m = GPU_Medium()
+                m.sigma_a = .zero
+                m.sigma_s = .zero
+                m.g = rgm.g
+                m.type = 2
+                m.densityTexIndex = sigmaATexIndex
+                m.pad2 = sigmaSTexIndex
+                m.leTexIndex = leTexIndex
+                m.leScale = rgm.leScale
+                m.maxDensity = rgm.maxSigmaT
+                m.scale = rgm.scale
+                m.worldToMedium = rgm.worldToMedium
+                let byteOffset = allMajorantData.count * MemoryLayout<Float>.stride
+                m.majorantGridBufferOffset = Int32(byteOffset)
+                m.majorantRes = simd_int3(Int32(rgm.majorantRes.0), Int32(rgm.majorantRes.1), Int32(rgm.majorantRes.2))
+                allMajorantData.append(contentsOf: rgm.majorantGrid)
+                gpuMedia.append(m)
+                diagnostics.log(.debug, "[RGBGridMedium] '\(name)': \(rgm.nx)x\(rgm.ny)x\(rgm.nz), majorant grid \(rgm.majorantRes.0)x\(rgm.majorantRes.1)x\(rgm.majorantRes.2)")
+                diagnostics.log(.debug, "  maxSigmaT=\(rgm.maxSigmaT), scale=\(rgm.scale), sigmaAtex=\(sigmaATexIndex), sigmaStex=\(sigmaSTexIndex), LeTex=\(leTexIndex), LeScale=\(rgm.leScale)")
+            }
+        }
+
+        let dummyTexDesc = MTLTextureDescriptor()
+        dummyTexDesc.textureType = .type3D
+        dummyTexDesc.pixelFormat = .r32Float
+        dummyTexDesc.width = 1
+        dummyTexDesc.height = 1
+        dummyTexDesc.depth = 1
+        dummyTexDesc.usage = [.shaderRead]
+        dummyTexDesc.storageMode = .shared
+        guard let dummyDensityTexture = context.device.makeTexture(descriptor: dummyTexDesc) else {
+            diagnostics.log("[RENDER GUARD] Failed to create dummy 3D density texture.")
+            return nil
+        }
+        var zero: Float = 0
+        dummyDensityTexture.replace(region: MTLRegion(origin: MTLOrigin(), size: MTLSize(width: 1, height: 1, depth: 1)),
+                                    mipmapLevel: 0, slice: 0, withBytes: &zero,
+                                    bytesPerRow: MemoryLayout<Float>.stride,
+                                    bytesPerImage: MemoryLayout<Float>.stride)
+
+        if densityTextures.count > 8 {
+            diagnostics.log("[WARNING] Scene needs \(densityTextures.count) 3D medium textures, but GPU medium kernels currently bind 8 slots. Medium grids at index 8+ will sample as black until the renderer moves them to argument-buffer binding.")
+        }
+
+        let initialCameraMediumIndex = camera.mediumName.isEmpty
+            ? Int32(-1)
+            : (mediumNameToSlot[camera.mediumName] ?? -1)
+
+        return WavefrontMediumResources(
+            mediumNameToSlot: mediumNameToSlot,
+            gpuMedia: gpuMedia,
+            densityTextures: densityTextures,
+            dummyDensityTexture: dummyDensityTexture,
+            allMajorantData: allMajorantData,
+            initialCameraMediumIndex: initialCameraMediumIndex
+        )
+    }
+
+    func packMediumSpectralData(sigmaA: Spectrumf, sigmaS: Spectrumf) -> simd_float2 {
+        guard let aPairsRaw = sigmaA.spectralPairs, let sPairsRaw = sigmaS.spectralPairs else {
+            return .zero
+        }
+        let aCount = aPairsRaw.count / 2
+        let sCount = sPairsRaw.count / 2
+        guard aCount > 0, sCount > 0 else { return .zero }
+
+        var aPairs: [(w: Float, v: Float)] = []
+        aPairs.reserveCapacity(aCount)
+        for i in 0..<aCount {
+            aPairs.append((w: aPairsRaw[i * 2], v: aPairsRaw[i * 2 + 1]))
+        }
+        aPairs.sort { $0.w < $1.w }
+
+        var sPairs: [(w: Float, v: Float)] = []
+        sPairs.reserveCapacity(sCount)
+        for i in 0..<sCount {
+            sPairs.append((w: sPairsRaw[i * 2], v: sPairsRaw[i * 2 + 1]))
+        }
+        sPairs.sort { $0.w < $1.w }
+
+        func samplePiecewiseZero(_ pairs: [(w: Float, v: Float)], wavelength: Float) -> Float {
+            guard let first = pairs.first, let last = pairs.last else { return 0 }
+            if wavelength < first.w || wavelength > last.w { return 0 }
+            if wavelength == first.w { return first.v }
+            if wavelength == last.w { return last.v }
+            return Spectrumf.interpolatePairs(pairs, wavelength: wavelength)
+        }
+
+        let offset = Int32(spectralConductorData.count)
+        let lambdaMin = 360
+        let lambdaMax = 830
+        let denseCount = lambdaMax - lambdaMin + 1
+        for lambdaNm in lambdaMin...lambdaMax {
+            let lambda = Float(lambdaNm)
+            let sigmaAValue = samplePiecewiseZero(aPairs, wavelength: lambda)
+            let sigmaSValue = samplePiecewiseZero(sPairs, wavelength: lambda)
+            spectralConductorData.append(lambda)
+            spectralConductorData.append(sigmaAValue)
+            spectralConductorData.append(sigmaSValue)
+        }
+        return simd_float2(
+            Float(bitPattern: UInt32(bitPattern: offset)),
+            Float(bitPattern: UInt32(bitPattern: Int32(denseCount)))
+        )
+    }
+}

@@ -24,24 +24,36 @@ public class DeferredNamedMaterial: Material {
 }
 
 public enum MaterialNormalMapStore {
-    private static let lock = NSLock()
-    nonisolated(unsafe) private static var textures: [ObjectIdentifier: Texture<Spectrumf>] = [:]
+    private final class Store: @unchecked Sendable {
+        private let lock = NSLock()
+        private var textures: [ObjectIdentifier: Texture<Spectrumf>] = [:]
 
-    public static func set(_ texture: Texture<Spectrumf>?, for material: Material) {
-        lock.lock()
-        defer { lock.unlock() }
-        let id = ObjectIdentifier(material)
-        if let texture {
-            textures[id] = texture
-        } else {
-            textures.removeValue(forKey: id)
+        func set(_ texture: Texture<Spectrumf>?, for material: Material) {
+            lock.lock()
+            defer { lock.unlock() }
+            let id = ObjectIdentifier(material)
+            if let texture {
+                textures[id] = texture
+            } else {
+                textures.removeValue(forKey: id)
+            }
+        }
+
+        func texture(for material: Material) -> Texture<Spectrumf>? {
+            lock.lock()
+            defer { lock.unlock() }
+            return textures[ObjectIdentifier(material)]
         }
     }
 
+    private static let store = Store()
+
+    public static func set(_ texture: Texture<Spectrumf>?, for material: Material) {
+        store.set(texture, for: material)
+    }
+
     public static func texture(for material: Material) -> Texture<Spectrumf>? {
-        lock.lock()
-        defer { lock.unlock() }
-        return textures[ObjectIdentifier(material)]
+        store.texture(for: material)
     }
 }
 

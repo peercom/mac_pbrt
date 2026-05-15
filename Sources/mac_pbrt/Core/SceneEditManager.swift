@@ -99,7 +99,7 @@ final class UndoManagerProxyView: NSView {
     }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
+    required init?(coder: NSCoder) { return nil }
 
     override var undoManager: UndoManager? { customUndoManager }
 }

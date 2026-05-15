@@ -26,6 +26,134 @@ extension WavefrontIntegrator {
         }
     }
 
+    func uploadCollectedSceneBuffers(
+        allVertices: [Point3f],
+        allNormals: [Normal3f],
+        allIndices: [UInt32],
+        allUVs: [simd_float2],
+        gpuMaterials: inout [GPU_Material],
+        gatheredInstances: [PrimitiveInstanceEntry]
+    ) -> Bool {
+        let vMB = Double(allVertices.count * MemoryLayout<Point3f>.stride) / 1_048_576.0
+        let nMB = Double(allNormals.count * MemoryLayout<Normal3f>.stride) / 1_048_576.0
+        let iMB = Double(allIndices.count * MemoryLayout<UInt32>.stride) / 1_048_576.0
+        let uvMB = Double(allUVs.count * MemoryLayout<simd_float2>.stride) / 1_048_576.0
+
+        diagnostics.log(.debug, "[Memory Tracker] Primitive Collection Complete.")
+        diagnostics.log(.debug, "[Memory Tracker] Vertices: \(allVertices.count) (\(String(format: "%.2f", vMB)) MB)")
+        diagnostics.log(.debug, "[Memory Tracker] Normals : \(allNormals.count) (\(String(format: "%.2f", nMB)) MB)")
+        diagnostics.log(.debug, "[Memory Tracker] Indices : \(allIndices.count) (\(String(format: "%.2f", iMB)) MB)")
+        diagnostics.log(.debug, "[Memory Tracker] UVs     : \(allUVs.count) (\(String(format: "%.2f", uvMB)) MB)")
+        diagnostics.log(.debug, "[Memory Tracker] Instances: \(gatheredInstances.count)")
+
+        if gatheredInstances.isEmpty {
+            return false
+        }
+
+        clearMIPMapCache()
+        diagnostics.log(.debug, "[Memory Tracker] Allocating Metal Geometry Buffers...")
+
+        if allVertices.isEmpty {
+            var dummyVtx = Point3f(0, 0, 0)
+            vertexBuffer = context.device.makeBuffer(bytes: &dummyVtx, length: MemoryLayout<Point3f>.stride, options: .storageModeShared)
+        } else {
+            let vbSize = allVertices.count * MemoryLayout<Point3f>.stride
+            vertexBuffer = context.device.makeBuffer(bytes: allVertices, length: vbSize, options: .storageModeShared)
+            MemoryTracker.shared.track("MTLBuffer.vertices", bytes: vbSize)
+        }
+
+        if allNormals.isEmpty {
+            var dummyN = Normal3f(0, 1, 0)
+            normalBuffer = context.device.makeBuffer(bytes: &dummyN, length: MemoryLayout<Normal3f>.stride, options: .storageModeShared)
+        } else {
+            let nbSize = allNormals.count * MemoryLayout<Normal3f>.stride
+            normalBuffer = context.device.makeBuffer(bytes: allNormals, length: nbSize, options: .storageModeShared)
+            MemoryTracker.shared.track("MTLBuffer.normals", bytes: nbSize)
+        }
+
+        if allIndices.isEmpty {
+            var dummyIdx: UInt32 = 0
+            indexBuffer = context.device.makeBuffer(bytes: &dummyIdx, length: MemoryLayout<UInt32>.stride, options: .storageModeShared)
+        } else {
+            let ibSize = allIndices.count * MemoryLayout<UInt32>.stride
+            indexBuffer = context.device.makeBuffer(bytes: allIndices, length: ibSize, options: .storageModeShared)
+            MemoryTracker.shared.track("MTLBuffer.indices", bytes: ibSize)
+        }
+
+        if allUVs.isEmpty {
+            var dummyUV = simd_float2(0, 0)
+            uvBuffer = context.device.makeBuffer(bytes: &dummyUV, length: MemoryLayout<simd_float2>.stride, options: .storageModeShared)
+        } else {
+            let uvSize = allUVs.count * MemoryLayout<simd_float2>.stride
+            uvBuffer = context.device.makeBuffer(bytes: allUVs, length: uvSize, options: .storageModeShared)
+            MemoryTracker.shared.track("MTLBuffer.uvs", bytes: uvSize)
+        }
+
+        if gpuMaterials.isEmpty {
+            gpuMaterials.append(GPU_Material(albedo: simd_float3(0.5, 0.5, 0.5), type: 0))
+        }
+        let matSize = gpuMaterials.count * MemoryLayout<GPU_Material>.stride
+        materialBuffer = context.device.makeBuffer(bytes: gpuMaterials, length: matSize, options: .storageModeShared)
+        MemoryTracker.shared.track("MTLBuffer.materials", bytes: matSize)
+
+        if !spectralConductorData.isEmpty {
+            let spectralSize = spectralConductorData.count * MemoryLayout<Float>.stride
+            spectralConductorBuffer = context.device.makeBuffer(bytes: spectralConductorData, length: spectralSize, options: .storageModeShared)
+            diagnostics.log(.debug, "[GPU] Spectral conductor buffer: \(spectralConductorData.count / 3) wavelength samples, \(spectralSize) bytes")
+        }
+
+        packMeasuredBRDFBuffer()
+
+        let gpuInstanceData = gatheredInstances.map { inst -> GPU_InstanceData in
+            let objectToWorld = inst.transform.m.toSIMD4x4().toSIMD4x3()
+            let worldToObject = inst.transform.inverse().m.toSIMD4x4().toSIMD4x3()
+            return GPU_InstanceData(vertexOffset: inst.vertexOffset, indexOffset: inst.indexOffset, materialIndex: inst.materialIndex, insideMediumIndex: inst.insideMediumIndex, outsideMediumIndex: inst.outsideMediumIndex, objectToWorld: objectToWorld, worldToObject: worldToObject)
+        }
+        let instSize = gpuInstanceData.count * MemoryLayout<GPU_InstanceData>.stride
+        instanceDataBuffer = context.device.makeBuffer(bytes: gpuInstanceData, length: instSize, options: .storageModeShared)
+        MemoryTracker.shared.track("MTLBuffer.instances", bytes: instSize)
+
+        if !gpuAnalyticShapes.isEmpty {
+            analyticShapeBuffer = context.device.makeBuffer(bytes: gpuAnalyticShapes, length: gpuAnalyticShapes.count * MemoryLayout<GPU_AnalyticShape>.stride, options: .storageModeShared)
+            gpuAnalyticShapeCount = UInt32(gpuAnalyticShapes.count)
+        } else {
+            analyticShapeBuffer = context.device.makeBuffer(length: MemoryLayout<GPU_AnalyticShape>.stride, options: .storageModeShared)
+            gpuAnalyticShapeCount = 0
+        }
+
+        return true
+    }
+
+    func buildTopLevelAccelerationStructure(
+        gatheredInstances: [PrimitiveInstanceEntry],
+        gpuMaterials: [GPU_Material]
+    ) -> Bool {
+        primitiveAccelerationStructures = gatheredInstances.map { $0.accel }
+        let instances = gatheredInstances.map { inst -> (accel: MTLAccelerationStructure, transform: Transform, mask: UInt32) in
+            let matIdx = Int(inst.materialIndex)
+            let isLight = matIdx >= 0
+                && matIdx < gpuMaterials.count
+                && length(gpuMaterials[matIdx].emission) > 0.0
+                && gpuMaterials[matIdx].type != 8
+            let isTransparent = matIdx >= 0
+                && matIdx < gpuMaterials.count
+                && (gpuMaterials[matIdx].type == 2 || gpuMaterials[matIdx].type == 5)
+            let mask: UInt32 = isLight ? 0x01 : (isTransparent ? 0x02 : 0xFF)
+            return (inst.accel, inst.transform, mask)
+        }
+
+        guard let buildResult = asBuilder.buildInstanceAccelerationStructure(instances: instances) else {
+            diagnostics.log("[RENDER GUARD] Failed to build top-level instance acceleration structure.")
+            return false
+        }
+
+        diagnostics.log(.debug, "[Memory Tracker] Captured top-level instance acceleration structure and buffer")
+        ias = buildResult.ias
+        iasDescriptorBuffer = buildResult.instanceBuffer
+        memoryTrackers.append(DeallocationTracker("IASDescriptorBuffer"))
+        return true
+    }
+
     func transformScaleForCurveWidth(_ transform: Transform) -> Float {
         let sx = transform.apply(Vector3f(1, 0, 0)).length
         let sy = transform.apply(Vector3f(0, 1, 0)).length

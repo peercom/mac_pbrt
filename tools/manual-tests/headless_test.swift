@@ -3,7 +3,11 @@ import CoreGraphics
 @testable import mac_pbrt
 
 func main() {
-    let url = URL(fileURLWithPath: "/Users/holgervonameln/Desktop/quadrics.pbrt")
+    let scenePath = ProcessInfo.processInfo.environment["RAYLOOM_MANUAL_SCENE"]
+        ?? "Tests/Fixtures/render/direct_red_sphere.pbrt"
+    let url = URL(fileURLWithPath: scenePath,
+                  relativeTo: URL(fileURLWithPath: FileManager.default.currentDirectoryPath,
+                                  isDirectory: true)).standardizedFileURL
     let parser = PBRTParser()
     do {
         let (scene, camera, film, sampler) = try parser.parse(url: url)

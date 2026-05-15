@@ -1,0 +1,184 @@
+name: Preflight
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+concurrency:
+  group: preflight-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  swiftpm:
+    name: SwiftPM Strict Preflight
+    runs-on: macos-26
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+          cmake --version
+
+      - name: Bootstrap Draco
+        env:
+          DRACO_BUILD_DIR: ${{ runner.temp }}/draco-build
+        run: tools/maintenance/bootstrap_draco.sh --clean
+
+      - name: Run strict preflight
+        run: tools/maintenance/preflight.sh --strict-hygiene
+
+  xcode-release:
+    name: Xcode Release Build
+    runs-on: macos-26
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+          cmake --version
+
+      - name: Bootstrap Draco
+        env:
+          DRACO_BUILD_DIR: ${{ runner.temp }}/draco-build
+        run: tools/maintenance/bootstrap_draco.sh --clean
+
+      - name: Build RayLoom Architect Release app
+        env:
+          XCODE_DERIVED_DATA_PATH: ${{ runner.temp }}/rayloom-xcode-derived-RayLoom_Architect
+        run: tools/maintenance/check_xcode_release.sh
+
+  metal-shaders:
+    name: Metal Shader Compile
+    runs-on: macos-26
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          xcrun -sdk macosx -find metal
+          xcrun -sdk macosx -find metallib
+
+      - name: Compile Metal shaders
+        env:
+          METAL_BUILD_DIR: ${{ runner.temp }}/rayloom-metal-shaders
+        run: tools/maintenance/check_metal_shaders.sh
+
+  shader-contracts:
+    name: Swift/Metal Shader Contracts
+    runs-on: macos-26
+    timeout-minutes: 10
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Check Swift/Metal binding contracts
+        run: tools/maintenance/check_shader_contracts.sh
+
+  scene-fixtures:
+    name: Scene Fixture Imports
+    runs-on: macos-26
+    timeout-minutes: 10
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+          cmake --version
+
+      - name: Bootstrap Draco
+        env:
+          DRACO_BUILD_DIR: ${{ runner.temp }}/draco-build
+        run: tools/maintenance/bootstrap_draco.sh --clean
+
+      - name: Import representative scene fixtures
+        run: tools/maintenance/check_scene_fixtures.sh
+
+  smoke-render:
+    name: Smoke Render
+    runs-on: macos-26
+    timeout-minutes: 10
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Render tiny CPU smoke scene
+        run: tools/maintenance/check_smoke_render.sh
+
+  render-fixture-metrics:
+    name: Render Fixture Metrics
+    runs-on: macos-26
+    timeout-minutes: 10
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Render fixtures and compare metrics
+        run: tools/maintenance/check_render_fixture_metrics.sh
+
+  render-warnings:
+    name: Render Warning Surfacing
+    runs-on: macos-26
+    timeout-minutes: 10
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Render fixture and verify warnings
+        run: tools/maintenance/check_render_warnings.sh

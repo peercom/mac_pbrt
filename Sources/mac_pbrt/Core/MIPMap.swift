@@ -78,21 +78,64 @@ private func encodedToLinear(_ x: Float, encoding: ImageTextureEncoding) -> Floa
     }
 }
 
-nonisolated(unsafe) fileprivate var mipmapCacheQueue = DispatchQueue(label: "MIPMapCacheQueue")
-nonisolated(unsafe) fileprivate var mipmapDataCache: [String: Any] = [:]
-nonisolated(unsafe) fileprivate var mipmapResCache: [String: (width: Int, height: Int)] = [:]
+private final class MIPMapCPUCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private var entries: [String: (data: Any, resolution: (width: Int, height: Int))] = [:]
 
-/// Clear the global MIPMap CPU texture cache. Call after GPU upload to free CPU-side pixel data.
-public func clearMIPMapCache() {
-    mipmapCacheQueue.sync {
-        let entryCount = mipmapDataCache.count
-        mipmapDataCache.removeAll()
-        mipmapResCache.removeAll()
-        DiagnosticsLogger().log("[Memory] Cleared MIPMap CPU cache (\(entryCount) entries)")
+    func value<T>(for key: String, as type: T.Type) -> (data: [T], resolution: (width: Int, height: Int))? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let entry = entries[key], let typedData = entry.data as? [T] else {
+            return nil
+        }
+        return (typedData, entry.resolution)
+    }
+
+    func insert<T>(_ data: [T], resolution: (width: Int, height: Int), for key: String) {
+        lock.lock()
+        entries[key] = (data, resolution)
+        lock.unlock()
+    }
+
+    func clear() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        let entryCount = entries.count
+        entries.removeAll()
+        return entryCount
     }
 }
 
-public class MIPMap<T> {
+private let mipmapCPUCache = MIPMapCPUCache()
+
+public protocol MIPMapSample {
+    static var textureFallback: Self { get }
+    static func interpolated(_ a: Self, _ b: Self, t: Float) -> Self
+}
+
+extension Float: MIPMapSample {
+    public static var textureFallback: Float { 0 }
+
+    public static func interpolated(_ a: Float, _ b: Float, t: Float) -> Float {
+        a * (1.0 - t) + b * t
+    }
+}
+
+extension Spectrumf: MIPMapSample {
+    public static var textureFallback: Spectrumf { Spectrumf(constant: 0) }
+
+    public static func interpolated(_ a: Spectrumf, _ b: Spectrumf, t: Float) -> Spectrumf {
+        a * (1.0 - t) + b * t
+    }
+}
+
+/// Clear the global MIPMap CPU texture cache. Call after GPU upload to free CPU-side pixel data.
+public func clearMIPMapCache() {
+    let entryCount = mipmapCPUCache.clear()
+    DiagnosticsLogger().log("[Memory] Cleared MIPMap CPU cache (\(entryCount) entries)")
+}
+
+public class MIPMap<T: MIPMapSample> {
     public private(set) var resolution: (width: Int, height: Int) = (0, 0)
     public private(set) var data: [T] = []
     public let wrapMode: ImageWrapMode
@@ -140,23 +183,20 @@ public class MIPMap<T> {
         isLoaded = true
 
         let cacheKey = "\(filename)_\(scale)_\(cacheTag)_\(disableImageTextures)_\(encoding)_\(T.self)"
-        var loadedFromCache = false
-        mipmapCacheQueue.sync {
-            if let cachedData = mipmapDataCache[cacheKey] as? [T], let cachedRes = mipmapResCache[cacheKey] {
-                self.data = cachedData
-                self.resolution = cachedRes
-                loadedFromCache = true
-            }
-        }
-
-        if loadedFromCache {
+        if let cached = mipmapCPUCache.value(for: cacheKey, as: T.self) {
+            data = cached.data
+            resolution = cached.resolution
             DiagnosticsLogger().log(.debug, "MIPMap: Loaded texture from cache: \(filename)")
             return
         }
 
         let url: URL
         if filename.hasPrefix("file://") || filename.hasPrefix("http") {
-            url = URL(string: filename)!
+            guard let parsedURL = URL(string: filename) else {
+                DiagnosticsLogger().log("Warning: Invalid texture URL '\(filename)'. Using fallback.")
+                return
+            }
+            url = parsedURL
         } else {
             url = URL(fileURLWithPath: filename)
         }
@@ -221,10 +261,7 @@ public class MIPMap<T> {
             DiagnosticsLogger().log(.debug, "MIPMap: Successfully loaded \(width)x\(height) texture.")
         }
 
-        mipmapCacheQueue.sync {
-            mipmapDataCache[cacheKey] = self.data
-            mipmapResCache[cacheKey] = self.resolution
-        }
+        mipmapCPUCache.insert(data, resolution: resolution, for: cacheKey)
     }
 
     public func lookup(s: Float, t: Float) -> T {
@@ -275,17 +312,11 @@ public class MIPMap<T> {
     }
 
     private func lerp(_ a: T, _ b: T, _ t: Float) -> T {
-        if let af = a as? Float, let bf = b as? Float {
-            return (af * (1.0 - t) + bf * t) as! T
-        }
-        if let aspec = a as? Spectrumf, let bspec = b as? Spectrumf {
-            return (aspec * (1.0 - t) + bspec * t) as! T
-        }
-        return t < 0.5 ? a : b
+        T.interpolated(a, b, t: t)
     }
 }
 
-public class ImageTexture<T>: Texture<T> {
+public class ImageTexture<T: MIPMapSample>: Texture<T> {
     public let filename: String
     public let mapping: TextureMapping2D
     public let mipmap: MIPMap<T>

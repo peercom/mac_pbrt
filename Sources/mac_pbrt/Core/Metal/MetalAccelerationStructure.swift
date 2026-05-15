@@ -11,13 +11,28 @@ public class MetalAccelerationStructureBuilder {
     }
     
     public func buildPrimitiveAccelerationStructure(mesh: TriangleMesh) -> (accel: MTLAccelerationStructure, vBuf: MTLBuffer, iBuf: MTLBuffer)? {
+        guard mesh.nTriangles > 0,
+              !mesh.p.isEmpty,
+              mesh.vertexIndices.count >= mesh.nTriangles * 3,
+              mesh.vertexIndices.allSatisfy({ mesh.p.indices.contains($0) }) else {
+            return nil
+        }
+
         // 1. Create Vertex and Index Buffers
         let vertexSize = MemoryLayout<Point3f>.stride
-        let vertexBuffer = device.makeBuffer(bytes: mesh.p, length: mesh.p.count * vertexSize, options: .storageModeShared)!
+        guard let vertexBuffer = device.makeBuffer(bytes: mesh.p,
+                                                   length: mesh.p.count * vertexSize,
+                                                   options: .storageModeShared) else {
+            return nil
+        }
         
-        let indexSize = MemoryLayout<Int32>.stride
-        let int32Indices = mesh.vertexIndices.map { Int32($0) }
-        let indexBuffer = device.makeBuffer(bytes: int32Indices, length: int32Indices.count * indexSize, options: .storageModeShared)!
+        let indexSize = MemoryLayout<UInt32>.stride
+        let uint32Indices = mesh.vertexIndices.map { UInt32($0) }
+        guard let indexBuffer = device.makeBuffer(bytes: uint32Indices,
+                                                  length: uint32Indices.count * indexSize,
+                                                  options: .storageModeShared) else {
+            return nil
+        }
         
         // 2. Setup Geometry Descriptor
         let geometryDescriptor = MTLAccelerationStructureTriangleGeometryDescriptor()
@@ -37,11 +52,13 @@ public class MetalAccelerationStructureBuilder {
             return nil
         }
         
-        let scratchBuffer = device.makeBuffer(length: sizes.buildScratchBufferSize, options: .storageModePrivate)!
+        guard let scratchBuffer = device.makeBuffer(length: sizes.buildScratchBufferSize, options: .storageModePrivate),
+              let commandBuffer = commandQueue.makeCommandBuffer(),
+              let commandEncoder = commandBuffer.makeAccelerationStructureCommandEncoder() else {
+            return nil
+        }
         
         // 5. Build AS on GPU
-        let commandBuffer = commandQueue.makeCommandBuffer()!
-        let commandEncoder = commandBuffer.makeAccelerationStructureCommandEncoder()!
         commandEncoder.build(accelerationStructure: accelerationStructure, 
                              descriptor: accelDescriptor, 
                              scratchBuffer: scratchBuffer, 
@@ -66,7 +83,11 @@ public class MetalAccelerationStructureBuilder {
                                       max: MTLPackedFloat3Make(b.pMax.x, b.pMax.y, b.pMax.z))
         }
         
-        let boundsBuffer = device.makeBuffer(bytes: boundsArray, length: boundsArray.count * MemoryLayout<MTLAxisAlignedBoundingBox>.stride, options: .storageModeShared)!
+        guard let boundsBuffer = device.makeBuffer(bytes: boundsArray,
+                                                   length: boundsArray.count * MemoryLayout<MTLAxisAlignedBoundingBox>.stride,
+                                                   options: .storageModeShared) else {
+            return nil
+        }
         
         // 2. Setup Bounding Box Descriptor
         let geometryDescriptor = MTLAccelerationStructureBoundingBoxGeometryDescriptor()
@@ -84,11 +105,13 @@ public class MetalAccelerationStructureBuilder {
             return nil
         }
         
-        let scratchBuffer = device.makeBuffer(length: sizes.buildScratchBufferSize, options: .storageModePrivate)!
+        guard let scratchBuffer = device.makeBuffer(length: sizes.buildScratchBufferSize, options: .storageModePrivate),
+              let commandBuffer = commandQueue.makeCommandBuffer(),
+              let commandEncoder = commandBuffer.makeAccelerationStructureCommandEncoder() else {
+            return nil
+        }
         
         // 5. Build AS on GPU
-        let commandBuffer = commandQueue.makeCommandBuffer()!
-        let commandEncoder = commandBuffer.makeAccelerationStructureCommandEncoder()!
         commandEncoder.build(accelerationStructure: accelerationStructure, 
                              descriptor: accelDescriptor, 
                              scratchBuffer: scratchBuffer, 
@@ -101,6 +124,8 @@ public class MetalAccelerationStructureBuilder {
     }
     
     public func buildInstanceAccelerationStructure(instances: [(accel: MTLAccelerationStructure, transform: Transform, mask: UInt32)]) -> (ias: MTLAccelerationStructure, instanceBuffer: MTLBuffer)? {
+        guard !instances.isEmpty else { return nil }
+
         var descriptors: [MTLAccelerationStructureUserIDInstanceDescriptor] = []
         
         for (index, instance) in instances.enumerated() {
@@ -122,7 +147,11 @@ public class MetalAccelerationStructureBuilder {
             descriptors.append(descriptor)
         }
         
-        let instanceBuffer = device.makeBuffer(bytes: descriptors, length: descriptors.count * MemoryLayout<MTLAccelerationStructureUserIDInstanceDescriptor>.size, options: .storageModeShared)!
+        guard let instanceBuffer = device.makeBuffer(bytes: descriptors,
+                                                     length: descriptors.count * MemoryLayout<MTLAccelerationStructureUserIDInstanceDescriptor>.size,
+                                                     options: .storageModeShared) else {
+            return nil
+        }
         
         // 2. Setup IAS Descriptor
         let iasDescriptor = MTLInstanceAccelerationStructureDescriptor()
@@ -142,11 +171,13 @@ public class MetalAccelerationStructureBuilder {
             return nil
         }
         
-        let scratchBuffer = device.makeBuffer(length: sizes.buildScratchBufferSize, options: .storageModePrivate)!
+        guard let scratchBuffer = device.makeBuffer(length: sizes.buildScratchBufferSize, options: .storageModePrivate),
+              let commandBuffer = commandQueue.makeCommandBuffer(),
+              let commandEncoder = commandBuffer.makeAccelerationStructureCommandEncoder() else {
+            return nil
+        }
         
         // 4. Build IAS on GPU
-        let commandBuffer = commandQueue.makeCommandBuffer()!
-        let commandEncoder = commandBuffer.makeAccelerationStructureCommandEncoder()!
         commandEncoder.build(accelerationStructure: accelerationStructure, 
                              descriptor: iasDescriptor, 
                              scratchBuffer: scratchBuffer, 

@@ -1439,7 +1439,7 @@ enum HelpContent {
                 - Positional: Any argument ending in .pbrt, .gltf, .glb, or .loom
 
                 **Output:**
-                - `--out <path>` — Output image path. Default: /tmp/output.png
+                - `--out <path>` — Output image path. Defaults to the system temporary directory.
                   Extension determines format (.png, .exr)
 
                 **Quality:**

@@ -55,6 +55,26 @@ public final class RGBToSpectrumTable: @unchecked Sendable {
     fileprivate let zNodes: [Float]
     fileprivate let coeffs: [Float] // 1D array of size 3x64x64x64x3
 
+    enum LoadError: Error, CustomStringConvertible {
+        case missingResource
+        case truncated(expected: Int, actual: Int)
+        case invalidResolution(Int32)
+        case byteCountOverflow
+
+        var description: String {
+            switch self {
+            case .missingResource:
+                return "srgb_spectrum_table.bin was not found in app resources"
+            case .truncated(let expected, let actual):
+                return "srgb_spectrum_table.bin is truncated: expected at least \(expected) bytes, found \(actual)"
+            case .invalidResolution(let resolution):
+                return "srgb_spectrum_table.bin has invalid resolution \(resolution)"
+            case .byteCountOverflow:
+                return "srgb_spectrum_table.bin declared dimensions overflow byte-count validation"
+            }
+        }
+    }
+
     private static func resourceURL() -> URL? {
         #if SWIFT_PACKAGE
         if let url = Bundle.module.url(forResource: "srgb_spectrum_table", withExtension: "bin") {
@@ -67,49 +87,87 @@ public final class RGBToSpectrumTable: @unchecked Sendable {
         return Bundle(for: RGBSpectrumResourceLocator.self).url(forResource: "srgb_spectrum_table", withExtension: "bin")
     }
     
-    private init() {
-        // Load the binary payload from resources
-        guard let url = Self.resourceURL() else {
-            fatalError("Could not find srgb_spectrum_table.bin in resources")
-        }
-        
-        let data: Data
+    private convenience init() {
         do {
-            data = try Data(contentsOf: url)
+            guard let url = Self.resourceURL() else { throw LoadError.missingResource }
+            try self.init(data: Data(contentsOf: url))
         } catch {
-            fatalError("Failed to load srgb_spectrum_table.bin: \(error)")
+            DiagnosticsLogger().log(.summary, "RGB-to-spectrum table unavailable; using grayscale fallback. \(error)")
+            self.init(fallback: ())
         }
-        
-        // binary structure:
-        // [0..3]: Int32 res
-        // [4..259]: Float32[res] zNodes
-        // [260...]: Float32[3][res][res][res][3] data
-        
-        var _res: Int32 = 0
+    }
+
+    init(data: Data) throws {
+        let decoded = try Self.decode(data: data)
+        self.res = decoded.res
+        self.zNodes = decoded.zNodes
+        self.coeffs = decoded.coeffs
+    }
+
+    private init(fallback: Void) {
+        self.res = 0
+        self.zNodes = []
+        self.coeffs = []
+    }
+
+    private static func decode(data: Data) throws -> (res: Int, zNodes: [Float], coeffs: [Float]) {
         let resSize = MemoryLayout<Int32>.size
-        let start = data.withUnsafeBytes { $0.baseAddress! }
-        
-        memcpy(&_res, start, resSize)
-        self.res = Int(_res)
-        
-        let zNodesCount = self.res
-        let zNodesSize = zNodesCount * MemoryLayout<Float>.size
-        var _zNodes = [Float](repeating: 0, count: zNodesCount)
-        memcpy(&_zNodes, start.advanced(by: resSize), zNodesSize)
-        self.zNodes = _zNodes
-        
-        let coeffsCount = 3 * self.res * self.res * self.res * 3
-        let coeffsSize = coeffsCount * MemoryLayout<Float>.size
-        var _coeffs = [Float](repeating: 0, count: coeffsCount)
-        memcpy(&_coeffs, start.advanced(by: resSize + zNodesSize), coeffsSize)
-        self.coeffs = _coeffs
+        guard data.count >= resSize else {
+            throw LoadError.truncated(expected: resSize, actual: data.count)
+        }
+
+        let rawResolution = data.withUnsafeBytes { bytes in
+            bytes.loadUnaligned(fromByteOffset: 0, as: Int32.self)
+        }
+        guard rawResolution >= 2 && rawResolution <= 256 else {
+            throw LoadError.invalidResolution(rawResolution)
+        }
+
+        let resolution = Int(rawResolution)
+        let floatSize = MemoryLayout<Float>.size
+        let zNodesSize = resolution.multipliedReportingOverflow(by: floatSize)
+        guard !zNodesSize.overflow else { throw LoadError.byteCountOverflow }
+
+        let resolutionSquared = resolution.multipliedReportingOverflow(by: resolution)
+        guard !resolutionSquared.overflow else { throw LoadError.byteCountOverflow }
+        let resolutionCubed = resolutionSquared.partialValue.multipliedReportingOverflow(by: resolution)
+        guard !resolutionCubed.overflow else { throw LoadError.byteCountOverflow }
+        let coeffsCountStep = resolutionCubed.partialValue.multipliedReportingOverflow(by: 9)
+        guard !coeffsCountStep.overflow else { throw LoadError.byteCountOverflow }
+        let coeffsSize = coeffsCountStep.partialValue.multipliedReportingOverflow(by: floatSize)
+        guard !coeffsSize.overflow else { throw LoadError.byteCountOverflow }
+
+        let payloadOffset = resSize + zNodesSize.partialValue
+        let expectedByteCount = payloadOffset + coeffsSize.partialValue
+        guard data.count >= expectedByteCount else {
+            throw LoadError.truncated(expected: expectedByteCount, actual: data.count)
+        }
+
+        let zNodes = data.withUnsafeBytes { bytes in
+            (0..<resolution).map { index in
+                bytes.loadUnaligned(fromByteOffset: resSize + index * floatSize, as: Float.self)
+            }
+        }
+
+        let coeffsCount = coeffsCountStep.partialValue
+        let coeffs = data.withUnsafeBytes { bytes in
+            (0..<coeffsCount).map { index in
+                bytes.loadUnaligned(fromByteOffset: payloadOffset + index * floatSize, as: Float.self)
+            }
+        }
+
+        return (resolution, zNodes, coeffs)
     }
     
     /// Computes the correct three sigmoid polynomial coefficients for the given bounded RGB color.
     public func callAsFunction(_ rgb: simd_float3) -> RGBSigmoidPolynomial {
+        guard res >= 2, !zNodes.isEmpty, !coeffs.isEmpty else {
+            return Self.grayscaleFallback(rgb)
+        }
+
         // Handle uniform values quickly
         if rgb.x == rgb.y && rgb.y == rgb.z {
-            return RGBSigmoidPolynomial(c0: 0, c1: 0, c2: (rgb.x - 0.5) / sqrt(rgb.x * (1 - rgb.x)))
+            return Self.grayscaleFallback(rgb)
         }
         
         // Find maximum component and compute remapped component values
@@ -121,6 +179,9 @@ public final class RGBToSpectrumTable: @unchecked Sendable {
         }
         
         let z = rgb[maxc]
+        guard z > 0, z.isFinite else {
+            return Self.grayscaleFallback(rgb)
+        }
         let x = rgb[(maxc + 1) % 3] * Float(res - 1) / z
         let y = rgb[(maxc + 2) % 3] * Float(res - 1) / z
         
@@ -176,6 +237,13 @@ public final class RGBToSpectrumTable: @unchecked Sendable {
         c = mix(lry0, lry1, t: dz)
         
         return RGBSigmoidPolynomial(c0: c.x, c1: c.y, c2: c.z)
+    }
+
+    private static func grayscaleFallback(_ rgb: simd_float3) -> RGBSigmoidPolynomial {
+        let value = max(0, min(1, (rgb.x + rgb.y + rgb.z) / 3))
+        if value <= 0 { return RGBSigmoidPolynomial(c0: 0, c1: 0, c2: -.infinity) }
+        if value >= 1 { return RGBSigmoidPolynomial(c0: 0, c1: 0, c2: .infinity) }
+        return RGBSigmoidPolynomial(c0: 0, c1: 0, c2: (value - 0.5) / sqrt(value * (1 - value)))
     }
     
     private func findInterval(size: Int, predicate: (Int) -> Bool) -> Int {

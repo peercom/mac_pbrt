@@ -47,7 +47,7 @@ final class InteractivePreviewView: NSView {
     }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
+    required init?(coder: NSCoder) { return nil }
 
     // MARK: - First Responder
 

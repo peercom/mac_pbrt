@@ -10,8 +10,13 @@ func simplifyMesh(_ mesh: TriangleMesh, targetTriangles: Int) -> TriangleMesh {
     let diagnostics = DiagnosticsLogger()
     let startTime = CFAbsoluteTimeGetCurrent()
     let nVerts = mesh.p.count
-    let hasNormals = mesh.n != nil
-    let hasUVs = mesh.uv != nil
+    let hasNormals = (mesh.n?.count ?? 0) >= nVerts
+    let hasUVs = (mesh.uv?.count ?? 0) >= nVerts
+
+    guard mesh.vertexIndices.count >= nTri * 3 else {
+        diagnostics.log("Warning: Mesh simplification skipped; index buffer is shorter than triangle count requires.")
+        return mesh
+    }
 
     // --- Compute bounding box ---
     var bmin = simd_float3(Float.greatestFiniteMagnitude, Float.greatestFiniteMagnitude, Float.greatestFiniteMagnitude)
@@ -103,9 +108,21 @@ func simplifyMesh(_ mesh: TriangleMesh, targetTriangles: Int) -> TriangleMesh {
     var outTriCount = 0
     for t in 0..<nTri {
         let b = t * 3
-        let c0 = cells[vertexCell[mesh.vertexIndices[b]]]!.outputIdx
-        let c1 = cells[vertexCell[mesh.vertexIndices[b+1]]]!.outputIdx
-        let c2 = cells[vertexCell[mesh.vertexIndices[b+2]]]!.outputIdx
+        let i0 = mesh.vertexIndices[b]
+        let i1 = mesh.vertexIndices[b + 1]
+        let i2 = mesh.vertexIndices[b + 2]
+        guard vertexCell.indices.contains(i0),
+              vertexCell.indices.contains(i1),
+              vertexCell.indices.contains(i2),
+              let cell0 = cells[vertexCell[i0]],
+              let cell1 = cells[vertexCell[i1]],
+              let cell2 = cells[vertexCell[i2]] else {
+            diagnostics.log("Warning: Mesh simplification skipped; triangle references an invalid vertex index.")
+            return mesh
+        }
+        let c0 = cell0.outputIdx
+        let c1 = cell1.outputIdx
+        let c2 = cell2.outputIdx
         // Skip degenerate (two or more vertices collapsed to same cell)
         if c0 == c1 || c1 == c2 || c0 == c2 { continue }
         outIdx.append(c0); outIdx.append(c1); outIdx.append(c2)

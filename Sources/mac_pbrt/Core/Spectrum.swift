@@ -222,7 +222,33 @@ extension SampledSpectrum where T == Float {
     ])
 
     static let cieTables: (x: [Float], y: [Float], z: [Float], yIntegral: Float)? = loadCIETablesFromPBRT()
-    nonisolated(unsafe) private static var spdFileCache: [String: Spectrumf] = [:]
+
+    private final class SPDFileCache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var spectra: [String: Spectrumf] = [:]
+
+        func spectrum(for path: String) -> Spectrumf? {
+            lock.lock()
+            defer { lock.unlock() }
+            return spectra[path]
+        }
+
+        func insert(_ spectrum: Spectrumf, for path: String) {
+            lock.lock()
+            spectra[path] = spectrum
+            lock.unlock()
+        }
+
+        func clear() -> Int {
+            lock.lock()
+            defer { lock.unlock() }
+            let count = spectra.count
+            spectra.removeAll()
+            return count
+        }
+    }
+
+    private static let spdFileCache = SPDFileCache()
 
     private static func loadCIETablesFromPBRT() -> (x: [Float], y: [Float], z: [Float], yIntegral: Float)? {
         let sourceRoot = URL(fileURLWithPath: #filePath)
@@ -363,7 +389,7 @@ extension SampledSpectrum where T == Float {
     }
 
     public static func loadSPDSpectrum(from path: String) -> Spectrumf? {
-        if let cached = spdFileCache[path] {
+        if let cached = spdFileCache.spectrum(for: path) {
             return cached
         }
         guard let content = try? String(contentsOfFile: path, encoding: .utf8) else {
@@ -388,13 +414,12 @@ extension SampledSpectrum where T == Float {
             return nil
         }
         let spectrum = fromInterleavedSpectrum(numbers)
-        spdFileCache[path] = spectrum
+        spdFileCache.insert(spectrum, for: path)
         return spectrum
     }
 
     public static func clearSPDCache() {
-        let count = spdFileCache.count
-        spdFileCache.removeAll()
+        let count = spdFileCache.clear()
         if count > 0 {
             DiagnosticsLogger().log(.debug, "[Memory] Cleared \(count) cached SPD spectra")
         }

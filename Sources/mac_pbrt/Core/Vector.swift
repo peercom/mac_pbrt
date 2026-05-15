@@ -71,7 +71,9 @@ public struct Vector3<T: PBRTFloat> {
         case 0: return x
         case 1: return y
         case 2: return z
-        default: fatalError("Index out of range")
+        default:
+            DiagnosticsLogger().log(.debug, "Warning: Vector3 subscript index \(i) is out of range; clamping to valid component.")
+            return i < 0 ? x : z
         }
     }
 }

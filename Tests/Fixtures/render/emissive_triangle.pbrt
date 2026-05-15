@@ -1,0 +1,17 @@
+Integrator "path" "integer maxdepth" [2]
+Sampler "independent" "integer pixelsamples" [2]
+Film "rgb" "integer xresolution" [16] "integer yresolution" [16] "string filename" ["emissive_triangle.png"]
+LookAt 0 0 4  0 0 0  0 1 0
+Camera "perspective" "float fov" [35]
+
+WorldBegin
+  AttributeBegin
+    AreaLightSource "diffuse" "rgb L" [8 8 8]
+    Material "diffuse" "rgb reflectance" [0.8 0.8 0.8]
+    Shape "trianglemesh"
+        "integer indices" [0 1 2]
+        "point P" [-0.85 -0.65 0  0.85 -0.65 0  0 0.85 0]
+        "normal N" [0 0 1  0 0 1  0 0 1]
+        "float uv" [0 0  1 0  0.5 1]
+  AttributeEnd
+WorldEnd

@@ -2,7 +2,7 @@ import Foundation
 
 // MARK: - Texture Fingerprinting
 
-func textureFingerprint<T>(_ tex: Texture<T>?) -> String {
+func textureFingerprint<T: MIPMapSample>(_ tex: Texture<T>?) -> String {
     guard let tex = tex else { return "nil" }
 
     if let ct = tex as? ConstantTexture<Float> {

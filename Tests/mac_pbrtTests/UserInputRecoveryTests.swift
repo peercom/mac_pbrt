@@ -24,7 +24,9 @@ final class UserInputRecoveryTests: XCTestCase {
         let light = ImageInfiniteLight(
             lightToWorld: Transform(),
             L: Spectrumf(constant: 1),
-            filename: "/tmp/rayloom-definitely-missing-environment.exr"
+            filename: FileManager.default.temporaryDirectory
+                .appendingPathComponent("rayloom-definitely-missing-environment.exr")
+                .path
         )
 
         XCTAssertEqual(light.resolution.x, 1)
@@ -34,14 +36,20 @@ final class UserInputRecoveryTests: XCTestCase {
     }
 
     func testUnknownFunctionIntegratorNameFallsBackInsteadOfTerminating() {
-        let film = Film(resolution: (x: 2, y: 2), diagonal: 1.0, filename: "/tmp/rayloom-function-test.png")
+        let film = Film(resolution: (x: 2, y: 2),
+                        diagonal: 1.0,
+                        filename: FileManager.default.temporaryDirectory
+                            .appendingPathComponent("rayloom-function-test.png")
+                            .path)
         let sampler = IndependentSampler(samplesPerPixel: 1)
         let integrator = FunctionIntegrator(
             sampler: sampler,
             film: film,
             settings: FunctionIntegratorSettings(
                 functionName: "bogus-user-input",
-                filename: "/tmp/rayloom-function-test-mse.txt"
+                filename: FileManager.default.temporaryDirectory
+                    .appendingPathComponent("rayloom-function-test-mse.txt")
+                    .path
             )
         )
         let scene = PBRTScene(aggregate: SimpleAggregate(primitives: []), lights: [])

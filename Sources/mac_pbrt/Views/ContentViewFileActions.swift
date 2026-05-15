@@ -233,7 +233,10 @@ extension ContentView {
     }
 
     func saveImageToFile() {
-        guard let film = currentFilm else { return }
+        guard currentFilm != nil || renderedImage != nil else {
+            currentStep = "Render an image before saving."
+            return
+        }
 
         let delegateWrapper: SavePanelDelegateWrapper
         let panel = NSSavePanel()
@@ -249,36 +252,19 @@ extension ContentView {
         panel.accessoryView = formatPopup
 
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        let ext = url.pathExtension.lowercased()
         let currentExposure = previewExposureValue(exposure)
         let currentUseACES = useACESToneMap
+        let fallbackImage = renderedImage?.cgImage(forProposedRect: nil, context: nil, hints: nil)
 
-        switch ext {
-        case "exr":
-            if let hdrImage = film.makeHDRImage() {
-                if let dest = CGImageDestinationCreateWithURL(url as CFURL, "com.ilm.openexr-image" as CFString, 1, nil) {
-                    CGImageDestinationAddImage(dest, hdrImage, nil)
-                    CGImageDestinationFinalize(dest)
-                }
-            }
-        case "hdr":
-            if let data = film.makeRadianceHDR(exposure: currentExposure) {
-                try? data.write(to: url)
-            }
-        case "tiff":
-            if let cgImage = film.makeImage(exposure: currentExposure, useACES: currentUseACES) {
-                let rep = NSBitmapImageRep(cgImage: cgImage)
-                if let data = rep.representation(using: .tiff, properties: [:]) {
-                    try? data.write(to: url)
-                }
-            }
-        default:
-            if let cgImage = film.makeImage(exposure: currentExposure, useACES: currentUseACES) {
-                let rep = NSBitmapImageRep(cgImage: cgImage)
-                if let data = rep.representation(using: .png, properties: [:]) {
-                    try? data.write(to: url)
-                }
-            }
+        do {
+            try RenderOutputWriter.writeRenderOutput(to: url,
+                                                    film: currentFilm,
+                                                    fallbackImage: fallbackImage,
+                                                    exposure: currentExposure,
+                                                    useACES: currentUseACES)
+            currentStep = "Saved render to \(url.lastPathComponent)"
+        } catch {
+            currentStep = error.localizedDescription
         }
     }
 

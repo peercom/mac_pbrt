@@ -1,0 +1,12 @@
+Sampler "independent" "integer pixelsamples" [1]
+Film "rgb" "integer xresolution" [16] "integer yresolution" [16] "string filename" ["missing_texture_warning.png"]
+LookAt 0 0 4  0 0 0  0 1 0
+Camera "perspective" "float fov" [35]
+
+Texture "missing_albedo" "spectrum" "imagemap" "string filename" ["missing_albedo.png"]
+
+WorldBegin
+  LightSource "distant" "rgb L" [4 4 4] "point3 from" [0 0 4] "point3 to" [0 0 0]
+  Material "diffuse" "texture reflectance" ["missing_albedo"]
+  Shape "sphere" "float radius" [1]
+WorldEnd

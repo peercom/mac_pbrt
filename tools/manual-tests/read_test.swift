@@ -2,7 +2,11 @@ import Foundation
 import CoreGraphics
 import ImageIO
 
-let url = URL(fileURLWithPath: "/Users/holgervonameln/.gemini/antigravity/brain/2b93064a-80e5-43fa-88dd-42ed7ee890cf/hdr_fast_test_4.exr")
+guard let path = ProcessInfo.processInfo.environment["RAYLOOM_MANUAL_EXR"] else {
+    print("Set RAYLOOM_MANUAL_EXR to the EXR file to decode.")
+    exit(2)
+}
+let url = URL(fileURLWithPath: path)
 guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else {
     print("Failed to create CGImageSource")
     exit(1)
