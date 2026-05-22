@@ -372,7 +372,8 @@ extension WavefrontIntegrator {
         combined.append(acesCoeffData)
         sensorTail.withUnsafeBytes { combined.append(contentsOf: $0) }
         return combined.withUnsafeBytes { ptr in
-            device.makeBuffer(bytes: ptr.baseAddress!, length: ptr.count, options: .storageModeShared)
+            guard let baseAddress = ptr.baseAddress else { return nil }
+            return device.makeBuffer(bytes: baseAddress, length: ptr.count, options: .storageModeShared)
         }
     }
 

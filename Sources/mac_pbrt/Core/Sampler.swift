@@ -40,6 +40,9 @@ private func warnSuboptimalSobolSampleCount(_ samplesPerPixel: Int) {
     DiagnosticsLogger().log("Warning: Sobol samplers with non power-of-two sample counts (\(samplesPerPixel)) are suboptimal.")
 }
 
+// PBRT v4's PMJ02BN tables contain 65,536 samples.
+let pbrtPMJ02BNMaxSamples = 65_536
+
 public class IndependentSampler: Sampler {
     public let samplesPerPixel: Int
     public let seed: UInt32
@@ -196,7 +199,7 @@ public class SobolSampler: Sampler {
     public func startPixelSample(p: (x: Int, y: Int), sampleIndex: Int, dimension: Int) {
         pixel = p
         currentSample = sampleIndex % samplesPerPixel
-        self.dimension = max(0, dimension)
+        self.dimension = max(2, dimension)
     }
 
     public func get1D() -> Float {
@@ -212,13 +215,21 @@ public class SobolSampler: Sampler {
         return (x, y)
     }
 
-    private func sample(dimension: Int) -> Float {
+    public func getPixel2D() -> (x: Float, y: Float) {
+        // PBRT samples Sobol pixel dimensions without advancing the regular
+        // stream. Full parity still needs SobolIntervalToIndex plus PBRT's
+        // pixel-cell remap.
+        (sample(dimension: 0, randomized: false),
+         sample(dimension: 1, randomized: false))
+    }
+
+    private func sample(dimension: Int, randomized: Bool = true) -> Float {
         let pixelIndex = UInt64(max(0, pixel.y) * fullResolution.x + max(0, pixel.x))
         let index = pixelIndex * UInt64(samplesPerPixel) + UInt64(currentSample)
         let hash = sobolScramble(pixelIndex: pixelIndex ^ UInt64(seed), dimension: dimension)
         return min(sobolSample(index: index,
                                dimension: dimension,
-                               scramble: scramble(hash: hash, randomization: randomization)),
+                               scramble: randomized ? scramble(hash: hash, randomization: randomization) : 0),
                    0.99999994)
     }
 }
@@ -332,7 +343,7 @@ public class PMJ02BNSampler: Sampler {
     private var dimension = 2
 
     public init(samplesPerPixel: Int, seed: Int = 0) {
-        self.samplesPerPixel = max(1, samplesPerPixel)
+        self.samplesPerPixel = min(max(1, samplesPerPixel), pbrtPMJ02BNMaxSamples)
         self.seed = UInt32(truncatingIfNeeded: seed)
     }
 
@@ -369,6 +380,16 @@ public class PMJ02BNSampler: Sampler {
         sample.x = fract(sample.x + blueNoise(pixel: pixel, dimension: dimension, seed: seed))
         sample.y = fract(sample.y + blueNoise(pixel: pixel, dimension: dimension + 1, seed: seed))
         dimension += 2
+        return (min(sample.x, 0.99999994), min(sample.y, 0.99999994))
+    }
+
+    public func getPixel2D() -> (x: Float, y: Float) {
+        // PBRT uses a dedicated tiled PMJ pixel-sample table here. RayLoom's
+        // compact approximation keeps the important sampler contract: pixel
+        // samples do not advance the regular time/lens dimension stream.
+        var sample = pmj02Sample(index: currentSample, count: samplesPerPixel, instance: 0)
+        sample.x = fract(sample.x + blueNoise(pixel: pixel, dimension: 0, seed: seed))
+        sample.y = fract(sample.y + blueNoise(pixel: pixel, dimension: 1, seed: seed))
         return (min(sample.x, 0.99999994), min(sample.y, 0.99999994))
     }
 }

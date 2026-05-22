@@ -42,14 +42,19 @@ kernel void generate_rays(
 
     // PBRT's default zsobol sampler gives the camera dimensions low-discrepancy
     // structure. Use the same deterministic helper as the BDPT path here so
-    // wavelength and filter dimensions are stratified across samples.
-    bool independentSampler = (camera.renderOptions & GPU_RENDER_OPTION_INDEPENDENT_SAMPLER) != 0u;
-    float r1 = independentSampler ? rand_float(&rng) : bdpt_ld_sample(sampleIndex, index, 1u, camera.rngSeed);
-    float r2 = independentSampler ? rand_float(&rng) : bdpt_ld_sample(sampleIndex, index, 2u, camera.rngSeed);
+    // wavelength, filter, and lens dimensions follow the selected sampler policy.
+    float wavelengthBase = ((camera.renderOptions & GPU_RENDER_OPTION_DISABLE_WAVELENGTH_JITTER) != 0u)
+        ? 0.5f
+        : bdpt_sampler_1d(camera.renderOptions, &rng, sampleIndex, index,
+                          GPU_CAMERA_WAVELENGTH_SAMPLE_DIM, camera.rngSeed);
 
     float2 jitter = float2(0.0f);
     if ((camera.renderOptions & GPU_RENDER_OPTION_DISABLE_PIXEL_JITTER) == 0u) {
-        float2 u = float2(r1, r2);
+        float2 u = float2(
+            bdpt_sampler_1d(camera.renderOptions, &rng, sampleIndex, index,
+                            GPU_CAMERA_FILTER_SAMPLE_DIM_X, camera.rngSeed),
+            bdpt_sampler_1d(camera.renderOptions, &rng, sampleIndex, index,
+                            GPU_CAMERA_FILTER_SAMPLE_DIM_Y, camera.rngSeed));
         Sample2DResult fs = samplePiecewiseConstant2D(
             filterMarginalCDF,   filterConfig.gridN,
             filterConditionalCDF, filterConfig.gridN,
@@ -72,7 +77,11 @@ kernel void generate_rays(
         dirCamera = normalize(pCamera.xyz);
         
         if (camera.lensRadius > 0.0f) {
-            float2 uLens = float2(rand_float(&rng), rand_float(&rng));
+            float2 uLens = float2(
+                bdpt_sampler_1d(camera.renderOptions, &rng, sampleIndex, index,
+                                GPU_CAMERA_LENS_SAMPLE_DIM_X, camera.rngSeed),
+                bdpt_sampler_1d(camera.renderOptions, &rng, sampleIndex, index,
+                                GPU_CAMERA_LENS_SAMPLE_DIM_Y, camera.rngSeed));
             float2 pLens = camera.lensRadius * sample_concentric_disk(uLens);
             float ft = camera.focalDistance / dirCamera.z;
             float3 pFocus = originCamera + dirCamera * ft;
@@ -105,10 +114,7 @@ kernel void generate_rays(
     float3 direction = normalize((camera.cameraToWorld * float4(dirCamera, 0.0f)).xyz);
     
     // PBRT-like visible wavelength packet sampling.
-    float base = ((camera.renderOptions & GPU_RENDER_OPTION_DISABLE_WAVELENGTH_JITTER) != 0u)
-        ? 0.5f
-        : bdpt_ld_sample(sampleIndex, index, 0u, camera.rngSeed);
-    GPU_SampledWavelengths wav = sample_visible_wavelength_packet(base);
+    GPU_SampledWavelengths wav = sample_visible_wavelength_packet(wavelengthBase);
 
     rays[index].origin = origin;
     rays[index].direction = direction;
@@ -914,8 +920,8 @@ kernel void process_medium_rays_queued(
                         ray.prevRU = eventRU;
 
                         // NEE
-	                        uint mediumSampleBase = 8u + pathDepth * 8u;
-	                        float uLight = bdpt_sampler_1d(ray.renderOptions, &rng_local, sampleIndex, index, mediumSampleBase, rngSeedBase);
+                        uint mediumSampleBase = gpu_compact_path_light_sample_base_dim(pathDepth);
+                        float uLight = bdpt_sampler_1d(ray.renderOptions, &rng_local, sampleIndex, index, mediumSampleBase, rngSeedBase);
                         uint sampledLightIndex = 0;
                         float lightPMF_val = 1.0f;
                         sample_light_index_for_render_options(lightPMF, lightCount, lights, p,
@@ -1362,8 +1368,8 @@ kernel void process_medium_rays_queued(
         float3 wo = -ray.direction;
 
         // 1. Direct Illumination (NEE)
-	        uint mediumSampleBase = 8u + pathDepth * 8u;
-	        float uLight = bdpt_sampler_1d(ray.renderOptions, &rng_local, sampleIndex, index, mediumSampleBase, rngSeedBase);
+        uint mediumSampleBase = gpu_compact_path_light_sample_base_dim(pathDepth);
+        float uLight = bdpt_sampler_1d(ray.renderOptions, &rng_local, sampleIndex, index, mediumSampleBase, rngSeedBase);
         uint sampledLightIndex = 0;
         float lightPMF_val = 1.0f;
         sample_light_index_for_render_options(lightPMF, lightCount, lights, p, float3(0,1,0),
@@ -4735,19 +4741,18 @@ kernel void sppm_generate_visible_points(
     float bdptWavelengthBase = 0.5f;
     if (bdptCameraContinuation &&
         (camera.renderOptions & GPU_RENDER_OPTION_DISABLE_WAVELENGTH_JITTER) == 0u) {
-        bdptWavelengthBase = ((camera.renderOptions & GPU_RENDER_OPTION_INDEPENDENT_SAMPLER) != 0u)
-            ? rand_float(&rng)
-            : bdpt_sampler_1d(camera.renderOptions, &rng, iterationIndex, pixelIndex, 0u, camera.rngSeed);
+        bdptWavelengthBase = bdpt_sampler_1d(camera.renderOptions, &rng, iterationIndex, pixelIndex,
+                                             GPU_CAMERA_WAVELENGTH_SAMPLE_DIM, camera.rngSeed);
     }
 
     // Generate camera ray
     float2 jitter = float2(0.0f);
     if ((camera.renderOptions & GPU_RENDER_OPTION_DISABLE_PIXEL_JITTER) == 0u) {
-        bool independentSampler = (camera.renderOptions & GPU_RENDER_OPTION_INDEPENDENT_SAMPLER) != 0u;
-        float2 u = (!bdptCameraContinuation || independentSampler)
-            ? float2(rand_float(&rng), rand_float(&rng))
-            : float2(bdpt_sampler_1d(camera.renderOptions, &rng, iterationIndex, pixelIndex, 1u, camera.rngSeed),
-                     bdpt_sampler_1d(camera.renderOptions, &rng, iterationIndex, pixelIndex, 2u, camera.rngSeed));
+        float2 u = float2(
+            bdpt_sampler_1d(camera.renderOptions, &rng, iterationIndex, pixelIndex,
+                            GPU_CAMERA_FILTER_SAMPLE_DIM_X, camera.rngSeed),
+            bdpt_sampler_1d(camera.renderOptions, &rng, iterationIndex, pixelIndex,
+                            GPU_CAMERA_FILTER_SAMPLE_DIM_Y, camera.rngSeed));
         jitter = sample_camera_filter(u, camera);
     }
     float2 pRaster = float2(id.x + camera.rasterOffset.x,
@@ -4761,10 +4766,11 @@ kernel void sppm_generate_visible_points(
         pCamera /= pCamera.w;
         dirCamera = normalize(pCamera.xyz);
         if (camera.lensRadius > 0.0f) {
-            float2 uLens = bdptCameraContinuation
-                ? float2(bdpt_sampler_1d(camera.renderOptions, &rng, iterationIndex, pixelIndex, 3u, camera.rngSeed),
-                         bdpt_sampler_1d(camera.renderOptions, &rng, iterationIndex, pixelIndex, 4u, camera.rngSeed))
-                : float2(rand_float(&rng), rand_float(&rng));
+            float2 uLens = float2(
+                bdpt_sampler_1d(camera.renderOptions, &rng, iterationIndex, pixelIndex,
+                                GPU_CAMERA_LENS_SAMPLE_DIM_X, camera.rngSeed),
+                bdpt_sampler_1d(camera.renderOptions, &rng, iterationIndex, pixelIndex,
+                                GPU_CAMERA_LENS_SAMPLE_DIM_Y, camera.rngSeed));
             float2 pLens = camera.lensRadius * sample_concentric_disk(uLens);
             float ft = camera.focalDistance / dirCamera.z;
             float3 pFocus = originCamera + dirCamera * ft;
@@ -5003,7 +5009,7 @@ kernel void sppm_generate_visible_points(
 
 	        if (scatteredInMedium) {
 	            if (bdptCameraContinuation && lightCount > 0) {
-	                uint mediumLightSampleDim = 16u + depth * 8u;
+	                uint mediumLightSampleDim = gpu_sppm_camera_medium_light_sample_base_dim(depth);
 	                float uLight = bdpt_sampler_1d(camera.renderOptions, &rng, iterationIndex, pixelIndex, mediumLightSampleDim, camera.rngSeed);
 	                uint li = sample_light_index_from_pmf(lightPMF, lightCount, uLight);
 	                float pChoice = light_pmf_at(lightPMF, lightCount, li);
@@ -5165,8 +5171,8 @@ kernel void sppm_generate_visible_points(
 	            if (bdptCameraContinuation && depth + 1u < effectiveMaxDepth) {
 	                float p_phase;
                 float2 phaseSample = bdptCameraContinuation
-                    ? float2(bdpt_sampler_1d(camera.renderOptions, &rng, iterationIndex, pixelIndex, 24u + depth * 8u, camera.rngSeed),
-                             bdpt_sampler_1d(camera.renderOptions, &rng, iterationIndex, pixelIndex, 25u + depth * 8u, camera.rngSeed))
+                    ? float2(bdpt_sampler_1d(camera.renderOptions, &rng, iterationIndex, pixelIndex, gpu_sppm_camera_phase_sample_dim_x(depth), camera.rngSeed),
+                             bdpt_sampler_1d(camera.renderOptions, &rng, iterationIndex, pixelIndex, gpu_sppm_camera_phase_sample_dim_y(depth), camera.rngSeed))
                     : float2(rand_float(&rng), rand_float(&rng));
                 float3 wi = hg_sample_p(-direction, mediumScatterG,
                                          phaseSample, &p_phase);
@@ -5520,7 +5526,7 @@ kernel void sppm_generate_visible_points(
             // the spectral camera throughput and illuminant sample.
             bool bdptEmitterEndpoint = bdptCameraContinuation && hitIsEmitterSurface;
             if (!bdptEmitterEndpoint && lightCount > 0) {
-                uint lightSampleDim = 8u + depth * 8u;
+                uint lightSampleDim = gpu_sppm_camera_surface_light_sample_base_dim(depth);
                 float uLight = bdptCameraContinuation
                     ? bdpt_sampler_1d(camera.renderOptions, &rng, iterationIndex, pixelIndex, lightSampleDim, camera.rngSeed)
                     : rand_float(&rng);
@@ -6672,8 +6678,8 @@ kernel void bdpt_connect_visible_points(
                     float3 cameraY = normalize((camera.cameraToWorld * float4(0.0f, 1.0f, 0.0f, 0.0f)).xyz);
                     float2 lensDisk = float2(0.0f);
                     if (camera.lensRadius > 0.0f) {
-                        lensDisk = sample_concentric_disk(float2(bdpt_sampler_1d(camera.renderOptions, &rng, iterationIndex, tid, 29u + depth * 4u, rngSeed),
-                                                                 bdpt_sampler_1d(camera.renderOptions, &rng, iterationIndex, tid, 30u + depth * 4u, rngSeed)));
+                        lensDisk = sample_concentric_disk(float2(bdpt_sampler_1d(camera.renderOptions, &rng, iterationIndex, tid, gpu_sppm_light_medium_camera_lens_sample_dim_x(depth), rngSeed),
+                                                                 bdpt_sampler_1d(camera.renderOptions, &rng, iterationIndex, tid, gpu_sppm_light_medium_camera_lens_sample_dim_y(depth), rngSeed)));
                     }
                     float3 lensWorld = cameraOrigin + camera.lensRadius * (lensDisk.x * cameraX + lensDisk.y * cameraY);
                     float3 toLens = lensWorld - mediumP;
@@ -6735,8 +6741,8 @@ kernel void bdpt_connect_visible_points(
                 }
 
                 float p_phase;
-                float2 lightPhaseSample = float2(bdpt_sampler_1d(camera.renderOptions, &rng, iterationIndex, tid, 26u + depth * 8u, rngSeed),
-                                                 bdpt_sampler_1d(camera.renderOptions, &rng, iterationIndex, tid, 27u + depth * 8u, rngSeed));
+                float2 lightPhaseSample = float2(bdpt_sampler_1d(camera.renderOptions, &rng, iterationIndex, tid, gpu_sppm_light_medium_phase_sample_dim_x(depth), rngSeed),
+                                                 bdpt_sampler_1d(camera.renderOptions, &rng, iterationIndex, tid, gpu_sppm_light_medium_phase_sample_dim_y(depth), rngSeed));
                 float3 wi = hg_sample_p(-dir, medium.g, lightPhaseSample, &p_phase);
                 beta = mediumBeta;
                 previousLightVertexP = mediumP;
@@ -6952,8 +6958,8 @@ kernel void bdpt_connect_visible_points(
             float3 cameraY = normalize((camera.cameraToWorld * float4(0.0f, 1.0f, 0.0f, 0.0f)).xyz);
             float2 lensDisk = float2(0.0f);
             if (camera.lensRadius > 0.0f) {
-                lensDisk = sample_concentric_disk(float2(bdpt_sampler_1d(camera.renderOptions, &rng, iterationIndex, tid, 9u + depth * 4u, rngSeed),
-                                                         bdpt_sampler_1d(camera.renderOptions, &rng, iterationIndex, tid, 10u + depth * 4u, rngSeed)));
+                lensDisk = sample_concentric_disk(float2(bdpt_sampler_1d(camera.renderOptions, &rng, iterationIndex, tid, gpu_sppm_light_surface_camera_lens_sample_dim_x(depth), rngSeed),
+                                                         bdpt_sampler_1d(camera.renderOptions, &rng, iterationIndex, tid, gpu_sppm_light_surface_camera_lens_sample_dim_y(depth), rngSeed)));
             }
             float3 lensWorld = cameraOrigin + camera.lensRadius * (lensDisk.x * cameraX + lensDisk.y * cameraY);
             float3 lensToPointWorld = hitP - lensWorld;

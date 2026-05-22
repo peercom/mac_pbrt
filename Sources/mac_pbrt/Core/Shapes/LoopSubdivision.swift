@@ -353,14 +353,15 @@ func loopSubdivide(nLevels: Int, indices: [Int], points: [Point3f],
 
         // Compute new even vertex positions
         for v in currentVertices {
+            guard let child = v.child else { continue }
             if !v.boundary {
                 if v.regular {
-                    v.child!.p = weightOneRing(v, 1.0 / 16.0)
+                    child.p = weightOneRing(v, 1.0 / 16.0)
                 } else {
-                    v.child!.p = weightOneRing(v, beta(v.valence()))
+                    child.p = weightOneRing(v, beta(v.valence()))
                 }
             } else {
-                v.child!.p = weightBoundary(v, 1.0 / 8.0)
+                child.p = weightBoundary(v, 1.0 / 8.0)
             }
         }
 
@@ -415,49 +416,55 @@ func loopSubdivide(nLevels: Int, indices: [Int], points: [Point3f],
             for j in 0..<3 {
                 guard let vj = f.v[j],
                       let vNext = f.v[(j + 1) % 3],
-                      let vPrev = f.v[(j + 2) % 3] else { continue }
+                      let vPrev = f.v[(j + 2) % 3],
+                      let child = f.children[j],
+                      let centerChild = f.children[3] else { continue }
                 // Set child vertex pointers
                 // Child face j gets: even vertex j, odd edge j, odd edge (j+2)%3
-                f.children[j]!.v[j] = vj.child
+                child.v[j] = vj.child
                 let edge0 = SDEdge(v0: vj, v1: vNext)
-                f.children[j]!.v[(j + 1) % 3] = edgeVerts[edge0]
+                child.v[(j + 1) % 3] = edgeVerts[edge0]
                 let edge1 = SDEdge(v0: vj, v1: vPrev)
-                f.children[j]!.v[(j + 2) % 3] = edgeVerts[edge1]
+                child.v[(j + 2) % 3] = edgeVerts[edge1]
 
                 // Center child (child[3]) gets the 3 odd vertices
                 let edgeCenter = SDEdge(v0: vj, v1: vNext)
-                f.children[3]!.v[j] = edgeVerts[edgeCenter]
+                centerChild.v[j] = edgeVerts[edgeCenter]
             }
         }
 
         // Set neighbor pointers for children
         for f in currentFaces {
             for j in 0..<3 {
+                guard let child = f.children[j],
+                      let centerChild = f.children[3] else { continue }
                 // Child j's neighbor across edge j is in the neighbor face's children
                 if let neighbor = f.f[j] {
                     // Find which edge of the neighbor this corresponds to
                     if let vertex = f.v[j], let index = neighbor.vnum(vertex) {
-                        f.children[j]!.f[j] = neighbor.children[index]
+                        child.f[j] = neighbor.children[index]
                     }
                 }
                 // Child j's neighbor across edge (j+1)%3 is center child
-                f.children[j]!.f[(j + 1) % 3] = f.children[3]
+                child.f[(j + 1) % 3] = centerChild
                 // Child j's neighbor across edge (j+2)%3 — check prev face
                 if let prevNeighbor = f.f[(j + 2) % 3] {
                     if let vertex = f.v[j], let index = prevNeighbor.vnum(vertex) {
-                        f.children[j]!.f[(j + 2) % 3] = prevNeighbor.children[index]
+                        child.f[(j + 2) % 3] = prevNeighbor.children[index]
                     }
                 }
                 // Center child's neighbors (edge j of center goes from edgeVert(j) to
                 // edgeVert((j+1)%3), shared with corner child (j+1)%3)
-                f.children[3]!.f[j] = f.children[(j + 1) % 3]
+                centerChild.f[j] = f.children[(j + 1) % 3]
             }
         }
 
         // Update vertex startFace pointers
         for v in currentVertices {
-            guard let startFace = v.startFace, let faceIdx = startFace.vnum(v) else { continue }
-            v.child!.startFace = startFace.children[faceIdx]
+            guard let child = v.child,
+                  let startFace = v.startFace,
+                  let faceIdx = startFace.vnum(v) else { continue }
+            child.startFace = startFace.children[faceIdx]
         }
 
         currentVertices = newVertices

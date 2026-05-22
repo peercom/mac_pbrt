@@ -1,6 +1,6 @@
 # PBRT v4 Feature Parity Status & Roadmap
 
-> **Last updated:** 2026-05-13
+> **Last updated:** 2026-05-22
 >
 > Comprehensive catalog of which PBRT v4 features mac\_pbrt implements, which are
 > stubbed or missing, and a prioritized roadmap toward full feature parity.
@@ -34,7 +34,7 @@ For source-grounded image debugging, see `docs/PBRT_GPU_PARITY_FIRST_PRINCIPLES.
 4. Bump/displacement and missing true geometric displacement.
 5. Ray differentials and texture-filtering footprint.
 6. Tessellated approximations for intrinsically represented PBRT shapes.
-7. Sampler table/scrambling parity.
+7. Sampler table/scrambling and GPU sample-generation parity, especially the remaining surface BSDF/direct-light gap versus PBRT's `RaySamples` contract.
 8. GPU data-layout/queue architecture differences.
 
 Recently improved high-impact items:
@@ -134,12 +134,12 @@ Full source-factory comparison update, May 12, 2026:
 | `independent` | Implemented | Uniform random; sample index participates in per-pixel seeding so CPU multi-sample renders do not repeat the first draw |
 | `halton` | Implemented with caveat | Low-discrepancy Halton sequence preserving `pixelsamples`, `seed`, and `randomization`; PBRT-style validation, including rejection of `fastowen`, is enforced, but digit permutation/Owen behavior remains simplified |
 | `sobol` | Implemented with caveat | CPU Sobol digital-net sampler with per-pixel scrambling; preserves `pixelsamples`, `seed`, and `randomization`, but not PBRT's full padded/Owen-scrambled Sobol family. PBRT-style `randomization` validation is enforced, and as in PBRT v4, `Integrator "function"` rejects raw `sobol` and asks for `paddedsobol` |
-| `stratified` | Implemented | CPU jittered-grid sampler with `xsamples`, `ysamples`, and `jitter`; GPU wavefront still uses its native sampling path |
+| `stratified` | Implemented with GPU caveat | CPU jittered-grid sampler with `xsamples`, `ysamples`, and `jitter`; GPU wavefront still uses its native sampler path outside the camera/medium cleanup boundary |
 | `paddedsobol` | Implemented with caveat | CPU Sobol-backed padded sampler preserving `pixelsamples`, `seed`, and `randomization`; simplified scrambling/indexing versus PBRT |
 | `zsobol` | Implemented with caveat | CPU Sobol-backed Morton/Z-order sampler preserving `pixelsamples`, `seed`, and `randomization`; simplified scrambling/indexing versus PBRT |
 | `pmj02bn` | Implemented with caveat | CPU progressive multi-jittered style sampler preserving `pixelsamples` and `seed`; PBRT-style diagnostics for non-power-of-4 counts and the 65536-sample table limit; table-free approximation of PBRT's PMJ02BN blue-noise tables |
 
-**Summary:** 7 samplers implemented, 0 aliased, 0 missing. Omitted `Sampler` directives use PBRT's default `zsobol` sampler with 16 samples per pixel.
+**Summary:** 7 samplers implemented, 0 aliased, 0 missing. Omitted `Sampler` directives use PBRT's default `zsobol` sampler with 16 samples per pixel. CPU/shared sampler code now has explicit PBRT-shaped `startPixelSample(..., dimension:)` and `getPixel2D()` entry points, and GPU camera/medium sampling now routes through named sampler helpers. Strict GPU parity is still not done: non-independent GPU sampler families are approximate, and the surface material kernels still use local RNG streams for BSDF, direct-light, area-light, and Russian-roulette decisions instead of a PBRT-style per-ray `RaySamples` packet. The app warns users when GPU rendering approximates a non-independent sampler.
 
 ---
 
@@ -271,7 +271,7 @@ Classification used here:
 | Lights | `point`, `spot`, `goniometric`, `projection`, `distant`, `infinite`; area `diffuse` | All names accepted. Remaining caveats are portal/infinite-light estimator parity and exact mesh-emitter/image-emission sampling in every GPU path |
 | Shapes | `sphere`, `cylinder`, `disk`, `bilinearmesh`, `curve`, `trianglemesh`, `plymesh`, `loopsubdiv` | All names accepted. `bilinearmesh`, `curve`, and `loopsubdiv` are tessellated/native-mesh approximations; PBRT PLY displacement tessellation is missing. `nurbs`, `cone`, `paraboloid`, and `hyperboloid` are compatibility extensions rather than local PBRT-v4 factory names |
 | Cameras | `perspective`, `orthographic`, `realistic`, `spherical` | `perspective`, `orthographic`, and `spherical` implemented. `realistic` parses into a CPU lens-tracing camera; GPU render paths currently warn and approximate it as perspective |
-| Samplers | `zsobol`, `paddedsobol`, `halton`, `sobol`, `pmj02bn`, `independent`, `stratified` | All names accepted; CPU implementations exist, while GPU wavefront still uses native sample generation and simplified scrambling/table behavior |
+| Samplers | `zsobol`, `paddedsobol`, `halton`, `sobol`, `pmj02bn`, `independent`, `stratified` | All names accepted; CPU implementations exist, while GPU wavefront only has partial camera/medium sampler cleanup and still uses native/local RNG behavior for many surface decisions |
 | Integrators | `path`, `function`, `simplepath`, `lightpath`, `simplevolpath`, `volpath`, `bdpt`, `mlt`, `ambientocclusion`, `randomwalk`, `sppm` | All names accepted. Primary GPU wavefront covers `path`/`volpath`; dedicated CPU AO/simplepath/randomwalk/function; native GPU BDPT and SPPM. `lightpath` maps to BDPT, `mlt` maps to SPPM, and `simplevolpath` falls through to wavefront, so those three are compatible rather than source-equivalent |
 | Textures | Float: `constant`, `scale`, `mix`, `directionmix`, `bilerp`, `imagemap`, `checkerboard`, `dots`, `fbm`, `wrinkled`, `windy`, `ptex`; Spectrum: `constant`, `scale`, `mix`, `directionmix`, `bilerp`, `imagemap`, `checkerboard`, `dots`, `marble`, `ptex` | All non-Ptex names accepted in their PBRT float/spectrum domains. `ptex` remains missing |
 | Media | `homogeneous`, `uniformgrid`, `rgbgrid`, `cloud`, `nanovdb` | All names accepted. `cloud` is a generated dense grid; `nanovdb` densifies loaded data; grid/RGB-grid paths are functional but not exact PBRT medium queue/emission/transmittance parity |
@@ -290,7 +290,7 @@ These fixes unlock many existing PBRT v4 scenes with minimal code changes.
 | ~~Wire up plastic material~~ | ~~High~~ | ~~Very Low~~ | **Done.** Added `"plastic"` case to `SceneBuilder.makeMaterial()` with `Kd`/`reflectance` fallback, `Ks`, `roughness`. |
 | ~~Spatially varying mix material on GPU~~ | ~~High~~ | ~~Medium~~ | **Done.** GPU mix-material selection now samples the amount texture at the hit UV in wavefront and SPPM paths. Exact PBRT combined-BSDF evaluation remains a smaller material-model caveat. |
 | ~~GPU normal mapping~~ | ~~High~~ | ~~Medium~~ | **Done.** PBRT `normalmap` parameters now feed a tangent-space normal-map texture slot in `GPU_Material`; wavefront shade queues and SPPM visible-point/photon passes apply it before bump mapping. |
-| ~~Sobol sampler~~ | ~~Medium~~ | ~~Medium~~ | **Done.** `Sampler "sobol"` now instantiates a Sobol digital-net sampler instead of the Halton alias. Remaining sampler gaps are PBRT's PMJ/padded/z-Sobol variants and exact Owen-scrambling parity. |
+| ~~Sobol sampler~~ | ~~Medium~~ | ~~Medium~~ | **Done.** `Sampler "sobol"` now instantiates a Sobol digital-net sampler instead of the Halton alias. Remaining sampler gaps are exact PBRT `SobolIntervalToIndex`/pixel-cell remapping, exact Owen-scrambling/table parity, and GPU `RaySamples` parity. |
 | **True PBRT BSSRDF subsurface** | Medium | High | Replace the current spectral layered approximation with PBRT-style BSSRDF/probe-ray subsurface scattering. |
 
 ### Tier 2 — Medium Impact, Medium Effort
@@ -299,7 +299,7 @@ Common in complex scenes; improves compatibility with the broader PBRT v4 scene 
 
 | Feature | Impact | Effort | Details |
 |---|---|---|---|
-| ~~Stratified sampler~~ | ~~Medium~~ | ~~Low~~ | **Done.** CPU sampler supports jittered `xsamples`/`ysamples` and deterministic PBRT-style `seed` plumbing; GPU wavefront retains its existing native sampler path. |
+| ~~Stratified sampler~~ | ~~Medium~~ | ~~Low~~ | **Done.** CPU sampler supports jittered `xsamples`/`ysamples` and deterministic PBRT-style `seed` plumbing; GPU wavefront warns when it approximates non-independent sampler behavior outside the camera/medium cleanup boundary. |
 | Ptex texture support | Low | High | `ptex` remains absent; requires per-face texture storage/lookup and likely a Ptex dependency or compatible loader. |
 | Portal light parity pass | Medium | High | Portal sampling exists; remaining work is PBRT-equivalent estimator/MIS validation in all environment-light contexts. |
 | Animated transforms / motion blur | Medium | High | Requires `AnimatedTransform` with time interpolation, per-ray time sampling, and rebuilding acceleration structures or using motion keys. |
@@ -328,9 +328,9 @@ Academic interest or specialized use cases. Not needed for scene compatibility.
 | MLT integrator | Low | Very High | Metropolis light transport — inherently sequential. |
 | Function/randomwalk integrators | Low | Medium | Dedicated CPU routes now exist for PBRT's diagnostic `function` integrator and surface-transport `randomwalk` estimator. `function` preserves PBRT's hard error for `Sampler "sobol"`; scenes should request `paddedsobol` for that diagnostic estimator. Remaining work is reporting minutiae for `function` and participating-medium random-walk parity. |
 | SPPM parity pass | Low | High | GPU SPPM exists with PBRT `seed`, default radius/photon count, and scene-bound distant/fallback-infinite photon launch; remaining work is PBRT-equivalent light/photon sampling, remaining parameter coverage, and regression validation. |
-| ~~`pmj02bn` sampler~~ | ~~Low~~ | ~~Medium~~ | **Done with caveat.** Scene declarations now use a deterministic PMJ-style sampler instead of independent fallback; exact PBRT precomputed PMJ02BN table parity remains a caveat. |
-| ~~`paddedsobol` sampler~~ | ~~Low~~ | ~~Medium~~ | **Done with caveat.** Scene declarations now use Sobol-backed samplers instead of independent fallback; exact PBRT Owen scrambling remains a caveat. |
-| ~~`zsobol` sampler~~ | ~~Low~~ | ~~Medium~~ | **Done with caveat.** Scene declarations now use Sobol-backed Morton/Z-order samplers instead of independent fallback, including PBRT's effective power-of-two sample-count behavior for non-power-of-two requests; exact PBRT digit permutation remains a caveat. |
+| ~~`pmj02bn` sampler~~ | ~~Low~~ | ~~Medium~~ | **Done with caveat.** Scene declarations now use a deterministic PMJ-style sampler instead of independent fallback; exact PBRT precomputed PMJ02BN table parity and GPU sampler-packet parity remain caveats. |
+| ~~`paddedsobol` sampler~~ | ~~Low~~ | ~~Medium~~ | **Done with caveat.** Scene declarations now use Sobol-backed samplers instead of independent fallback; exact PBRT Owen scrambling and GPU sampler-packet parity remain caveats. |
+| ~~`zsobol` sampler~~ | ~~Low~~ | ~~Medium~~ | **Done with caveat.** Scene declarations now use Sobol-backed Morton/Z-order samplers instead of independent fallback, including PBRT's effective power-of-two sample-count behavior for non-power-of-two requests; exact PBRT digit permutation and GPU sampler-packet parity remain caveats. |
 | `GBufferFilm` | Low | Medium | G-buffer output (normals, albedo, depth) for external denoisers. |
 | ~~Crop window~~ | ~~Very Low~~ | ~~Low~~ | **Done.** `Film "rgb" "float cropwindow"` now restricts output resolution and offsets CPU/GPU camera samples into the full camera raster. |
 | ~~Film filename / diagonal~~ | ~~Very Low~~ | ~~Very Low~~ | **Done.** `Film` `filename` and `diagonal` now survive PBRT parsing, scene building, `.loom` caching, and runtime `Film` creation. |
@@ -345,7 +345,7 @@ Academic interest or specialized use cases. Not needed for scene compatibility.
 | Lights | Direct + area names accepted | Portal/textured-emitter estimator caveats | 0 names | ~90% |
 | Shapes | 8 PBRT names accepted + 4 extensions | Tessellated approximations | 0 PBRT-v4 names | ~88-90% |
 | Cameras | 3 GPU-native + CPU realistic | GPU realistic approximation | 0 accepted-name gaps | ~82-85% |
-| Samplers | 7 accepted | GPU/native scrambling caveats | 0 names | 100% name coverage* |
+| Samplers | 7 accepted | GPU/native scrambling and surface-sampling caveats | 0 names | 100% name coverage* |
 | Integrators | 8 native/dedicated routes | 3 mapped/substituted | 0 names | ~55-60% |
 | Textures | 12 accepted | Procedural/filter-footprint caveats | 1 (`ptex`) | ~90-92% |
 | Media | 5 accepted | 5 compatibility/queue caveats | 0 names | ~70-72% |
@@ -353,5 +353,5 @@ Academic interest or specialized use cases. Not needed for scene compatibility.
 | Film | RGB + crop window + metadata | Spectral transport internal only | 2 output film types | ~72-75% |
 
 **Overall estimated feature parity: ~80%** for loading/rendering standard PBRT-v4 scenes, and lower for strict source-equivalent pixels in estimator-heavy scenes.
-`*` Sampler names are covered, but exact PBRT Owen scrambling, PMJ02BN precomputed-table parity, and GPU wavefront sample-generation parity remain caveats.
+`*` Sampler names are covered, but exact PBRT Owen scrambling, PMJ02BN precomputed-table parity, and GPU wavefront sample-generation parity remain caveats. The current GPU warning is intentional: camera and medium sampling are cleaner now, but surface BSDF/direct-light/Russian-roulette samples still need a PBRT-style `RaySamples` packet or equivalent.
 The remaining largest gaps are PBRT-exact BDPT endpoint/media parity, true MLT/LightPath, PBRT-equivalent SPPM validation, true BSSRDF subsurface, medium-emission estimator parity, full boundary-aware medium/interface parity, Ptex, participating-medium `randomwalk`, GPU RealisticCamera lens tracing, and missing film variants.

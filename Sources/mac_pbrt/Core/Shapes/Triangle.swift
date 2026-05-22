@@ -214,12 +214,25 @@ public struct Triangle: Shape {
         let uv0 = mesh.uv?[mesh.vertexIndices[vIndex]]
         let uv1 = mesh.uv?[mesh.vertexIndices[vIndex + 1]]
         let uv2 = mesh.uv?[mesh.vertexIndices[vIndex + 2]]
+
+        let normals: [Normal3f]?
+        if let n0, let n1, let n2 {
+            normals = [n0, n1, n2]
+        } else {
+            normals = nil
+        }
+        let uvs: [(u: Float, v: Float)]?
+        if let uv0, let uv1, let uv2 {
+            uvs = [uv0, uv1, uv2]
+        } else {
+            uvs = nil
+        }
         
         return TriangleMesh(nTriangles: 1, nVertices: 3, 
                             vertexIndices: [0, 1, 2], 
                             p: [p0, p1, p2], 
-                            n: (n0 != nil) ? [n0!, n1!, n2!] : nil,
-                            uv: (uv0 != nil) ? [uv0!, uv1!, uv2!] : nil,
+                            n: normals,
+                            uv: uvs,
                             reverseOrientation: reverseOrientation)
     }
 }

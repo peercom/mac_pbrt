@@ -80,12 +80,14 @@ func simplifyMesh(_ mesh: TriangleMesh, targetTriangles: Int) -> TriangleMesh {
 
     // --- Assign output vertex index to each occupied cell ---
     var outPos = [Point3f]()
-    var outNrm: [Normal3f]? = hasNormals ? [] : nil
-    var outUV: [(u: Float, v: Float)]? = hasUVs ? [] : nil
+    var outNrm = [Normal3f]()
+    var outUV = [(u: Float, v: Float)]()
     outPos.reserveCapacity(cells.count)
+    if hasNormals { outNrm.reserveCapacity(cells.count) }
+    if hasUVs { outUV.reserveCapacity(cells.count) }
     var idx = 0
     for key in cells.keys {
-        var cell = cells[key]!
+        guard var cell = cells[key] else { continue }
         cell.outputIdx = idx
         cells[key] = cell
         let invN = 1.0 / Float(cell.count)
@@ -93,11 +95,11 @@ func simplifyMesh(_ mesh: TriangleMesh, targetTriangles: Int) -> TriangleMesh {
         outPos.append(Point3f(p.x, p.y, p.z))
         if hasNormals {
             let n = simd_normalize(cell.nrmSum)
-            outNrm!.append(Normal3f(n.x.isNaN ? 0 : n.x, n.y.isNaN ? 1 : n.y, n.z.isNaN ? 0 : n.z))
+            outNrm.append(Normal3f(n.x.isNaN ? 0 : n.x, n.y.isNaN ? 1 : n.y, n.z.isNaN ? 0 : n.z))
         }
         if hasUVs {
             let uv = cell.uvSum * invN
-            outUV!.append((u: uv.x, v: uv.y))
+            outUV.append((u: uv.x, v: uv.y))
         }
         idx += 1
     }
@@ -134,5 +136,7 @@ func simplifyMesh(_ mesh: TriangleMesh, targetTriangles: Int) -> TriangleMesh {
                                    nTri/1000, outTriCount/1000, outPos.count, elapsed))
 
     return TriangleMesh(nTriangles: outTriCount, nVertices: outPos.count,
-                        vertexIndices: outIdx, p: outPos, n: outNrm, uv: outUV)
+                        vertexIndices: outIdx, p: outPos,
+                        n: hasNormals ? outNrm : nil,
+                        uv: hasUVs ? outUV : nil)
 }

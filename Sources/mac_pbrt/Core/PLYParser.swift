@@ -47,11 +47,10 @@ public class PLYParser {
         mutating func scanInt() -> Int? {
             guard prepareToken() else { return nil }
             var end: UnsafeMutablePointer<CChar>? = nil
-            let value = scratch.withUnsafeMutableBufferPointer { buf -> Int in
-                Int(strtol(buf.baseAddress!, &end, 10))
-            }
             return scratch.withUnsafeMutableBufferPointer { buf -> Int? in
-                guard let end, end != buf.baseAddress else { return nil }
+                guard let baseAddress = buf.baseAddress else { return nil }
+                let value = Int(strtol(baseAddress, &end, 10))
+                guard let end, end != baseAddress else { return nil }
                 return value
             }
         }
@@ -59,11 +58,10 @@ public class PLYParser {
         mutating func scanFloat() -> Float? {
             guard prepareToken() else { return nil }
             var end: UnsafeMutablePointer<CChar>? = nil
-            let value = scratch.withUnsafeMutableBufferPointer { buf -> Float in
-                strtof(buf.baseAddress!, &end)
-            }
             return scratch.withUnsafeMutableBufferPointer { buf -> Float? in
-                guard let end, end != buf.baseAddress else { return nil }
+                guard let baseAddress = buf.baseAddress else { return nil }
+                let value = strtof(baseAddress, &end)
+                guard let end, end != baseAddress else { return nil }
                 return value
             }
         }

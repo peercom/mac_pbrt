@@ -195,78 +195,80 @@ public class ImageInfiniteLight: EnvironmentLight {
                 filter.removeAll(keepingCapacity: true)
                 res = simd_int2(Int32(width), Int32(height))
                 let len = CFDataGetLength(data)
-                let ptr = CFDataGetBytePtr(data)!
+                if let ptr = CFDataGetBytePtr(data), len >= cgImage.bytesPerRow * height {
+                    filter.reserveCapacity(width * height)
+                    loadedImagePixels = [simd_float4](repeating: simd_float4(), count: width * height)
 
-                filter.reserveCapacity(width * height)
-                loadedImagePixels = [simd_float4](repeating: simd_float4(), count: width * height)
-
-                var warnedNonFinite = false
-                func sanitizedRGB(_ r: Float, _ g: Float, _ b: Float) -> (Float, Float, Float) {
-                    guard r.isFinite, g.isFinite, b.isFinite else {
-                        if !warnedNonFinite {
-                            diagnostics.log("Warning: \(filename): image has infinite or not-a-number pixel values; replacing invalid pixels with black.")
-                            warnedNonFinite = true
+                    var warnedNonFinite = false
+                    func sanitizedRGB(_ r: Float, _ g: Float, _ b: Float) -> (Float, Float, Float) {
+                        guard r.isFinite, g.isFinite, b.isFinite else {
+                            if !warnedNonFinite {
+                                diagnostics.log("Warning: \(filename): image has infinite or not-a-number pixel values; replacing invalid pixels with black.")
+                                warnedNonFinite = true
+                            }
+                            return (r.isFinite ? max(0.0, r) : 0.0,
+                                    g.isFinite ? max(0.0, g) : 0.0,
+                                    b.isFinite ? max(0.0, b) : 0.0)
                         }
-                        return (r.isFinite ? max(0.0, r) : 0.0,
-                                g.isFinite ? max(0.0, g) : 0.0,
-                                b.isFinite ? max(0.0, b) : 0.0)
+                        return (max(0.0, r), max(0.0, g), max(0.0, b))
                     }
-                    return (max(0.0, r), max(0.0, g), max(0.0, b))
-                }
 
-                if cgImage.bitsPerComponent == 32 {
-                    let floatPtr = ptr.withMemoryRebound(to: Float.self, capacity: len / 4) { $0 }
-                    let floatsPerPixel = cgImage.bitsPerPixel / 32
-                    for y in 0..<height {
-                        for x in 0..<width {
-                            let idx = (y * cgImage.bytesPerRow / 4) + (x * floatsPerPixel)
-                            let rawR = floatPtr[idx]
-                            let rawG = floatsPerPixel > 1 ? floatPtr[idx+1] : rawR
-                            let rawB = floatsPerPixel > 2 ? floatPtr[idx+2] : rawR
-                            let (r, g, b) = sanitizedRGB(rawR, rawG, rawB)
-                            filter.append((r + g + b) / 3.0)
-                            let gpuRGB = Self.gpuRGBForCurrentSpectrumTable(
-                                simd_float3(r, g, b),
-                                imageColorSpaceName: detectedImageColorSpaceName,
-                                useNativeTable: useNativeRGBTable)
-                            loadedImagePixels[y * width + x] = simd_float4(gpuRGB.x, gpuRGB.y, gpuRGB.z, 1.0)
+                    if cgImage.bitsPerComponent == 32 {
+                        let floatPtr = ptr.withMemoryRebound(to: Float.self, capacity: len / 4) { $0 }
+                        let floatsPerPixel = cgImage.bitsPerPixel / 32
+                        for y in 0..<height {
+                            for x in 0..<width {
+                                let idx = (y * cgImage.bytesPerRow / 4) + (x * floatsPerPixel)
+                                let rawR = floatPtr[idx]
+                                let rawG = floatsPerPixel > 1 ? floatPtr[idx+1] : rawR
+                                let rawB = floatsPerPixel > 2 ? floatPtr[idx+2] : rawR
+                                let (r, g, b) = sanitizedRGB(rawR, rawG, rawB)
+                                filter.append((r + g + b) / 3.0)
+                                let gpuRGB = Self.gpuRGBForCurrentSpectrumTable(
+                                    simd_float3(r, g, b),
+                                    imageColorSpaceName: detectedImageColorSpaceName,
+                                    useNativeTable: useNativeRGBTable)
+                                loadedImagePixels[y * width + x] = simd_float4(gpuRGB.x, gpuRGB.y, gpuRGB.z, 1.0)
+                            }
                         }
-                    }
-                } else if cgImage.bitsPerComponent == 16 {
-                    let halfPtr = ptr.withMemoryRebound(to: UInt16.self, capacity: len / 2) { $0 }
-                    let floatsPerPixel = cgImage.bitsPerPixel / 16
-                    for y in 0..<height {
-                        for x in 0..<width {
-                            let idx = (y * cgImage.bytesPerRow / 2) + (x * floatsPerPixel)
-                            let rawR = Self.float16BitsToFloat(halfPtr[idx])
-                            let rawG = floatsPerPixel > 1 ? Self.float16BitsToFloat(halfPtr[idx+1]) : rawR
-                            let rawB = floatsPerPixel > 2 ? Self.float16BitsToFloat(halfPtr[idx+2]) : rawR
-                            let (r, g, b) = sanitizedRGB(rawR, rawG, rawB)
-                            filter.append((r + g + b) / 3.0)
-                            let gpuRGB = Self.gpuRGBForCurrentSpectrumTable(
-                                simd_float3(r, g, b),
-                                imageColorSpaceName: detectedImageColorSpaceName,
-                                useNativeTable: useNativeRGBTable)
-                            loadedImagePixels[y * width + x] = simd_float4(gpuRGB.x, gpuRGB.y, gpuRGB.z, 1.0)
+                    } else if cgImage.bitsPerComponent == 16 {
+                        let halfPtr = ptr.withMemoryRebound(to: UInt16.self, capacity: len / 2) { $0 }
+                        let floatsPerPixel = cgImage.bitsPerPixel / 16
+                        for y in 0..<height {
+                            for x in 0..<width {
+                                let idx = (y * cgImage.bytesPerRow / 2) + (x * floatsPerPixel)
+                                let rawR = Self.float16BitsToFloat(halfPtr[idx])
+                                let rawG = floatsPerPixel > 1 ? Self.float16BitsToFloat(halfPtr[idx+1]) : rawR
+                                let rawB = floatsPerPixel > 2 ? Self.float16BitsToFloat(halfPtr[idx+2]) : rawR
+                                let (r, g, b) = sanitizedRGB(rawR, rawG, rawB)
+                                filter.append((r + g + b) / 3.0)
+                                let gpuRGB = Self.gpuRGBForCurrentSpectrumTable(
+                                    simd_float3(r, g, b),
+                                    imageColorSpaceName: detectedImageColorSpaceName,
+                                    useNativeTable: useNativeRGBTable)
+                                loadedImagePixels[y * width + x] = simd_float4(gpuRGB.x, gpuRGB.y, gpuRGB.z, 1.0)
+                            }
+                        }
+                    } else {
+                        let bytePtr = ptr
+                        let bytesPerPixel = cgImage.bitsPerPixel / 8
+                        for y in 0..<height {
+                            for x in 0..<width {
+                                let idx = (y * cgImage.bytesPerRow) + (x * bytesPerPixel)
+                                let r = Float(bytePtr[idx]) / 255.0
+                                let g = bytesPerPixel > 1 ? Float(bytePtr[idx+1]) / 255.0 : r
+                                let b = bytesPerPixel > 2 ? Float(bytePtr[idx+2]) / 255.0 : r
+                                filter.append((r + g + b) / 3.0)
+                                let gpuRGB = Self.gpuRGBForCurrentSpectrumTable(
+                                    simd_float3(r, g, b),
+                                    imageColorSpaceName: detectedImageColorSpaceName,
+                                    useNativeTable: useNativeRGBTable)
+                                loadedImagePixels[y * width + x] = simd_float4(gpuRGB.x, gpuRGB.y, gpuRGB.z, 1.0)
+                            }
                         }
                     }
                 } else {
-                    let bytePtr = ptr
-                    let bytesPerPixel = cgImage.bitsPerPixel / 8
-                    for y in 0..<height {
-                        for x in 0..<width {
-                            let idx = (y * cgImage.bytesPerRow) + (x * bytesPerPixel)
-                            let r = Float(bytePtr[idx]) / 255.0
-                            let g = bytesPerPixel > 1 ? Float(bytePtr[idx+1]) / 255.0 : r
-                            let b = bytesPerPixel > 2 ? Float(bytePtr[idx+2]) / 255.0 : r
-                            filter.append((r + g + b) / 3.0)
-                            let gpuRGB = Self.gpuRGBForCurrentSpectrumTable(
-                                simd_float3(r, g, b),
-                                imageColorSpaceName: detectedImageColorSpaceName,
-                                useNativeTable: useNativeRGBTable)
-                            loadedImagePixels[y * width + x] = simd_float4(gpuRGB.x, gpuRGB.y, gpuRGB.z, 1.0)
-                        }
-                    }
+                    useFallbackImage(reason: "image pixel data is missing or truncated")
                 }
             }
         } else {

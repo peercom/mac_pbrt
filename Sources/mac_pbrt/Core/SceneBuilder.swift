@@ -1863,7 +1863,7 @@ public class SceneBuilder {
             
             var areaLight: AreaLight?
             if let lightParams = state.graphicsState.currentAreaLight {
-                let emission = areaLightEmission(params: lightParams, shapeArea: s.area())!
+                let emission = areaLightEmission(params: lightParams, shapeArea: s.area())
                 let light = DiffuseAreaLight(Lemit: emission.L,
                                              shape: s,
                                              twoSided: emission.twoSided,
@@ -2191,7 +2191,7 @@ public class SceneBuilder {
     /// If PBRT's image emission form is used, L stores its average RGB emission for
     /// compact light payloads while decoded image data is retained for UV-aware CPU
     /// sampling and GPU emissive-triangle setup.
-    private func areaLightEmission(params: [String: Any], shapeArea: Float) -> AreaLightEmissionInfo? {
+    private func areaLightEmission(params: [String: Any], shapeArea: Float) -> AreaLightEmissionInfo {
         let scale = (params["scale"] as? Float) ?? 1.0
         let twoSided = (params["twosided"] as? Bool) ?? false
         let blackbodyTemperature = params["__blackbody_temperature_L"] as? Float
@@ -2616,9 +2616,12 @@ public class SceneBuilder {
         if announce && n != 1 {
             diagnostics.log("Warning: PMJ02BNSampler results are best with power-of-4 samples per pixel (1, 4, 16, 64, ...)")
         }
-        if pixelsamples > 65_536 {
-            diagnostics.log("Warning: PMJ02BNSampler only supports up to 65536 samples per pixel; clamping \(pixelsamples) to 65536.")
-            return 65_536
+        if pixelsamples > pbrtPMJ02BNMaxSamples {
+            diagnostics.log(
+                "Warning: PMJ02BNSampler only supports up to \(pbrtPMJ02BNMaxSamples) samples per pixel; " +
+                "clamping \(pixelsamples) to \(pbrtPMJ02BNMaxSamples)."
+            )
+            return pbrtPMJ02BNMaxSamples
         }
         return pixelsamples
     }

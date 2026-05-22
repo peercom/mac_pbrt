@@ -539,6 +539,28 @@ import Testing
     #expect(request.scene.materials.first?.textureReferences["specularColor"] == "textures/facade_specular.png")
 }
 
+@Test func coreRenderAdapterDoesNotCopyEscapedTextureAssetReferencesIntoHandoff() throws {
+    let rootDirectory = try temporaryRendererExportDirectory()
+    let sourceDirectory = rootDirectory.appendingPathComponent("Scene", isDirectory: true)
+    try FileManager.default.createDirectory(at: sourceDirectory, withIntermediateDirectories: true)
+    try Data([0x89, 0x50, 0x4E, 0x47]).write(to: rootDirectory.appendingPathComponent("outside.png"))
+    let packet = try renderableExecutionPacket(
+        sourcePath: sourceDirectory.appendingPathComponent("scene.gltf").path,
+        textureReference: "baseColor:../outside.png",
+        assetReferencePath: "../outside.png",
+        assetKind: .image
+    )
+    let outputDirectory = try temporaryRendererExportDirectory()
+
+    let request = try ArchitecturalCoreRenderAdapter().makeRequest(packet: packet, in: outputDirectory)
+    let artifactDirectory = URL(fileURLWithPath: request.scene.geometryPath).deletingLastPathComponent()
+
+    #expect(request.scene.copiedTexturePaths.isEmpty)
+    #expect(!FileManager.default.fileExists(atPath: artifactDirectory.appendingPathComponent("textures/outside.png").path))
+    #expect(!request.scene.textureSearchPaths.contains(rootDirectory.path))
+    #expect(request.scene.materials.first?.textureReferences["baseColor"] == "textures/outside.png")
+}
+
 @Test func coreRenderAdapterCarriesImportedPBRMaterialsIntoCoreRequest() throws {
     let packet = try renderableExecutionPacket(
         material: CADBIMImportedMaterial(

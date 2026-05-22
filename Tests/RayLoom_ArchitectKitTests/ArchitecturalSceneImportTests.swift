@@ -61,6 +61,54 @@ import Testing
     #expect(scene.cleanupPlan.estimatedInstanceCount == 1)
 }
 
+@Test func objImportStreamsTextAcrossReadChunks() throws {
+    let filler = String(repeating: "# chunk filler line for streaming importer coverage\n", count: 2_000)
+    let url = try temporarySceneURL(name: "ChunkedFacade.obj", contents: """
+    \(filler)
+    o Chunked Wall
+    v 0 0 0
+    v 2 0 0
+    v 0 1 0
+    usemtl White Plaster
+    f 1 2 3
+    """)
+
+    let summary = try ArchitecturalSceneImportService().summarize(url: url)
+
+    #expect(summary.meshCount == 1)
+    #expect(summary.triangleCount == 1)
+    #expect(summary.previewMeshes.first?.name == "Chunked Wall")
+    #expect(summary.previewMeshes.first?.triangles.first?.materialName == "White Plaster")
+}
+
+@Test func objImportDoesNotLoadEscapedMaterialLibraryPath() throws {
+    let rootDirectory = try temporarySceneDirectory()
+    let sceneDirectory = rootDirectory.appendingPathComponent("Scene", isDirectory: true)
+    try FileManager.default.createDirectory(at: sceneDirectory, withIntermediateDirectories: true)
+    let outsideMaterialURL = rootDirectory.appendingPathComponent("outside.mtl")
+    try """
+    newmtl EscapedMaterial
+    Kd 0.1 0.2 0.3
+    """.write(to: outsideMaterialURL, atomically: true, encoding: .utf8)
+    let url = try temporarySceneURL(directory: sceneDirectory, name: "EscapedMaterial.obj", contents: """
+    mtllib ../outside.mtl
+    o Wall
+    v 0 0 0
+    v 1 0 0
+    v 0 1 0
+    usemtl EscapedMaterial
+    f 1 2 3
+    """)
+
+    let summary = try ArchitecturalSceneImportService().summarize(url: url)
+
+    #expect(summary.assetReferences.contains(CADBIMImportAssetReference(kind: .materialLibrary,
+                                                                        path: "../outside.mtl",
+                                                                        exists: false)))
+    #expect(!summary.materialPreviews.contains { $0.name == "EscapedMaterial" && $0.baseColor.red == 0.1 })
+    #expect(summary.previewMeshes.first?.triangles.first?.materialName == "EscapedMaterial")
+}
+
 @Test func gltfImportSummaryCountsPunctualLightsHiddenNodesAndRepeatedMeshes() throws {
     let gltf = """
     {
@@ -395,6 +443,99 @@ import Testing
     #expect(mesh.triangles[0].c.y == 2)
     #expect(mesh.triangles[1].c.x == 0)
     #expect(mesh.triangles[1].c.y == 2)
+}
+
+@Test func gltfImportReportsMissingExternalGeometryBuffer() throws {
+    let gltf = """
+    {
+      "asset": { "version": "2.0" },
+      "buffers": [
+        { "uri": "missing-geometry.bin", "byteLength": 42 }
+      ],
+      "bufferViews": [
+        { "buffer": 0, "byteOffset": 0, "byteLength": 36 },
+        { "buffer": 0, "byteOffset": 36, "byteLength": 6 }
+      ],
+      "accessors": [
+        { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0] },
+        { "bufferView": 1, "componentType": 5123, "count": 3, "type": "SCALAR" }
+      ],
+      "meshes": [
+        { "name": "Missing Buffer Mesh", "primitives": [{ "attributes": { "POSITION": 0 }, "indices": 1 }] }
+      ],
+      "nodes": [
+        { "name": "Missing Buffer Node", "mesh": 0 }
+      ]
+    }
+    """
+    let url = try temporarySceneURL(name: "MissingGeometryBuffer.gltf", contents: gltf)
+
+    let service = ArchitecturalSceneImportService()
+    let summary = try service.summarize(url: url)
+    let scene = try service.importScene(at: url, policy: CADBIMImportCleanupPolicy())
+
+    #expect(summary.assetReferences.contains(CADBIMImportAssetReference(kind: .buffer,
+                                                                        path: "missing-geometry.bin",
+                                                                        exists: false)))
+    #expect(summary.previewMeshes.isEmpty)
+    #expect(summary.triangleCount == 1)
+    #expect(summary.bounds?.maxX == 1)
+    #expect(scene.warnings.contains { $0.contains("referenced import asset") })
+}
+
+@Test func gltfImportDoesNotLoadEscapedExternalGeometryBufferPath() throws {
+    let rootDirectory = try temporarySceneDirectory()
+    let sceneDirectory = rootDirectory.appendingPathComponent("Scene", isDirectory: true)
+    try FileManager.default.createDirectory(at: sceneDirectory, withIntermediateDirectories: true)
+    var geometry = Data()
+    appendFloat32(&geometry, 0)
+    appendFloat32(&geometry, 0)
+    appendFloat32(&geometry, 0)
+    appendFloat32(&geometry, 1)
+    appendFloat32(&geometry, 0)
+    appendFloat32(&geometry, 0)
+    appendFloat32(&geometry, 0)
+    appendFloat32(&geometry, 1)
+    appendFloat32(&geometry, 0)
+    appendUInt16(&geometry, 0)
+    appendUInt16(&geometry, 1)
+    appendUInt16(&geometry, 2)
+    try geometry.write(to: rootDirectory.appendingPathComponent("outside.bin"))
+    let gltf = """
+    {
+      "asset": { "version": "2.0" },
+      "buffers": [
+        { "uri": "../outside.bin", "byteLength": 42 }
+      ],
+      "bufferViews": [
+        { "buffer": 0, "byteOffset": 0, "byteLength": 36 },
+        { "buffer": 0, "byteOffset": 36, "byteLength": 6 }
+      ],
+      "accessors": [
+        { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0] },
+        { "bufferView": 1, "componentType": 5123, "count": 3, "type": "SCALAR" }
+      ],
+      "meshes": [
+        { "name": "Escaped Buffer Mesh", "primitives": [{ "attributes": { "POSITION": 0 }, "indices": 1 }] }
+      ],
+      "nodes": [
+        { "name": "Escaped Buffer Node", "mesh": 0 }
+      ]
+    }
+    """
+    let url = try temporarySceneURL(directory: sceneDirectory, name: "EscapedBuffer.gltf", contents: gltf)
+
+    let service = ArchitecturalSceneImportService()
+    let summary = try service.summarize(url: url)
+    let scene = try service.importScene(at: url, policy: CADBIMImportCleanupPolicy())
+
+    #expect(summary.assetReferences.contains(CADBIMImportAssetReference(kind: .buffer,
+                                                                        path: "../outside.bin",
+                                                                        exists: false)))
+    #expect(summary.previewMeshes.isEmpty)
+    #expect(summary.triangleCount == 1)
+    #expect(summary.bounds?.maxX == 1)
+    #expect(scene.warnings.contains { $0.contains("referenced import asset") })
 }
 
 @Test func gltfPreviewCarriesTextureCoordinatesForRendererHandoff() throws {
@@ -744,6 +885,115 @@ import Testing
     #expect(scene.warnings.contains { $0.contains("proxy massing") })
 }
 
+@Test func gltfMalformedDracoPayloadFallsBackToProxyWithoutCrashing() throws {
+    let gltf = """
+    {
+      "asset": { "version": "2.0" },
+      "extensionsUsed": ["KHR_draco_mesh_compression"],
+      "buffers": [
+        { "uri": "data:application/octet-stream;base64,AQIDBAUG", "byteLength": 6 }
+      ],
+      "bufferViews": [
+        { "buffer": 0, "byteOffset": 0, "byteLength": 6 }
+      ],
+      "accessors": [
+        { "count": 36, "min": [-1, -2, -3], "max": [3, 4, 5] }
+      ],
+      "meshes": [
+        {
+          "name": "Malformed Draco Shell",
+          "primitives": [
+            {
+              "attributes": { "POSITION": 0 },
+              "extensions": {
+                "KHR_draco_mesh_compression": {
+                  "bufferView": 0,
+                  "attributes": { "POSITION": 0 }
+                }
+              }
+            }
+          ]
+        }
+      ],
+      "nodes": [
+        { "name": "Shell", "mesh": 0 }
+      ]
+    }
+    """
+    let url = try temporarySceneURL(name: "MalformedDraco.gltf", contents: gltf)
+
+    let summary = try ArchitecturalSceneImportService().summarize(url: url)
+
+    #expect(summary.triangleCount == 12)
+    #expect(summary.geometryFidelity == .proxyPreview)
+    #expect(summary.previewMeshes.isEmpty)
+    #expect(summary.bounds?.minX == -1)
+    #expect(summary.bounds?.maxZ == 5)
+}
+
+@Test func gltfMalformedAccessorCountsDoNotTerminateImport() throws {
+    let gltf = """
+    {
+      "asset": { "version": "2.0" },
+      "buffers": [
+        { "uri": "data:application/octet-stream;base64,AAAAAA==", "byteLength": 4 }
+      ],
+      "bufferViews": [
+        { "buffer": 0, "byteOffset": 0, "byteLength": 4 }
+      ],
+      "accessors": [
+        { "bufferView": 0, "componentType": 5126, "count": -1, "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 1] },
+        { "bufferView": 0, "componentType": 5123, "count": -3, "type": "SCALAR" }
+      ],
+      "meshes": [
+        { "name": "Bad Counts", "primitives": [{ "attributes": { "POSITION": 0 }, "indices": 1 }] }
+      ],
+      "nodes": [
+        { "name": "Bad Counts Node", "mesh": 0 }
+      ]
+    }
+    """
+    let url = try temporarySceneURL(name: "BadCounts.gltf", contents: gltf)
+
+    let summary = try ArchitecturalSceneImportService().summarize(url: url)
+
+    #expect(summary.triangleCount == 0)
+    #expect(summary.previewMeshes.first?.triangleCount == 12)
+    #expect(summary.bounds?.maxX == 1)
+}
+
+@Test func gltfMalformedBufferViewRangesDoNotTerminateImport() throws {
+    let gltf = """
+    {
+      "asset": { "version": "2.0" },
+      "buffers": [
+        { "uri": "data:application/octet-stream;base64,AAAAAA==", "byteLength": 4 }
+      ],
+      "bufferViews": [
+        { "buffer": 0, "byteOffset": -1, "byteLength": 12 },
+        { "buffer": 0, "byteOffset": 9223372036854775807, "byteLength": 4 }
+      ],
+      "accessors": [
+        { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0] },
+        { "bufferView": 1, "componentType": 5123, "count": 3, "type": "SCALAR" }
+      ],
+      "meshes": [
+        { "name": "Bad Ranges", "primitives": [{ "attributes": { "POSITION": 0 }, "indices": 1 }] }
+      ],
+      "nodes": [
+        { "name": "Bad Ranges Node", "mesh": 0 }
+      ]
+    }
+    """
+    let url = try temporarySceneURL(name: "BadRanges.gltf", contents: gltf)
+
+    let summary = try ArchitecturalSceneImportService().summarize(url: url)
+
+    #expect(summary.triangleCount == 1)
+    #expect(summary.previewMeshes.first?.triangleCount == 12)
+    #expect(summary.bounds?.maxY == 1)
+}
+
 @Test func gltfSceneBoundsIncludeGeometryOutsidePreviewBudget() throws {
     let accessors = (0..<5_000).map { index in
         """
@@ -1050,6 +1300,19 @@ import Testing
     #expect(mesh.triangles[0].a.x == 0)
     #expect(mesh.triangles[1].c.x == 0)
     #expect(mesh.triangles[1].materialName == "StandingSeam")
+}
+
+@Test func objImportRejectsOversizedFileBeforeLoadingText() throws {
+    let directory = try temporarySceneDirectory()
+    let url = directory.appendingPathComponent("Huge.obj")
+    FileManager.default.createFile(atPath: url.path, contents: Data())
+    let handle = try FileHandle(forWritingTo: url)
+    try handle.truncate(atOffset: 300 * 1024 * 1024)
+    try handle.close()
+
+    #expect(throws: ArchitecturalSceneImportError.self) {
+        try ArchitecturalSceneImportService().summarize(url: url)
+    }
 }
 
 @Test func importedSceneDecodesLegacyJSONWithoutSourceMetadata() throws {

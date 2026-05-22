@@ -498,9 +498,11 @@ extension WavefrontIntegrator {
         }
 
         // Copy headers into the beginning of the float array (reinterpret)
-        _ = allFloats.withUnsafeMutableBufferPointer { floatPtr in
+        allFloats.withUnsafeMutableBufferPointer { floatPtr in
             headers.withUnsafeBytes { headerBytes in
-                memcpy(floatPtr.baseAddress!, headerBytes.baseAddress!, headers.count * headerSize)
+                guard let floatBase = floatPtr.baseAddress,
+                      let headerBase = headerBytes.baseAddress else { return }
+                memcpy(floatBase, headerBase, headers.count * headerSize)
             }
         }
 

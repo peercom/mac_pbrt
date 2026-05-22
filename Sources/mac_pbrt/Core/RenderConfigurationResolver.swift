@@ -10,6 +10,88 @@ struct ResolvedIntegratorConfiguration: Equatable {
     let wasMapped: Bool
 }
 
+enum RenderIntegratorOverride: String, CaseIterable, Identifiable, Equatable {
+    case scene
+    case path
+    case bdpt
+    case simplePath = "simplepath"
+    case ambientOcclusion = "ambientocclusion"
+    case sppm
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .scene:
+            return "Use Scene Default"
+        case .path:
+            return "Path Tracer (GPU)"
+        case .bdpt:
+            return "BDPT (GPU)"
+        case .simplePath:
+            return "SimplePath (CPU)"
+        case .ambientOcclusion:
+            return "Ambient Occlusion (CPU)"
+        case .sppm:
+            return "SPPM (GPU)"
+        }
+    }
+
+    static func effectiveName(from overrideName: String?) -> String? {
+        let normalized = overrideName?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        guard let normalized, !normalized.isEmpty, normalized != scene.rawValue else {
+            return nil
+        }
+        return RenderIntegratorOverride(rawValue: normalized)?.rawValue ?? normalized
+    }
+}
+
+enum RenderSamplerOverride: String, CaseIterable, Identifiable, Equatable {
+    case scene
+    case independent
+    case halton
+    case sobol
+    case paddedSobol = "paddedsobol"
+    case zSobol = "zsobol"
+    case pmj02bn
+    case stratified
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .scene:
+            return "Use Scene Default"
+        case .independent:
+            return "Independent"
+        case .halton:
+            return "Halton"
+        case .sobol:
+            return "Sobol"
+        case .paddedSobol:
+            return "Padded Sobol"
+        case .zSobol:
+            return "z-Sobol"
+        case .pmj02bn:
+            return "PMJ02BN"
+        case .stratified:
+            return "Stratified"
+        }
+    }
+
+    static func fromOverrideName(_ name: String?) -> RenderSamplerOverride? {
+        let normalized = name?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        guard let normalized, !normalized.isEmpty else {
+            return .scene
+        }
+        return RenderSamplerOverride(rawValue: normalized)
+    }
+}
+
 struct RenderSetupWarning: Equatable {
     enum Kind: String, Equatable {
         case cameraApproximation
@@ -129,12 +211,7 @@ enum RenderConfigurationResolver {
             mappedName = normalizedSceneName
         }
 
-        let normalizedOverride = overrideName?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
-        let effectiveName = (normalizedOverride == nil || normalizedOverride == "" || normalizedOverride == "scene")
-            ? mappedName
-            : normalizedOverride!
+        let effectiveName = RenderIntegratorOverride.effectiveName(from: overrideName) ?? mappedName
 
         return ResolvedIntegratorConfiguration(sceneName: normalizedSceneName,
                                                mappedName: mappedName,
@@ -254,7 +331,7 @@ enum RenderConfigurationResolver {
         default:
             samplerName = "Scene"
         }
-        return "\(samplerName) sampler is approximated by the current GPU wavefront path; use the independent sampler for exact GPU sampler selection until PBRT-style sampler parity is implemented."
+        return "\(samplerName) sampler is approximated by the current GPU wavefront path, including surface BSDF/direct-light sampling; use the independent sampler for exact GPU sampler selection until PBRT-style sampler parity is implemented."
     }
 
     static func textureUploadWarningMessages(from integrator: Integrator) -> [String] {
@@ -380,22 +457,32 @@ enum RenderConfigurationResolver {
                             preserveSceneStratifiedShape: Bool,
                             defaultSeed: Int) -> Sampler {
         let spp = max(1, samplesPerPixel)
-        let overrideName = samplerOverrideName?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
+        let override = RenderSamplerOverride.fromOverrideName(samplerOverrideName)
 
-        switch overrideName {
-        case "halton":
+        switch override {
+        case .halton?:
             return HaltonSampler(samplesPerPixel: spp,
-                                 fullResolution: simd_int2(Int32(fullResolution.x), Int32(fullResolution.y)))
-        case "sobol":
-            return SobolSampler(samplesPerPixel: spp, fullResolution: fullResolution)
-        case "stratified":
+                                 fullResolution: simd_int2(Int32(fullResolution.x), Int32(fullResolution.y)),
+                                 seed: defaultSeed)
+        case .sobol?:
+            return SobolSampler(samplesPerPixel: spp,
+                                fullResolution: fullResolution,
+                                seed: defaultSeed)
+        case .paddedSobol?:
+            return PaddedSobolSampler(samplesPerPixel: spp, seed: defaultSeed)
+        case .zSobol?:
+            return ZSobolSampler(samplesPerPixel: spp,
+                                 fullResolution: fullResolution,
+                                 seed: defaultSeed)
+        case .pmj02bn?:
+            return PMJ02BNSampler(samplesPerPixel: min(spp, pbrtPMJ02BNMaxSamples),
+                                  seed: defaultSeed)
+        case .stratified?:
             let side = max(1, Int((Float(spp).squareRoot()).rounded(.down)))
             return StratifiedSampler(xSamples: side,
                                      ySamples: max(1, spp / side),
                                      seed: defaultSeed)
-        case "independent":
+        case .independent?:
             return IndependentSampler(samplesPerPixel: spp, seed: defaultSeed)
         default:
             return samplerLike(sceneSampler,

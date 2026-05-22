@@ -238,7 +238,7 @@ Open **Settings** (Cmd+,) to configure defaults across five tabs:
 
 ### Sampler
 
-- **Sampler Type** -- Independent (supported), Stratified, Halton, Sobol
+- **Sampler Type** -- Scene default, Independent, Halton, Sobol, Padded Sobol, z-Sobol, PMJ02BN, Stratified
 - **Samples Per Pixel** -- Default sample count (1 to 4096)
 
 ### Integrator
@@ -303,23 +303,22 @@ Perspective (with depth of field and motion blur), orthographic, spherical equal
 
 ### Samplers
 
-Independent, Halton, Sobol, padded Sobol, z-Sobol, PMJ02BN, and Stratified are parsed. Advanced sampler variants are CPU samplers; GPU rendering keeps its native sampler path.
+Independent, Halton, Sobol, padded Sobol, z-Sobol, PMJ02BN, and Stratified are parsed. Advanced sampler variants are CPU samplers; GPU rendering keeps its native sampler path and approximates non-independent sampler families, including surface BSDF/direct-light sampling. RayLoom shows a render warning for this on GPU paths; use Independent when exact GPU sampler selection matters.
 
 ### Media
 
-Homogeneous participating media with delta tracking. Uniform grid (heterogeneous) volumes supported. NanoVDB not yet implemented.
+Homogeneous participating media with delta tracking. Uniform grid, RGB grid, cloud-derived dense grids, and densified NanoVDB-style volumes are supported with remaining PBRT parity caveats.
 
-### Not Yet Implemented
+### Known Limitations
 
-- Subsurface scattering material (approximated by a spectral layered random-walk shader, not full BSSRDF)
-- Diffuse transmission material
-- Displacement mapping
-- Procedural textures (fbm, wrinkled, marble, windy, dots, uv, ptex)
-- Realistic camera
-- Portal lights
-- Bidirectional path tracing / MLT / VCM
-- Denoiser integration
-- Loop subdivision / NURBS
+- Full PBRT BSSRDF subsurface scattering; current subsurface is a spectral layered approximation
+- True geometric displacement; bump and normal mapping are supported
+- Ptex and arbitrary uv texture support
+- GPU realistic-camera lens tracing; CPU realistic-camera tracing exists
+- Source-identical MLT, LightPath, SimpleVolPath, and BDPT endpoint/media parity
+- Exact PBRT PMJ02BN table, Owen scrambling, and GPU sampler-packet parity
+- Sparse NanoVDB traversal parity; loaded grids are currently densified
+- NURBS parity refinement; current support is a compatibility tessellation path
 
 ---
 

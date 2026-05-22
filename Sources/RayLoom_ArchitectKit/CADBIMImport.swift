@@ -274,6 +274,7 @@ public struct CADBIMImportedObject: Codable, Equatable, Identifiable, Sendable {
 public enum CADBIMImportAssetKind: String, Codable, Sendable {
     case texture
     case image
+    case buffer
     case materialLibrary
     case embedded
     case unknown
@@ -559,5 +560,31 @@ struct CADBIMTextureReferencePathResolver: Sendable {
             return false
         }
         return path.contains(".") || path.contains("/")
+    }
+}
+
+struct CADBIMImportResourceResolver: Sendable {
+    var rootDirectory: URL
+
+    init(rootDirectory: URL) {
+        self.rootDirectory = rootDirectory
+    }
+
+    func resolve(_ path: String) -> URL? {
+        guard !path.isEmpty,
+              !path.contains("\0") else {
+            return nil
+        }
+        let baseURL = rootDirectory.standardizedFileURL.resolvingSymlinksInPath()
+        let resolvedURL = URL(fileURLWithPath: path, relativeTo: baseURL)
+            .standardizedFileURL
+            .resolvingSymlinksInPath()
+        let basePath = baseURL.path
+        let basePrefix = basePath.hasSuffix("/") ? basePath : "\(basePath)/"
+        let resolvedPath = resolvedURL.path
+        guard resolvedPath == basePath || resolvedPath.hasPrefix(basePrefix) else {
+            return nil
+        }
+        return resolvedURL
     }
 }

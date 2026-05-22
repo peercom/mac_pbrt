@@ -53,11 +53,18 @@ extension WavefrontIntegrator {
                 }
                 let region = MTLRegion(origin: MTLOrigin(x: 0, y: 0, z: 0),
                                        size: MTLSize(width: gm.nx, height: gm.ny, depth: gm.nz))
-                gm.densityGrid.withUnsafeBufferPointer { ptr in
+                let uploadedDensity = gm.densityGrid.withUnsafeBufferPointer { ptr -> Bool in
+                    guard let baseAddress = ptr.baseAddress else { return false }
                     tex.replace(region: region, mipmapLevel: 0, slice: 0,
-                                withBytes: ptr.baseAddress!,
+                                withBytes: baseAddress,
                                 bytesPerRow: gm.nx * MemoryLayout<Float>.stride,
                                 bytesPerImage: gm.nx * gm.ny * MemoryLayout<Float>.stride)
+                    return true
+                }
+                guard uploadedDensity else {
+                    diagnostics.log("Failed to upload empty density grid for medium '\(name)'")
+                    gpuMedia.append(GPU_Medium())
+                    continue
                 }
                 let texIndex = Int32(densityTextures.count)
                 densityTextures.append(tex)
@@ -69,11 +76,17 @@ extension WavefrontIntegrator {
                         diagnostics.log("Failed to create 3D \(label) texture for medium '\(name)'")
                         return nil
                     }
-                    values.withUnsafeBufferPointer { ptr in
+                    let uploaded = values.withUnsafeBufferPointer { ptr -> Bool in
+                        guard let baseAddress = ptr.baseAddress else { return false }
                         leTex.replace(region: region, mipmapLevel: 0, slice: 0,
-                                      withBytes: ptr.baseAddress!,
+                                      withBytes: baseAddress,
                                       bytesPerRow: gm.nx * MemoryLayout<Float>.stride,
                                       bytesPerImage: gm.nx * gm.ny * MemoryLayout<Float>.stride)
+                        return true
+                    }
+                    guard uploaded else {
+                        diagnostics.log("Failed to upload empty 3D \(label) grid for medium '\(name)'")
+                        return nil
                     }
                     MemoryTracker.shared.track("MTLTexture.grid.\(label)3D", bytes: values.count * MemoryLayout<Float>.stride)
                     return leTex
@@ -147,11 +160,17 @@ extension WavefrontIntegrator {
                     }
                     let region = MTLRegion(origin: MTLOrigin(x: 0, y: 0, z: 0),
                                            size: MTLSize(width: rgm.nx, height: rgm.ny, depth: rgm.nz))
-                    packed.withUnsafeBufferPointer { ptr in
+                    let uploaded = packed.withUnsafeBufferPointer { ptr -> Bool in
+                        guard let baseAddress = ptr.baseAddress else { return false }
                         tex.replace(region: region, mipmapLevel: 0, slice: 0,
-                                    withBytes: ptr.baseAddress!,
+                                    withBytes: baseAddress,
                                     bytesPerRow: rgm.nx * MemoryLayout<simd_float4>.stride,
                                     bytesPerImage: rgm.nx * rgm.ny * MemoryLayout<simd_float4>.stride)
+                        return true
+                    }
+                    guard uploaded else {
+                        diagnostics.log("Failed to upload empty 3D \(label) texture for rgbgrid medium '\(name)'")
+                        return nil
                     }
                     MemoryTracker.shared.track("MTLTexture.rgbgrid.\(label)", bytes: packed.count * MemoryLayout<simd_float4>.stride)
                     return tex

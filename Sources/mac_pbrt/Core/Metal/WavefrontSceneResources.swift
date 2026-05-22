@@ -169,7 +169,7 @@ extension WavefrontIntegrator {
         let p3 = curveToWorld.apply(curve.p[3])
         let widthScale = transformScaleForCurveWidth(curveToWorld)
         let width0 = (curve.width.first ?? 0.05) * widthScale
-        let width1 = (curve.width.count > 1 ? curve.width.last! : (curve.width.first ?? 0.05)) * widthScale
+        let width1 = (curve.width.count > 1 ? (curve.width.last ?? 0.05) : (curve.width.first ?? 0.05)) * widthScale
         let maxWidth = max(width0, width1)
 
         var bounds = Bounds3f(p0)

@@ -76,7 +76,7 @@ public class BSDF {
     }
 
     public func pdf(woW: Vector3f, wiW: Vector3f, type: BxDFType? = nil) -> Float {
-        let matchingBxDFs = bxdfs.filter { type == nil || $0.type.contains(type!) }
+        let matchingBxDFs = matchingBxDFs(type: type)
         guard !matchingBxDFs.isEmpty else { return 0 }
 
         let wo = worldToLocal(woW)
@@ -89,7 +89,7 @@ public class BSDF {
     }
 
     public func sample_f(woW: Vector3f, u: (x: Float, y: Float), type: BxDFType? = nil) -> (f: Spectrumf, wiW: Vector3f, pdf: Float, sampledType: [BxDFType])? {
-        let matchingBxDFs = bxdfs.filter { type == nil || $0.type.contains(type!) }
+        let matchingBxDFs = matchingBxDFs(type: type)
         guard !matchingBxDFs.isEmpty else { return nil }
         
         let index = Int(min(u.x * Float(matchingBxDFs.count), Float(matchingBxDFs.count - 1)))
@@ -121,6 +121,11 @@ public class BSDF {
         Vector3f(ss.x * v.x + ts.x * v.y + ns.x * v.z,
                 ss.y * v.x + ts.y * v.y + ns.y * v.z,
                 ss.z * v.x + ts.z * v.y + ns.z * v.z)
+    }
+
+    private func matchingBxDFs(type: BxDFType?) -> [BxDF] {
+        guard let type else { return bxdfs }
+        return bxdfs.filter { $0.type.contains(type) }
     }
 }
 

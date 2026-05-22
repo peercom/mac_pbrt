@@ -1102,7 +1102,17 @@ enum HelpContent {
                 Samplers generate the random (or quasi-random) numbers used for ray \
                 directions, light sampling, and material scattering.
 
-                **Halton** (default, recommended):
+                Omitted `Sampler` directives use PBRT v4's default z-Sobol sampler \
+                with 16 samples per pixel. Scene files can also request `independent`, \
+                `halton`, `sobol`, `paddedsobol`, `zsobol`, `pmj02bn`, or `stratified`.
+
+                **z-Sobol** (scene default):
+                ```
+                Sampler "zsobol" "integer pixelsamples" [64]
+                ```
+                Low-discrepancy Sobol-style samples with PBRT-shaped pixel sample handling.
+
+                **Halton**:
                 ```
                 Sampler "halton" "integer pixelsamples" [64]
                 ```
@@ -1121,7 +1131,9 @@ enum HelpContent {
                 Low-discrepancy Sobol samples with deterministic per-pixel scrambling.
 
                 The sampler can be overridden in Settings > Sampler without editing the \
-                scene file.
+                scene file. GPU renders currently approximate non-independent sampler \
+                families beyond the camera and medium paths, including surface BSDF and \
+                direct-light samples, and show a setup warning when that matters.
                 """
             ),
             HelpTopic(
@@ -1567,15 +1579,18 @@ enum HelpContent {
             HelpTopic(
                 title: "Known Limitations",
                 body: """
-                The following PBRT v4 features are not yet implemented:
+                The following PBRT v4 features remain missing or approximate:
 
-                - **Procedural textures**: fbm, wrinkled, marble, windy, dots, uv, ptex
-                - **Displacement mapping** (bump mapping via height maps is supported)
-                - **Realistic camera** lens simulation
-                - **Bidirectional path tracing / MLT / VCM** (mapped to SPPM)
+                - **GPU sampler parity for non-independent samplers**, especially surface \
+                BSDF, direct-light, area-light, and Russian-roulette samples
+                - **Ptex** and arbitrary **uv** texture support
+                - **True displacement mapping** (bump and normal mapping are supported)
+                - **GPU realistic-camera lens tracing** (CPU realistic-camera tracing exists)
+                - **Source-identical MLT / LightPath / SimpleVolPath** (mapped to SPPM, \
+                GPU BDPT, or GPU wavefront)
                 - **NURBS** surfaces
                 - **Exact PBRT PMJ02BN precomputed sampler table parity**
-                - **NanoVDB** volumes (uniformgrid is supported)
+                - **Sparse NanoVDB traversal parity** (loaded grids are currently densified)
 
                 The app logs warnings for unrecognized or unsupported directives during \
                 scene parsing.

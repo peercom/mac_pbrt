@@ -1,5 +1,6 @@
 import XCTest
 import AppKit
+import simd
 @testable import mac_pbrt
 
 final class TextureTests: XCTestCase {
@@ -732,6 +733,29 @@ final class TextureTests: XCTestCase {
         XCTAssertNotEqual(lensFirst, lensSecond)
     }
 
+    func testSobolPixelSampleDoesNotAdvanceRegularDimensions() {
+        let pixelSampler = SobolSampler(samplesPerPixel: 4,
+                                        fullResolution: (16, 16),
+                                        randomization: .none,
+                                        seed: 0)
+        pixelSampler.startPixelSample(p: (2, 3), sampleIndex: 1, dimension: 0)
+        let pixel = pixelSampler.getPixel2D()
+        let afterPixel = pixelSampler.get1D()
+
+        let regularSampler = SobolSampler(samplesPerPixel: 4,
+                                          fullResolution: (16, 16),
+                                          randomization: .none,
+                                          seed: 0)
+        regularSampler.startPixelSample(p: (2, 3), sampleIndex: 1, dimension: 0)
+        let firstRegular = regularSampler.get1D()
+
+        XCTAssertGreaterThanOrEqual(pixel.x, 0)
+        XCTAssertLessThan(pixel.x, 1)
+        XCTAssertGreaterThanOrEqual(pixel.y, 0)
+        XCTAssertLessThan(pixel.y, 1)
+        XCTAssertEqual(afterPixel, firstRegular, accuracy: 1e-6)
+    }
+
     func testSceneBuilderRegistersPaddedSobolSampler() {
         let builder = SceneBuilder(state: ParserState())
         builder.makeSampler(
@@ -783,6 +807,12 @@ final class TextureTests: XCTestCase {
 
         XCTAssertTrue(builder.sampler is PMJ02BNSampler)
         XCTAssertEqual(builder.sampler?.samplesPerPixel, 16)
+    }
+
+    func testPMJ02BNSamplerClampsToReferenceTableLimit() {
+        let sampler = PMJ02BNSampler(samplesPerPixel: 100_000, seed: 7)
+
+        XCTAssertEqual(sampler.samplesPerPixel, pbrtPMJ02BNMaxSamples)
     }
 
     func testSceneBuilderRegistersStratifiedSamplerSeed() {
@@ -934,6 +964,101 @@ final class TextureTests: XCTestCase {
         XCTAssertNotEqual(first.x, second.x)
         XCTAssertNotEqual(first.y, second.y)
         XCTAssertNotEqual(lensFirst, lensSecond)
+    }
+
+    func testPMJ02BNPixelSampleDoesNotAdvanceRegularDimensions() {
+        let pixelSampler = PMJ02BNSampler(samplesPerPixel: 4, seed: 7)
+        pixelSampler.startPixelSample(p: (2, 3), sampleIndex: 1, dimension: 0)
+        let pixel = pixelSampler.getPixel2D()
+        let afterPixel = pixelSampler.get1D()
+
+        let regularSampler = PMJ02BNSampler(samplesPerPixel: 4, seed: 7)
+        regularSampler.startPixelSample(p: (2, 3), sampleIndex: 1, dimension: 0)
+        let firstRegular = regularSampler.get1D()
+
+        XCTAssertGreaterThanOrEqual(pixel.x, 0)
+        XCTAssertLessThan(pixel.x, 1)
+        XCTAssertGreaterThanOrEqual(pixel.y, 0)
+        XCTAssertLessThan(pixel.y, 1)
+        XCTAssertEqual(afterPixel, firstRegular, accuracy: 1e-6)
+    }
+
+    func testStartPixelSampleDimensionMatchesSkippedRegularDimensions() {
+        func assertMatchesSkippedDimensions(
+            _ name: String,
+            dimension: Int,
+            skippedSamples: Int,
+            makeSampler: () -> Sampler,
+            file: StaticString = #filePath,
+            line: UInt = #line
+        ) {
+            let pixel = (x: 2, y: 3)
+            let sampleIndex = 1
+            let direct = makeSampler()
+            direct.startPixelSample(p: pixel, sampleIndex: sampleIndex, dimension: dimension)
+            let directSample = direct.get1D()
+
+            let skipped = makeSampler()
+            skipped.startPixelSample(p: pixel, sampleIndex: sampleIndex, dimension: 0)
+            for _ in 0..<skippedSamples {
+                _ = skipped.get1D()
+            }
+            let skippedSample = skipped.get1D()
+
+            XCTAssertEqual(directSample, skippedSample, accuracy: 1e-6, name, file: file, line: line)
+        }
+
+        assertMatchesSkippedDimensions(
+            "Halton clamps regular dimensions to 2 like PBRT",
+            dimension: 5,
+            skippedSamples: 3
+        ) {
+            HaltonSampler(samplesPerPixel: 4,
+                          fullResolution: simd_int2(16, 16),
+                          randomization: .none,
+                          seed: 0)
+        }
+        assertMatchesSkippedDimensions(
+            "Sobol clamps regular dimensions to 2 like PBRT",
+            dimension: 5,
+            skippedSamples: 3
+        ) {
+            SobolSampler(samplesPerPixel: 4,
+                         fullResolution: (16, 16),
+                         randomization: .none,
+                         seed: 0)
+        }
+        assertMatchesSkippedDimensions(
+            "PMJ02BN clamps regular dimensions to 2 like PBRT",
+            dimension: 5,
+            skippedSamples: 3
+        ) {
+            PMJ02BNSampler(samplesPerPixel: 4, seed: 7)
+        }
+        assertMatchesSkippedDimensions(
+            "Padded Sobol starts at the requested dimension like PBRT",
+            dimension: 4,
+            skippedSamples: 4
+        ) {
+            PaddedSobolSampler(samplesPerPixel: 4, randomization: .none, seed: 1)
+        }
+        assertMatchesSkippedDimensions(
+            "Z-Sobol starts at the requested dimension like PBRT",
+            dimension: 4,
+            skippedSamples: 4
+        ) {
+            ZSobolSampler(samplesPerPixel: 4,
+                          fullResolution: (16, 16),
+                          randomization: .none,
+                          seed: 1)
+        }
+        assertMatchesSkippedDimensions(
+            "Stratified starts at the requested dimension like PBRT",
+            dimension: 4,
+            skippedSamples: 4
+        ) {
+            StratifiedSampler(xSamples: 2, ySamples: 2, jitter: false, seed: 3)
+        }
     }
 
     func testPBRTFilterDirectiveParsesPixelFilter() {
@@ -2466,6 +2591,20 @@ final class TextureTests: XCTestCase {
         XCTAssertEqual(sample.f.values[0], 0.25, accuracy: 1e-6)
         XCTAssertEqual(sample.f.values[1], 0.5, accuracy: 1e-6)
         XCTAssertEqual(sample.f.values[2], 0.75, accuracy: 1e-6)
+    }
+
+    func testBSDFFilteredSamplingReturnsNilWhenNoBxDFMatches() {
+        let si = makeSurfaceInteraction(u: 0, v: 0)
+        let bsdf = BSDF(si: si)
+        bsdf.add(SpecularReflection(r: Spectrumf(constant: 1.0)))
+
+        XCTAssertNil(bsdf.sample_f(woW: Vector3f(0, 0, 1),
+                                   u: (0.3, 0.7),
+                                   type: .transmission))
+        XCTAssertEqual(bsdf.pdf(woW: Vector3f(0, 0, 1),
+                                wiW: Vector3f(0, 0, 1),
+                                type: .transmission),
+                       0)
     }
 
     func testTrowbridgeReitzRoughnessRemapMatchesPBRTv4() {

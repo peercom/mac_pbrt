@@ -162,8 +162,8 @@ public final class GltfImporter {
             // Preserve glTF node-local transform exactly; world transforms are expanded later.
             let transform = nodeLocalTransform(nodeDef)
             let lightIndex = parseNodeLightExtension(nodeDef)
-            if lightIndex != nil && lightIndex! >= lights.count {
-                report.warning("Node \(idx) references invalid KHR_lights_punctual light index \(lightIndex!).")
+            if let lightIndex, lightIndex >= lights.count {
+                report.warning("Node \(idx) references invalid KHR_lights_punctual light index \(lightIndex).")
             }
 
             nodes.append(RayLoomNode(
@@ -214,8 +214,8 @@ public final class GltfImporter {
 
         for (index, texture) in textures.enumerated() {
             let sampler = texture.sampler.flatMap { $0 >= 0 && $0 < samplers.count ? samplers[$0] : nil }
-            if texture.sampler != nil && sampler == nil {
-                report.warning("Texture \(index) references missing sampler \(texture.sampler!).")
+            if let samplerIndex = texture.sampler, sampler == nil {
+                report.warning("Texture \(index) references missing sampler \(samplerIndex).")
             }
 
             var imagePath: String?
@@ -606,9 +606,10 @@ public final class GltfImporter {
 
     private func cameraForScene(rlScene: RayLoomScene, worldMatrices: [Int: simd_float4x4]) -> Camera {
         if let nodeIndex = rlScene.nodes.indices.first(where: { idx in
-            rlScene.nodes[idx].cameraIndex != nil &&
-            rlScene.nodes[idx].cameraIndex! >= 0 &&
-            rlScene.nodes[idx].cameraIndex! < rlScene.cameras.count
+            guard let cameraIndex = rlScene.nodes[idx].cameraIndex else {
+                return false
+            }
+            return cameraIndex >= 0 && cameraIndex < rlScene.cameras.count
         }),
         let cameraIndex = rlScene.nodes[nodeIndex].cameraIndex {
             let cameraDef = rlScene.cameras[cameraIndex]

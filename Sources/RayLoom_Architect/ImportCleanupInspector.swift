@@ -371,6 +371,8 @@ struct ImportCleanupInspector: View {
         switch kind {
         case .texture, .image:
             return "photo"
+        case .buffer:
+            return "cube"
         case .materialLibrary:
             return "doc.text"
         case .embedded:
@@ -610,4 +612,3 @@ struct ImportedMaterialPreviewRow: View {
         return parts.isEmpty ? "Basic material" : parts.joined(separator: " | ")
     }
 }
-

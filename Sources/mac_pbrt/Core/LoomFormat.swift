@@ -365,8 +365,10 @@ public class LoomWriter {
         let unmatchedNames = Set(builder.instancedPrimitives.keys).subtracting(Set(prototypeToName.values))
         let unmatchedProtos = protoGroups.keys.filter { prototypeToName[$0] == nil }
 
-        if unmatchedNames.count == 1 && unmatchedProtos.count == 1 {
-            prototypeToName[unmatchedProtos.first!] = unmatchedNames.first!
+        if unmatchedNames.count == 1 && unmatchedProtos.count == 1,
+           let protoId = unmatchedProtos.first,
+           let name = unmatchedNames.first {
+            prototypeToName[protoId] = name
         } else if !unmatchedNames.isEmpty && !unmatchedProtos.isEmpty {
             // Match by primitive count heuristic
             for protoId in unmatchedProtos {

@@ -44,12 +44,9 @@ struct RenderingSettingsView: View {
     var body: some View {
         Form {
             Picker("Integrator:", selection: $integratorOverride) {
-                Text("Use Scene Default").tag("scene")
-                Text("Path Tracer (GPU)").tag("path")
-                Text("BDPT (GPU)").tag("bdpt")
-                Text("SimplePath (CPU)").tag("simplepath")
-                Text("Ambient Occlusion (CPU)").tag("ambientocclusion")
-                Text("SPPM (GPU)").tag("sppm")
+                ForEach(RenderIntegratorOverride.allCases) { option in
+                    Text(option.displayName).tag(option.rawValue)
+                }
             }
             .pickerStyle(.menu)
 
@@ -101,12 +98,9 @@ struct SamplerSettingsView: View {
     var body: some View {
         Form {
             Picker("Sampler:", selection: $samplerOverride) {
-                Text("Use Scene Default").tag("scene")
-                Text("Independent").tag("independent")
-                Text("Halton").tag("halton")
-                Text("Sobol").tag("sobol")
-                Text("PMJ02BN").tag("pmj02bn")
-                Text("Stratified").tag("stratified")
+                ForEach(RenderSamplerOverride.allCases) { option in
+                    Text(option.displayName).tag(option.rawValue)
+                }
             }
             .pickerStyle(.menu)
 

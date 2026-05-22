@@ -32,6 +32,7 @@ extension WavefrontIntegrator {
         appendIfMissing(emissiveTriangleCDFBuffer, name: "emissiveTriangleCDFBuffer")
         appendIfMissing(emissivePrimitiveToLightIndexBuffer, name: "emissivePrimitiveToLightIndexBuffer")
         appendIfMissing(emissiveTriangleToAreaLightIndexBuffer, name: "emissiveTriangleToAreaLightIndexBuffer")
+        appendIfMissing(lightBuffer, name: "lightBuffer")
         return missing
     }
 
@@ -177,7 +178,8 @@ extension WavefrontIntegrator {
               let emissiveTriBuf = emissiveTriangleBuffer,
               let emissiveCDFBuf = emissiveTriangleCDFBuffer,
               let emissivePrimMapBuf = emissivePrimitiveToLightIndexBuffer,
-              let emissiveTriToLightBuf = emissiveTriangleToAreaLightIndexBuffer else {
+              let emissiveTriToLightBuf = emissiveTriangleToAreaLightIndexBuffer,
+              let requiredLightBuffer = lightBuffer else {
             recordRenderSetupFailure(.missingSceneResources(missingSceneResources))
             return
         }
@@ -579,10 +581,10 @@ extension WavefrontIntegrator {
                     processMediumEncoder.setBytes(&mediumSlotCount, length: MemoryLayout<UInt32>.size, index: WavefrontMediumProcessingBindings.mediumSlotCount)
                     processMediumEncoder.setBuffer(mediumDebugCountBuffer, offset: 0, index: WavefrontMediumProcessingBindings.mediumDebugCounters)
                     processMediumEncoder.setBuffer(self.rgb2specDataBuffer, offset: 0, index: WavefrontMediumProcessingBindings.rgb2specData)
-                    processMediumEncoder.setBuffer(lightBuffer!, offset: 0, index: WavefrontMediumProcessingBindings.lights)
+                    processMediumEncoder.setBuffer(requiredLightBuffer, offset: 0, index: WavefrontMediumProcessingBindings.lights)
                     var lightCountMedium = self.gpuLightCount
                     processMediumEncoder.setBytes(&lightCountMedium, length: MemoryLayout<UInt32>.size, index: WavefrontMediumProcessingBindings.lightCount)
-                    processMediumEncoder.setBuffer(self.lightPMFBuffer ?? lightBuffer!, offset: 0, index: WavefrontMediumProcessingBindings.lightPMF)
+                    processMediumEncoder.setBuffer(self.lightPMFBuffer ?? requiredLightBuffer, offset: 0, index: WavefrontMediumProcessingBindings.lightPMF)
                     processMediumEncoder.setBuffer(self.lightBVHNodeBuffer, offset: 0, index: WavefrontMediumProcessingBindings.lightBVHNodes)
                     processMediumEncoder.setBuffer(self.lightToBVHIndexBuffer, offset: 0, index: WavefrontMediumProcessingBindings.lightToBVHIndex)
                     processMediumEncoder.setBuffer(shadowRayBuffer, offset: 0, index: WavefrontMediumProcessingBindings.shadowRays)
@@ -614,8 +616,8 @@ extension WavefrontIntegrator {
                         let textureCount = min(self.textures.count, WavefrontMediumProcessingBindings.materialTextureCount)
                         processMediumEncoder.setTextures(self.textures, range: WavefrontMediumProcessingBindings.materialTextureStart..<(WavefrontMediumProcessingBindings.materialTextureStart + textureCount))
                     }
-                    processMediumEncoder.setBuffer((self.envMapCompensatedMarginalCDF ?? self.envMapMarginalCDF) ?? lightBuffer!, offset: 0, index: WavefrontMediumProcessingBindings.envMapMarginalCDF)
-                    processMediumEncoder.setBuffer((self.envMapCompensatedConditionalCDF ?? self.envMapConditionalCDF) ?? lightBuffer!, offset: 0, index: WavefrontMediumProcessingBindings.envMapConditionalCDF)
+                    processMediumEncoder.setBuffer((self.envMapCompensatedMarginalCDF ?? self.envMapMarginalCDF) ?? requiredLightBuffer, offset: 0, index: WavefrontMediumProcessingBindings.envMapMarginalCDF)
+                    processMediumEncoder.setBuffer((self.envMapCompensatedConditionalCDF ?? self.envMapConditionalCDF) ?? requiredLightBuffer, offset: 0, index: WavefrontMediumProcessingBindings.envMapConditionalCDF)
                     processMediumEncoder.setBuffer(majorantGridBuffer, offset: 0, index: WavefrontMediumProcessingBindings.majorantGridData)
                     processMediumEncoder.setBuffer(pixelBuffer, offset: 0, index: WavefrontMediumProcessingBindings.pixels)
                     processMediumEncoder.setBytes(&sampleIdx, length: MemoryLayout<UInt32>.size, index: WavefrontMediumProcessingBindings.sampleIndex)
@@ -652,17 +654,17 @@ extension WavefrontIntegrator {
                     escapedEncoder.setBuffer(pixelBuffer, offset: 0, index: WavefrontEscapedRayBindings.pixels)
                     escapedEncoder.setBuffer(activeRayIndexBuffer, offset: 0, index: WavefrontEscapedRayBindings.activeRayIndices)
                     escapedEncoder.setBuffer(activeRayCountBuffer, offset: 0, index: WavefrontEscapedRayBindings.activeRayCount)
-                    escapedEncoder.setBuffer(lightBuffer!, offset: 0, index: WavefrontEscapedRayBindings.lights)
+                    escapedEncoder.setBuffer(requiredLightBuffer, offset: 0, index: WavefrontEscapedRayBindings.lights)
                     var lightCountValue = self.gpuLightCount
                     escapedEncoder.setBytes(&lightCountValue, length: MemoryLayout<UInt32>.size, index: WavefrontEscapedRayBindings.lightCount)
                     escapedEncoder.setBytes(&activeRayQueueCapacity, length: MemoryLayout<UInt32>.size, index: WavefrontEscapedRayBindings.activeRayQueueCapacity)
                     // Always bind buffers for argument validation, even if no env-map CDFs exist.
-                    escapedEncoder.setBuffer((self.envMapCompensatedMarginalCDF ?? self.envMapMarginalCDF) ?? lightBuffer!, offset: 0, index: WavefrontEscapedRayBindings.envMapMarginalCDF)
-                    escapedEncoder.setBuffer((self.envMapCompensatedConditionalCDF ?? self.envMapConditionalCDF) ?? lightBuffer!, offset: 0, index: WavefrontEscapedRayBindings.envMapConditionalCDF)
+                    escapedEncoder.setBuffer((self.envMapCompensatedMarginalCDF ?? self.envMapMarginalCDF) ?? requiredLightBuffer, offset: 0, index: WavefrontEscapedRayBindings.envMapMarginalCDF)
+                    escapedEncoder.setBuffer((self.envMapCompensatedConditionalCDF ?? self.envMapConditionalCDF) ?? requiredLightBuffer, offset: 0, index: WavefrontEscapedRayBindings.envMapConditionalCDF)
                     escapedEncoder.setBuffer(self.rgb2specDataBuffer, offset: 0, index: WavefrontEscapedRayBindings.rgb2specData)
                     var pathDepthEscaped = UInt32(bounce)
                     escapedEncoder.setBytes(&pathDepthEscaped, length: MemoryLayout<UInt32>.size, index: WavefrontEscapedRayBindings.pathDepth)
-                    escapedEncoder.setBuffer(self.lightPMFBuffer ?? lightBuffer!, offset: 0, index: WavefrontEscapedRayBindings.lightPMF)
+                    escapedEncoder.setBuffer(self.lightPMFBuffer ?? requiredLightBuffer, offset: 0, index: WavefrontEscapedRayBindings.lightPMF)
                     escapedEncoder.setBuffer(self.lightBVHNodeBuffer, offset: 0, index: WavefrontEscapedRayBindings.lightBVHNodes)
                     escapedEncoder.setBuffer(self.lightToBVHIndexBuffer, offset: 0, index: WavefrontEscapedRayBindings.lightToBVHIndex)
                     escapedEncoder.setTexture(self.environmentMap, index: WavefrontEscapedRayBindings.environmentMapTexture)
@@ -693,10 +695,10 @@ extension WavefrontIntegrator {
                     emissiveEncoder.setBuffer(self.rgb2specDataBuffer, offset: 0, index: WavefrontEmissiveHitBindings.rgb2specData)
                     var pathDepthEmissive = UInt32(bounce)
                     emissiveEncoder.setBytes(&pathDepthEmissive, length: MemoryLayout<UInt32>.size, index: WavefrontEmissiveHitBindings.pathDepth)
-                    emissiveEncoder.setBuffer(lightBuffer!, offset: 0, index: WavefrontEmissiveHitBindings.lights)
+                    emissiveEncoder.setBuffer(requiredLightBuffer, offset: 0, index: WavefrontEmissiveHitBindings.lights)
                     var lightCountEmissive = self.gpuLightCount
                     emissiveEncoder.setBytes(&lightCountEmissive, length: MemoryLayout<UInt32>.size, index: WavefrontEmissiveHitBindings.lightCount)
-                    emissiveEncoder.setBuffer(self.lightPMFBuffer ?? lightBuffer!, offset: 0, index: WavefrontEmissiveHitBindings.lightPMF)
+                    emissiveEncoder.setBuffer(self.lightPMFBuffer ?? requiredLightBuffer, offset: 0, index: WavefrontEmissiveHitBindings.lightPMF)
                     emissiveEncoder.setBuffer(self.lightBVHNodeBuffer, offset: 0, index: WavefrontEmissiveHitBindings.lightBVHNodes)
                     emissiveEncoder.setBuffer(self.lightToBVHIndexBuffer, offset: 0, index: WavefrontEmissiveHitBindings.lightToBVHIndex)
                     emissiveEncoder.setBuffer(emissiveTriToLightBuf, offset: 0, index: WavefrontEmissiveHitBindings.emissiveTriangleToAreaLightIndex)
@@ -773,12 +775,12 @@ extension WavefrontIntegrator {
                         shadeEncoder.setBuffer(rayBuffer, offset: 0, index: WavefrontSurfaceShadingBindings.rays)
                         shadeEncoder.setBuffer(hitBuffer, offset: 0, index: WavefrontSurfaceShadingBindings.hits)
                         shadeEncoder.setBuffer(pixelBuffer, offset: 0, index: WavefrontSurfaceShadingBindings.pixels)
-                        shadeEncoder.setBuffer(self.lightPMFBuffer ?? lightBuffer!, offset: 0, index: WavefrontSurfaceShadingBindings.lightPMF)
+                        shadeEncoder.setBuffer(self.lightPMFBuffer ?? requiredLightBuffer, offset: 0, index: WavefrontSurfaceShadingBindings.lightPMF)
                         shadeEncoder.setBuffer(vBuf, offset: 0, index: WavefrontSurfaceShadingBindings.vertices)
                         shadeEncoder.setBuffer(iBuf, offset: 0, index: WavefrontSurfaceShadingBindings.indices)
                         shadeEncoder.setBuffer(nBuf, offset: 0, index: WavefrontSurfaceShadingBindings.normals)
                         shadeEncoder.setBytes(&sampleIdx, length: MemoryLayout<UInt32>.size, index: WavefrontSurfaceShadingBindings.sampleIndex)
-                        shadeEncoder.setBuffer(lightBuffer!, offset: 0, index: WavefrontSurfaceShadingBindings.lights)
+                        shadeEncoder.setBuffer(requiredLightBuffer, offset: 0, index: WavefrontSurfaceShadingBindings.lights)
                         var lCount = self.gpuLightCount
                         shadeEncoder.setBytes(&lCount, length: MemoryLayout<UInt32>.size, index: WavefrontSurfaceShadingBindings.lightCount)
                         shadeEncoder.setBuffer(matBuf, offset: 0, index: WavefrontSurfaceShadingBindings.materials)
@@ -802,8 +804,8 @@ extension WavefrontIntegrator {
                             shadeEncoder.setTextures(self.textures, range: WavefrontTextureBindings.materialTextureStart..<min(self.textures.count, WavefrontTextureBindings.materialTextureCount))
                         }
                         shadeEncoder.setTexture(self.environmentMap, index: WavefrontTextureBindings.environmentMap)
-                        shadeEncoder.setBuffer((self.envMapCompensatedMarginalCDF ?? self.envMapMarginalCDF) ?? lightBuffer!, offset: 0, index: WavefrontSurfaceShadingBindings.envMapMarginalCDF)
-                        shadeEncoder.setBuffer((self.envMapCompensatedConditionalCDF ?? self.envMapConditionalCDF) ?? lightBuffer!, offset: 0, index: WavefrontSurfaceShadingBindings.envMapConditionalCDF)
+                        shadeEncoder.setBuffer((self.envMapCompensatedMarginalCDF ?? self.envMapMarginalCDF) ?? requiredLightBuffer, offset: 0, index: WavefrontSurfaceShadingBindings.envMapMarginalCDF)
+                        shadeEncoder.setBuffer((self.envMapCompensatedConditionalCDF ?? self.envMapConditionalCDF) ?? requiredLightBuffer, offset: 0, index: WavefrontSurfaceShadingBindings.envMapConditionalCDF)
                         shadeEncoder.setBuffer(emissiveTriBuf, offset: 0, index: WavefrontSurfaceShadingBindings.emissiveTriangles)
                         var emissiveCount = self.emissiveTriangleCount
                         shadeEncoder.setBytes(&emissiveCount, length: MemoryLayout<UInt32>.size, index: WavefrontSurfaceShadingBindings.emissiveTriangleCount)
@@ -847,12 +849,12 @@ extension WavefrontIntegrator {
                         mEncoder.setBuffer(rayBuffer, offset: 0, index: WavefrontSurfaceShadingBindings.rays)
                         mEncoder.setBuffer(hitBuffer, offset: 0, index: WavefrontSurfaceShadingBindings.hits)
                         mEncoder.setBuffer(pixelBuffer, offset: 0, index: WavefrontSurfaceShadingBindings.pixels)
-                        mEncoder.setBuffer(self.lightPMFBuffer ?? lightBuffer!, offset: 0, index: WavefrontSurfaceShadingBindings.lightPMF)
+                        mEncoder.setBuffer(self.lightPMFBuffer ?? requiredLightBuffer, offset: 0, index: WavefrontSurfaceShadingBindings.lightPMF)
                         mEncoder.setBuffer(vBuf, offset: 0, index: WavefrontSurfaceShadingBindings.vertices)
                         mEncoder.setBuffer(iBuf, offset: 0, index: WavefrontSurfaceShadingBindings.indices)
                         mEncoder.setBuffer(nBuf, offset: 0, index: WavefrontSurfaceShadingBindings.normals)
                         mEncoder.setBytes(&sampleIdx, length: MemoryLayout<UInt32>.size, index: WavefrontSurfaceShadingBindings.sampleIndex)
-                        mEncoder.setBuffer(lightBuffer!, offset: 0, index: WavefrontSurfaceShadingBindings.lights)
+                        mEncoder.setBuffer(requiredLightBuffer, offset: 0, index: WavefrontSurfaceShadingBindings.lights)
                         var lCount = self.gpuLightCount
                         mEncoder.setBytes(&lCount, length: MemoryLayout<UInt32>.size, index: WavefrontSurfaceShadingBindings.lightCount)
                         mEncoder.setBuffer(matBuf, offset: 0, index: WavefrontSurfaceShadingBindings.materials)
@@ -873,8 +875,8 @@ extension WavefrontIntegrator {
                             mEncoder.setTextures(self.textures, range: WavefrontTextureBindings.materialTextureStart..<min(self.textures.count, WavefrontTextureBindings.materialTextureCount))
                         }
                         mEncoder.setTexture(self.environmentMap, index: WavefrontTextureBindings.environmentMap)
-                        mEncoder.setBuffer((self.envMapCompensatedMarginalCDF ?? self.envMapMarginalCDF) ?? lightBuffer!, offset: 0, index: WavefrontSurfaceShadingBindings.envMapMarginalCDF)
-                        mEncoder.setBuffer((self.envMapCompensatedConditionalCDF ?? self.envMapConditionalCDF) ?? lightBuffer!, offset: 0, index: WavefrontSurfaceShadingBindings.envMapConditionalCDF)
+                        mEncoder.setBuffer((self.envMapCompensatedMarginalCDF ?? self.envMapMarginalCDF) ?? requiredLightBuffer, offset: 0, index: WavefrontSurfaceShadingBindings.envMapMarginalCDF)
+                        mEncoder.setBuffer((self.envMapCompensatedConditionalCDF ?? self.envMapConditionalCDF) ?? requiredLightBuffer, offset: 0, index: WavefrontSurfaceShadingBindings.envMapConditionalCDF)
                         mEncoder.setBuffer(emissiveTriBuf, offset: 0, index: WavefrontSurfaceShadingBindings.emissiveTriangles)
                         var emissiveCount = self.emissiveTriangleCount
                         mEncoder.setBytes(&emissiveCount, length: MemoryLayout<UInt32>.size, index: WavefrontSurfaceShadingBindings.emissiveTriangleCount)

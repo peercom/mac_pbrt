@@ -48,7 +48,11 @@ public struct Curve: Shape {
                                mesh: mesh,
                                triangleIndex: i)
             guard let hit = tri.intersect(ray: ray) else { continue }
-            if closest == nil || hit.tHit < closest!.tHit {
+            if let current = closest {
+                if hit.tHit < current.tHit {
+                    closest = hit
+                }
+            } else {
                 closest = hit
             }
         }
@@ -154,7 +158,7 @@ public struct Curve: Shape {
         var indices = [Int]()
         
         let w0 = width.first ?? 0.05
-        let w1 = width.count > 1 ? width.last! : w0
+        let w1 = width.count > 1 ? (width.last ?? w0) : w0
         
         for c in 0..<curveCount {
             let p0 = p[c * 3]

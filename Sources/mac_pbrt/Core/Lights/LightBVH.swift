@@ -214,8 +214,10 @@ public class LightBVH {
         
         let mid = start + count / 2
         
-        let left = build(primitives: &primitives, start: start, end: mid)!
-        let right = build(primitives: &primitives, start: mid, end: end)!
+        guard let left = build(primitives: &primitives, start: start, end: mid),
+              let right = build(primitives: &primitives, start: mid, end: end) else {
+            return nil
+        }
         
         return LightBVHNode(bounds: totalBounds, cone: targetCone, flux: totalFlux, left: left, right: right)
     }
@@ -230,35 +232,54 @@ public class LightBVH {
     }
     
     @discardableResult
-    private func flatten(node: LightBVHNode, into array: inout [GPU_LightBVHNode], parentIndex: UInt32, lightToNode: inout [UInt32]) -> UInt32 {
+    private func flatten(node: LightBVHNode, into array: inout [GPU_LightBVHNode], parentIndex: UInt32, lightToNode: inout [UInt32]) -> UInt32? {
+        if let lightIdx = node.lightIndex {
+            guard lightIdx >= 0, lightIdx < lightToNode.count else { return nil }
+
+            let index = UInt32(array.count)
+            // placeholder
+            array.append(GPU_LightBVHNode())
+
+            let leftChildIndex = UInt32(lightIdx)
+            let rightChildIndex: UInt32 = 0
+            let isLeaf: UInt32 = 1
+            lightToNode[lightIdx] = index
+
+            let minAndLeft = simd_float4(node.bounds.min.x, node.bounds.min.y, node.bounds.min.z, Float(bitPattern: leftChildIndex))
+            let maxAndRight = simd_float4(node.bounds.max.x, node.bounds.max.y, node.bounds.max.z, Float(bitPattern: rightChildIndex))
+            let coneAndLeaf = simd_float4(node.cone.axis.x, node.cone.axis.y, node.cone.axis.z, Float(bitPattern: isLeaf))
+            let fluxAndAngles = simd_float4(node.flux, node.cone.cosTheta, node.cone.cosThetaW, Float(bitPattern: parentIndex))
+
+            array[Int(index)] = GPU_LightBVHNode(boundsMinAndLeft: minAndLeft,
+                                                 boundsMaxAndRight: maxAndRight,
+                                                 coneAxisAndLeaf: coneAndLeaf,
+                                                 fluxAndAngles: fluxAndAngles)
+
+            return index
+        }
+
+        guard let left = node.left, let right = node.right else {
+            if let child = node.left ?? node.right {
+                return flatten(node: child, into: &array, parentIndex: parentIndex, lightToNode: &lightToNode)
+            }
+            return nil
+        }
+
         let index = UInt32(array.count)
         // placeholder
         array.append(GPU_LightBVHNode())
-        
-        let leftChildIndex: UInt32
-        let rightChildIndex: UInt32
-        let isLeaf: UInt32
-        
-        if let lightIdx = node.lightIndex {
-            // Leaf node
-            leftChildIndex = UInt32(lightIdx)
-            rightChildIndex = 0
-            isLeaf = 1
-            if lightIdx >= 0 && lightIdx < lightToNode.count {
-                lightToNode[lightIdx] = index
-            }
-        } else {
-            // Interior node
-            leftChildIndex = flatten(node: node.left!, into: &array, parentIndex: index, lightToNode: &lightToNode)
-            rightChildIndex = flatten(node: node.right!, into: &array, parentIndex: index, lightToNode: &lightToNode)
-            isLeaf = 0
+
+        guard let leftChildIndex = flatten(node: left, into: &array, parentIndex: index, lightToNode: &lightToNode),
+              let rightChildIndex = flatten(node: right, into: &array, parentIndex: index, lightToNode: &lightToNode) else {
+            array.removeSubrange(Int(index)..<array.count)
+            return nil
         }
-        
+
         let minAndLeft = simd_float4(node.bounds.min.x, node.bounds.min.y, node.bounds.min.z, Float(bitPattern: leftChildIndex))
         let maxAndRight = simd_float4(node.bounds.max.x, node.bounds.max.y, node.bounds.max.z, Float(bitPattern: rightChildIndex))
-        let coneAndLeaf = simd_float4(node.cone.axis.x, node.cone.axis.y, node.cone.axis.z, Float(bitPattern: isLeaf))
+        let coneAndLeaf = simd_float4(node.cone.axis.x, node.cone.axis.y, node.cone.axis.z, Float(bitPattern: UInt32(0)))
         let fluxAndAngles = simd_float4(node.flux, node.cone.cosTheta, node.cone.cosThetaW, Float(bitPattern: parentIndex))
-        
+
         array[Int(index)] = GPU_LightBVHNode(boundsMinAndLeft: minAndLeft,
                                              boundsMaxAndRight: maxAndRight,
                                              coneAxisAndLeaf: coneAndLeaf,

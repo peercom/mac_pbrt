@@ -61,8 +61,9 @@ final class MetalFXDenoiser {
         let zeroBytes = [UInt8](repeating: 0, count: width * height * 4) // rg16Float = 4 bytes/pixel
         let region = MTLRegion(origin: MTLOrigin(), size: MTLSize(width: width, height: height, depth: 1))
         zeroBytes.withUnsafeBufferPointer { ptr in
+            guard let baseAddress = ptr.baseAddress else { return }
             motion.replace(region: region, mipmapLevel: 0,
-                           withBytes: ptr.baseAddress!, bytesPerRow: width * 4)
+                           withBytes: baseAddress, bytesPerRow: width * 4)
         }
 
         let desc = MTLFXTemporalScalerDescriptor()

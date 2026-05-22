@@ -652,8 +652,8 @@ private func buildLightNode(light: Light, path: String) -> SceneGraphNode {
 
 private func buildMediaNode(namedMedia: [String: Medium], path: String) -> SceneGraphNode {
     let keys = namedMedia.keys.sorted()
-    let children = keys.enumerated().map { idx, key in
-        let medium = namedMedia[key]!
+    let children = keys.enumerated().compactMap { idx, key -> SceneGraphNode? in
+        guard let medium = namedMedia[key] else { return nil }
         var properties: [SceneGraphProperty] = [
             SceneGraphProperty(key: "Name", value: key),
             SceneGraphProperty(key: "Type", value: "\(type(of: medium))")
@@ -688,8 +688,8 @@ private func buildMediaNode(namedMedia: [String: Medium], path: String) -> Scene
 
 private func buildMaterialsNode(namedMaterials: [String: Material], path: String) -> SceneGraphNode {
     let keys = namedMaterials.keys.sorted()
-    let children = keys.enumerated().map { idx, key in
-        let material = namedMaterials[key]!
+    let children = keys.enumerated().compactMap { idx, key -> SceneGraphNode? in
+        guard let material = namedMaterials[key] else { return nil }
         let properties = materialProperties(material, materialName: key)
 
         return SceneGraphNode(

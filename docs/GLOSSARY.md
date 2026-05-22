@@ -133,12 +133,12 @@ Quick reference for domain-specific abbreviations, variable names, and rendering
 
 | Term | Definition |
 |------|-----------|
-| **Halton** | Low-discrepancy quasi-random sequence using radical-inverse functions in prime bases. `HaltonSampler.swift`. Primary sampler for both CPU and GPU paths. |
-| **Sobol** | Sobol' quasi-random digital-net sequence. `SobolSampler` handles CPU `Sampler "sobol"` declarations with per-pixel scrambling. |
-| **paddedsobol** | PBRT Sobol-family sampler. `PaddedSobolSampler` preserves scene `paddedsobol` declarations with Sobol-backed sample generation. |
-| **zsobol** | PBRT Sobol-family sampler using Morton/Z-order pixel indexing. `ZSobolSampler` handles CPU `Sampler "zsobol"` declarations. |
-| **pmj02bn** | Progressive multi-jittered blue-noise sampler. `PMJ02BNSampler` handles CPU `Sampler "pmj02bn"` declarations with deterministic PMJ-style strata. |
-| **stratified** | Stratified (jittered grid) sampler. `StratifiedSampler` supports CPU `xsamples`, `ysamples`, and optional jitter. |
+| **Halton** | Low-discrepancy quasi-random sequence using radical-inverse functions in prime bases. `HaltonSampler.swift` handles scene declarations and render overrides. |
+| **Sobol** | Sobol' quasi-random digital-net sequence. `SobolSampler` handles `Sampler "sobol"` declarations with per-pixel scrambling. |
+| **paddedsobol** | PBRT Sobol-family sampler. `PaddedSobolSampler` preserves scene declarations and render overrides with Sobol-backed sample generation. |
+| **zsobol** | PBRT default sampler family using Morton/Z-order pixel indexing. `ZSobolSampler` is the default when no `Sampler` directive is present. |
+| **pmj02bn** | Progressive multi-jittered blue-noise sampler. `PMJ02BNSampler` handles scene declarations and render overrides with deterministic PMJ-style strata. |
+| **stratified** | Stratified (jittered grid) sampler. `StratifiedSampler` supports `xsamples`, `ysamples`, optional jitter, and render overrides. |
 | **low-discrepancy** | Sequences that fill the sample space more uniformly than pure random. Halton and Sobol are examples. |
 | **radical inverse** | Core operation for Halton sequences: reverses the digits of an integer in a given base to produce a [0,1) value. `RadicalInverse(baseIndex:a:)` in `HaltonSampler.swift`. |
 | **PCG32** | Permuted Congruential Generator — fast 32-bit RNG used on GPU. `struct RNG { state, inc }`, `pcg32_random_r()`, `init_rng()` in `Kernels.metal`. |

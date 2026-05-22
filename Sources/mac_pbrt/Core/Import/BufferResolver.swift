@@ -164,58 +164,187 @@ public final class GltfBufferResolver {
 
     public func decodeIndices(accessorIndex: Int) throws -> [UInt32] {
         let accessor = try accessorDef(at: accessorIndex)
+        guard accessor.count >= 0 else {
+            throw GltfBufferResolverError.outOfBounds
+        }
         guard accessor.type == "SCALAR" else {
             throw GltfBufferResolverError.unsupportedAccessorType(accessor.type)
         }
 
-        // Accessors can be tightly packed or interleaved; layout is resolved once and reused per element.
-        let (baseData, stride, startOffset) = try accessorDataLayout(accessor: accessor)
         var output: [UInt32] = []
-        output.reserveCapacity(accessor.count)
-
-        for i in 0..<accessor.count {
-            let elementOffset = startOffset + i * stride
-            let value: UInt32
-            switch accessor.componentType {
-            case 5121: // UNSIGNED_BYTE
-                value = UInt32(try readUInt8(baseData, at: elementOffset))
-            case 5123: // UNSIGNED_SHORT
-                value = UInt32(try readUInt16(baseData, at: elementOffset))
-            case 5125: // UNSIGNED_INT
-                value = try readUInt32(baseData, at: elementOffset)
-            default:
-                throw GltfBufferResolverError.unsupportedComponentType(accessor.componentType)
+        if accessor.bufferView == nil {
+            guard accessor.sparse != nil else {
+                throw GltfBufferResolverError.invalidAccessor(accessorIndex)
             }
-            output.append(value)
+            output = [UInt32](repeating: 0, count: accessor.count)
+        } else {
+            // Accessors can be tightly packed or interleaved; layout is resolved once and reused per element.
+            let (baseData, stride, startOffset) = try accessorDataLayout(accessor: accessor)
+            output.reserveCapacity(accessor.count)
+
+            for i in 0..<accessor.count {
+                let elementOffset = startOffset + i * stride
+                let value = try decodeIndexComponent(data: baseData,
+                                                     at: elementOffset,
+                                                     componentType: accessor.componentType)
+                output.append(value)
+            }
         }
 
+        if let sparse = accessor.sparse {
+            try applySparseScalarValues(&output, accessor: accessor, sparse: sparse)
+        }
         return output
     }
 
     private func decodeFloatArray(accessorIndex: Int, expectedType: String) throws -> [Float] {
         let accessor = try accessorDef(at: accessorIndex)
+        guard accessor.count >= 0 else {
+            throw GltfBufferResolverError.outOfBounds
+        }
         guard accessor.type == expectedType else {
             throw GltfBufferResolverError.unsupportedAccessorType(accessor.type)
         }
 
         let laneCount = lanes(for: expectedType)
         let componentSize = sizeOfComponent(accessor.componentType)
-        // Stride comes from bufferView.byteStride when interleaved, otherwise element byte size.
-        let (baseData, stride, startOffset) = try accessorDataLayout(accessor: accessor)
         var output = [Float](repeating: 0, count: accessor.count * laneCount)
 
-        for i in 0..<accessor.count {
-            let elementOffset = startOffset + i * stride
-            for lane in 0..<laneCount {
-                let compOffset = elementOffset + lane * componentSize
-                output[i * laneCount + lane] = try decodeComponentAsFloat(data: baseData,
-                                                                          at: compOffset,
-                                                                          componentType: accessor.componentType,
-                                                                          normalized: accessor.normalized ?? false)
+        if accessor.bufferView == nil {
+            guard accessor.sparse != nil else {
+                throw GltfBufferResolverError.invalidAccessor(accessorIndex)
+            }
+        } else {
+            // Stride comes from bufferView.byteStride when interleaved, otherwise element byte size.
+            let (baseData, stride, startOffset) = try accessorDataLayout(accessor: accessor)
+
+            for i in 0..<accessor.count {
+                let elementOffset = startOffset + i * stride
+                for lane in 0..<laneCount {
+                    let compOffset = elementOffset + lane * componentSize
+                    output[i * laneCount + lane] = try decodeComponentAsFloat(data: baseData,
+                                                                              at: compOffset,
+                                                                              componentType: accessor.componentType,
+                                                                              normalized: accessor.normalized ?? false)
+                }
             }
         }
 
+        if let sparse = accessor.sparse {
+            try applySparseFloatValues(&output, accessor: accessor, sparse: sparse, laneCount: laneCount)
+        }
         return output
+    }
+
+    private func applySparseFloatValues(_ output: inout [Float],
+                                        accessor: GltfAccessorDef,
+                                        sparse: GltfAccessorSparseDef,
+                                        laneCount: Int) throws {
+        guard sparse.count >= 0 else {
+            throw GltfBufferResolverError.outOfBounds
+        }
+        let sparseIndices = try decodeSparseIndices(sparse, accessorCount: accessor.count)
+        let valuesData = try bufferViewData(at: sparse.values.bufferView)
+        let componentSize = sizeOfComponent(accessor.componentType)
+        let elementByteSize = laneCount * componentSize
+        let startOffset = sparse.values.byteOffset ?? 0
+        try validateSparseRange(startOffset: startOffset,
+                                count: sparse.count,
+                                stride: elementByteSize,
+                                elementByteSize: elementByteSize,
+                                dataCount: valuesData.count)
+
+        for sparseElement in 0..<sparse.count {
+            let targetIndex = sparseIndices[sparseElement]
+            let elementOffset = startOffset + sparseElement * elementByteSize
+            for lane in 0..<laneCount {
+                let compOffset = elementOffset + lane * componentSize
+                output[targetIndex * laneCount + lane] = try decodeComponentAsFloat(data: valuesData,
+                                                                                    at: compOffset,
+                                                                                    componentType: accessor.componentType,
+                                                                                    normalized: accessor.normalized ?? false)
+            }
+        }
+    }
+
+    private func applySparseScalarValues(_ output: inout [UInt32],
+                                         accessor: GltfAccessorDef,
+                                         sparse: GltfAccessorSparseDef) throws {
+        guard sparse.count >= 0 else {
+            throw GltfBufferResolverError.outOfBounds
+        }
+        let sparseIndices = try decodeSparseIndices(sparse, accessorCount: accessor.count)
+        let valuesData = try bufferViewData(at: sparse.values.bufferView)
+        let componentSize = sizeOfComponent(accessor.componentType)
+        let startOffset = sparse.values.byteOffset ?? 0
+        try validateSparseRange(startOffset: startOffset,
+                                count: sparse.count,
+                                stride: componentSize,
+                                elementByteSize: componentSize,
+                                dataCount: valuesData.count)
+
+        for sparseElement in 0..<sparse.count {
+            let targetIndex = sparseIndices[sparseElement]
+            let elementOffset = startOffset + sparseElement * componentSize
+            output[targetIndex] = try decodeIndexComponent(data: valuesData,
+                                                           at: elementOffset,
+                                                           componentType: accessor.componentType)
+        }
+    }
+
+    private func decodeSparseIndices(_ sparse: GltfAccessorSparseDef, accessorCount: Int) throws -> [Int] {
+        guard let sparseAccessorCount = UInt32(exactly: accessorCount) else {
+            throw GltfBufferResolverError.outOfBounds
+        }
+        let indicesData = try bufferViewData(at: sparse.indices.bufferView)
+        let componentSize = sizeOfComponent(sparse.indices.componentType)
+        let startOffset = sparse.indices.byteOffset ?? 0
+        try validateSparseRange(startOffset: startOffset,
+                                count: sparse.count,
+                                stride: componentSize,
+                                elementByteSize: componentSize,
+                                dataCount: indicesData.count)
+
+        var indices: [Int] = []
+        indices.reserveCapacity(sparse.count)
+        for sparseElement in 0..<sparse.count {
+            let offset = startOffset + sparseElement * componentSize
+            let indexValue = try decodeIndexComponent(data: indicesData,
+                                                      at: offset,
+                                                      componentType: sparse.indices.componentType)
+            guard indexValue < sparseAccessorCount else {
+                throw GltfBufferResolverError.outOfBounds
+            }
+            indices.append(Int(indexValue))
+        }
+        return indices
+    }
+
+    private func validateSparseRange(startOffset: Int,
+                                     count: Int,
+                                     stride: Int,
+                                     elementByteSize: Int,
+                                     dataCount: Int) throws {
+        guard startOffset >= 0,
+              count >= 0,
+              stride >= elementByteSize,
+              elementByteSize >= 0 else {
+            throw GltfBufferResolverError.outOfBounds
+        }
+        if count == 0 {
+            guard startOffset <= dataCount else {
+                throw GltfBufferResolverError.outOfBounds
+            }
+            return
+        }
+        let lastIndex = count - 1
+        guard lastIndex <= (Int.max - startOffset) / stride else {
+            throw GltfBufferResolverError.outOfBounds
+        }
+        let lastElementOffset = startOffset + lastIndex * stride
+        guard elementByteSize <= dataCount - lastElementOffset else {
+            throw GltfBufferResolverError.outOfBounds
+        }
     }
 
     private func accessorDataLayout(accessor: GltfAccessorDef) throws -> (data: Data, stride: Int, startOffset: Int) {
@@ -283,6 +412,19 @@ public final class GltfBufferResolver {
             let raw = try readUInt32(data, at: offset)
             if normalized { return Float(raw) / Float(UInt32.max) }
             return Float(raw)
+        default:
+            throw GltfBufferResolverError.unsupportedComponentType(componentType)
+        }
+    }
+
+    private func decodeIndexComponent(data: Data, at offset: Int, componentType: Int) throws -> UInt32 {
+        switch componentType {
+        case 5121: // UNSIGNED_BYTE
+            return UInt32(try readUInt8(data, at: offset))
+        case 5123: // UNSIGNED_SHORT
+            return UInt32(try readUInt16(data, at: offset))
+        case 5125: // UNSIGNED_INT
+            return try readUInt32(data, at: offset)
         default:
             throw GltfBufferResolverError.unsupportedComponentType(componentType)
         }

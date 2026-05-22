@@ -1032,6 +1032,61 @@ inline float bdpt_sampler_1d(uint renderOptions,
     return bdpt_ld_sample(iterationIndex, streamIndex, dimension, rngSeed);
 }
 
+// Compact GPU camera sample layout. These are named so PBRT-style sampler
+// parity work has one obvious boundary to replace instead of scattered literals.
+constant uint GPU_CAMERA_WAVELENGTH_SAMPLE_DIM = 0u;
+constant uint GPU_CAMERA_FILTER_SAMPLE_DIM_X = 1u;
+constant uint GPU_CAMERA_FILTER_SAMPLE_DIM_Y = 2u;
+constant uint GPU_CAMERA_LENS_SAMPLE_DIM_X = 3u;
+constant uint GPU_CAMERA_LENS_SAMPLE_DIM_Y = 4u;
+
+// RayLoom's GPU wavefront path currently uses a compact sample stream rather
+// than PBRT v4's RaySamples layout. Keep the layout named so future parity work
+// has one place to replace it instead of another round of scattered literals.
+inline uint gpu_compact_path_light_sample_base_dim(uint depth) {
+    return 8u + depth * 8u;
+}
+
+inline uint gpu_sppm_camera_surface_light_sample_base_dim(uint depth) {
+    return 8u + depth * 8u;
+}
+
+inline uint gpu_sppm_camera_medium_light_sample_base_dim(uint depth) {
+    return 16u + depth * 8u;
+}
+
+inline uint gpu_sppm_camera_phase_sample_dim_x(uint depth) {
+    return 24u + depth * 8u;
+}
+
+inline uint gpu_sppm_camera_phase_sample_dim_y(uint depth) {
+    return gpu_sppm_camera_phase_sample_dim_x(depth) + 1u;
+}
+
+inline uint gpu_sppm_light_medium_phase_sample_dim_x(uint depth) {
+    return 26u + depth * 8u;
+}
+
+inline uint gpu_sppm_light_medium_phase_sample_dim_y(uint depth) {
+    return gpu_sppm_light_medium_phase_sample_dim_x(depth) + 1u;
+}
+
+inline uint gpu_sppm_light_medium_camera_lens_sample_dim_x(uint depth) {
+    return 29u + depth * 4u;
+}
+
+inline uint gpu_sppm_light_medium_camera_lens_sample_dim_y(uint depth) {
+    return gpu_sppm_light_medium_camera_lens_sample_dim_x(depth) + 1u;
+}
+
+inline uint gpu_sppm_light_surface_camera_lens_sample_dim_x(uint depth) {
+    return 9u + depth * 4u;
+}
+
+inline uint gpu_sppm_light_surface_camera_lens_sample_dim_y(uint depth) {
+    return gpu_sppm_light_surface_camera_lens_sample_dim_x(depth) + 1u;
+}
+
 inline float3 fresnel_conductor(float cosThetaI, float3 etaI, float3 etaT, float3 k) {
     cosThetaI = clamp(cosThetaI, -1.0f, 1.0f);
     float3 eta = etaT / etaI;

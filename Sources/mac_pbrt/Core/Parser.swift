@@ -194,12 +194,10 @@ public class PBRTLexer {
         numberScratch[len] = 0
 
         var end: UnsafeMutablePointer<CChar>? = nil
-        let result = numberScratch.withUnsafeMutableBufferPointer { buf -> Float in
-            strtof(buf.baseAddress!, &end)
-        }
-        guard let endPtr = end else { return nil }
         return numberScratch.withUnsafeMutableBufferPointer { buf -> Float? in
-            guard endPtr != buf.baseAddress else { return nil }
+            guard let baseAddress = buf.baseAddress else { return nil }
+            let result = strtof(baseAddress, &end)
+            guard let endPtr = end, endPtr != baseAddress else { return nil }
             return result
         }
     }
@@ -655,8 +653,8 @@ public class PBRTParser {
                         if !trailingParams.isEmpty {
                             // Find the most recently added medium and re-create it with merged params
                             let addedNames = builder.namedMedia.keys.filter { !mediumNamesBefore.contains($0) }.sorted()
-                            let lastKey = addedNames.last ?? builder.namedMedia.keys.sorted().last!
-                            if let gm = builder.namedMedia[lastKey] as? GridMedium {
+                            let lastKey = addedNames.last ?? builder.namedMedia.keys.sorted().last
+                            if let lastKey, let gm = builder.namedMedia[lastKey] as? GridMedium {
                                 let sigma_a = (trailingParams["sigma_a"] as? Spectrumf) ?? gm.sigma_a
                                 let sigma_s = (trailingParams["sigma_s"] as? Spectrumf) ?? gm.sigma_s
                                 let g = (trailingParams["g"] as? Float) ?? gm.g
@@ -686,7 +684,7 @@ public class PBRTParser {
                                                          textureCoordOffset: gm.textureCoordOffset)
                                 builder.namedMedia[lastKey] = updated
                                 diagnostics.log(.debug, "Merged trailing params into grid medium '\(lastKey)': sigma_a=\(sigma_a), sigma_s=\(sigma_s)")
-                            } else if let hm = builder.namedMedia[lastKey] as? HomogeneousMedium {
+                            } else if let lastKey, let hm = builder.namedMedia[lastKey] as? HomogeneousMedium {
                                 let sigma_a = (trailingParams["sigma_a"] as? Spectrumf) ?? hm.sigma_a
                                 let sigma_s = (trailingParams["sigma_s"] as? Spectrumf) ?? hm.sigma_s
                                 let g = (trailingParams["g"] as? Float) ?? hm.g

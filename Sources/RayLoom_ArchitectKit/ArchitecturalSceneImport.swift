@@ -1,6 +1,18 @@
 import Foundation
 import RayLoom_DracoBridge
 
+private let gltfPreviewAccessorElementLimit = 5_000_000
+private let gltfPreviewIndexElementLimit = gltfPreviewAccessorElementLimit * 3
+private let architecturalTextImportByteLimit: Int64 = 256 * 1024 * 1024
+private let architecturalBinaryImportByteLimit: Int64 = 512 * 1024 * 1024
+private let architecturalMaterialLibraryByteLimit: Int64 = 32 * 1024 * 1024
+private let architecturalTextLineByteLimit = 4 * 1024 * 1024
+private let architecturalTextReadChunkSize = 64 * 1024
+
+private func resolvedImportResourceURL(path: String, relativeTo directory: URL) -> URL? {
+    CADBIMImportResourceResolver(rootDirectory: directory).resolve(path)
+}
+
 public struct ImportedArchitecturalScene: Codable, Equatable, Identifiable, Sendable {
     public enum Status: String, Codable, Sendable {
         case imported
@@ -78,17 +90,26 @@ public enum ImportedSceneSourceState: String, Codable, Sendable {
 
 public enum ArchitecturalSceneImportError: LocalizedError {
     case unsupportedExtension(String)
+    case unreadableText(String)
     case unreadableGLTF
     case unreadableGLB
+    case inputTooLarge(String, Int64, Int64)
+    case inputLineTooLarge(String, Int, Int)
 
     public var errorDescription: String? {
         switch self {
         case .unsupportedExtension(let ext):
             return "Unsupported architecture import extension: \(ext)."
+        case .unreadableText(let name):
+            return "Could not read \(name) as UTF-8 text."
         case .unreadableGLTF:
             return "Could not read glTF JSON."
         case .unreadableGLB:
             return "Could not read GLB container."
+        case .inputTooLarge(let name, let actualBytes, let maxBytes):
+            return "\(name) is too large to import safely (\(actualBytes) bytes, limit \(maxBytes) bytes)."
+        case .inputLineTooLarge(let name, let actualBytes, let maxBytes):
+            return "\(name) contains a text line that is too large to import safely (\(actualBytes) bytes, limit \(maxBytes) bytes)."
         }
     }
 }
@@ -191,7 +212,6 @@ public struct ArchitecturalSceneImportService: Sendable {
     }
 
     private func summarizeOBJ(url: URL) throws -> CADBIMImportSummary {
-        let text = try String(contentsOf: url, encoding: .utf8)
         var meshNames = Set<String>()
         var materialNames = Set<String>()
         var materialPreviews: [String: CADBIMImportedMaterial] = [:]
@@ -208,15 +228,15 @@ public struct ArchitecturalSceneImportService: Sendable {
         var detectedUnit: ArchitecturalUnit?
         var boundsBuilder = CADBIMBoundsBuilder()
 
-        for rawLine in text.split(whereSeparator: \.isNewline) {
+        try forEachTextLine(in: url, maxBytes: architecturalTextImportByteLimit) { rawLine in
             let line = rawLine.trimmingCharacters(in: .whitespaces)
             if line.hasPrefix("#") {
                 detectedUnit = detectedUnit ?? unitHint(in: line)
-                continue
+                return
             }
-            guard !line.isEmpty else { continue }
+            guard !line.isEmpty else { return }
             let parts = line.split(separator: " ", omittingEmptySubsequences: true)
-            guard let keyword = parts.first else { continue }
+            guard let keyword = parts.first else { return }
             switch keyword {
             case "v":
                 vertexCount += 1
@@ -269,11 +289,14 @@ public struct ArchitecturalSceneImportService: Sendable {
             case "mtllib":
                 if parts.count > 1 {
                     let fileName = parts.dropFirst().joined(separator: " ")
-                    let mtlURL = url.deletingLastPathComponent().appendingPathComponent(fileName)
+                    let mtlURL = resolvedImportResourceURL(path: fileName,
+                                                           relativeTo: url.deletingLastPathComponent())
                     assetReferences.append(assetReference(kind: .materialLibrary, path: fileName, relativeTo: url.deletingLastPathComponent()))
-                    for material in readMaterials(inMTLFile: mtlURL) {
-                        materialNames.insert(material.name)
-                        materialPreviews[material.name] = material
+                    if let mtlURL {
+                        for material in readMaterials(inMTLFile: mtlURL) {
+                            materialNames.insert(material.name)
+                            materialPreviews[material.name] = material
+                        }
                     }
                 }
             default:
@@ -366,9 +389,6 @@ public struct ArchitecturalSceneImportService: Sendable {
     }
 
     private func readMaterials(inMTLFile url: URL) -> [CADBIMImportedMaterial] {
-        guard let text = try? String(contentsOf: url, encoding: .utf8) else {
-            return []
-        }
         var materials: [CADBIMImportedMaterial] = []
         var current: MTLMaterialBuilder?
 
@@ -379,56 +399,60 @@ public struct ArchitecturalSceneImportService: Sendable {
             current = nil
         }
 
-        for rawLine in text.split(whereSeparator: \.isNewline) {
-            let line = rawLine.trimmingCharacters(in: .whitespaces)
-            guard !line.isEmpty, !line.hasPrefix("#") else { continue }
-            let parts = line.split(separator: " ", omittingEmptySubsequences: true)
-            guard let keyword = parts.first else { continue }
+        do {
+            try forEachTextLine(in: url, maxBytes: architecturalMaterialLibraryByteLimit) { rawLine in
+                let line = rawLine.trimmingCharacters(in: .whitespaces)
+                guard !line.isEmpty, !line.hasPrefix("#") else { return }
+                let parts = line.split(separator: " ", omittingEmptySubsequences: true)
+                guard let keyword = parts.first else { return }
 
-            switch keyword {
-            case "newmtl":
-                finishCurrent()
-                if parts.count > 1 {
-                    current = MTLMaterialBuilder(name: parts.dropFirst().joined(separator: " "))
+                switch keyword {
+                case "newmtl":
+                    finishCurrent()
+                    if parts.count > 1 {
+                        current = MTLMaterialBuilder(name: parts.dropFirst().joined(separator: " "))
+                    }
+                case "Kd":
+                    if let color = color(from: parts) {
+                        current?.baseColor = color
+                    }
+                case "d":
+                    if parts.count > 1, let opacity = Double(parts[1]) {
+                        current?.opacity = opacity
+                    }
+                case "Tr":
+                    if parts.count > 1, let transparency = Double(parts[1]) {
+                        current?.opacity = 1 - transparency
+                    }
+                case "Ns":
+                    if parts.count > 1, let shininess = Double(parts[1]) {
+                        current?.roughness = roughness(fromMTLShininess: shininess)
+                    }
+                case "Pm":
+                    if parts.count > 1, let metallic = Double(parts[1]) {
+                        current?.metallic = metallic
+                    }
+                case "Pr":
+                    if parts.count > 1, let roughness = Double(parts[1]) {
+                        current?.roughness = roughness
+                    }
+                case "map_Kd", "map_d", "map_Pr", "map_Pm", "map_Bump", "bump", "map_Ns":
+                    if parts.count > 1 {
+                        current?.textureReferences.append(parts.dropFirst().joined(separator: " "))
+                    }
+                default:
+                    break
                 }
-            case "Kd":
-                if let color = color(from: parts) {
-                    current?.baseColor = color
-                }
-            case "d":
-                if parts.count > 1, let opacity = Double(parts[1]) {
-                    current?.opacity = opacity
-                }
-            case "Tr":
-                if parts.count > 1, let transparency = Double(parts[1]) {
-                    current?.opacity = 1 - transparency
-                }
-            case "Ns":
-                if parts.count > 1, let shininess = Double(parts[1]) {
-                    current?.roughness = roughness(fromMTLShininess: shininess)
-                }
-            case "Pm":
-                if parts.count > 1, let metallic = Double(parts[1]) {
-                    current?.metallic = metallic
-                }
-            case "Pr":
-                if parts.count > 1, let roughness = Double(parts[1]) {
-                    current?.roughness = roughness
-                }
-            case "map_Kd", "map_d", "map_Pr", "map_Pm", "map_Bump", "bump", "map_Ns":
-                if parts.count > 1 {
-                    current?.textureReferences.append(parts.dropFirst().joined(separator: " "))
-                }
-            default:
-                break
             }
+        } catch {
+            return []
         }
         finishCurrent()
         return materials
     }
 
     private func summarizeGLB(url: URL) throws -> CADBIMImportSummary {
-        let data = try Data(contentsOf: url)
+        let data = try dataContents(of: url, maxBytes: architecturalBinaryImportByteLimit)
         guard data.count >= 20 else { throw ArchitecturalSceneImportError.unreadableGLB }
         let magic = littleEndianUInt32(in: data, offset: 0)
         guard magic == 0x46546C67 else { throw ArchitecturalSceneImportError.unreadableGLB }
@@ -466,7 +490,82 @@ public struct ArchitecturalSceneImportService: Sendable {
     }
 
     private func summarizeGLTF(url: URL, format: ArchitecturalImportFormat) throws -> CADBIMImportSummary {
-        try summarizeGLTFJSON(Data(contentsOf: url), url: url, format: format)
+        try summarizeGLTFJSON(dataContents(of: url, maxBytes: architecturalTextImportByteLimit), url: url, format: format)
+    }
+
+    private func forEachTextLine(in url: URL,
+                                 maxBytes: Int64,
+                                 _ body: (String) throws -> Void) throws {
+        try validateImportFileSize(url, maxBytes: maxBytes)
+        let sourceName = url.lastPathComponent
+        let handle: FileHandle
+        do {
+            handle = try FileHandle(forReadingFrom: url)
+        } catch {
+            throw ArchitecturalSceneImportError.unreadableText(sourceName)
+        }
+        defer { try? handle.close() }
+
+        var pending = Data()
+        while true {
+            let chunk: Data
+            do {
+                chunk = try handle.read(upToCount: architecturalTextReadChunkSize) ?? Data()
+            } catch {
+                throw ArchitecturalSceneImportError.unreadableText(sourceName)
+            }
+            guard !chunk.isEmpty else {
+                break
+            }
+            pending.append(chunk)
+            try processCompleteTextLines(&pending, sourceName: sourceName, body)
+            if pending.count > architecturalTextLineByteLimit {
+                throw ArchitecturalSceneImportError.inputLineTooLarge(sourceName,
+                                                                      pending.count,
+                                                                      architecturalTextLineByteLimit)
+            }
+        }
+
+        if !pending.isEmpty {
+            try processTextLine(pending, sourceName: sourceName, body)
+        }
+    }
+
+    private func processCompleteTextLines(_ pending: inout Data,
+                                          sourceName: String,
+                                          _ body: (String) throws -> Void) throws {
+        while let newlineIndex = pending.firstIndex(of: 0x0A) {
+            let lineData = pending[..<newlineIndex]
+            try processTextLine(lineData, sourceName: sourceName, body)
+            pending.removeSubrange(..<pending.index(after: newlineIndex))
+        }
+    }
+
+    private func processTextLine(_ lineData: Data,
+                                 sourceName: String,
+                                 _ body: (String) throws -> Void) throws {
+        guard lineData.count <= architecturalTextLineByteLimit else {
+            throw ArchitecturalSceneImportError.inputLineTooLarge(sourceName,
+                                                                  lineData.count,
+                                                                  architecturalTextLineByteLimit)
+        }
+        guard let line = String(data: lineData, encoding: .utf8) else {
+            throw ArchitecturalSceneImportError.unreadableText(sourceName)
+        }
+        try body(line)
+    }
+
+    private func dataContents(of url: URL, maxBytes: Int64) throws -> Data {
+        try validateImportFileSize(url, maxBytes: maxBytes)
+        return try Data(contentsOf: url)
+    }
+
+    private func validateImportFileSize(_ url: URL, maxBytes: Int64) throws {
+        guard let fileSize = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+              Int64(fileSize) > maxBytes else {
+            return
+        }
+        throw ArchitecturalSceneImportError.inputTooLarge(url.lastPathComponent, Int64(fileSize), maxBytes)
     }
 
     private func summarizeGLTFJSON(_ data: Data,
@@ -495,7 +594,11 @@ public struct ArchitecturalSceneImportService: Sendable {
         let activeMaterialIndices = gltfActiveMaterialIndices(meshes: activeMeshes)
         let lightPreviews = gltfLights(object, nodes: nodes, activeNodeIndices: activeNodeIndices)
         let assetReferences = gltfAssetReferences(object,
+                                                  activeMeshes: activeMeshes,
                                                   activeMaterialIndices: activeMaterialIndices,
+                                                  accessors: accessors,
+                                                  bufferViews: bufferViews,
+                                                  buffers: buffers,
                                                   relativeTo: url.deletingLastPathComponent())
         let triangleCount = gltfTriangleCount(meshes: activeMeshes, accessors: accessors)
         let materialPreviews = gltfMaterials(materials,
@@ -562,8 +665,10 @@ public struct ArchitecturalSceneImportService: Sendable {
     private func gltfTriangleCount(meshes: [[String: Any]], accessors: [[String: Any]]) -> Int {
         meshes.reduce(0) { meshTotal, mesh in
             let primitives = mesh["primitives"] as? [[String: Any]] ?? []
-            return meshTotal + primitives.reduce(0) { primitiveTotal, primitive in
-                primitiveTotal + gltfTriangleCount(primitive: primitive, accessors: accessors)
+            return primitives.reduce(meshTotal) { primitiveTotal, primitive in
+                let count = gltfTriangleCount(primitive: primitive, accessors: accessors)
+                let (sum, overflow) = primitiveTotal.addingReportingOverflow(count)
+                return overflow ? Int.max : sum
             }
         }
     }
@@ -795,8 +900,12 @@ public struct ArchitecturalSceneImportService: Sendable {
     private func assetReference(kind: CADBIMImportAssetKind,
                                 path: String,
                                 relativeTo directory: URL) -> CADBIMImportAssetReference {
-        let resolvedURL = URL(fileURLWithPath: path, relativeTo: directory)
-        let absolutePath = resolvedURL.standardizedFileURL.path
+        guard let resolvedURL = resolvedImportResourceURL(path: path, relativeTo: directory) else {
+            return CADBIMImportAssetReference(kind: kind,
+                                              path: path,
+                                              exists: false)
+        }
+        let absolutePath = resolvedURL.path
         return CADBIMImportAssetReference(kind: kind,
                                           path: path,
                                           exists: FileManager.default.fileExists(atPath: absolutePath))
@@ -1284,6 +1393,9 @@ public struct ArchitecturalSceneImportService: Sendable {
         guard decodeStatus == 0,
               decodedMesh.vertexCount > 0,
               decodedMesh.indexCount > 0,
+              decodedMesh.vertexCount <= gltfPreviewAccessorElementLimit,
+              decodedMesh.indexCount <= gltfPreviewIndexElementLimit,
+              decodedMesh.indexCount % 3 == 0,
               let positionBuffer = decodedMesh.positions,
               let indexBuffer = decodedMesh.indices else {
             RayLoomDracoReleaseMesh(&decodedMesh)
@@ -1397,7 +1509,11 @@ public struct ArchitecturalSceneImportService: Sendable {
     }
 
     private func gltfAssetReferences(_ object: [String: Any],
+                                     activeMeshes: [[String: Any]],
                                      activeMaterialIndices: Set<Int>,
+                                     accessors: [[String: Any]],
+                                     bufferViews: [[String: Any]],
+                                     buffers: [[String: Any]],
                                      relativeTo directory: URL) -> [CADBIMImportAssetReference] {
         let images = object["images"] as? [[String: Any]] ?? []
         let referencedImageIndices = gltfReferencedImageIndices(object,
@@ -1423,7 +1539,86 @@ public struct ArchitecturalSceneImportService: Sendable {
                                               path: image["name"] as? String ?? "Image \(index + 1)",
                                               exists: nil)
         }
-        return uniqueAssetReferences(references)
+        let bufferReferences = gltfReferencedBufferIndices(meshes: activeMeshes,
+                                                           accessors: accessors,
+                                                           bufferViews: bufferViews).compactMap { bufferIndex -> CADBIMImportAssetReference? in
+            guard buffers.indices.contains(bufferIndex),
+                  let uri = buffers[bufferIndex]["uri"] as? String,
+                  !uri.hasPrefix("data:") else {
+                return nil
+            }
+            return assetReference(kind: .buffer, path: uri, relativeTo: directory)
+        }
+        return uniqueAssetReferences(references + bufferReferences)
+    }
+
+    private func gltfReferencedBufferIndices(meshes: [[String: Any]],
+                                             accessors: [[String: Any]],
+                                             bufferViews: [[String: Any]]) -> Set<Int> {
+        let accessorIndices = gltfReferencedAccessorIndices(meshes: meshes)
+        var bufferViewIndices = Set<Int>()
+        for accessorIndex in accessorIndices where accessors.indices.contains(accessorIndex) {
+            let accessor = accessors[accessorIndex]
+            if let bufferViewIndex = accessor["bufferView"] as? Int {
+                bufferViewIndices.insert(bufferViewIndex)
+            }
+            if let sparse = accessor["sparse"] as? [String: Any] {
+                if let indices = sparse["indices"] as? [String: Any],
+                   let bufferViewIndex = indices["bufferView"] as? Int {
+                    bufferViewIndices.insert(bufferViewIndex)
+                }
+                if let values = sparse["values"] as? [String: Any],
+                   let bufferViewIndex = values["bufferView"] as? Int {
+                    bufferViewIndices.insert(bufferViewIndex)
+                }
+            }
+        }
+        for mesh in meshes {
+            let primitives = mesh["primitives"] as? [[String: Any]] ?? []
+            for primitive in primitives {
+                guard let extensions = primitive["extensions"] as? [String: Any],
+                      let draco = extensions["KHR_draco_mesh_compression"] as? [String: Any],
+                      let bufferViewIndex = draco["bufferView"] as? Int else {
+                    continue
+                }
+                bufferViewIndices.insert(bufferViewIndex)
+            }
+        }
+        return Set(bufferViewIndices.compactMap { bufferViewIndex in
+            guard bufferViews.indices.contains(bufferViewIndex) else {
+                return nil
+            }
+            return bufferViews[bufferViewIndex]["buffer"] as? Int ?? 0
+        })
+    }
+
+    private func gltfReferencedAccessorIndices(meshes: [[String: Any]]) -> Set<Int> {
+        var indices = Set<Int>()
+        for mesh in meshes {
+            let primitives = mesh["primitives"] as? [[String: Any]] ?? []
+            for primitive in primitives {
+                if let indexAccessor = primitive["indices"] as? Int {
+                    indices.insert(indexAccessor)
+                }
+                if let attributes = primitive["attributes"] as? [String: Any] {
+                    for value in attributes.values {
+                        if let accessorIndex = value as? Int {
+                            indices.insert(accessorIndex)
+                        }
+                    }
+                }
+                if let targets = primitive["targets"] as? [[String: Any]] {
+                    for target in targets {
+                        for value in target.values {
+                            if let accessorIndex = value as? Int {
+                                indices.insert(accessorIndex)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return indices
     }
 
     private func gltfReferencedImageIndices(_ object: [String: Any],
@@ -1559,7 +1754,7 @@ public struct ArchitecturalSceneImportService: Sendable {
         guard accessors.indices.contains(index) else {
             return 0
         }
-        return accessors[index]["count"] as? Int ?? 0
+        return max(0, accessors[index]["count"] as? Int ?? 0)
     }
 
     private func gltfBounds(meshes: [[String: Any]], accessors: [[String: Any]]) -> CADBIMImportBounds? {
@@ -2021,7 +2216,9 @@ private struct GltfPreviewBufferResolver {
         guard accessor["type"] as? String == "SCALAR" else {
             return []
         }
-        let count = accessor["count"] as? Int ?? 0
+        guard let count = Self.previewAccessorCount(accessor["count"]) else {
+            return []
+        }
         let componentType = accessor["componentType"] as? Int ?? 5123
         guard [5121, 5123, 5125].contains(componentType) else {
             return []
@@ -2034,7 +2231,9 @@ private struct GltfPreviewBufferResolver {
         var indices = Array(repeating: 0, count: count)
         if let layout {
             for index in 0..<count {
-                let offset = layout.offset + index * layout.stride
+                guard let offset = Self.checkedOffset(base: layout.offset, index: index, stride: layout.stride) else {
+                    return Array(indices.prefix(index))
+                }
                 guard let value = readIndexComponent(layout.data,
                                                      offset: offset,
                                                      componentType: componentType) else {
@@ -2045,7 +2244,9 @@ private struct GltfPreviewBufferResolver {
         }
 
         if let sparse {
-            let sparseCount = sparse["count"] as? Int ?? 0
+            guard let sparseCount = Self.previewAccessorCount(sparse["count"]) else {
+                return indices
+            }
             let sparseIndices = try sparseIndices(sparse, count: sparseCount)
             let sparseValues = try sparseScalarValues(sparse,
                                                       count: sparseCount,
@@ -2070,13 +2271,18 @@ private struct GltfPreviewBufferResolver {
         }
         let data = buffers[bufferIndex]
         let offset = view["byteOffset"] as? Int ?? 0
-        let length = view["byteLength"] as? Int ?? max(0, data.count - offset)
-        guard offset >= 0,
-              length >= 0,
-              offset + length <= data.count else {
+        let length: Int
+        if let declaredLength = view["byteLength"] as? Int {
+            length = declaredLength
+        } else if offset >= 0, offset <= data.count {
+            length = data.count - offset
+        } else {
             throw ArchitecturalSceneImportError.unreadableGLTF
         }
-        return data.subdata(in: offset..<(offset + length))
+        guard let range = Self.checkedRange(offset: offset, length: length, limit: data.count) else {
+            throw ArchitecturalSceneImportError.unreadableGLTF
+        }
+        return data.subdata(in: range)
     }
 
     private func accessor(at index: Int) throws -> [String: Any] {
@@ -2104,6 +2310,10 @@ private struct GltfPreviewBufferResolver {
         let componentSize = Self.componentSize(accessor["componentType"] as? Int ?? 5126)
         let elementSize = componentSize * Self.componentCount(accessor["type"] as? String ?? "SCALAR")
         let stride = view["byteStride"] as? Int ?? elementSize
+        guard accessorOffset >= 0,
+              stride >= elementSize else {
+            return nil
+        }
         return (data, stride, accessorOffset)
     }
 
@@ -2116,7 +2326,9 @@ private struct GltfPreviewBufferResolver {
               Self.isSupportedPositionComponentType(componentType) else {
             return []
         }
-        let count = accessor["count"] as? Int ?? 0
+        guard let count = Self.previewAccessorCount(accessor["count"]) else {
+            return []
+        }
         let componentSize = Self.componentSize(componentType)
         let normalized = accessor["normalized"] as? Bool ?? false
         let sparse = accessor["sparse"] as? [String: Any]
@@ -2127,8 +2339,10 @@ private struct GltfPreviewBufferResolver {
         var vectors = Array(repeating: Array(repeating: 0.0, count: componentCount), count: count)
         if let layout {
             for index in 0..<count {
-                let offset = layout.offset + index * layout.stride
-                guard offset + componentSize * componentCount <= layout.data.count else {
+                guard let offset = Self.checkedOffset(base: layout.offset, index: index, stride: layout.stride),
+                      Self.checkedEnd(offset: offset,
+                                      length: componentSize * componentCount,
+                                      limit: layout.data.count) != nil else {
                     return Array(vectors.prefix(index))
                 }
                 vectors[index] = (0..<componentCount).map { component in
@@ -2141,7 +2355,9 @@ private struct GltfPreviewBufferResolver {
         }
 
         if let sparse {
-            let sparseCount = sparse["count"] as? Int ?? 0
+            guard let sparseCount = Self.previewAccessorCount(sparse["count"]) else {
+                return vectors
+            }
             let sparseIndices = try sparseIndices(sparse, count: sparseCount)
             let sparseValues = try sparseVectorValues(sparse,
                                                       count: sparseCount,
@@ -2166,11 +2382,18 @@ private struct GltfPreviewBufferResolver {
         let offset = indices["byteOffset"] as? Int ?? 0
         let componentType = indices["componentType"] as? Int ?? 5123
         let stride = Self.componentSize(componentType)
+        guard offset >= 0,
+              stride > 0 else {
+            return []
+        }
         var result: [Int] = []
         result.reserveCapacity(count)
         for index in 0..<count {
+            guard let valueOffset = Self.checkedOffset(base: offset, index: index, stride: stride) else {
+                break
+            }
             guard let value = readIndexComponent(data,
-                                                 offset: offset + index * stride,
+                                                 offset: valueOffset,
                                                  componentType: componentType) else {
                 break
             }
@@ -2192,11 +2415,15 @@ private struct GltfPreviewBufferResolver {
         let offset = values["byteOffset"] as? Int ?? 0
         let componentSize = Self.componentSize(componentType)
         let elementSize = componentSize * componentCount
+        guard offset >= 0,
+              elementSize > 0 else {
+            return []
+        }
         var result: [[Double]] = []
         result.reserveCapacity(count)
         for index in 0..<count {
-            let valueOffset = offset + index * elementSize
-            guard valueOffset + elementSize <= data.count else {
+            guard let valueOffset = Self.checkedOffset(base: offset, index: index, stride: elementSize),
+                  Self.checkedEnd(offset: valueOffset, length: elementSize, limit: data.count) != nil else {
                 break
             }
             result.append((0..<componentCount).map { component in
@@ -2219,17 +2446,64 @@ private struct GltfPreviewBufferResolver {
         let data = try bufferViewData(at: bufferViewIndex)
         let offset = values["byteOffset"] as? Int ?? 0
         let stride = Self.componentSize(componentType)
+        guard offset >= 0,
+              stride > 0 else {
+            return []
+        }
         var result: [Int] = []
         result.reserveCapacity(count)
         for index in 0..<count {
+            guard let valueOffset = Self.checkedOffset(base: offset, index: index, stride: stride) else {
+                break
+            }
             guard let value = readIndexComponent(data,
-                                                 offset: offset + index * stride,
+                                                 offset: valueOffset,
                                                  componentType: componentType) else {
                 break
             }
             result.append(value)
         }
         return result
+    }
+
+    private static func previewAccessorCount(_ value: Any?) -> Int? {
+        let count = value as? Int ?? 0
+        guard count >= 0,
+              count <= gltfPreviewAccessorElementLimit else {
+            return nil
+        }
+        return count
+    }
+
+    private static func checkedRange(offset: Int, length: Int, limit: Int) -> Range<Int>? {
+        guard let end = checkedEnd(offset: offset, length: length, limit: limit) else {
+            return nil
+        }
+        return offset..<end
+    }
+
+    private static func checkedEnd(offset: Int, length: Int, limit: Int) -> Int? {
+        guard offset >= 0,
+              length >= 0,
+              offset <= limit,
+              length <= limit - offset else {
+            return nil
+        }
+        return offset + length
+    }
+
+    private static func checkedOffset(base: Int, index: Int, stride: Int) -> Int? {
+        guard base >= 0,
+              index >= 0,
+              stride >= 0 else {
+            return nil
+        }
+        let (scaled, multipliedOverflow) = index.multipliedReportingOverflow(by: stride)
+        guard !multipliedOverflow else {
+            return nil
+        }
+        let (offset, addedOverflow) = base.addingReportingOverflow(scaled)
+        return addedOverflow ? nil : offset
     }
 
     private static func data(fromURI uri: String, directory: URL) -> Data? {
@@ -2242,7 +2516,9 @@ private struct GltfPreviewBufferResolver {
             }
             return String(payload).removingPercentEncoding?.data(using: .utf8)
         }
-        let url = URL(fileURLWithPath: uri, relativeTo: directory).standardizedFileURL
+        guard let url = resolvedImportResourceURL(path: uri, relativeTo: directory) else {
+            return nil
+        }
         return try? Data(contentsOf: url)
     }
 
@@ -2293,6 +2569,11 @@ private struct GltfPreviewBufferResolver {
                                offset: Int,
                                componentType: Int,
                                normalized: Bool) -> Double {
+        guard Self.checkedEnd(offset: offset,
+                              length: Self.componentSize(componentType),
+                              limit: data.count) != nil else {
+            return 0
+        }
         switch componentType {
         case 5120:
             let value = Int8(bitPattern: data[offset])
@@ -2321,13 +2602,13 @@ private struct GltfPreviewBufferResolver {
                                     componentType: Int) -> Int? {
         switch componentType {
         case 5121:
-            guard offset < data.count else { return nil }
+            guard Self.checkedEnd(offset: offset, length: 1, limit: data.count) != nil else { return nil }
             return Int(data[offset])
         case 5123:
-            guard offset + 2 <= data.count else { return nil }
+            guard Self.checkedEnd(offset: offset, length: 2, limit: data.count) != nil else { return nil }
             return Int(readUInt16(data, offset: offset))
         case 5125:
-            guard offset + 4 <= data.count else { return nil }
+            guard Self.checkedEnd(offset: offset, length: 4, limit: data.count) != nil else { return nil }
             return Int(readUInt32(data, offset: offset))
         default:
             return nil

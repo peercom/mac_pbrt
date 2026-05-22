@@ -240,7 +240,7 @@ public struct ArchitecturalCoreRenderAdapter: Sendable {
         var result: [String: String] = [:]
         for reference in references {
             let parsed = parsedTextureReference(reference)
-            result[parsed.role] = parsed.path
+            result[parsed.role] = texturePathResolver.handoffRelativePath(from: reference) ?? parsed.path
         }
         return result
     }
@@ -255,13 +255,6 @@ public struct ArchitecturalCoreRenderAdapter: Sendable {
         paths.insert(artifactDirectory.path)
         if let sourcePath = importSource.sourcePath {
             paths.insert(URL(fileURLWithPath: sourcePath).deletingLastPathComponent().path)
-        }
-        for reference in importSource.assetReferences where isTextureLike(reference) {
-            let url = URL(fileURLWithPath: materialTexturePath(from: reference.path))
-            let directory = url.hasDirectoryPath ? url : url.deletingLastPathComponent()
-            if !directory.path.isEmpty {
-                paths.insert(directory.path)
-            }
         }
         return paths.sorted()
     }
@@ -317,12 +310,15 @@ public struct ArchitecturalCoreRenderAdapter: Sendable {
             return nil
         }
         if path.hasPrefix("/") {
-            return URL(fileURLWithPath: path)
+            guard let sourceDirectory else {
+                return nil
+            }
+            return CADBIMImportResourceResolver(rootDirectory: sourceDirectory).resolve(path)
         }
         guard let sourceDirectory else {
-            return URL(fileURLWithPath: path).standardizedFileURL
+            return nil
         }
-        return sourceDirectory.appendingPathComponent(path).standardizedFileURL
+        return CADBIMImportResourceResolver(rootDirectory: sourceDirectory).resolve(path)
     }
 
     private func relativeTextureDestination(for referencePath: String) -> String {

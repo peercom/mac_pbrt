@@ -2,13 +2,19 @@ import XCTest
 @testable import mac_pbrt
 
 final class UserInputRecoveryTests: XCTestCase {
+    func testLexerTreatsMalformedNumericTokenAsTextInsteadOfTerminating() {
+        let lexer = PBRTLexer(string: ".")
+
+        XCTAssertEqual(lexer.nextToken(), .unquotedString("."))
+    }
+
     func testPMJ02BNSamplerClampsUserSampleCountInsteadOfTerminating() {
         let builder = SceneBuilder(state: ParserState())
 
         builder.makeSampler(name: "pmj02bn", params: ["pixelsamples": 70_000])
 
         XCTAssertTrue(builder.sampler is PMJ02BNSampler)
-        XCTAssertEqual(builder.sampler?.samplesPerPixel, 65_536)
+        XCTAssertEqual(builder.sampler?.samplesPerPixel, pbrtPMJ02BNMaxSamples)
     }
 
     func testUnsupportedSamplerRandomizationFallsBackInsteadOfTerminating() {

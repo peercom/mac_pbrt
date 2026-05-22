@@ -555,7 +555,7 @@ public final class FunctionIntegrator: Integrator {
 
     private func writeMSEReport(_ text: String) {
         let filename = !settings.filename.isEmpty ? settings.filename :
-                       (defaultOutputFilename?.isEmpty == false ? defaultOutputFilename! : "\(evaluatedFunctionName)-mse.txt")
+                       defaultOutputFilename.flatMap { $0.isEmpty ? nil : $0 } ?? "\(evaluatedFunctionName)-mse.txt"
         try? text.write(to: URL(fileURLWithPath: filename), atomically: true, encoding: .utf8)
     }
 

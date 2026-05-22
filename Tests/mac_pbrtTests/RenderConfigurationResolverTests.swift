@@ -23,6 +23,29 @@ final class RenderConfigurationResolverTests: XCTestCase {
         XCTAssertTrue(resolved.wasMapped)
     }
 
+    func testIntegratorOverrideOptionsAreSharedWithSettingsUI() {
+        XCTAssertEqual(RenderIntegratorOverride.allCases.map(\.rawValue), [
+            "scene",
+            "path",
+            "bdpt",
+            "simplepath",
+            "ambientocclusion",
+            "sppm",
+        ])
+        XCTAssertEqual(RenderIntegratorOverride.allCases.map(\.displayName), [
+            "Use Scene Default",
+            "Path Tracer (GPU)",
+            "BDPT (GPU)",
+            "SimplePath (CPU)",
+            "Ambient Occlusion (CPU)",
+            "SPPM (GPU)",
+        ])
+        XCTAssertNil(RenderIntegratorOverride.effectiveName(from: nil))
+        XCTAssertNil(RenderIntegratorOverride.effectiveName(from: " scene "))
+        XCTAssertEqual(RenderIntegratorOverride.effectiveName(from: " BDPT "), "bdpt")
+        XCTAssertEqual(RenderIntegratorOverride.effectiveName(from: "randomwalk"), "randomwalk")
+    }
+
     func testGPUCameraApproximationPolicyIsCentralized() {
         XCTAssertFalse(RenderConfigurationResolver.usesGPUCameraApproximation(integratorName: "simplepath"))
         XCTAssertFalse(RenderConfigurationResolver.usesGPUCameraApproximation(integratorName: "ao"))
@@ -209,6 +232,7 @@ final class RenderConfigurationResolverTests: XCTestCase {
         XCTAssertEqual(gpuWarnings.count, 1)
         XCTAssertEqual(gpuWarnings.first?.kind, .samplerApproximation)
         XCTAssertTrue(gpuWarnings.first?.message.contains("Sobol sampler is approximated") == true)
+        XCTAssertTrue(gpuWarnings.first?.message.contains("surface BSDF/direct-light sampling") == true)
         XCTAssertTrue(gpuWarnings.first?.logMessage.contains("[Sampler Warning]") == true)
 
         XCTAssertTrue(RenderConfigurationResolver.setupWarnings(camera: camera,
@@ -304,16 +328,85 @@ final class RenderConfigurationResolverTests: XCTestCase {
     }
 
     func testSamplerOverrideCreatesRequestedSampler() {
-        let sampler = RenderConfigurationResolver.makeSampler(sceneSampler: nil,
-                                                              samplesPerPixel: 8,
-                                                              fullResolution: (64, 32),
-                                                              samplerOverrideName: "independent",
-                                                              preserveSceneStratifiedShape: false,
-                                                              defaultSeed: 42)
-        let independent = sampler as? IndependentSampler
-        XCTAssertNotNil(independent)
-        XCTAssertEqual(independent?.samplesPerPixel, 8)
+        let cases: [(RenderSamplerOverride, Sampler.Type)] = [
+            (.independent, IndependentSampler.self),
+            (.halton, HaltonSampler.self),
+            (.sobol, SobolSampler.self),
+            (.paddedSobol, PaddedSobolSampler.self),
+            (.zSobol, ZSobolSampler.self),
+            (.pmj02bn, PMJ02BNSampler.self),
+            (.stratified, StratifiedSampler.self),
+        ]
+
+        for (override, expectedType) in cases {
+            let sampler = RenderConfigurationResolver.makeSampler(sceneSampler: nil,
+                                                                  samplesPerPixel: 8,
+                                                                  fullResolution: (64, 32),
+                                                                  samplerOverrideName: override.rawValue,
+                                                                  preserveSceneStratifiedShape: false,
+                                                                  defaultSeed: 42)
+            XCTAssertTrue(type(of: sampler) == expectedType,
+                          "\(override.rawValue) produced \(type(of: sampler)), not \(expectedType)")
+            XCTAssertEqual(sampler.samplesPerPixel, 8)
+        }
+
+        let independent = RenderConfigurationResolver.makeSampler(sceneSampler: nil,
+                                                                  samplesPerPixel: 8,
+                                                                  fullResolution: (64, 32),
+                                                                  samplerOverrideName: "independent",
+                                                                  preserveSceneStratifiedShape: false,
+                                                                  defaultSeed: 42) as? IndependentSampler
         XCTAssertEqual(independent?.seed, 42)
+
+        let halton = RenderConfigurationResolver.makeSampler(sceneSampler: nil,
+                                                             samplesPerPixel: 8,
+                                                             fullResolution: (64, 32),
+                                                             samplerOverrideName: "halton",
+                                                             preserveSceneStratifiedShape: false,
+                                                             defaultSeed: 42) as? HaltonSampler
+        XCTAssertEqual(halton?.seed, 42)
+
+        let sobol = RenderConfigurationResolver.makeSampler(sceneSampler: nil,
+                                                            samplesPerPixel: 8,
+                                                            fullResolution: (64, 32),
+                                                            samplerOverrideName: "sobol",
+                                                            preserveSceneStratifiedShape: false,
+                                                            defaultSeed: 42) as? SobolSampler
+        XCTAssertEqual(sobol?.seed, 42)
+
+        let pmj = RenderConfigurationResolver.makeSampler(sceneSampler: nil,
+                                                          samplesPerPixel: pbrtPMJ02BNMaxSamples + 1,
+                                                          fullResolution: (64, 32),
+                                                          samplerOverrideName: "pmj02bn",
+                                                          preserveSceneStratifiedShape: false,
+                                                          defaultSeed: 42) as? PMJ02BNSampler
+        XCTAssertEqual(pmj?.samplesPerPixel, pbrtPMJ02BNMaxSamples)
+    }
+
+    func testSamplerOverrideOptionsAreSharedWithSettingsUI() {
+        XCTAssertEqual(RenderSamplerOverride.allCases.map(\.rawValue), [
+            "scene",
+            "independent",
+            "halton",
+            "sobol",
+            "paddedsobol",
+            "zsobol",
+            "pmj02bn",
+            "stratified",
+        ])
+        XCTAssertEqual(RenderSamplerOverride.allCases.map(\.displayName), [
+            "Use Scene Default",
+            "Independent",
+            "Halton",
+            "Sobol",
+            "Padded Sobol",
+            "z-Sobol",
+            "PMJ02BN",
+            "Stratified",
+        ])
+        XCTAssertEqual(RenderSamplerOverride.fromOverrideName(nil), .scene)
+        XCTAssertEqual(RenderSamplerOverride.fromOverrideName("  PMJ02BN  "), .pmj02bn)
+        XCTAssertNil(RenderSamplerOverride.fromOverrideName("unknown"))
     }
 
     func testSceneSamplerPreservesStratifiedShapeWhenRequested() {

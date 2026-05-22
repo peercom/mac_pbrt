@@ -230,7 +230,24 @@ public struct GltfAccessorDef: Codable, Sendable {
     public let type: String
     public let max: [Double]?
     public let min: [Double]?
-    public let sparse: JSONValue?
+    public let sparse: GltfAccessorSparseDef?
+}
+
+public struct GltfAccessorSparseDef: Codable, Sendable {
+    public let count: Int
+    public let indices: GltfAccessorSparseIndicesDef
+    public let values: GltfAccessorSparseValuesDef
+}
+
+public struct GltfAccessorSparseIndicesDef: Codable, Sendable {
+    public let bufferView: Int
+    public let byteOffset: Int?
+    public let componentType: Int
+}
+
+public struct GltfAccessorSparseValuesDef: Codable, Sendable {
+    public let bufferView: Int
+    public let byteOffset: Int?
 }
 
 public struct GltfSamplerDef: Codable, Sendable {
