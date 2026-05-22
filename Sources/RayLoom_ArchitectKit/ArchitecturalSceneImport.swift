@@ -591,10 +591,14 @@ public struct ArchitecturalSceneImportService: Sendable {
         let activeMeshes = activeMeshIndices.map { meshIndex in
             meshes.indices.contains(meshIndex) ? meshes[meshIndex] : nil
         }.compactMap { $0 }
+        let activeNodes = activeNodeIndices.map { nodeIndex in
+            nodes.indices.contains(nodeIndex) ? nodes[nodeIndex] : nil
+        }.compactMap { $0 }
         let activeMaterialIndices = gltfActiveMaterialIndices(meshes: activeMeshes)
         let lightPreviews = gltfLights(object, nodes: nodes, activeNodeIndices: activeNodeIndices)
         let assetReferences = gltfAssetReferences(object,
                                                   activeMeshes: activeMeshes,
+                                                  activeNodes: activeNodes,
                                                   activeMaterialIndices: activeMaterialIndices,
                                                   accessors: accessors,
                                                   bufferViews: bufferViews,
@@ -1510,6 +1514,7 @@ public struct ArchitecturalSceneImportService: Sendable {
 
     private func gltfAssetReferences(_ object: [String: Any],
                                      activeMeshes: [[String: Any]],
+                                     activeNodes: [[String: Any]],
                                      activeMaterialIndices: Set<Int>,
                                      accessors: [[String: Any]],
                                      bufferViews: [[String: Any]],
@@ -1540,6 +1545,7 @@ public struct ArchitecturalSceneImportService: Sendable {
                                               exists: nil)
         }
         let bufferReferences = gltfReferencedBufferIndices(meshes: activeMeshes,
+                                                           nodes: activeNodes,
                                                            accessors: accessors,
                                                            bufferViews: bufferViews).compactMap { bufferIndex -> CADBIMImportAssetReference? in
             guard buffers.indices.contains(bufferIndex),
@@ -1553,9 +1559,11 @@ public struct ArchitecturalSceneImportService: Sendable {
     }
 
     private func gltfReferencedBufferIndices(meshes: [[String: Any]],
+                                             nodes: [[String: Any]],
                                              accessors: [[String: Any]],
                                              bufferViews: [[String: Any]]) -> Set<Int> {
         let accessorIndices = gltfReferencedAccessorIndices(meshes: meshes)
+            .union(gltfReferencedInstancingAccessorIndices(nodes: nodes))
         var bufferViewIndices = Set<Int>()
         for accessorIndex in accessorIndices where accessors.indices.contains(accessorIndex) {
             let accessor = accessors[accessorIndex]
@@ -1615,6 +1623,23 @@ public struct ArchitecturalSceneImportService: Sendable {
                             }
                         }
                     }
+                }
+            }
+        }
+        return indices
+    }
+
+    private func gltfReferencedInstancingAccessorIndices(nodes: [[String: Any]]) -> Set<Int> {
+        var indices = Set<Int>()
+        for node in nodes {
+            guard let extensions = node["extensions"] as? [String: Any],
+                  let instancing = extensions["EXT_mesh_gpu_instancing"] as? [String: Any],
+                  let attributes = instancing["attributes"] as? [String: Any] else {
+                continue
+            }
+            for value in attributes.values {
+                if let accessorIndex = value as? Int {
+                    indices.insert(accessorIndex)
                 }
             }
         }

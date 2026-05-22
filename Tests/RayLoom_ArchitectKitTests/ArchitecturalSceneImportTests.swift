@@ -109,6 +109,34 @@ import Testing
     #expect(summary.previewMeshes.first?.triangles.first?.materialName == "EscapedMaterial")
 }
 
+@Test func objImportReportsMissingMaterialTextureAsset() throws {
+    let directory = try temporarySceneDirectory()
+    let mtlURL = directory.appendingPathComponent("missing-texture.mtl")
+    try """
+    newmtl MissingTextureMaterial
+    Kd 0.9 0.9 0.9
+    map_Kd textures/missing-base.png
+    """.write(to: mtlURL, atomically: true, encoding: .utf8)
+    let url = try temporarySceneURL(directory: directory, name: "MissingTexture.obj", contents: """
+    mtllib missing-texture.mtl
+    o Wall
+    v 0 0 0
+    v 1 0 0
+    v 0 1 0
+    usemtl MissingTextureMaterial
+    f 1 2 3
+    """)
+
+    let scene = try ArchitecturalSceneImportService().importScene(at: url, policy: CADBIMImportCleanupPolicy())
+    let material = try #require(scene.summary.materialPreviews.first { $0.name == "MissingTextureMaterial" })
+
+    #expect(material.textureReferences == ["textures/missing-base.png"])
+    #expect(scene.summary.assetReferences.contains(CADBIMImportAssetReference(kind: .texture,
+                                                                              path: "textures/missing-base.png",
+                                                                              exists: false)))
+    #expect(scene.warnings.contains { $0.contains("referenced import asset") })
+}
+
 @Test func gltfImportSummaryCountsPunctualLightsHiddenNodesAndRepeatedMeshes() throws {
     let gltf = """
     {
@@ -670,6 +698,47 @@ import Testing
     #expect(summary.glassMaterialCandidateCount == 1)
 }
 
+@Test func gltfImportReportsMissingMaterialTextureAsset() throws {
+    let gltf = """
+    {
+      "asset": { "version": "2.0" },
+      "images": [
+        { "uri": "textures/missing-base.png" }
+      ],
+      "textures": [
+        { "source": 0 }
+      ],
+      "accessors": [
+        { "count": 3, "min": [0, 0, 0], "max": [1, 1, 0] }
+      ],
+      "meshes": [
+        { "name": "Missing Texture Facade", "primitives": [{ "attributes": { "POSITION": 0 }, "material": 0 }] }
+      ],
+      "nodes": [
+        { "name": "Missing Texture Facade", "mesh": 0 }
+      ],
+      "materials": [
+        {
+          "name": "Textured But Missing",
+          "pbrMetallicRoughness": {
+            "baseColorTexture": { "index": 0 }
+          }
+        }
+      ]
+    }
+    """
+    let url = try temporarySceneURL(name: "MissingMaterialTexture.gltf", contents: gltf)
+
+    let scene = try ArchitecturalSceneImportService().importScene(at: url, policy: CADBIMImportCleanupPolicy())
+    let material = try #require(scene.summary.materialPreviews.first { $0.name == "Textured But Missing" })
+
+    #expect(material.textureReferences == ["baseColor:textures/missing-base.png"])
+    #expect(scene.summary.assetReferences.contains(CADBIMImportAssetReference(kind: .image,
+                                                                              path: "textures/missing-base.png",
+                                                                              exists: false)))
+    #expect(scene.warnings.contains { $0.contains("referenced import asset") })
+}
+
 @Test func gltfPreviewPreservesOriginalMaterialIndicesAfterSceneFiltering() throws {
     let gltf = """
     {
@@ -1171,6 +1240,98 @@ import Testing
     #expect(summary.bounds?.maxX == 3)
 }
 
+@Test func gltfPreviewDecodesInterleavedPositionAccessors() throws {
+    var binary = Data()
+    for vertex in [
+        (position: (Float(0), Float(0), Float(0)), normal: (Float(0), Float(0), Float(1))),
+        (position: (Float(2), Float(0), Float(0)), normal: (Float(0), Float(0), Float(1))),
+        (position: (Float(0), Float(1), Float(0)), normal: (Float(0), Float(0), Float(1)))
+    ] {
+        appendFloat32(&binary, vertex.position.0)
+        appendFloat32(&binary, vertex.position.1)
+        appendFloat32(&binary, vertex.position.2)
+        appendFloat32(&binary, vertex.normal.0)
+        appendFloat32(&binary, vertex.normal.1)
+        appendFloat32(&binary, vertex.normal.2)
+    }
+    let indexOffset = binary.count
+    for index: UInt16 in [0, 1, 2] {
+        appendUInt16(&binary, index)
+    }
+    let gltf = """
+    {
+      "asset": { "version": "2.0" },
+      "buffers": [
+        { "uri": "data:application/octet-stream;base64,\(binary.base64EncodedString())", "byteLength": \(binary.count) }
+      ],
+      "bufferViews": [
+        { "buffer": 0, "byteOffset": 0, "byteLength": 72, "byteStride": 24 },
+        { "buffer": 0, "byteOffset": \(indexOffset), "byteLength": 6 }
+      ],
+      "accessors": [
+        { "bufferView": 0, "byteOffset": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [2, 1, 0] },
+        { "bufferView": 1, "componentType": 5123, "count": 3, "type": "SCALAR" }
+      ],
+      "meshes": [
+        { "name": "Interleaved Facade", "primitives": [{ "attributes": { "POSITION": 0 }, "indices": 1 }] }
+      ],
+      "nodes": [
+        { "name": "Interleaved Facade", "mesh": 0 }
+      ]
+    }
+    """
+    let url = try temporarySceneURL(name: "InterleavedFacade.gltf", contents: gltf)
+
+    let summary = try ArchitecturalSceneImportService().summarize(url: url)
+    let mesh = try #require(summary.previewMeshes.first)
+
+    #expect(summary.geometryFidelity == .exactPreview)
+    #expect(mesh.triangles.count == 1)
+    #expect(mesh.triangles[0].b.x == 2)
+    #expect(mesh.triangles[0].c.y == 1)
+    #expect(summary.bounds?.maxX == 2)
+}
+
+@Test func gltfMalformedInterleavedStrideDoesNotTerminateImport() throws {
+    var binary = Data()
+    for value: Float in [0, 0, 0, 1, 0, 0, 0, 1, 0] {
+        appendFloat32(&binary, value)
+    }
+    let indexOffset = binary.count
+    for index: UInt16 in [0, 1, 2] {
+        appendUInt16(&binary, index)
+    }
+    let gltf = """
+    {
+      "asset": { "version": "2.0" },
+      "buffers": [
+        { "uri": "data:application/octet-stream;base64,\(binary.base64EncodedString())", "byteLength": \(binary.count) }
+      ],
+      "bufferViews": [
+        { "buffer": 0, "byteOffset": 0, "byteLength": 36, "byteStride": 8 },
+        { "buffer": 0, "byteOffset": \(indexOffset), "byteLength": 6 }
+      ],
+      "accessors": [
+        { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0] },
+        { "bufferView": 1, "componentType": 5123, "count": 3, "type": "SCALAR" }
+      ],
+      "meshes": [
+        { "name": "Bad Interleaved Stride", "primitives": [{ "attributes": { "POSITION": 0 }, "indices": 1 }] }
+      ],
+      "nodes": [
+        { "name": "Bad Interleaved Stride", "mesh": 0 }
+      ]
+    }
+    """
+    let url = try temporarySceneURL(name: "BadInterleavedStride.gltf", contents: gltf)
+
+    let summary = try ArchitecturalSceneImportService().summarize(url: url)
+
+    #expect(summary.triangleCount == 1)
+    #expect(summary.previewMeshes.first?.triangleCount == 12)
+    #expect(summary.bounds?.maxX == 1)
+}
+
 @Test func gltfPreviewExpandsMeshGpuInstancingTransforms() throws {
     let gltf = """
     {
@@ -1227,6 +1388,61 @@ import Testing
     #expect(mesh.triangles[1].b.x == 8)
     #expect(summary.bounds?.minX == 1)
     #expect(summary.bounds?.maxX == 8)
+}
+
+@Test func gltfImportReportsMissingInstancingBufferAsset() throws {
+    let gltf = """
+    {
+      "asset": { "version": "2.0" },
+      "extensionsUsed": ["EXT_mesh_gpu_instancing"],
+      "buffers": [
+        {
+          "uri": "data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAABAAIA",
+          "byteLength": 42
+        },
+        { "uri": "missing-instances.bin", "byteLength": 12 }
+      ],
+      "bufferViews": [
+        { "buffer": 0, "byteOffset": 0, "byteLength": 36 },
+        { "buffer": 0, "byteOffset": 36, "byteLength": 6 },
+        { "buffer": 1, "byteOffset": 0, "byteLength": 12 }
+      ],
+      "accessors": [
+        { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0] },
+        { "bufferView": 1, "componentType": 5123, "count": 3, "type": "SCALAR" },
+        { "bufferView": 2, "componentType": 5126, "count": 1, "type": "VEC3" }
+      ],
+      "meshes": [
+        { "name": "Instanced But Missing Buffer", "primitives": [{ "attributes": { "POSITION": 0 }, "indices": 1 }] }
+      ],
+      "nodes": [
+        {
+          "name": "Instanced But Missing Buffer",
+          "mesh": 0,
+          "extensions": {
+            "EXT_mesh_gpu_instancing": {
+              "attributes": {
+                "TRANSLATION": 2
+              }
+            }
+          }
+        }
+      ]
+    }
+    """
+    let url = try temporarySceneURL(name: "MissingInstanceBuffer.gltf", contents: gltf)
+
+    let service = ArchitecturalSceneImportService()
+    let summary = try service.summarize(url: url)
+    let scene = try service.importScene(at: url, policy: CADBIMImportCleanupPolicy())
+
+    #expect(summary.assetReferences.contains(CADBIMImportAssetReference(kind: .buffer,
+                                                                        path: "missing-instances.bin",
+                                                                        exists: false)))
+    #expect(summary.previewMeshes.isEmpty)
+    #expect(summary.triangleCount == 1)
+    #expect(summary.bounds?.maxX == 1)
+    #expect(scene.warnings.contains { $0.contains("referenced import asset") })
 }
 
 @Test func gltfImportSummaryComputesTriangleCountsFromAccessorsAndPrimitiveModes() throws {
