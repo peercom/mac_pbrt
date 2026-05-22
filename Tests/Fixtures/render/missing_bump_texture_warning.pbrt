@@ -1,0 +1,12 @@
+Sampler "independent" "integer pixelsamples" [1]
+Film "rgb" "integer xresolution" [16] "integer yresolution" [16] "string filename" ["missing_bump_texture_warning.png"]
+LookAt 0 0 4  0 0 0  0 1 0
+Camera "perspective" "float fov" [35]
+
+Texture "missing_bump" "float" "imagemap" "string filename" ["missing_bump.png"]
+
+WorldBegin
+  LightSource "distant" "rgb L" [4 4 4] "point3 from" [0 0 4] "point3 to" [0 0 0]
+  Material "diffuse" "rgb reflectance" [0.7 0.7 0.7] "texture bumpmap" ["missing_bump"]
+  Shape "sphere" "float radius" [1]
+WorldEnd

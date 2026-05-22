@@ -66,4 +66,17 @@ final class SpectralTests: XCTestCase {
             }
         }
     }
+
+    func testSampledValuesOutOfRangeAccessClampsInsteadOfTerminating() {
+        var values = SampledValues<Float>([1, 2, 3, 4])
+
+        XCTAssertEqual(values[-1], 1, accuracy: 1e-6)
+        XCTAssertEqual(values[4], 4, accuracy: 1e-6)
+
+        values[-20] = 10
+        values[99] = 40
+
+        XCTAssertEqual(values[0], 10, accuracy: 1e-6)
+        XCTAssertEqual(values[3], 40, accuracy: 1e-6)
+    }
 }

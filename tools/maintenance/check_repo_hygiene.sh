@@ -44,8 +44,8 @@ done < <(
       -path ./ThirdParty/draco-build -o \
       -path ./mac_pbrt.app \
     \) -prune -o \
+    \( -type d -name '__pycache__' -print -prune \) -o \
     \( \
-      -type d -name '__pycache__' -o \
       -type f \( \
         -name '*.air' -o \
         -name '*.metallib' -o \

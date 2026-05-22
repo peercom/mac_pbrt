@@ -5,12 +5,21 @@ public protocol Sampler {
     var samplesPerPixel: Int { get }
     func get1D() -> Float
     func get2D() -> (x: Float, y: Float)
+    func getPixel2D() -> (x: Float, y: Float)
     func startPixel(p: (x: Int, y: Int))
     func startNextSample(sampleIndex: Int)
+    func startPixelSample(p: (x: Int, y: Int), sampleIndex: Int, dimension: Int)
 }
 
 public extension Sampler {
     func startNextSample(sampleIndex: Int) {}
+    func getPixel2D() -> (x: Float, y: Float) {
+        get2D()
+    }
+    func startPixelSample(p: (x: Int, y: Int), sampleIndex: Int, dimension: Int) {
+        startPixel(p: p)
+        startNextSample(sampleIndex: sampleIndex)
+    }
 }
 
 private func isPowerOfTwo(_ value: Int) -> Bool {
@@ -52,11 +61,21 @@ public class IndependentSampler: Sampler {
         reseed(sampleIndex: sampleIndex)
     }
 
+    public func startPixelSample(p: (x: Int, y: Int), sampleIndex: Int, dimension: Int) {
+        pixel = p
+        reseed(sampleIndex: sampleIndex, dimension: dimension)
+    }
+
     private func reseed(sampleIndex: Int) {
+        reseed(sampleIndex: sampleIndex, dimension: 0)
+    }
+
+    private func reseed(sampleIndex: Int, dimension: Int) {
         state = mixBits(UInt64(seed) ^
                         (UInt64(max(0, pixel.x)) << 32) ^
                         UInt64(max(0, pixel.y)) ^
-                        (UInt64(max(0, sampleIndex)) &* 0x9e3779b97f4a7c15))
+                        (UInt64(max(0, sampleIndex)) &* 0x9e3779b97f4a7c15) ^
+                        (UInt64(max(0, dimension)) &* 0xD1B54A32D192ED03))
     }
 
     public func get1D() -> Float {
@@ -100,6 +119,13 @@ public class StratifiedSampler: Sampler {
     public func startNextSample(sampleIndex: Int) {
         currentSample = sampleIndex % samplesPerPixel
         dimension = 0
+        reseed()
+    }
+
+    public func startPixelSample(p: (x: Int, y: Int), sampleIndex: Int, dimension: Int) {
+        pixel = p
+        currentSample = sampleIndex % samplesPerPixel
+        self.dimension = max(0, dimension)
         reseed()
     }
 
@@ -167,6 +193,12 @@ public class SobolSampler: Sampler {
         dimension = 0
     }
 
+    public func startPixelSample(p: (x: Int, y: Int), sampleIndex: Int, dimension: Int) {
+        pixel = p
+        currentSample = sampleIndex % samplesPerPixel
+        self.dimension = max(0, dimension)
+    }
+
     public func get1D() -> Float {
         let value = sample(dimension: dimension)
         dimension += 1
@@ -218,10 +250,16 @@ public class PaddedSobolSampler: Sampler {
         dimension = 0
     }
 
+    public func startPixelSample(p: (x: Int, y: Int), sampleIndex: Int, dimension: Int) {
+        pixel = p
+        currentSample = sampleIndex % samplesPerPixel
+        self.dimension = max(0, dimension)
+    }
+
     public func get1D() -> Float {
         let hash = samplerHash(pixel: pixel, dimension: dimension, seed: seed)
         let index = permuteSampleIndex(currentSample, count: samplesPerPixel, hash: hash)
-        let value = sobolSample(index: UInt64(index), dimension: dimension % sobolDirectionCache.count, scramble: scramble(hash: UInt32(truncatingIfNeeded: hash), randomization: randomization))
+        let value = sobolSample(index: UInt64(index), dimension: 0, scramble: scramble(hash: UInt32(truncatingIfNeeded: hash >> 32), randomization: randomization))
         dimension += 1
         return value
     }
@@ -262,20 +300,26 @@ public class ZSobolSampler: Sampler {
         dimension = 0
     }
 
+    public func startPixelSample(p: (x: Int, y: Int), sampleIndex: Int, dimension: Int) {
+        mortonIndex = encodeMorton2(x: max(0, p.x), y: max(0, p.y)) * UInt64(samplesPerPixel) +
+            UInt64(sampleIndex % samplesPerPixel)
+        self.dimension = max(0, dimension)
+    }
+
     public func get1D() -> Float {
         let index = zSobolSampleIndex(mortonIndex: mortonIndex, dimension: dimension)
+        dimension += 1
         let hash = mixBits(UInt64(dimension) ^ UInt64(seed))
         let value = sobolSample(index: index, dimension: 0, scramble: scramble(hash: UInt32(truncatingIfNeeded: hash), randomization: randomization))
-        dimension += 1
         return value
     }
 
     public func get2D() -> (x: Float, y: Float) {
         let index = zSobolSampleIndex(mortonIndex: mortonIndex, dimension: dimension)
+        dimension += 2
         let hash = mixBits(UInt64(dimension) ^ (UInt64(seed) << 32))
         let x = sobolSample(index: index, dimension: 0, scramble: scramble(hash: UInt32(truncatingIfNeeded: hash), randomization: randomization))
         let y = sobolSample(index: index, dimension: 1, scramble: scramble(hash: UInt32(truncatingIfNeeded: hash >> 32), randomization: randomization))
-        dimension += 2
         return (x, y)
     }
 }
@@ -301,6 +345,12 @@ public class PMJ02BNSampler: Sampler {
     public func startNextSample(sampleIndex: Int) {
         currentSample = sampleIndex % samplesPerPixel
         dimension = 2
+    }
+
+    public func startPixelSample(p: (x: Int, y: Int), sampleIndex: Int, dimension: Int) {
+        pixel = p
+        currentSample = sampleIndex % samplesPerPixel
+        self.dimension = max(2, dimension)
     }
 
     public func get1D() -> Float {

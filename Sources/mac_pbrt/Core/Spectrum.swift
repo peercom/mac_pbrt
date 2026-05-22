@@ -97,23 +97,31 @@ public struct SampledValues<T: PBRTFloat>: MutableCollection, RandomAccessCollec
 
     public subscript(position: Int) -> T {
         get {
-            switch position {
+            switch clampedIndex(position) {
             case 0: return c0
             case 1: return c1
             case 2: return c2
             case 3: return c3
-            default: preconditionFailure("SampledValues index out of range")
+            default: return c3
             }
         }
         set {
-            switch position {
+            switch clampedIndex(position) {
             case 0: c0 = newValue
             case 1: c1 = newValue
             case 2: c2 = newValue
             case 3: c3 = newValue
-            default: preconditionFailure("SampledValues index out of range")
+            default: c3 = newValue
             }
         }
+    }
+
+    private func clampedIndex(_ position: Int) -> Int {
+        guard position >= startIndex && position < endIndex else {
+            DiagnosticsLogger().log(.debug, "Warning: SampledValues subscript index \(position) is out of range; clamping to valid component.")
+            return position < startIndex ? startIndex : endIndex - 1
+        }
+        return position
     }
 }
 

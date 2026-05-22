@@ -387,11 +387,10 @@ extension WavefrontIntegrator {
                     let rasterOffset = simd_uint2(UInt32(max(0, film.sampleBoundsMin.x)),
                                                   UInt32(max(0, film.sampleBoundsMin.y)))
                     let cameraSeed = UInt32(truncatingIfNeeded: Int64(scene.renderOptions.seed))
-                    let renderOptionBits: UInt32 = (scene.renderOptions.disablePixelJitter ? 1 : 0)
-                        | (scene.renderOptions.disableWavelengthJitter ? 2 : 0)
-                        | (scene.renderOptions.regularizePathBSDFs ? 4 : 0)
-                        | (Self.lightSamplerModeBits(scene.renderOptions.lightSamplerStrategy) << 3)
-                        | ((sampler is IndependentSampler) ? 32 : 0)
+                    let renderOptionBits = GPURenderOptions.pack(
+                        scene.renderOptions,
+                        usesIndependentSampler: sampler is IndependentSampler,
+                        enableGPUDiagnostics: diagnostics.gpuReadbacksEnabled)
                     let filmFilterMetadata = makeGPUFilmFilterMetadata(scene.pixelFilter)
 
                     var gpuCamera: GPU_Camera
@@ -819,13 +818,13 @@ extension WavefrontIntegrator {
                         shadeEncoder.setBytes(&hitQueueCapacity, length: MemoryLayout<UInt32>.size, index: WavefrontSurfaceShadingBindings.surfaceHitQueueCapacity)
                         shadeEncoder.setBuffer(shadowRayBuffer, offset: 0, index: WavefrontSurfaceShadingBindings.shadowRays)
                         shadeEncoder.setBuffer(shadowRayCountBuffer, offset: 0, index: WavefrontSurfaceShadingBindings.shadowRayCount)
-                        // Use inline visibility for direct lighting. The separate queued shadow
-                        // trace kernel currently reports all pavilion daylight rays visible.
-                        var enableQueuedShadow: UInt32 = 0
+                        // Queue direct-light visibility so analytic curve bounds are resolved
+                        // by the shadow trace kernel, which has access to analytic shape data.
+                        var enableQueuedShadow: UInt32 = 1
                         shadeEncoder.setBytes(&enableQueuedShadow, length: MemoryLayout<UInt32>.size, index: WavefrontSurfaceShadingBindings.enableQueuedShadowRays)
                         shadeEncoder.setBytes(&shadowCapacityValue, length: MemoryLayout<UInt32>.size, index: WavefrontSurfaceShadingBindings.shadowQueueCapacity)
                         shadeEncoder.setBuffer(shadowOverflowCountBuffer, offset: 0, index: WavefrontSurfaceShadingBindings.shadowQueueOverflowCount)
-                        // Buffer 29: spectral conductor data for metal shader, debug counters for others
+                        // Buffer 29: spectral conductor data for metal shader, diagnostics counters for others.
                         if shadePipeline === shadeSurfaceMetalPipeline, let scBuf = self.spectralConductorBuffer {
                             shadeEncoder.setBuffer(scBuf, offset: 0, index: WavefrontSurfaceShadingBindings.materialAuxiliaryData)
                         } else {
@@ -840,7 +839,7 @@ extension WavefrontIntegrator {
                         shadeEncoder.endEncoding()
                     }
 
-                    // Kernel C2: Measured material shade pass (separate to bind BRDF buffer at index 29)
+                    // Kernel C2: Measured material shade pass, with BRDF data bound as material auxiliary data.
                     if hasMeasuredMaterials, let measuredPipeline = shadeSurfaceMeasuredPipeline,
                        let brdfBuf = self.measuredBRDFBuffer {
                         guard let mEncoder = makeComputeEncoder(commandBuffer, label: "measured-material shading") else { return }
@@ -890,13 +889,12 @@ extension WavefrontIntegrator {
                         mEncoder.setBytes(&hitQueueCapacity, length: MemoryLayout<UInt32>.size, index: WavefrontSurfaceShadingBindings.surfaceHitQueueCapacity)
                         mEncoder.setBuffer(shadowRayBuffer, offset: 0, index: WavefrontSurfaceShadingBindings.shadowRays)
                         mEncoder.setBuffer(shadowRayCountBuffer, offset: 0, index: WavefrontSurfaceShadingBindings.shadowRayCount)
-                        // Use inline visibility for direct lighting. The separate queued shadow
-                        // trace kernel currently reports all pavilion daylight rays visible.
-                        var enableQueuedShadow: UInt32 = 0
+                        // Queue direct-light visibility so analytic curve bounds are resolved
+                        // by the shadow trace kernel, which has access to analytic shape data.
+                        var enableQueuedShadow: UInt32 = 1
                         mEncoder.setBytes(&enableQueuedShadow, length: MemoryLayout<UInt32>.size, index: WavefrontSurfaceShadingBindings.enableQueuedShadowRays)
                         mEncoder.setBytes(&shadowCapacityValue, length: MemoryLayout<UInt32>.size, index: WavefrontSurfaceShadingBindings.shadowQueueCapacity)
                         mEncoder.setBuffer(shadowOverflowCountBuffer, offset: 0, index: WavefrontSurfaceShadingBindings.shadowQueueOverflowCount)
-                        // Index 29: measured BRDF data buffer (replaces mediumDebugCounters)
                         mEncoder.setBuffer(brdfBuf, offset: 0, index: WavefrontSurfaceShadingBindings.materialAuxiliaryData)
                         mEncoder.setBuffer(self.rgb2specDataBuffer, offset: 0, index: WavefrontSurfaceShadingBindings.rgb2specData)
 
@@ -986,12 +984,12 @@ extension WavefrontIntegrator {
                             diagnostics.log("[WavefrontIntegrator] Shadow queue overflow at bounce \(bounce): \(shadowOverflowCount) rays spilled to inline fallback.")
                         }
                     }
-                    // Print shadow ray count for first sample, first few bounces
+                    // Optional shadow queue diagnostics for first sample, first few bounces.
                     if diagnostics.gpuReadbacksEnabled && s == 0 && bounce <= 4 {
                         let shadowCount = shadowRayCountBuffer.contents().load(as: UInt32.self)
                         diagnostics.log(.debug, "[SHADOW DEBUG] s=\(s) bounce=\(bounce): shadowRays=\(shadowCount)")
                     }
-                    // Medium debug counters are host readbacks, so keep them out of normal rendering.
+                    // Medium diagnostics counters are host readbacks, so keep them out of normal rendering.
                     if diagnostics.gpuReadbacksEnabled && s == 0 && bounce <= 4 {
                         let mediumDebug = mediumDebugCountBuffer.contents().assumingMemoryBound(to: UInt32.self)
                         let total = mediumDebug[0]
@@ -1010,15 +1008,7 @@ extension WavefrontIntegrator {
                             let falloffPositiveCount = mediumDebug[8]
                             let spotTotalCount = mediumDebug[9]
                             let falloffFullCount = mediumDebug[10]
-                            let capturedFlag = mediumDebug[11]
-                            let capturedLiX = Float(bitPattern: mediumDebug[12])
-                            let capturedFalloff = Float(bitPattern: mediumDebug[13])
-                            let capturedCosTheta = Float(bitPattern: mediumDebug[14])
-                            let capturedDist = Float(bitPattern: mediumDebug[15])
                             diagnostics.log(.debug, "[GPU SPOT] spotThreads=\(spotTotalCount) falloffPositive=\(falloffPositiveCount) falloff>=1=\(falloffFullCount)")
-                            if capturedFlag > 0 {
-                                diagnostics.log(.debug, "[GPU SPOT CAPTURED] Li.x=\(capturedLiX) unoccluded.x=\(capturedFalloff) cosTheta(n.L)=\(capturedCosTheta) fCosW.x=\(capturedDist)")
-                            }
                         }
                     }
                     // Must also check medium ray count: medium-scattered rays are still

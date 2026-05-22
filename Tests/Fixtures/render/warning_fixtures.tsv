@@ -1,0 +1,5 @@
+# scene	expected_text
+missing_texture_warning.pbrt	missing_albedo.png
+missing_bump_texture_warning.pbrt	missing_bump.png
+missing_normal_texture_warning.pbrt	missing_normal.png
+film_fallback_warning.pbrt	currently writes RGB film output

@@ -43,4 +43,16 @@ enum ShaderSourceTestSupport {
         }
         return bindings
     }
+
+    static func uintConstant(named name: String, in source: String) throws -> UInt32 {
+        let pattern = #"constant\s+uint\s+\#(name)\s*=\s*(\d+)u\s*;"#
+        let regex = try NSRegularExpression(pattern: pattern)
+        let range = NSRange(source.startIndex..<source.endIndex, in: source)
+        guard let match = regex.firstMatch(in: source, range: range),
+              let valueRange = Range(match.range(at: 1), in: source),
+              let value = UInt32(source[valueRange]) else {
+            throw XCTSkip("Missing Metal uint constant named \(name)")
+        }
+        return value
+    }
 }

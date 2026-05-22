@@ -227,19 +227,6 @@ public class SPPMIntegrator: Integrator {
         return encoder
     }
 
-    private static func lightSamplerModeBits(_ strategy: String) -> UInt32 {
-        switch strategy.lowercased() {
-        case "uniform":
-            return 1
-        case "power":
-            return 2
-        case "bvh", "exhaustive":
-            return 0
-        default:
-            return 0
-        }
-    }
-
     private func sampleSensorCurve(channel: Int, lambda: Float, rgb2specData: [Float]) -> Float {
         let base = Self.sensorParamBase
         guard rgb2specData.count > base + Self.sensorCurveBaseOffset else {
@@ -404,11 +391,10 @@ public class SPPMIntegrator: Integrator {
                                       (worldBounds.pMin.z + worldBounds.pMax.z) * 0.5)
         let sceneRadius = max(diagonal * 0.5, 1.0)
         let rngSeed = UInt32(truncatingIfNeeded: Int64(sppmSettings.seed))
-        let renderOptionBits: UInt32 = (scene.renderOptions.disablePixelJitter ? 1 : 0)
-            | (scene.renderOptions.disableWavelengthJitter ? 2 : 0)
-            | (scene.renderOptions.regularizePathBSDFs ? 4 : 0)
-            | (Self.lightSamplerModeBits(scene.renderOptions.lightSamplerStrategy) << 3)
-            | ((sppmSampler is IndependentSampler) ? 32 : 0)
+        let renderOptionBits = GPURenderOptions.pack(
+            scene.renderOptions,
+            usesIndependentSampler: sppmSampler is IndependentSampler,
+            enableGPUDiagnostics: diagnostics.gpuReadbacksEnabled)
         var sceneLaunch = SPPMSceneLaunch(bounds: simd_float4(sceneCenter.x, sceneCenter.y, sceneCenter.z, sceneRadius),
                                           rngSeed: rngSeed,
                                           renderOptions: renderOptionBits)

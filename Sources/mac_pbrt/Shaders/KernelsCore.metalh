@@ -457,6 +457,17 @@ constant uint GPU_RENDER_OPTION_REGULARIZE_PATH_BSDFS = 4u;
 constant uint GPU_RENDER_OPTION_LIGHT_SAMPLER_SHIFT = 3u;
 constant uint GPU_RENDER_OPTION_LIGHT_SAMPLER_MASK = 3u;
 constant uint GPU_RENDER_OPTION_INDEPENDENT_SAMPLER = 32u;
+constant uint GPU_RENDER_OPTION_GPU_DIAGNOSTICS = 64u;
+
+inline bool gpu_diagnostics_enabled(uint renderOptions) {
+    return (renderOptions & GPU_RENDER_OPTION_GPU_DIAGNOSTICS) != 0u;
+}
+
+inline void increment_gpu_debug_counter(device atomic_uint *counters, uint index, bool enabled) {
+    if (enabled) {
+        atomic_fetch_add_explicit(&counters[index], 1u, memory_order_relaxed);
+    }
+}
 constant uint GPU_LIGHT_SAMPLER_UNIFORM = 1u;
 constant uint GPU_LIGHT_SAMPLER_POWER = 2u;
 

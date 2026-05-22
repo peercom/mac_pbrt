@@ -1,0 +1,10 @@
+Integrator "ambientocclusion" "integer maxdepth" [1]
+Sampler "independent" "integer pixelsamples" [1]
+Film "gbuffer" "integer xresolution" [16] "integer yresolution" [16] "string filename" ["film_fallback_warning.png"]
+LookAt 0 0 4  0 0 0  0 1 0
+Camera "perspective" "float fov" [35]
+
+WorldBegin
+  Material "diffuse" "rgb reflectance" [0.7 0.7 0.7]
+  Shape "sphere" "float radius" [1]
+WorldEnd

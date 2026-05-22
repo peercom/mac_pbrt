@@ -112,6 +112,7 @@ extension WavefrontIntegrator {
                 m.maxDensity = gm.maxDensity
                 m.scale = gm.scale
                 m.worldToMedium = gm.worldToMedium
+                m.textureCoordOffset = gm.textureCoordOffset
                 let byteOffset = allMajorantData.count * MemoryLayout<Float>.stride
                 m.majorantGridBufferOffset = Int32(byteOffset)
                 m.majorantRes = simd_int3(Int32(gm.majorantRes.0), Int32(gm.majorantRes.1), Int32(gm.majorantRes.2))

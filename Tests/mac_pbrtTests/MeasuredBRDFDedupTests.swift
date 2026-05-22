@@ -29,6 +29,38 @@ final class MeasuredBRDFDedupTests: XCTestCase {
         )
     }
 
+    func testMeasuredBRDFBuilderExpandsMinimalGridsInsteadOfTrapping() {
+        let data = BSDFData(
+            phiI: [0.0],
+            thetaI: [0.0],
+            wavelengths: [],
+            ndf: [1.0],
+            sigma: [1.0],
+            ndfXSize: 1,
+            ndfYSize: 1,
+            vndf: [1.0],
+            vndfXSize: 1,
+            vndfYSize: 1,
+            luminance: [1.0],
+            lumXSize: 1,
+            lumYSize: 1,
+            rgb: [0.5],
+            rgbXSize: 1,
+            rgbYSize: 1,
+            spectra: [],
+            spectraXSize: 0,
+            spectraYSize: 0
+        )
+
+        let gpuData = MeasuredBRDFBuilder.build(from: data)
+
+        XCTAssertEqual(gpuData.header.ndfXSize, 2)
+        XCTAssertEqual(gpuData.header.ndfYSize, 2)
+        XCTAssertEqual(gpuData.header.rgbXSize, 2)
+        XCTAssertEqual(gpuData.header.rgbYSize, 2)
+        XCTAssertFalse(gpuData.floatData.isEmpty)
+    }
+
     private func makeMeasuredBRDFData(rgb: [Float]) -> BSDFData {
         BSDFData(
             phiI: [0.0, Float.pi],

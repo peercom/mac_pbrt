@@ -1,0 +1,15 @@
+Integrator "path" "integer maxdepth" [1]
+Sampler "independent" "integer pixelsamples" [2]
+Film "rgb" "integer xresolution" [16] "integer yresolution" [16] "string filename" ["gpu_curve_emissive.png"]
+LookAt 0 0 4  0 0 0  0 1 0
+Camera "perspective" "float fov" [30]
+
+WorldBegin
+  AreaLightSource "diffuse" "rgb L" [100 100 100]
+  Material "diffuse" "rgb reflectance" [0.95 0.95 0.9]
+  Shape "curve"
+      "string type" ["cylinder"]
+      "string basis" ["bezier"]
+      "point3 P" [-0.7 -0.85 0  -0.25 0.8 0  0.25 -0.8 0  0.7 0.85 0]
+      "float width" [0.24]
+WorldEnd

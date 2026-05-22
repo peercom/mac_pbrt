@@ -6,7 +6,7 @@ import simd
 
 extension ContentView {
     func openSceneFile() {
-        guard !isLoadingScene && !isRendering else { return }
+        guard !isLoadingScene && !renderSession.isRendering else { return }
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
@@ -33,7 +33,7 @@ extension ContentView {
             latestImportReport = nil
             latestImportSummary = nil
             selectedNodeID = nil
-            progress = 0.0
+            renderSession.resetProgress()
             currentStep = hasAccess
                 ? "Loaded \(url.lastPathComponent), parsing scene..."
                 : "Loaded \(url.lastPathComponent). Additional folder access is required."
@@ -47,7 +47,7 @@ extension ContentView {
     }
 
     func openGltfFile() {
-        guard !isLoadingScene && !isRendering else { return }
+        guard !isLoadingScene && !renderSession.isRendering else { return }
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
@@ -74,7 +74,7 @@ extension ContentView {
             latestImportReport = nil
             latestImportSummary = nil
             selectedNodeID = nil
-            progress = 0.0
+            renderSession.resetProgress()
             activeSceneName = url.lastPathComponent
             if hasAccess {
                 isLoadingScene = true
@@ -85,7 +85,7 @@ extension ContentView {
     }
 
     func openBlenderFile() {
-        guard !isLoadingScene && !isRendering else { return }
+        guard !isLoadingScene && !renderSession.isRendering else { return }
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
@@ -113,7 +113,7 @@ extension ContentView {
             latestImportReport = nil
             latestImportSummary = nil
             selectedNodeID = nil
-            progress = 0.0
+            renderSession.resetProgress()
             activeSceneName = url.lastPathComponent
             if hasAccess {
                 isLoadingScene = true

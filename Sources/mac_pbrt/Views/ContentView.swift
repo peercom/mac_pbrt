@@ -61,15 +61,13 @@ struct SendableSceneBox: @unchecked Sendable {
 
 struct ContentView: View {
     // MARK: - Render State
-    @State var isRendering = false
     @State var isLoadingScene = false
     @State var loadingMessage: String = ""
     @State var loadingTask: Task<Void, Never>?
     @State var previewBuildTask: Task<Void, Never>?
     @State var sceneGraphBuildTask: Task<Void, Never>?
-    @State var progress: Double = 0.0
+    @StateObject var renderSession = RenderSessionController()
     @State var currentStep: String = "Idle"
-    @State var renderWarnings: [String] = []
     @State var renderedImage: NSImage?
     @State var currentFilm: Film?
 
@@ -90,10 +88,8 @@ struct ContentView: View {
     @State var activeSamples: Int = 16
     @State var activeMaxDepth: Int = 5
     @State var activeIntegratorName: String = "Path"
-    @State var renderStartTime: Date?
     @State var appResidentMemoryBytes: UInt64 = 0
     @State var estimatedRendererMemoryBytes: UInt64 = 0
-    @State var renderCancellation: RenderCancellationToken?
     @State var isGPUCompatible: Bool = true
     @State var gpuCompatibilityMessage: String?
     @State var hasSceneAssetAccess: Bool = true
@@ -136,13 +132,13 @@ struct ContentView: View {
 
     var renderState: RenderState {
         if isLoadingScene { return .loading }
-        if isRendering { return .rendering(progress: progress) }
-        if progress >= 1.0 && renderedImage != nil { return .finished }
+        if renderSession.isRendering { return .rendering(progress: renderSession.progress) }
+        if renderSession.progress >= 1.0 && renderedImage != nil { return .finished }
         return .idle
     }
 
     var isActive: Bool {
-        isRendering || isLoadingScene
+        renderSession.isRendering || isLoadingScene
     }
 
     var shouldLoadSceneGraph: Bool {
@@ -247,10 +243,7 @@ struct ContentView: View {
                 onImport: { openSceneFile() },
                 onSave: { saveImageToFile() },
                 onStartRender: { startRender() },
-                onStopRender: {
-                    renderCancellation?.cancel()
-                    currentStep = "Cancelling..."
-                }
+                onStopRender: { requestRenderCancellation() }
             )
 
             RayLoomColors.divider.frame(height: 1)
@@ -282,9 +275,9 @@ struct ContentView: View {
                     showPreview: showPreview,
                     renderState: renderState,
                     resolution: activeResolution,
-                    completedSamples: Int(progress * Double(activeSamples)),
+                    completedSamples: Int(renderSession.progress * Double(activeSamples)),
                     totalSamples: activeSamples,
-                    renderStartTime: renderStartTime,
+                    renderStartTime: renderSession.startTime,
                     integratorName: activeIntegratorName,
                     cameraName: "Main",
                     onCameraChanged: handleInteractiveCameraSync,
@@ -331,11 +324,11 @@ struct ContentView: View {
             StatusBar(
                 renderState: renderState,
                 integratorName: activeIntegratorName,
-                completedSamples: Int(progress * Double(activeSamples)),
+                completedSamples: Int(renderSession.progress * Double(activeSamples)),
                 totalSamples: activeSamples,
-                renderStartTime: renderStartTime,
+                renderStartTime: renderSession.startTime,
                 resolution: activeResolution,
-                warnings: renderWarnings,
+                warnings: renderSession.warnings,
                 memoryBytes: appResidentMemoryBytes
             )
         }
@@ -381,10 +374,10 @@ struct ContentView: View {
                 activeResolution: activeResolution,
                 activeSamples: activeSamples,
                 activeMaxDepth: activeMaxDepth,
-                progress: progress,
+                progress: renderSession.progress,
                 currentStep: currentStep,
-                isRendering: isRendering,
-                renderStartTime: renderStartTime,
+                isRendering: renderSession.isRendering,
+                renderStartTime: renderSession.startTime,
                 latestImportReport: latestImportReport,
                 latestImportSummary: latestImportSummary,
                 estimatedRendererMemoryBytes: estimatedRendererMemoryBytes,

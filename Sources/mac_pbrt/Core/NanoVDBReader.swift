@@ -40,10 +40,23 @@ struct NanoVDBReader {
 
     // Node sizes (NanoVDB v32, float type)
     private static let leafNodeSize = 2144       // bbox(16) + valueMask(64) + values(2048) + stats(16)
+    private static let lowerNodeSize = 33856     // bbox(24) + flags(8) + masks(1024) + stats(16) + table(4096×8)
 
     // Leaf node internal layout
     private static let leafMaskOffset = 16       // 64 bytes (512 bits)
     private static let leafValuesOffset = 80     // 512 × float (2048 bytes)
+
+    // Lower internal node layout for FloatGrid::TreeType::Node1 (LOG2DIM=4).
+    // Active value tiles at this level represent constant 8×8×8 leaf blocks.
+    private static let lowerNodeValueMaskOffset = 32
+    private static let lowerNodeChildMaskOffset = 544
+    private static let lowerNodeTableOffset = 1088
+    private static let lowerNodeTileCount = 4096
+    private static let lowerNodeChildTotalBits: Int32 = 3
+    private static let lowerNodeLog2Dim = 4
+    private static let lowerNodeOriginMask: Int32 = ~((1 << 7) - 1)
+    private static let defaultMaxDenseVoxels = 64 * 1024 * 1024
+    private static let maxDenseDimension = 2048
 
     // MARK: - Public API
 
@@ -213,31 +226,57 @@ struct NanoVDBReader {
 
         // TreeData nodeOffset[4]: [leaf, lower, upper, root] from tree start
         let leafOffset: UInt64 = gridData.read(at: treeBase + 0)
+        let lowerOffset: UInt64 = gridData.read(at: treeBase + 8)
+        let rootOffset: UInt64 = gridData.read(at: treeBase + 24)
 
         // nodeCount[3]: [leaf, lower, upper]
         let leafCount: UInt32 = gridData.read(at: treeBase + 32)
+        let lowerCount: UInt32 = gridData.read(at: treeBase + 36)
+        let activeLeafTileCount: UInt32 = gridData.read(at: treeBase + 44)
+        let activeLowerTileCount: UInt32 = gridData.read(at: treeBase + 48)
+        let activeUpperTileCount: UInt32 = gridData.read(at: treeBase + 52)
 
         let voxelCount: UInt64 = gridData.read(at: treeBase + 56)
 
         let treeStart = treeBase
         let leafStart = treeStart + Int(leafOffset)
+        let lowerStart = treeStart + Int(lowerOffset)
 
-        diagnostics.log(.debug, "NanoVDB: voxels=\(voxelCount), leaves=\(leafCount)")
+        diagnostics.log(.debug, "NanoVDB: voxels=\(voxelCount), leaves=\(leafCount), lowerNodes=\(lowerCount), activeLeafTiles=\(activeLeafTileCount)")
+        if activeLowerTileCount > 0 || activeUpperTileCount > 0 {
+            diagnostics.log("Warning: NanoVDB active tiles above leaf level are not yet densified (lower=\(activeLowerTileCount), upper=\(activeUpperTileCount)); rendered volume may be under-dense versus PBRT v4.")
+        }
 
-        // Find bounding box from leaf origins
-        // (Internal node active tiles are skipped — for fog volumes, all density data is in leaves.
-        //  Correctly positioning internal tiles requires root-down tree traversal which we skip.)
+        // Prefer the root active bbox because PBRT/NanoVDB defines it over both
+        // explicit leaf voxels and active internal tiles. NanoVDB integer bbox
+        // maxima are inclusive, so convert to an exclusive dense-grid extent.
         var bboxMin = SIMD3<Int32>(repeating: Int32.max)
         var bboxMax = SIMD3<Int32>(repeating: Int32.min)
+        let rootStart = treeStart + Int(rootOffset)
+        if rootOffset > 0 && rootStart + 24 <= gridData.count {
+            bboxMin = SIMD3(
+                gridData.read(at: rootStart + 0),
+                gridData.read(at: rootStart + 4),
+                gridData.read(at: rootStart + 8)
+            )
+            let rootMax = SIMD3<Int32>(
+                gridData.read(at: rootStart + 12),
+                gridData.read(at: rootStart + 16),
+                gridData.read(at: rootStart + 20)
+            )
+            bboxMax = rootMax &+ SIMD3<Int32>(repeating: 1)
+        }
 
-        for i in 0..<Int(leafCount) {
-            let leafOff = leafStart + i * leafNodeSize
-            guard leafOff + leafNodeSize <= gridData.count else { break }
-            let ox: Int32 = gridData.read(at: leafOff + 0)
-            let oy: Int32 = gridData.read(at: leafOff + 4)
-            let oz: Int32 = gridData.read(at: leafOff + 8)
-            bboxMin = min(bboxMin, SIMD3(ox, oy, oz))
-            bboxMax = max(bboxMax, SIMD3(ox + 8, oy + 8, oz + 8))
+        if bboxMin.x >= bboxMax.x {
+            for i in 0..<Int(leafCount) {
+                let leafOff = leafStart + i * leafNodeSize
+                guard leafOff + leafNodeSize <= gridData.count else { break }
+                let ox: Int32 = gridData.read(at: leafOff + 0)
+                let oy: Int32 = gridData.read(at: leafOff + 4)
+                let oz: Int32 = gridData.read(at: leafOff + 8)
+                bboxMin = min(bboxMin, SIMD3(ox, oy, oz))
+                bboxMax = max(bboxMax, SIMD3(ox + 8, oy + 8, oz + 8))
+            }
         }
 
         guard bboxMin.x < bboxMax.x else {
@@ -248,15 +287,22 @@ struct NanoVDBReader {
         var nx = Int(bboxMax.x - bboxMin.x)
         var ny = Int(bboxMax.y - bboxMin.y)
         var nz = Int(bboxMax.z - bboxMin.z)
+        let sourceNx = nx
+        let sourceNy = ny
+        let sourceNz = nz
         diagnostics.log(.debug, "NanoVDB: Active bbox [\(bboxMin.x),\(bboxMin.y),\(bboxMin.z)] -> [\(bboxMax.x),\(bboxMax.y),\(bboxMax.z)] = \(nx)x\(ny)x\(nz)")
 
         // Resolution cap
         var downsample = 1
-        while nx / downsample > 512 || ny / downsample > 512 || nz / downsample > 512 {
+        let maxDenseVoxels = configuredMaxDenseVoxels()
+        while nx / downsample > maxDenseDimension ||
+              ny / downsample > maxDenseDimension ||
+              nz / downsample > maxDenseDimension ||
+              denseVoxelCount(nx: nx, ny: ny, nz: nz, downsample: downsample) > maxDenseVoxels {
             downsample *= 2
         }
         if downsample > 1 {
-            diagnostics.log(.debug, "NanoVDB: Downsampling by \(downsample)x (original \(nx)x\(ny)x\(nz))")
+            diagnostics.log(.debug, "NanoVDB: Downsampling by \(downsample)x (original \(nx)x\(ny)x\(nz), maxDenseVoxels=\(maxDenseVoxels))")
             nx = (nx + downsample - 1) / downsample
             ny = (ny + downsample - 1) / downsample
             nz = (nz + downsample - 1) / downsample
@@ -268,6 +314,7 @@ struct NanoVDBReader {
 
         var grid = [Float](repeating: 0, count: totalVoxels)
         var maxVal: Float = 0
+        var activeLeafTileVoxelCount = 0
 
         // Fill from leaf nodes
         for i in 0..<Int(leafCount) {
@@ -288,12 +335,16 @@ struct NanoVDBReader {
                 let value: Float = gridData.read(at: valuesOff + voxel * 4)
                 if value <= 0 { continue }
 
-                let lx = Int32(voxel & 7)
+                let lx = Int32((voxel >> 6) & 7)
                 let ly = Int32((voxel >> 3) & 7)
-                let lz = Int32((voxel >> 6) & 7)
-                let gx = Int(ox + lx - bboxMin.x) / downsample
-                let gy = Int(oy + ly - bboxMin.y) / downsample
-                let gz = Int(oz + lz - bboxMin.z) / downsample
+                let lz = Int32(voxel & 7)
+                let sx = Int(ox + lx - bboxMin.x)
+                let sy = Int(oy + ly - bboxMin.y)
+                let sz = Int(oz + lz - bboxMin.z)
+                guard sx >= 0 && sx < sourceNx && sy >= 0 && sy < sourceNy && sz >= 0 && sz < sourceNz else { continue }
+                let gx = sx / downsample
+                let gy = sy / downsample
+                let gz = sz / downsample
 
                 guard gx >= 0 && gx < nx && gy >= 0 && gy < ny && gz >= 0 && gz < nz else { continue }
 
@@ -305,6 +356,73 @@ struct NanoVDBReader {
                 }
                 maxVal = max(maxVal, value)
             }
+        }
+
+        // Fill active constant tiles from lower internal nodes. PBRT samples
+        // these through NanoVDB's sparse accessor; without this pass RayLoom
+        // drops Disney's broad low-density cloud regions.
+        for i in 0..<Int(lowerCount) {
+            let lowerOff = lowerStart + i * lowerNodeSize
+            guard lowerOff + lowerNodeSize <= gridData.count else { break }
+
+            let minX: Int32 = gridData.read(at: lowerOff + 0)
+            let minY: Int32 = gridData.read(at: lowerOff + 4)
+            let minZ: Int32 = gridData.read(at: lowerOff + 8)
+            let origin = SIMD3<Int32>(
+                minX & lowerNodeOriginMask,
+                minY & lowerNodeOriginMask,
+                minZ & lowerNodeOriginMask
+            )
+
+            let valueMaskOff = lowerOff + lowerNodeValueMaskOffset
+            let childMaskOff = lowerOff + lowerNodeChildMaskOffset
+            let tableOff = lowerOff + lowerNodeTableOffset
+
+            for tile in 0..<lowerNodeTileCount {
+                guard maskBitIsOn(gridData, offset: valueMaskOff, bit: tile),
+                      !maskBitIsOn(gridData, offset: childMaskOff, bit: tile) else { continue }
+
+                let value: Float = gridData.read(at: tableOff + tile * 8)
+                if value <= 0 { continue }
+
+                let localX = Int32(tile >> (2 * lowerNodeLog2Dim))
+                let localY = Int32((tile >> lowerNodeLog2Dim) & ((1 << lowerNodeLog2Dim) - 1))
+                let localZ = Int32(tile & ((1 << lowerNodeLog2Dim) - 1))
+                let tileOrigin = origin &+ SIMD3(
+                    localX << lowerNodeChildTotalBits,
+                    localY << lowerNodeChildTotalBits,
+                    localZ << lowerNodeChildTotalBits
+                )
+
+                for z in 0..<8 {
+                    for y in 0..<8 {
+                        for x in 0..<8 {
+                            let sx = Int(tileOrigin.x + Int32(x) - bboxMin.x)
+                            let sy = Int(tileOrigin.y + Int32(y) - bboxMin.y)
+                            let sz = Int(tileOrigin.z + Int32(z) - bboxMin.z)
+                            guard sx >= 0 && sx < sourceNx && sy >= 0 && sy < sourceNy && sz >= 0 && sz < sourceNz else { continue }
+                            let gx = sx / downsample
+                            let gy = sy / downsample
+                            let gz = sz / downsample
+
+                            guard gx >= 0 && gx < nx && gy >= 0 && gy < ny && gz >= 0 && gz < nz else { continue }
+
+                            let idx = gx + nx * (gy + ny * gz)
+                            if downsample > 1 {
+                                grid[idx] = max(grid[idx], value)
+                            } else {
+                                grid[idx] = value
+                            }
+                            maxVal = max(maxVal, value)
+                            activeLeafTileVoxelCount += 1
+                        }
+                    }
+                }
+            }
+        }
+
+        if activeLeafTileVoxelCount > 0 {
+            diagnostics.log(.debug, "NanoVDB: densified \(activeLeafTileVoxelCount) voxels from active leaf tiles")
         }
 
         // Build indexToWorld: [0,1]³ → voxel index → world
@@ -344,6 +462,28 @@ struct NanoVDBReader {
             return nil
         }
         return Data(dest[0..<Int(destLen)])
+    }
+
+    private static func maskBitIsOn(_ data: Data, offset: Int, bit: Int) -> Bool {
+        let byteIdx = offset + bit / 8
+        guard byteIdx < data.count else { return false }
+        return ((data[byteIdx] >> UInt8(bit % 8)) & 1) == 1
+    }
+
+    private static func denseVoxelCount(nx: Int, ny: Int, nz: Int, downsample: Int) -> Int {
+        let dx = (nx + downsample - 1) / downsample
+        let dy = (ny + downsample - 1) / downsample
+        let dz = (nz + downsample - 1) / downsample
+        return dx * dy * dz
+    }
+
+    private static func configuredMaxDenseVoxels() -> Int {
+        guard let raw = ProcessInfo.processInfo.environment["RAYLOOM_NANOVDB_MAX_DENSE_VOXELS"],
+              let parsed = Int(raw),
+              parsed > 0 else {
+            return defaultMaxDenseVoxels
+        }
+        return parsed
     }
 }
 

@@ -13,6 +13,8 @@ struct ResolvedIntegratorConfiguration: Equatable {
 struct RenderSetupWarning: Equatable {
     enum Kind: String, Equatable {
         case cameraApproximation
+        case filmOutputFallback
+        case samplerApproximation
     }
 
     let kind: Kind
@@ -22,23 +24,85 @@ struct RenderSetupWarning: Equatable {
         switch kind {
         case .cameraApproximation:
             return "[Camera Warning] \(message)"
+        case .filmOutputFallback:
+            return "[Film Warning] \(message)"
+        case .samplerApproximation:
+            return "[Sampler Warning] \(message)"
         }
     }
 }
 
 struct RenderCompletionReport: Equatable {
+    struct Warning: Equatable {
+        enum Kind: String, Equatable {
+            case camera
+            case film
+            case sampler
+            case texture
+
+            static let displayOrder: [Kind] = [.camera, .film, .sampler, .texture]
+
+            var singularTitle: String {
+                switch self {
+                case .camera:
+                    return "Camera"
+                case .film:
+                    return "Film"
+                case .sampler:
+                    return "Sampler"
+                case .texture:
+                    return "Texture"
+                }
+            }
+
+            var summaryName: String {
+                singularTitle.lowercased()
+            }
+        }
+
+        let kind: Kind
+        let message: String
+    }
+
     let failureMessage: String?
-    let warningMessages: [String]
+    let warnings: [Warning]
+
+    var warningMessages: [String] {
+        warnings.map(\.message)
+    }
 
     var hasFailure: Bool {
         failureMessage != nil
     }
 
     var finishedStatusMessage: String {
-        warningMessages.isEmpty
+        warnings.isEmpty
             ? "Finished"
-            : "Finished with \(warningMessages.count) warning\(warningMessages.count == 1 ? "" : "s")"
+            : "Finished with \(warningSummary)"
     }
+
+    var warningSummary: String {
+        let groupedCounts = Warning.Kind.displayOrder.compactMap { kind -> String? in
+            let count = warnings.filter { $0.kind == kind }.count
+            guard count > 0 else { return nil }
+            return "\(count) \(kind.summaryName) warning\(count == 1 ? "" : "s")"
+        }
+        if groupedCounts.isEmpty {
+            return "0 warnings"
+        }
+        return groupedCounts.joined(separator: ", ")
+    }
+}
+
+struct ResolvedRenderSetup {
+    let fullCameraResolution: (x: Int, y: Int)
+    let resolution: (x: Int, y: Int)
+    let samplesPerPixel: Int
+    let film: Film
+    let sampler: Sampler
+    let integratorConfiguration: ResolvedIntegratorConfiguration
+    let effectiveMaxDepth: Int
+    let setupWarnings: [RenderSetupWarning]
 }
 
 enum RenderConfigurationResolver {
@@ -84,6 +148,45 @@ enum RenderConfigurationResolver {
         return max(overrideDepth, 1)
     }
 
+    static func resolveSetup(scene: PBRTScene,
+                             camera: Camera,
+                             resolution: (x: Int, y: Int),
+                             samplesPerPixel: Int,
+                             samplerOverrideName: String? = nil,
+                             preserveSceneStratifiedShape: Bool,
+                             integratorOverrideName: String? = nil,
+                             maxDepthOverride: Int? = nil,
+                             cameraResolutionFallback: (x: Int, y: Int) = (1280, 720)) -> ResolvedRenderSetup {
+        let fullResolution = cameraFullResolution(camera, fallback: cameraResolutionFallback)
+        let film = makeFilm(scene: scene,
+                            camera: camera,
+                            resolution: resolution,
+                            cameraResolutionFallback: cameraResolutionFallback)
+        let sampler = makeSampler(sceneSampler: scene.sampler,
+                                  samplesPerPixel: samplesPerPixel,
+                                  fullResolution: fullResolution,
+                                  samplerOverrideName: samplerOverrideName,
+                                  preserveSceneStratifiedShape: preserveSceneStratifiedShape,
+                                  defaultSeed: scene.renderOptions.seed)
+        let integratorConfiguration = resolveIntegratorName(sceneName: scene.integratorName,
+                                                            overrideName: integratorOverrideName)
+        let effectiveMaxDepth = resolveMaxDepth(sceneMaxDepth: scene.maxDepth,
+                                                overrideDepth: maxDepthOverride)
+        let warnings = setupWarnings(camera: camera,
+                                     filmSettings: scene.filmSettings,
+                                     sampler: sampler,
+                                     integratorName: integratorConfiguration.effectiveName)
+
+        return ResolvedRenderSetup(fullCameraResolution: fullResolution,
+                                   resolution: resolution,
+                                   samplesPerPixel: max(1, samplesPerPixel),
+                                   film: film,
+                                   sampler: sampler,
+                                   integratorConfiguration: integratorConfiguration,
+                                   effectiveMaxDepth: effectiveMaxDepth,
+                                   setupWarnings: warnings)
+    }
+
     static func makeFilm(scene: PBRTScene,
                          camera: Camera,
                          resolution: (x: Int, y: Int),
@@ -107,13 +210,51 @@ enum RenderConfigurationResolver {
     }
 
     static func setupWarnings(camera: Camera,
+                              filmSettings: FilmSettings? = nil,
+                              sampler: Sampler? = nil,
                               integratorName: String) -> [RenderSetupWarning] {
-        guard let realisticCamera = camera as? RealisticCamera,
-              usesGPUCameraApproximation(integratorName: integratorName) else {
-            return []
+        var warnings: [RenderSetupWarning] = []
+        if let filmWarning = filmSettings?.rgbOutputFallbackWarning {
+            warnings.append(RenderSetupWarning(kind: .filmOutputFallback,
+                                               message: filmWarning))
         }
-        return [RenderSetupWarning(kind: .cameraApproximation,
-                                   message: realisticCamera.gpuApproximationWarning)]
+        if let realisticCamera = camera as? RealisticCamera,
+           usesGPUCameraApproximation(integratorName: integratorName) {
+            warnings.append(RenderSetupWarning(kind: .cameraApproximation,
+                                               message: realisticCamera.gpuApproximationWarning))
+        }
+        if let sampler,
+           usesGPUCameraApproximation(integratorName: integratorName),
+           samplerNeedsGPUApproximationWarning(sampler) {
+            warnings.append(RenderSetupWarning(kind: .samplerApproximation,
+                                               message: gpuSamplerApproximationWarning(for: sampler)))
+        }
+        return warnings
+    }
+
+    static func samplerNeedsGPUApproximationWarning(_ sampler: Sampler) -> Bool {
+        !(sampler is IndependentSampler)
+    }
+
+    static func gpuSamplerApproximationWarning(for sampler: Sampler) -> String {
+        let samplerName: String
+        switch sampler {
+        case is HaltonSampler:
+            samplerName = "Halton"
+        case is SobolSampler:
+            samplerName = "Sobol"
+        case is PaddedSobolSampler:
+            samplerName = "Padded Sobol"
+        case is ZSobolSampler:
+            samplerName = "Z-Sobol"
+        case is StratifiedSampler:
+            samplerName = "Stratified"
+        case is PMJ02BNSampler:
+            samplerName = "PMJ02BN"
+        default:
+            samplerName = "Scene"
+        }
+        return "\(samplerName) sampler is approximated by the current GPU wavefront path; use the independent sampler for exact GPU sampler selection until PBRT-style sampler parity is implemented."
     }
 
     static func textureUploadWarningMessages(from integrator: Integrator) -> [String] {
@@ -124,6 +265,16 @@ enum RenderConfigurationResolver {
             return sppm.textureUploadIssues.map(\.localizedDescription)
         }
         return []
+    }
+
+    static func textureUploadWarnings(from integrator: Integrator) -> [RenderCompletionReport.Warning] {
+        textureUploadWarnings(from: textureUploadWarningMessages(from: integrator))
+    }
+
+    static func textureUploadWarnings(from messages: [String]) -> [RenderCompletionReport.Warning] {
+        messages.map {
+            RenderCompletionReport.Warning(kind: .texture, message: $0)
+        }
     }
 
     static func completionReport(for integrator: Integrator,
@@ -137,8 +288,12 @@ enum RenderConfigurationResolver {
             failureMessage = nil
         }
 
+        let warnings = setupWarnings.map {
+            RenderCompletionReport.Warning(kind: $0.completionWarningKind, message: $0.message)
+        } + textureUploadWarnings(from: integrator)
+
         return RenderCompletionReport(failureMessage: failureMessage,
-                                      warningMessages: setupWarnings.map(\.message) + textureUploadWarningMessages(from: integrator))
+                                      warnings: warnings)
     }
 
     static func integratorDisplayName(for integratorName: String) -> String? {
@@ -248,6 +403,19 @@ enum RenderConfigurationResolver {
                                fullResolution: fullResolution,
                                preserveStratifiedShape: preserveSceneStratifiedShape,
                                defaultSeed: defaultSeed)
+        }
+    }
+}
+
+private extension RenderSetupWarning {
+    var completionWarningKind: RenderCompletionReport.Warning.Kind {
+        switch kind {
+        case .cameraApproximation:
+            return .camera
+        case .filmOutputFallback:
+            return .film
+        case .samplerApproximation:
+            return .sampler
         }
     }
 }

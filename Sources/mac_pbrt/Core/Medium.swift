@@ -38,6 +38,7 @@ public struct GridMedium: Medium {
     public let maxDensity: Float
     public let mediumToWorld: simd_float4x4
     public let worldToMedium: simd_float4x4
+    public let textureCoordOffset: simd_float3
     public let scale: Float
     public let majorantGrid: [Float]
     public let majorantRes: (Int, Int, Int)
@@ -49,7 +50,8 @@ public struct GridMedium: Medium {
                 g: Float,
                 densityGrid: [Float], nx: Int, ny: Int, nz: Int,
                 mediumToWorld: simd_float4x4, worldToMedium: simd_float4x4, scale: Float,
-                homogeneousMajorantDensity: Float? = nil) {
+                homogeneousMajorantDensity: Float? = nil,
+                textureCoordOffset: simd_float3 = .zero) {
         self.sigma_a = sigma_a
         self.sigma_s = sigma_s
         self.le = le
@@ -66,6 +68,7 @@ public struct GridMedium: Medium {
         self.scale = scale
         self.mediumToWorld = mediumToWorld
         self.worldToMedium = worldToMedium
+        self.textureCoordOffset = textureCoordOffset
 
         // Build per-block majorant grid (8³ voxel blocks)
         let blockSize = 8

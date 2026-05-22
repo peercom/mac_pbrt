@@ -7,8 +7,10 @@ struct StatusBar: View {
     let totalSamples: Int
     let renderStartTime: Date?
     let resolution: (x: Int, y: Int)
-    let warnings: [String]
+    let warnings: [RenderCompletionReport.Warning]
     let memoryBytes: UInt64
+
+    @State private var isShowingWarnings = false
 
     var body: some View {
         HStack(spacing: 0) {
@@ -79,11 +81,19 @@ struct StatusBar: View {
     }
 
     private func warningItem(count: Int) -> some View {
-        Label("\(count)", systemImage: "exclamationmark.triangle.fill")
-            .labelStyle(.titleAndIcon)
-            .font(.system(size: 11, weight: .semibold, design: .monospaced))
-            .foregroundStyle(RayLoomColors.accentOrange)
-            .help(warnings.joined(separator: "\n"))
+        Button {
+            isShowingWarnings.toggle()
+        } label: {
+            Label("\(count)", systemImage: "exclamationmark.triangle.fill")
+                .labelStyle(.titleAndIcon)
+                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(RayLoomColors.accentOrange)
+        .popover(isPresented: $isShowingWarnings, arrowEdge: .bottom) {
+            RenderWarningsPopover(warnings: warnings)
+        }
+            .help(warnings.map(\.message).joined(separator: "\n"))
             .accessibilityLabel("\(count) render warning\(count == 1 ? "" : "s")")
     }
 
@@ -109,4 +119,60 @@ struct StatusBar: View {
         }
         return String(format: "%.0f MB", mb)
     }
+}
+
+private struct RenderWarningsPopover: View {
+    let warnings: [RenderCompletionReport.Warning]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(RayLoomColors.accentOrange)
+                Text("Render Warnings")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(RayLoomColors.textPrimary)
+            }
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(groupedWarnings, id: \.kind) { group in
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(group.title)
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(RayLoomColors.textSecondary)
+                            ForEach(Array(group.warnings.enumerated()), id: \.offset) { _, warning in
+                                Text(warning.message)
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(RayLoomColors.textPrimary)
+                                    .textSelection(.enabled)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxHeight: 180)
+        }
+        .padding(14)
+        .frame(width: 360, alignment: .leading)
+        .background(RayLoomColors.mainBackground)
+    }
+
+    private var groupedWarnings: [WarningGroup] {
+        RenderCompletionReport.Warning.Kind.displayOrder.compactMap { kind in
+            let matching = warnings.filter { $0.kind == kind }
+            guard !matching.isEmpty else { return nil }
+            return WarningGroup(kind: kind,
+                                title: kind.singularTitle,
+                                warnings: matching)
+        }
+    }
+}
+
+private struct WarningGroup {
+    let kind: RenderCompletionReport.Warning.Kind
+    let title: String
+    let warnings: [RenderCompletionReport.Warning]
 }

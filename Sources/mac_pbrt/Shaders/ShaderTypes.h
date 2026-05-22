@@ -197,6 +197,8 @@ typedef struct {
   float temperatureScale;
   float temperatureOffset;
   float pad5;
+  simd_float3 textureCoordOffset;
+  float pad6;
 } GPU_Medium;
 
 typedef struct {

@@ -702,7 +702,11 @@ public class SceneBuilder {
                                     nx: result.nx, ny: result.ny, nz: result.nz,
                                     mediumToWorld: mediumToWorld.m.toSIMD4x4(),
                                     worldToMedium: worldToMedium.m.toSIMD4x4(),
-                                    scale: scale)
+                                    scale: scale,
+                                    textureCoordOffset: simd_float3(
+                                        0.5 / Float(result.nx),
+                                        0.5 / Float(result.ny),
+                                        0.5 / Float(result.nz)))
             namedMedia[name] = medium
             diagnostics.log(.debug, "Registered NanoVDB Medium: '\(name)' grid='\(gridname)' \(result.nx)x\(result.ny)x\(result.nz), maxDensity=\(result.maxDensity)")
         } else {

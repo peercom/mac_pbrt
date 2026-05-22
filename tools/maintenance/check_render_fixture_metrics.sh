@@ -10,6 +10,7 @@ if [[ "$fixture_dir" = /* ]]; then
 else
   fixture_search_dir="$repo_root/$fixture_dir"
 fi
+warning_manifest="$fixture_search_dir/warning_fixtures.tsv"
 tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/rayloom-render-fixtures.XXXXXX")"
 trap 'rm -rf "$tmp_dir"' EXIT
 
@@ -167,6 +168,107 @@ if [[ ${#metric_files[@]} -eq 0 ]]; then
   exit 1
 fi
 
+required_metric_keys=(
+  samples
+  width
+  height
+  nonBlackMin
+  nonBlackMax
+  luminanceMin
+  luminanceMax
+  maxRedMin
+  maxGreenMin
+  maxBlueMin
+)
+
+is_warning_fixture() {
+  local scene_name="$1"
+  local warning_scene warning_name
+  [[ -f "$warning_manifest" ]] || return 1
+  while IFS=$'\t' read -r warning_scene _; do
+    [[ -z "$warning_scene" || "$warning_scene" == \#* ]] && continue
+    warning_name="${warning_scene%.pbrt}"
+    [[ "$scene_name" == "$warning_name" ]] && return 0
+  done < "$warning_manifest"
+  return 1
+}
+
+metric_value() {
+  local key="$1"
+  local metrics_path="$2"
+  awk -F= -v key="$key" '
+    $0 !~ /^[[:space:]]*#/ {
+      metric_key = $1
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", metric_key)
+      if (metric_key != key) {
+        next
+      }
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", $2)
+      print $2
+      exit
+    }
+  ' "$metrics_path"
+}
+
+validate_metric_file() {
+  local metrics_path="$1"
+  local scene_path="$2"
+  local fixture_name
+  fixture_name="$(basename "$metrics_path" .metrics)"
+
+  if [[ ! -f "$scene_path" ]]; then
+    printf 'Missing render fixture scene for metrics %s: %s\n' "$metrics_path" "$scene_path" >&2
+    exit 1
+  fi
+
+  for key in "${required_metric_keys[@]}"; do
+    local value
+    value="$(metric_value "$key" "$metrics_path")"
+    if [[ -z "$value" ]]; then
+      printf 'Missing required render fixture metric %s in %s\n' "$key" "$metrics_path" >&2
+      exit 1
+    fi
+    if [[ ! "$value" =~ ^[0-9]+$ ]]; then
+      printf 'Render fixture metric %s in %s must be a non-negative integer, got %s\n' "$key" "$metrics_path" "$value" >&2
+      exit 1
+    fi
+  done
+
+  local samples width height non_black_min non_black_max luminance_min luminance_max
+  samples="$(metric_value samples "$metrics_path")"
+  width="$(metric_value width "$metrics_path")"
+  height="$(metric_value height "$metrics_path")"
+  non_black_min="$(metric_value nonBlackMin "$metrics_path")"
+  non_black_max="$(metric_value nonBlackMax "$metrics_path")"
+  luminance_min="$(metric_value luminanceMin "$metrics_path")"
+  luminance_max="$(metric_value luminanceMax "$metrics_path")"
+
+  if (( samples < 1 || width < 1 || height < 1 )); then
+    printf 'Render fixture %s must use positive samples and dimensions.\n' "$fixture_name" >&2
+    exit 1
+  fi
+  if (( non_black_min > non_black_max || luminance_min > luminance_max )); then
+    printf 'Render fixture %s has inverted metric bounds.\n' "$fixture_name" >&2
+    exit 1
+  fi
+}
+
+for scene_path in "$fixture_search_dir"/*.pbrt; do
+  scene_name="$(basename "$scene_path" .pbrt)"
+  if is_warning_fixture "$scene_name"; then
+    continue
+  fi
+  if [[ ! -f "$fixture_search_dir/$scene_name.metrics" ]]; then
+    printf 'Render fixture scene has no matching metrics file: %s\n' "$scene_path" >&2
+    exit 1
+  fi
+done
+
+for metrics_path in "${metric_files[@]}"; do
+  fixture_name="$(basename "$metrics_path" .metrics)"
+  validate_metric_file "$metrics_path" "$fixture_search_dir/$fixture_name.pbrt"
+done
+
 swift build --product mac_pbrt
 binary_path="$(swift build --show-bin-path)/mac_pbrt"
 if [[ ! -x "$binary_path" ]]; then
@@ -207,8 +309,7 @@ for metrics_path in "${metric_files[@]}"; do
     exit 1
   fi
 
-  samples="$(awk -F= '/^samples=/ { print $2; exit }' "$metrics_path")"
-  samples="${samples:-1}"
+  samples="$(metric_value samples "$metrics_path")"
 
   printf 'Rendering fixture: %s\n' "$scene_path"
   (

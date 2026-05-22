@@ -1,7 +1,6 @@
 import SwiftUI
 import UniformTypeIdentifiers
 import AppKit
-import ImageIO
 import simd
 
 extension ContentView {
@@ -15,16 +14,7 @@ extension ContentView {
             return
         }
 
-        let cancellationToken = RenderCancellationToken()
-        renderCancellation = cancellationToken
-        isRendering = true
-        showPreview = false
-        releasePreviewResourcesForRender()
-        renderedImage = nil
-        currentFilm = nil
-        renderWarnings = []
-        progress = 0
-        renderStartTime = Date()
+        let cancellationToken = beginRenderSession()
 
         let currentResolution = effectiveResolution
         let currentWidth = currentResolution.x
@@ -38,83 +28,50 @@ extension ContentView {
         let currentUseACES = useACESToneMap
         let customSceneURL = loadedSceneURL
         let cached = cachedParse
-        let taskEditedCamera: SendableCameraBox?
-        if cameraEdited, let cameraState {
-            taskEditedCamera = SendableCameraBox(camera: cameraState.reconstructCamera())
-        } else {
-            taskEditedCamera = nil
-        }
+        let editedCamera = cameraEdited ? cameraState.map { SendableCameraBox(camera: $0.reconstructCamera()) } : nil
 
         Task.detached(priority: .userInitiated) { @Sendable in
-            var scene: PBRTScene
-            var camera: Camera
-            var res = (x: currentWidth, y: currentHeight)
             let samplesPerPixel = currentSamples
+            let preparationRequest = RenderScenePreparationRequest(
+                requestedResolution: (x: currentWidth, y: currentHeight),
+                usesResolutionOverride: currentResolutionOverrideActive,
+                sceneURL: customSceneURL,
+                cachedParse: cached,
+                editedCamera: editedCamera
+            )
 
+            let preparedScene: PreparedRenderScene
             do {
-                if let cached, cached.resolution.x == currentWidth && cached.resolution.y == currentHeight {
-                    scene = cached.scene
-                    camera = taskEditedCamera?.camera ?? cached.camera
-                    res = cached.resolution
-                    let importReport = cached.importReport
-                    let importSummary = cached.importSummary
-                    await MainActor.run {
-                        self.latestImportReport = importReport
-                        self.latestImportSummary = importSummary
-                        self.currentStep = "Building acceleration structures..."
-                    }
-                } else if let targetURL = customSceneURL {
-                    await MainActor.run { self.currentStep = "Parsing scene..." }
-                    let parseURL: URL
-                    if targetURL.pathExtension.lowercased() == "blend" {
-                        parseURL = try await BlenderImporter.shared.importScene(from: targetURL) { message in
-                            Task { @MainActor in
-                                self.currentStep = message
-                            }
-                        }
-                    } else {
-                        parseURL = targetURL
-                    }
-                    let parsed = try parseScene(url: parseURL, resolution: currentResolutionOverrideActive ? res : nil)
-                    scene = parsed.scene
-                    camera = parsed.camera
-                    res = parsed.resolution
-                    let importReport = parsed.importReport
-                    let importSummary = parsed.importSummary
-                    await MainActor.run {
-                        self.latestImportReport = importReport
-                        self.latestImportSummary = importSummary
-                    }
-                } else {
-                    await MainActor.run { self.currentStep = "Parsing scene..." }
-                    let fallback = buildFallbackScene(resolution: res)
-                    scene = fallback.scene
-                    camera = fallback.camera
-                    res = fallback.resolution
-                    await MainActor.run {
-                        self.latestImportReport = nil
-                        self.latestImportSummary = nil
-                    }
+                preparedScene = try await RenderScenePreparation.prepare(
+                    request: preparationRequest,
+                    status: { message in self.currentStep = message }
+                )
+                await MainActor.run {
+                    self.latestImportReport = preparedScene.importReport
+                    self.latestImportSummary = preparedScene.importSummary
                 }
             } catch {
                 await MainActor.run {
-                    self.finishRender(status: "Scene parse failed: \(error.localizedDescription)")
+                    self.finishRender(failure: .parseFailure(error))
                 }
                 return
             }
 
             if cancellationToken.isCancelled() {
                 await MainActor.run {
-                    self.finishRender(status: "Cancelled")
+                    self.finishRender(failure: .cancelled)
                 }
                 return
             }
 
+            let scene = preparedScene.scene
+            let camera = preparedScene.camera
+            let res = preparedScene.resolution
             let stats = buildSceneStats(scene: scene, sceneName: customSceneURL?.lastPathComponent ?? "Demo Scene")
             if stats.meshCount == 0 && stats.triangleCount == 0 {
                 await MainActor.run {
                     self.sceneStats = stats
-                    self.finishRender(status: "Render aborted: parsed scene contains no geometry.")
+                    self.finishRender(failure: .noGeometry)
                 }
                 return
             }
@@ -123,10 +80,6 @@ extension ContentView {
             let activeIntegratorName = scene.integratorName.isEmpty ? "Path" : scene.integratorName
             let diagnosticsLogger = DiagnosticsLogger()
             diagnosticsLogger.log("[Render] scene=\(customSceneURL?.path ?? "built-in") meshes=\(stats.meshCount) triangles=\(stats.triangleCount) lights=\(stats.lightCount) resolution=\(resolvedRes.x)x\(resolvedRes.y) samples=\(samplesPerPixel)")
-            if let filmWarning = scene.filmSettings.rgbOutputFallbackWarning {
-                diagnosticsLogger.log("[Film Warning] \(filmWarning)")
-            }
-
             await MainActor.run {
                 self.sceneStats = stats
                 self.activeSceneName = stats.sceneName
@@ -139,134 +92,87 @@ extension ContentView {
                 self.currentStep = "Building acceleration structures..."
             }
 
-            let film = RenderConfigurationResolver.makeFilm(scene: scene,
-                                                            camera: camera,
-                                                            resolution: resolvedRes)
             let samplerOverride = UserDefaults.standard.string(forKey: "samplerOverride") ?? "scene"
-            let fullCameraRes = RenderConfigurationResolver.cameraFullResolution(camera)
-            let sampler = RenderConfigurationResolver.makeSampler(sceneSampler: scene.sampler,
-                                                                  samplesPerPixel: samplesPerPixel,
-                                                                  fullResolution: fullCameraRes,
-                                                                  samplerOverrideName: samplerOverride,
-                                                                  preserveSceneStratifiedShape: false,
-                                                                  defaultSeed: scene.renderOptions.seed)
+            let integratorOverride = UserDefaults.standard.string(forKey: "integratorOverride") ?? "scene"
+            let preparedIntegrator: PreparedRenderIntegrator
+            do {
+                preparedIntegrator = try RenderIntegratorSetup.prepare(
+                    request: RenderIntegratorSetupRequest(
+                        scene: scene,
+                        camera: camera,
+                        resolution: resolvedRes,
+                        samplesPerPixel: samplesPerPixel,
+                        samplerOverrideName: samplerOverride,
+                        integratorOverrideName: integratorOverride,
+                        maxDepthOverride: shouldOverrideMaxDepth ? maxDepthSetting : nil,
+                        denoiserEnabled: currentDenoiserEnabled,
+                        diagnosticsLogger: diagnosticsLogger
+                    )
+                )
+            } catch {
+                await MainActor.run {
+                    self.finishRender(failure: .gpuSetupFailure(error, messageProvider: Self.gpuSetupMessage))
+                }
+                return
+            }
+
+            let resolvedSetup = preparedIntegrator.setup
+            let film = preparedIntegrator.film
+            let integrator = preparedIntegrator.integrator
+            let effectiveIntegratorName = preparedIntegrator.effectiveIntegratorName
 
             await MainActor.run { self.currentFilm = film }
 
-            let integratorOverride = UserDefaults.standard.string(forKey: "integratorOverride") ?? "scene"
-            let resolvedIntegrator = RenderConfigurationResolver.resolveIntegratorName(sceneName: scene.integratorName,
-                                                                                       overrideName: integratorOverride)
-            let effectiveIntegratorName = resolvedIntegrator.effectiveName
-            if resolvedIntegrator.wasMapped {
-                diagnosticsLogger.log("Mapping integrator '\(resolvedIntegrator.sceneName)' -> '\(resolvedIntegrator.mappedName)' (closest available estimator)")
-            }
-            let effectiveMaxDepth = RenderConfigurationResolver.resolveMaxDepth(sceneMaxDepth: scene.maxDepth,
-                                                                                overrideDepth: shouldOverrideMaxDepth ? maxDepthSetting : nil)
-            let setupWarnings = RenderConfigurationResolver.setupWarnings(camera: camera,
-                                                                          integratorName: effectiveIntegratorName)
-            for warning in setupWarnings {
-                diagnosticsLogger.log(warning.logMessage)
-            }
-
-            let integrator: Integrator
-            do {
-                integrator = try RenderConfigurationResolver.makeIntegrator(effectiveIntegratorName: effectiveIntegratorName,
-                                                                            scene: scene,
-                                                                            camera: camera,
-                                                                            sampler: sampler,
-                                                                            film: film,
-                                                                            maxDepth: effectiveMaxDepth,
-                                                                            diagnosticsOptions: diagnosticsLogger.options)
-            } catch {
-                let message = Self.gpuSetupMessage(for: error)
-                await MainActor.run {
-                    self.finishRender(status: message)
-                    self.isGPUCompatible = false
-                    self.gpuCompatibilityMessage = message
-                }
-                return
-            }
-
-            if let wavefront = integrator as? WavefrontIntegrator {
-                wavefront.denoiserEnabled = currentDenoiserEnabled
-            }
-
             await MainActor.run { self.currentStep = "Tracing rays..." }
 
-            var lastUpdateTime = Date()
             let resX = res.x
             let resY = res.y
 
-            integrator.render(scene: scene, progress: { p in
-                let now = Date()
-                var previewImage: CGImage?
-                if now.timeIntervalSince(lastUpdateTime) >= 0.5 || p >= 1.0 {
-                    previewImage = film.makeImage(exposure: currentExposure, useACES: currentUseACES)
-                    lastUpdateTime = now
+            let executionResult = RenderExecution.execute(
+                request: RenderExecutionRequest(
+                    scene: scene,
+                    integrator: integrator,
+                    film: film,
+                    exposure: currentExposure,
+                    useACES: currentUseACES,
+                    cancellationToken: cancellationToken,
+                    setupWarnings: resolvedSetup.setupWarnings
+                ),
+                progressHandler: { progress, previewImage in
+                    self.updateRenderProgress(progress,
+                                              previewImage: previewImage,
+                                              resolution: (x: resX, y: resY))
                 }
-                Task { @MainActor in
-                    self.progress = p
-                    self.appResidentMemoryBytes = currentResidentMemoryBytes()
-                    if let cgImage = previewImage {
-                        self.renderedImage = NSImage(cgImage: cgImage, size: NSSize(width: resX, height: resY))
-                    }
-                }
-            }, shouldCancel: {
-                cancellationToken.isCancelled()
-            })
-
-            let completionReport = RenderConfigurationResolver.completionReport(for: integrator,
-                                                                               setupWarnings: setupWarnings)
+            )
+            let completionReport = executionResult.completionReport
             if let failureMessage = completionReport.failureMessage {
                 await MainActor.run {
-                    self.finishRender(status: failureMessage)
+                    self.finishRender(failure: .renderFailure(failureMessage))
                 }
                 return
             }
 
-            if cancellationToken.isCancelled() {
+            if executionResult.wasCancelled {
                 await MainActor.run {
-                    self.finishRender(status: "Cancelled")
+                    self.finishRender(failure: .cancelled)
                 }
                 return
-            }
-
-            let summary = film.radianceSummary()
-            let diagnosticText = """
-            resolution=\(resX)x\(resY)
-            samples=\(samplesPerPixel)
-            integrator=\(effectiveIntegratorName)
-            exposure=\(currentExposure)
-            useACES=\(currentUseACES)
-            min=\(summary.min.x),\(summary.min.y),\(summary.min.z)
-            max=\(summary.max.x),\(summary.max.y),\(summary.max.z)
-            avg=\(summary.avg.x),\(summary.avg.y),\(summary.avg.z)
-            nonZeroPixels=\(summary.nonZeroPixels)
-            weightedPixels=\(summary.weightedPixels)
-            """
-            if let statsURL = diagnosticsLogger.debugArtifactURL(named: "mac_pbrt_gui_render_stats.txt") {
-                try? diagnosticText.write(to: statsURL,
-                                          atomically: true,
-                                          encoding: .utf8)
-                if let hdrCGImage = film.makeHDRImage(),
-                   let exrURL = diagnosticsLogger.debugArtifactURL(named: "mac_pbrt_gui_last.exr"),
-                   let debugDest = CGImageDestinationCreateWithURL(exrURL as CFURL,
-                                                                   "com.ilm.openexr-image" as CFString,
-                                                                   1,
-                                                                   nil) {
-                    CGImageDestinationAddImage(debugDest, hdrCGImage, nil)
-                    CGImageDestinationFinalize(debugDest)
-                }
             }
 
             let outPath = UserDefaults.standard.string(forKey: "cli_out")
                 ?? RenderOutputWriter.defaultOutputURL.path
-            try? RenderOutputWriter.writeRenderOutput(to: URL(fileURLWithPath: outPath),
-                                                      film: film,
-                                                      exposure: currentExposure,
-                                                      useACES: currentUseACES)
-
-            let finalImage = film.makeImage(exposure: currentExposure, useACES: currentUseACES)
+            let finalImage = RenderFinalization.finish(
+                request: RenderFinalizationRequest(
+                    film: film,
+                    resolution: (x: resX, y: resY),
+                    samplesPerPixel: samplesPerPixel,
+                    integratorName: effectiveIntegratorName,
+                    exposure: currentExposure,
+                    useACES: currentUseACES,
+                    outputURL: URL(fileURLWithPath: outPath),
+                    diagnosticsLogger: diagnosticsLogger
+                )
+            )
             await MainActor.run {
                 self.finishRender(image: finalImage,
                                   resolution: (x: resX, y: resY),
@@ -279,17 +185,52 @@ extension ContentView {
     }
 
     @MainActor
-    private func finishRender(status: String,
-                              warnings: [String] = [],
-                              progress finalProgress: Double? = nil) {
-        isRendering = false
-        renderCancellation = nil
-        currentStep = status
-        renderWarnings = warnings
-        if let finalProgress {
-            progress = finalProgress
+    func requestRenderCancellation() {
+        renderSession.requestCancellation()
+        if renderSession.isRendering {
+            currentStep = "Cancelling..."
         }
+    }
+
+    @MainActor
+    private func beginRenderSession() -> RenderCancellationToken {
+        let cancellationToken = renderSession.begin()
+        showPreview = false
+        releasePreviewResourcesForRender()
+        renderedImage = nil
+        currentFilm = nil
         appResidentMemoryBytes = currentResidentMemoryBytes()
+        return cancellationToken
+    }
+
+    @MainActor
+    private func updateRenderProgress(_ newProgress: Double,
+                                      previewImage: CGImage?,
+                                      resolution: (x: Int, y: Int)) {
+        renderSession.updateProgress(newProgress)
+        appResidentMemoryBytes = currentResidentMemoryBytes()
+        if let cgImage = previewImage {
+            renderedImage = NSImage(cgImage: cgImage,
+                                    size: NSSize(width: resolution.x, height: resolution.y))
+        }
+    }
+
+    @MainActor
+    private func finishRender(status: String,
+                              warnings: [RenderCompletionReport.Warning] = [],
+                              progress finalProgress: Double? = nil) {
+        renderSession.finish(warnings: warnings, progress: finalProgress)
+        currentStep = status
+        appResidentMemoryBytes = currentResidentMemoryBytes()
+    }
+
+    @MainActor
+    private func finishRender(failure: RenderTaskFailurePresentation) {
+        finishRender(status: failure.status)
+        if failure.marksGPUIncompatible {
+            isGPUCompatible = false
+            gpuCompatibilityMessage = failure.status
+        }
     }
 
     @MainActor
@@ -301,7 +242,7 @@ extension ContentView {
                                     size: NSSize(width: resolution.x, height: resolution.y))
         }
         finishRender(status: report.finishedStatusMessage,
-                     warnings: report.warningMessages,
+                     warnings: report.warnings,
                      progress: 1.0)
     }
 

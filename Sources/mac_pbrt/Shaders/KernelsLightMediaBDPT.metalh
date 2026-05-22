@@ -341,12 +341,13 @@ inline float light_pmf_for_render_options(device const float *lightPMF,
                                 emissiveTriangleCount, targetIndex);
 }
 
-inline float4 sample_medium_texture(int texIndex,
+inline float4 sample_medium_texture(GPU_Medium medium,
+                                    int texIndex,
                                     float3 uvw,
                                     array<texture3d<float>, 8> mediumTextures) {
     constexpr sampler linearSampler(coord::normalized, filter::linear, address::clamp_to_zero);
     if (texIndex < 0 || texIndex >= 8) return float4(0.0f);
-    return mediumTextures[texIndex].sample(linearSampler, uvw);
+    return mediumTextures[texIndex].sample(linearSampler, uvw + medium.textureCoordOffset);
 }
 
 inline float2 interpolate_medium_spectral_coefficients(device const float *spectralData,
@@ -424,10 +425,10 @@ inline float4 sample_medium_sigma_a_spectral(GPU_Medium medium,
                                              device const float *rgb2specData,
                                              array<texture3d<float>, 8> mediumTextures) {
     if (medium.type == 2) {
-        float3 sigmaA = max(sample_medium_texture(medium.densityTexIndex, uvw, mediumTextures).rgb, float3(0.0f)) * medium.scale;
+        float3 sigmaA = max(sample_medium_texture(medium, medium.densityTexIndex, uvw, mediumTextures).rgb, float3(0.0f)) * medium.scale;
         return sample_rgb_unbounded_spectrum_runtime(sigmaA, lambda, rgb2specData);
     }
-    float density = sample_medium_texture(medium.densityTexIndex, uvw, mediumTextures).r * medium.scale;
+    float density = sample_medium_texture(medium, medium.densityTexIndex, uvw, mediumTextures).r * medium.scale;
     return sample_rgb_unbounded_spectrum_runtime(max(medium.sigma_a, float3(0.0f)), lambda, rgb2specData) * density;
 }
 
@@ -438,7 +439,7 @@ inline float4 sample_medium_sigma_a_spectral(GPU_Medium medium,
                                              array<texture3d<float>, 8> mediumTextures,
                                              device const float *spectralData) {
     if (medium.type != 2 && medium_has_raw_spectral_coefficients(medium) && spectralData) {
-        float density = (medium.type == 0) ? 1.0f : sample_medium_texture(medium.densityTexIndex, uvw, mediumTextures).r * medium.scale;
+        float density = (medium.type == 0) ? 1.0f : sample_medium_texture(medium, medium.densityTexIndex, uvw, mediumTextures).r * medium.scale;
         int offset = as_type<int>(medium.pad3.x);
         int count = as_type<int>(medium.pad3.y);
         return float4(interpolate_medium_spectral_coefficients(spectralData, offset, count, lambda.x).x,
@@ -455,10 +456,10 @@ inline float4 sample_medium_sigma_s_spectral(GPU_Medium medium,
                                              device const float *rgb2specData,
                                              array<texture3d<float>, 8> mediumTextures) {
     if (medium.type == 2) {
-        float3 sigmaS = max(sample_medium_texture(medium.pad2, uvw, mediumTextures).rgb, float3(0.0f)) * medium.scale;
+        float3 sigmaS = max(sample_medium_texture(medium, medium.pad2, uvw, mediumTextures).rgb, float3(0.0f)) * medium.scale;
         return sample_rgb_unbounded_spectrum_runtime(sigmaS, lambda, rgb2specData);
     }
-    float density = sample_medium_texture(medium.densityTexIndex, uvw, mediumTextures).r * medium.scale;
+    float density = sample_medium_texture(medium, medium.densityTexIndex, uvw, mediumTextures).r * medium.scale;
     return sample_rgb_unbounded_spectrum_runtime(max(medium.sigma_s, float3(0.0f)), lambda, rgb2specData) * density;
 }
 
@@ -469,7 +470,7 @@ inline float4 sample_medium_sigma_s_spectral(GPU_Medium medium,
                                              array<texture3d<float>, 8> mediumTextures,
                                              device const float *spectralData) {
     if (medium.type != 2 && medium_has_raw_spectral_coefficients(medium) && spectralData) {
-        float density = (medium.type == 0) ? 1.0f : sample_medium_texture(medium.densityTexIndex, uvw, mediumTextures).r * medium.scale;
+        float density = (medium.type == 0) ? 1.0f : sample_medium_texture(medium, medium.densityTexIndex, uvw, mediumTextures).r * medium.scale;
         int offset = as_type<int>(medium.pad3.x);
         int count = as_type<int>(medium.pad3.y);
         return float4(interpolate_medium_spectral_coefficients(spectralData, offset, count, lambda.x).y,
@@ -552,10 +553,10 @@ inline float4 sample_medium_Le_spectral(GPU_Medium medium,
     if (medium.type == 1) {
         float leScale = medium.leScale;
         if (medium.leTexIndex >= 0) {
-            leScale *= max(0.0f, sample_medium_texture(medium.leTexIndex, uvw, mediumTextures).r);
+            leScale *= max(0.0f, sample_medium_texture(medium, medium.leTexIndex, uvw, mediumTextures).r);
         }
         if (medium.temperatureTexIndex >= 0) {
-            float temp = sample_medium_texture(medium.temperatureTexIndex, uvw, mediumTextures).r;
+            float temp = sample_medium_texture(medium, medium.temperatureTexIndex, uvw, mediumTextures).r;
             temp = (temp - medium.temperatureOffset) * medium.temperatureScale;
             return sample_blackbody_spectrum_runtime(temp, lambda) * max(0.0f, leScale);
         }
@@ -567,7 +568,7 @@ inline float4 sample_medium_Le_spectral(GPU_Medium medium,
     if (medium.type != 2 || medium.leTexIndex < 0 || medium.leScale <= 0.0f) {
         return float4(0.0f);
     }
-    float3 Le = max(sample_medium_texture(medium.leTexIndex, uvw, mediumTextures).rgb, float3(0.0f)) * medium.leScale;
+    float3 Le = max(sample_medium_texture(medium, medium.leTexIndex, uvw, mediumTextures).rgb, float3(0.0f)) * medium.leScale;
     return sample_rgb_illuminant_spectrum_runtime(Le, lambda, rgb2specData);
 }
 
@@ -2467,7 +2468,7 @@ inline bool analytic_intersection_eval(raytracing::ray ray,
             float denom = a * e - b * b;
             float segU = 0.0f;
             if (abs(denom) > 1e-10f) {
-                segU = clamp((a * f - b * c) / denom, 0.0f, 1.0f);
+                segU = clamp((b * c - a * f) / denom, 0.0f, 1.0f);
             }
 
             float3 center = prevP + seg * segU;
@@ -2477,8 +2478,25 @@ inline bool analytic_intersection_eval(raytracing::ray ray,
                 float radius = 0.5f * mix(width0, width1, curveU);
                 float3 pRay = ray.origin + d1 * tRay;
                 float3 delta = pRay - center;
-                if (dot(delta, delta) <= radius * radius) {
-                    bestT = tRay;
+                float dist2 = dot(delta, delta);
+                float radius2 = radius * radius;
+                if (dist2 <= radius2) {
+                    // PBRT v4 returns a centerline ray parameter but carries a
+                    // width-sized pError that offsets spawned rays off the
+                    // curve.  The GPU hit record has no pError channel, so
+                    // commit the nearest visible cylinder surface point instead
+                    // to avoid self-occluding direct-light shadow rays.
+                    float rayLength = sqrt(a);
+                    float halfChord = sqrt(max(radius2 - dist2, 0.0f)) / max(rayLength, 1e-8f);
+                    float tSurface = tRay - halfChord;
+                    if (tSurface <= minDistance) {
+                        tSurface = tRay + halfChord;
+                    }
+                    if (tSurface <= minDistance || tSurface >= bestT || tSurface > maxDistance) {
+                        prevP = nextP;
+                        continue;
+                    }
+                    bestT = tSurface;
                     bestU = curveU;
                     bestCenter = center;
                     bestTangent = normalize(seg);
@@ -2492,8 +2510,10 @@ inline bool analytic_intersection_eval(raytracing::ray ray,
         float3 pHitWorld = ray.origin + ray.direction * bestT;
         float3 radial = pHitWorld - bestCenter;
         if (dot(radial, radial) <= 1e-14f) {
-            float3 helper = abs(bestTangent.y) < 0.99f ? float3(0.0f, 1.0f, 0.0f) : float3(1.0f, 0.0f, 0.0f);
-            radial = normalize(cross(bestTangent, helper));
+            // PBRT v4 evaluates curves in ray space; a centerline hit on a
+            // cylinder gets a ray-facing normal from the curve frame rather
+            // than an arbitrary world-space helper axis.
+            radial = normalize(-ray.direction);
         } else {
             radial = normalize(radial);
         }
@@ -2557,7 +2577,10 @@ inline bool shadow_ray_unoccluded_alpha(
             }
             q.commit_triangle_intersection();
         } else if (q.get_candidate_intersection_type() == raytracing::intersection_type::bounding_box) {
-            q.commit_bounding_box_intersection(q.get_ray_min_distance());
+            // Surface shaders are at Metal's buffer-index ceiling, so exact analytic
+            // shadow tests live in the queued shadow kernel where analytic shape data
+            // is available. Inline fallback cannot safely classify analytic boxes.
+            continue;
         }
     }
 

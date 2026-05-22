@@ -163,10 +163,6 @@ public class MetalAccelerationStructureBuilder {
         // 3. Calculate sizes and allocate
         let sizes = device.accelerationStructureSizes(descriptor: iasDescriptor)
         
-        let _ = Double(sizes.accelerationStructureSize) / 1_048_576.0
-        let _ = Double(sizes.buildScratchBufferSize) / 1_048_576.0
-        //print("[Memory Tracker] IAS Size: \(String(format: "%.2f", asMB)) MB, Scratch: \(String(format: "%.2f", scratchMB)) MB")
-        
         guard let accelerationStructure = device.makeAccelerationStructure(size: sizes.accelerationStructureSize) else {
             return nil
         }

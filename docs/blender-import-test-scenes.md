@@ -31,7 +31,7 @@ Verified on Blender 5.0.1:
 
 ## Heartbreak Hotel Regression
 
-Local scene: `/Users/holgervonameln/Downloads/Heartbreak Hotel.blend`
+Manual local scene: set `RAYLOOM_MANUAL_BLEND_SCENE` to the downloaded `Heartbreak Hotel.blend` path.
 
 Current status:
 
@@ -57,7 +57,7 @@ Build note: `swift build` verifies the source-level path. Rebuilding the Xcode a
 
 ### Monster Under The Bed
 
-Local scene: `/Users/holgervonameln/Projects/mac_pbrt/tmp/blender_scenes/monster_under_the_bed.blend`
+Legacy local scene payload: `tmp/blender_scenes/monster_under_the_bed.blend`
 
 Reference: <https://blenderartists.org/t/monster-under-the-bed/1289978>
 
@@ -73,7 +73,7 @@ Current status:
 
 ### Blender Classroom
 
-Local scene: `/Users/holgervonameln/Projects/mac_pbrt/tmp/blender_scenes/classroom/classroom/classroom.blend`
+Legacy local scene payload: `tmp/blender_scenes/classroom/classroom/classroom.blend`
 
 Reference: <https://commons.wikimedia.org/wiki/File:Blender_render_(Blender_classroom_demo).jpg>
 
@@ -85,5 +85,5 @@ Current status:
 | Import | Passes through Blender export and PBRT parse. |
 | Exported geometry | 913 visible PBRT mesh instances after honoring camera-hidden mesh visibility. |
 | Lighting | 19 exported lights. Blender analytic lights use PBRT physical `power` / `illuminance` fields. Camera-hidden emissive window/portal meshes are converted to point-light surrogates instead of visible glowing geometry, and visible emissive meshes export PBRT area `power` from emission strength and mesh area. |
-| Test render | Half-resolution 960x540, 4 spp render completes. Composition matches the reference camera, with expected bright window/blind bands. Current physical-light baseline: `/Users/holgervonameln/Projects/mac_pbrt/tmp/classroom_half_960x540_4spp_mesh_power.png`. |
+| Test render | Half-resolution 960x540, 4 spp render completes. Composition matches the reference camera, with expected bright window/blind bands. Current physical-light baseline: `tmp/classroom_half_960x540_4spp_mesh_power.png`. |
 | Remaining gap | Low-sample renders are still very noisy and can show fireflies because Cycles portal/direct-light sampling and shader-node emission logic are only approximated. |

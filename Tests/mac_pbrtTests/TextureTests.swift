@@ -3,6 +3,28 @@ import AppKit
 @testable import mac_pbrt
 
 final class TextureTests: XCTestCase {
+    private final class CameraSampleTrackingSampler: Sampler {
+        let samplesPerPixel = 1
+        private(set) var calls: [String] = []
+
+        func get1D() -> Float {
+            calls.append("get1D")
+            return 0.25
+        }
+
+        func get2D() -> (x: Float, y: Float) {
+            calls.append("get2D")
+            return (0.75, 0.125)
+        }
+
+        func getPixel2D() -> (x: Float, y: Float) {
+            calls.append("getPixel2D")
+            return (0.2, 0.3)
+        }
+
+        func startPixel(p: (x: Int, y: Int)) {}
+    }
+
     override func setUp() {
         super.setUp()
         clearMIPMapCache()
@@ -837,6 +859,23 @@ final class TextureTests: XCTestCase {
         XCTAssertEqual(sample.pLens.x, 0.5, accuracy: 1e-6)
         XCTAssertEqual(sample.pLens.y, 0.5, accuracy: 1e-6)
         XCTAssertEqual(sample.time, 0.5, accuracy: 1e-6)
+    }
+
+    func testCPUCameraSampleUsesPixelSamplerEntryPointBeforeTimeAndLensSamples() {
+        let sampler = CameraSampleTrackingSampler()
+
+        let sample = makeCPUCameraSample(pixelX: 4,
+                                         pixelY: 6,
+                                         rasterOffset: (x: 10, y: 20),
+                                         sampler: sampler,
+                                         renderOptions: RenderOptions())
+
+        XCTAssertEqual(sample.pFilm.x, 14.2, accuracy: 1e-6)
+        XCTAssertEqual(sample.pFilm.y, 26.3, accuracy: 1e-6)
+        XCTAssertEqual(sample.time, 0.25, accuracy: 1e-6)
+        XCTAssertEqual(sample.pLens.x, 0.75, accuracy: 1e-6)
+        XCTAssertEqual(sample.pLens.y, 0.125, accuracy: 1e-6)
+        XCTAssertEqual(sampler.calls, ["getPixel2D", "get1D", "get2D"])
     }
 
     func testFilmPixelSampleBypassesFilterFootprintForDisabledJitterPath() {

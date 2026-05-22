@@ -24,24 +24,31 @@ public struct MeasuredBRDFBuilder {
             return offset
         }
 
+        // PBRT v4 measured BRDF files use real 2D tensor grids. RayLoom also
+        // accepts smaller generated/test RGB tensors, so pack defensively into
+        // GPU-safe 2x2-or-larger grids before building interpolation tables.
+
         // --- NDF (Dim=0, eval only) ---
-        let ndfNorm = normalizeEvalOnly(data: bsdf.ndf, xSize: bsdf.ndfXSize, ySize: bsdf.ndfYSize, slices: 1)
+        let ndfGrid = expandedGrid(data: bsdf.ndf, xSize: bsdf.ndfXSize, ySize: bsdf.ndfYSize, slices: 1)
+        let ndfNorm = normalizeEvalOnly(data: ndfGrid.data, xSize: ndfGrid.xSize, ySize: ndfGrid.ySize, slices: 1)
         let ndfOffset = appendData(ndfNorm)
 
         // --- Sigma (Dim=0, eval only) ---
-        let sigmaNorm = normalizeEvalOnly(data: bsdf.sigma, xSize: bsdf.ndfXSize, ySize: bsdf.ndfYSize, slices: 1)
+        let sigmaGrid = expandedGrid(data: bsdf.sigma, xSize: bsdf.ndfXSize, ySize: bsdf.ndfYSize, slices: 1)
+        let sigmaNorm = normalizeEvalOnly(data: sigmaGrid.data, xSize: sigmaGrid.xSize, ySize: sigmaGrid.ySize, slices: 1)
         let sigmaOffset = appendData(sigmaNorm)
 
         // --- VNDF (Dim=2, with CDFs) ---
         let vndfSlices = bsdf.nPhi * bsdf.nTheta
-        let _ = bsdf.vndfXSize * bsdf.vndfYSize
-        let vndfCDF = buildCDFs(data: bsdf.vndf, xSize: bsdf.vndfXSize, ySize: bsdf.vndfYSize, slices: vndfSlices)
+        let vndfGrid = expandedGrid(data: bsdf.vndf, xSize: bsdf.vndfXSize, ySize: bsdf.vndfYSize, slices: vndfSlices)
+        let vndfCDF = buildCDFs(data: vndfGrid.data, xSize: vndfGrid.xSize, ySize: vndfGrid.ySize, slices: vndfSlices)
         let vndfDataOffset = appendData(vndfCDF.data)
         let vndfCondOffset = appendData(vndfCDF.conditionalCDF)
         let vndfMargOffset = appendData(vndfCDF.marginalCDF)
 
         // --- Luminance (Dim=2, with CDFs) ---
-        let lumCDF = buildCDFs(data: bsdf.luminance, xSize: bsdf.lumXSize, ySize: bsdf.lumYSize, slices: vndfSlices)
+        let lumGrid = expandedGrid(data: bsdf.luminance, xSize: bsdf.lumXSize, ySize: bsdf.lumYSize, slices: vndfSlices)
+        let lumCDF = buildCDFs(data: lumGrid.data, xSize: lumGrid.xSize, ySize: lumGrid.ySize, slices: vndfSlices)
         let lumDataOffset = appendData(lumCDF.data)
         let lumCondOffset = appendData(lumCDF.conditionalCDF)
         let lumMargOffset = appendData(lumCDF.marginalCDF)
@@ -50,7 +57,9 @@ public struct MeasuredBRDFBuilder {
         // RGB has 3 channels as an extra parameter dimension.
         // Total slices = nPhi * nTheta * 3
         let rgbSlices = bsdf.nPhi * bsdf.nTheta * 3
-        let rgbNorm = normalizeEvalOnly(data: bsdf.rgb, xSize: bsdf.rgbXSize, ySize: bsdf.rgbYSize, slices: rgbSlices)
+        let rgbCanonical = canonicalRGBData(bsdf)
+        let rgbGrid = expandedGrid(data: rgbCanonical, xSize: bsdf.rgbXSize, ySize: bsdf.rgbYSize, slices: rgbSlices)
+        let rgbNorm = normalizeEvalOnly(data: rgbGrid.data, xSize: rgbGrid.xSize, ySize: rgbGrid.ySize, slices: rgbSlices)
         let rgbDataOffset = appendData(rgbNorm)
 
         // --- Spectra (Dim=3, eval only) ---
@@ -58,18 +67,22 @@ public struct MeasuredBRDFBuilder {
         let hasSpectra = !bsdf.spectra.isEmpty && !bsdf.wavelengths.isEmpty
         let spectraDataOffset: UInt32
         let wavelengthsOffset: UInt32
+        let spectraGrid: (data: [Float], xSize: Int, ySize: Int)?
         if hasSpectra {
             let spectraSlices = bsdf.nPhi * bsdf.nTheta * bsdf.wavelengths.count
+            let expandedSpectra = expandedGrid(data: bsdf.spectra, xSize: bsdf.spectraXSize, ySize: bsdf.spectraYSize, slices: spectraSlices)
             let spectraNorm = normalizeEvalOnly(
-                data: bsdf.spectra,
-                xSize: bsdf.spectraXSize,
-                ySize: bsdf.spectraYSize,
+                data: expandedSpectra.data,
+                xSize: expandedSpectra.xSize,
+                ySize: expandedSpectra.ySize,
                 slices: spectraSlices)
             spectraDataOffset = appendData(spectraNorm)
             wavelengthsOffset = appendData(bsdf.wavelengths)
+            spectraGrid = expandedSpectra
         } else {
             spectraDataOffset = 0
             wavelengthsOffset = 0
+            spectraGrid = nil
         }
 
         // --- Parameter values ---
@@ -107,16 +120,16 @@ public struct MeasuredBRDFBuilder {
             wavelengthsOffset: wavelengthsOffset,
             thetaParamsOffset: thetaOffset,
             phiParamsOffset: phiOffset,
-            ndfXSize: UInt32(bsdf.ndfXSize),
-            ndfYSize: UInt32(bsdf.ndfYSize),
-            vndfXSize: UInt32(bsdf.vndfXSize),
-            vndfYSize: UInt32(bsdf.vndfYSize),
-            lumXSize: UInt32(bsdf.lumXSize),
-            lumYSize: UInt32(bsdf.lumYSize),
-            rgbXSize: UInt32(bsdf.rgbXSize),
-            rgbYSize: UInt32(bsdf.rgbYSize),
-            spectraXSize: UInt32(bsdf.spectraXSize),
-            spectraYSize: UInt32(bsdf.spectraYSize),
+            ndfXSize: UInt32(ndfGrid.xSize),
+            ndfYSize: UInt32(ndfGrid.ySize),
+            vndfXSize: UInt32(vndfGrid.xSize),
+            vndfYSize: UInt32(vndfGrid.ySize),
+            lumXSize: UInt32(lumGrid.xSize),
+            lumYSize: UInt32(lumGrid.ySize),
+            rgbXSize: UInt32(rgbGrid.xSize),
+            rgbYSize: UInt32(rgbGrid.ySize),
+            spectraXSize: UInt32(spectraGrid?.xSize ?? 0),
+            spectraYSize: UInt32(spectraGrid?.ySize ?? 0),
             nTheta: UInt32(bsdf.nTheta),
             nPhi: UInt32(bsdf.nPhi),
             nWavelengths: UInt32(bsdf.wavelengths.count),
@@ -204,5 +217,61 @@ public struct MeasuredBRDFBuilder {
             out[i] = data[i] * invPatchCount
         }
         return out
+    }
+
+    private static func expandedGrid(data: [Float], xSize: Int, ySize: Int, slices: Int) -> (data: [Float], xSize: Int, ySize: Int) {
+        let sourceX = max(1, xSize)
+        let sourceY = max(1, ySize)
+        let targetX = max(2, sourceX)
+        let targetY = max(2, sourceY)
+        let sourceValues = sourceX * sourceY
+        let targetValues = targetX * targetY
+        var out = [Float](repeating: 0, count: max(0, slices) * targetValues)
+
+        guard slices > 0 else { return (out, targetX, targetY) }
+
+        for slice in 0..<slices {
+            let sourceBase = slice * sourceValues
+            let targetBase = slice * targetValues
+            for y in 0..<targetY {
+                let sourceYIndex = min(y, sourceY - 1)
+                for x in 0..<targetX {
+                    let sourceXIndex = min(x, sourceX - 1)
+                    let sourceIndex = sourceBase + sourceYIndex * sourceX + sourceXIndex
+                    if sourceIndex < data.count {
+                        out[targetBase + y * targetX + x] = data[sourceIndex]
+                    }
+                }
+            }
+        }
+
+        return (out, targetX, targetY)
+    }
+
+    private static func canonicalRGBData(_ bsdf: BSDFData) -> [Float] {
+        let angularSlices = bsdf.nPhi * bsdf.nTheta
+        let gridValues = max(1, bsdf.rgbXSize) * max(1, bsdf.rgbYSize)
+        let rgbValues = angularSlices * 3 * gridValues
+        if bsdf.rgb.count >= rgbValues {
+            return Array(bsdf.rgb.prefix(rgbValues))
+        }
+
+        let grayscaleValues = angularSlices * gridValues
+        if bsdf.rgb.count >= grayscaleValues {
+            var expanded: [Float] = []
+            expanded.reserveCapacity(rgbValues)
+            for slice in 0..<angularSlices {
+                let base = slice * gridValues
+                let values = bsdf.rgb[base..<base + gridValues]
+                expanded.append(contentsOf: values)
+                expanded.append(contentsOf: values)
+                expanded.append(contentsOf: values)
+            }
+            return expanded
+        }
+
+        var padded = bsdf.rgb
+        padded.append(contentsOf: repeatElement(0.0, count: max(0, rgbValues - padded.count)))
+        return padded
     }
 }

@@ -682,7 +682,8 @@ public class PBRTParser {
                                                          nx: gm.nx, ny: gm.ny, nz: gm.nz,
                                                          mediumToWorld: gm.mediumToWorld,
                                                          worldToMedium: gm.worldToMedium, scale: scale,
-                                                         homogeneousMajorantDensity: homogeneousMajorantDensity)
+                                                         homogeneousMajorantDensity: homogeneousMajorantDensity,
+                                                         textureCoordOffset: gm.textureCoordOffset)
                                 builder.namedMedia[lastKey] = updated
                                 diagnostics.log(.debug, "Merged trailing params into grid medium '\(lastKey)': sigma_a=\(sigma_a), sigma_s=\(sigma_s)")
                             } else if let hm = builder.namedMedia[lastKey] as? HomogeneousMedium {

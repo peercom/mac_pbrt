@@ -150,6 +150,11 @@ public class HaltonSampler: Sampler {
         haltonIndex += UInt64(sampleIndex == 0 ? 0 : 1)
         dimension = 2
     }
+
+    public func startPixelSample(p: (x: Int, y: Int), sampleIndex: Int, dimension: Int) {
+        setPixelSample(p: p, sampleIndex: sampleIndex)
+        self.dimension = max(2, dimension)
+    }
     
     // To maintain compatibility with our rendering loop, where we iterate `samplesPerPixel` times,
     // we introduce an offset to `startPixel` based on the internal sequence.
@@ -197,6 +202,19 @@ public class HaltonSampler: Sampler {
                 RadicalInverse(baseIndex: dim + 1,
                                a: haltonIndex,
                                randomization: randomization,
+                               seed: seed))
+    }
+
+    public func getPixel2D() -> (x: Float, y: Float) {
+        let xIndex = haltonIndex >> UInt64(baseExponents[0])
+        let yIndex = haltonIndex / UInt64(max(1, baseScales[1]))
+        return (RadicalInverse(baseIndex: 0,
+                               a: xIndex,
+                               randomization: .none,
+                               seed: seed),
+                RadicalInverse(baseIndex: 1,
+                               a: yIndex,
+                               randomization: .none,
                                seed: seed))
     }
 }

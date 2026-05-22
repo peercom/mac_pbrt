@@ -257,30 +257,20 @@ enum MainLoader {
             let sceneSamples = scene.sampler?.samplesPerPixel ?? 16
             let samplesPerPixel = samplesOverride ?? sceneSamples
 
-            if let filmWarning = scene.filmSettings.rgbOutputFallbackWarning {
-                print("[Film Warning] \(filmWarning)")
-            }
-            
-            let film = RenderConfigurationResolver.makeFilm(scene: scene,
-                                                            camera: camera,
-                                                            resolution: res,
-                                                            cameraResolutionFallback: (400, 300))
+            let resolvedSetup = RenderConfigurationResolver.resolveSetup(scene: scene,
+                                                                         camera: camera,
+                                                                         resolution: res,
+                                                                         samplesPerPixel: samplesPerPixel,
+                                                                         preserveSceneStratifiedShape: samplesOverride == nil,
+                                                                         cameraResolutionFallback: (400, 300))
+            let film = resolvedSetup.film
+            let sampler = resolvedSetup.sampler
 
-            let sampler = RenderConfigurationResolver.makeSampler(sceneSampler: scene.sampler,
-                                                                  samplesPerPixel: samplesPerPixel,
-                                                                  fullResolution: fullCameraRes,
-                                                                  preserveSceneStratifiedShape: samplesOverride == nil,
-                                                                  defaultSeed: scene.renderOptions.seed)
-
-            let resolvedIntegrator = RenderConfigurationResolver.resolveIntegratorName(sceneName: scene.integratorName)
-            let effectiveIntegratorName = resolvedIntegrator.effectiveName
-            if resolvedIntegrator.wasMapped {
-                print("Mapping integrator '\(resolvedIntegrator.sceneName)' → '\(resolvedIntegrator.mappedName)' (closest available estimator)")
+            let effectiveIntegratorName = resolvedSetup.integratorConfiguration.effectiveName
+            if resolvedSetup.integratorConfiguration.wasMapped {
+                print("Mapping integrator '\(resolvedSetup.integratorConfiguration.sceneName)' → '\(resolvedSetup.integratorConfiguration.mappedName)' (closest available estimator)")
             }
-            let effectiveMaxDepth = RenderConfigurationResolver.resolveMaxDepth(sceneMaxDepth: scene.maxDepth)
-            let setupWarnings = RenderConfigurationResolver.setupWarnings(camera: camera,
-                                                                          integratorName: effectiveIntegratorName)
-            for warning in setupWarnings {
+            for warning in resolvedSetup.setupWarnings {
                 diagnosticsLogger.log(warning.logMessage)
             }
 
@@ -291,7 +281,7 @@ enum MainLoader {
                                                                             camera: camera,
                                                                             sampler: sampler,
                                                                             film: film,
-                                                                            maxDepth: effectiveMaxDepth,
+                                                                            maxDepth: resolvedSetup.effectiveMaxDepth,
                                                                             diagnosticsOptions: diagnosticsLogger.options,
                                                                             functionDefaultOutputFilename: outPath)
                 if let displayName = RenderConfigurationResolver.integratorDisplayName(for: effectiveIntegratorName) {
@@ -312,7 +302,7 @@ enum MainLoader {
                 print("Building GPU render resources...")
                 wavefront.render(scene: scene, progress: nil, shouldCancel: nil, buildOnly: true)
                 let completionReport = RenderConfigurationResolver.completionReport(for: wavefront,
-                                                                                   setupWarnings: setupWarnings)
+                                                                                   setupWarnings: resolvedSetup.setupWarnings)
                 if let failureMessage = completionReport.failureMessage {
                     print(failureMessage)
                     return
@@ -330,7 +320,7 @@ enum MainLoader {
             }
 
             let completionReport = RenderConfigurationResolver.completionReport(for: integrator,
-                                                                               setupWarnings: setupWarnings)
+                                                                               setupWarnings: resolvedSetup.setupWarnings)
             if let failureMessage = completionReport.failureMessage {
                 print(failureMessage)
                 return

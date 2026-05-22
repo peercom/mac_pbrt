@@ -76,6 +76,8 @@ public struct GPU_Medium {
     public var temperatureScale: Float
     public var temperatureOffset: Float
     public var pad5: Float
+    public var textureCoordOffset: simd_float3
+    public var pad6: Float
 
     public init(sigma_a: simd_float3 = .zero, g: Float = 0, sigma_s: simd_float3 = .zero,
                 maxDensity: Float = 0, worldToMedium: simd_float4x4 = matrix_identity_float4x4,
@@ -84,7 +86,8 @@ public struct GPU_Medium {
                 pad2: Int32 = 0, leTexIndex: Int32 = -1, leScale: Float = 0.0,
                 pad3: simd_float2 = .zero, le: simd_float3 = .zero, pad4: Float = 0.0,
                 temperatureTexIndex: Int32 = -1, temperatureScale: Float = 1.0,
-                temperatureOffset: Float = 0.0, pad5: Float = 0.0) {
+                temperatureOffset: Float = 0.0, pad5: Float = 0.0,
+                textureCoordOffset: simd_float3 = .zero, pad6: Float = 0.0) {
         self.sigma_a = sigma_a
         self.g = g
         self.sigma_s = sigma_s
@@ -105,6 +108,8 @@ public struct GPU_Medium {
         self.temperatureScale = temperatureScale
         self.temperatureOffset = temperatureOffset
         self.pad5 = pad5
+        self.textureCoordOffset = textureCoordOffset
+        self.pad6 = pad6
     }
 }
 

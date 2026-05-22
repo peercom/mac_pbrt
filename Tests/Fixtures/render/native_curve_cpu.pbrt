@@ -1,0 +1,17 @@
+Integrator "simplepath" "integer maxdepth" [2]
+Sampler "independent" "integer pixelsamples" [4]
+Film "rgb" "integer xresolution" [16] "integer yresolution" [16] "string filename" ["native_curve_cpu.png"]
+LookAt 0 0 4  0 0 0  0 1 0
+Camera "perspective" "float fov" [30]
+
+WorldBegin
+  LightSource "distant" "rgb L" [7 7 7] "point3 from" [0 0 4] "point3 to" [0 0 0]
+  LightSource "distant" "rgb L" [3 3 3] "point3 from" [-2 3 4] "point3 to" [0 0 0]
+
+  Material "diffuse" "rgb reflectance" [0.95 0.95 0.9]
+  Shape "curve"
+      "string type" ["cylinder"]
+      "string basis" ["bezier"]
+      "point3 P" [-0.7 -0.85 0  -0.25 0.8 0  0.25 -0.8 0  0.7 0.85 0]
+      "float width" [0.24]
+WorldEnd

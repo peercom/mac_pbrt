@@ -36,7 +36,7 @@ func makeCPUCameraSample(pixelX x: Int,
                          sampler: Sampler,
                          renderOptions: RenderOptions) -> CameraSample {
     let pixelOrigin = Point3f(Float(x + rasterOffset.x), Float(y + rasterOffset.y), 0)
-    let raster = sampler.get2D()
+    let raster = sampler.getPixel2D()
     let time = sampler.get1D()
     let lens = sampler.get2D()
 
@@ -114,9 +114,10 @@ public final class SimplePathIntegrator: Integrator {
                     return
                 }
 
-                sampler.startPixel(p: (x + rasterOffset.x, y + rasterOffset.y))
                 for sampleIndex in 0..<spp {
-                    sampler.startNextSample(sampleIndex: sampleIndex)
+                    sampler.startPixelSample(p: (x + rasterOffset.x, y + rasterOffset.y),
+                                             sampleIndex: sampleIndex,
+                                             dimension: 0)
                     let cameraSample = makeCPUCameraSample(pixelX: x,
                                                            pixelY: y,
                                                            rasterOffset: rasterOffset,
@@ -400,8 +401,9 @@ public final class FunctionIntegrator: Integrator {
                             u = (x: functionRadicalInverse(base: 2, index: UInt64(sampleIndex)),
                                  y: functionRadicalInverse(base: 3, index: UInt64(sampleIndex)))
                         } else {
-                            sampler.startPixel(p: (x + rasterOffset.x, y + rasterOffset.y))
-                            sampler.startNextSample(sampleIndex: sampleIndex)
+                            sampler.startPixelSample(p: (x + rasterOffset.x, y + rasterOffset.y),
+                                                     sampleIndex: sampleIndex,
+                                                     dimension: 0)
                             u = sampler.get2D()
                         }
                         let value = evaluateFunction(evaluatedFunctionName, u)
@@ -669,9 +671,10 @@ public final class AmbientOcclusionIntegrator: Integrator {
                     return
                 }
 
-                sampler.startPixel(p: (x + rasterOffset.x, y + rasterOffset.y))
                 for sampleIndex in 0..<spp {
-                    sampler.startNextSample(sampleIndex: sampleIndex)
+                    sampler.startPixelSample(p: (x + rasterOffset.x, y + rasterOffset.y),
+                                             sampleIndex: sampleIndex,
+                                             dimension: 0)
                     let cameraSample = makeCPUCameraSample(pixelX: x,
                                                            pixelY: y,
                                                            rasterOffset: rasterOffset,
@@ -885,9 +888,10 @@ public final class BDPTIntegrator: Integrator {
                     return
                 }
 
-                sampler.startPixel(p: (x + rasterOffset.x, y + rasterOffset.y))
                 for sampleIndex in 0..<spp {
-                    sampler.startNextSample(sampleIndex: sampleIndex)
+                    sampler.startPixelSample(p: (x + rasterOffset.x, y + rasterOffset.y),
+                                             sampleIndex: sampleIndex,
+                                             dimension: 0)
                     let cameraSample = makeCPUCameraSample(pixelX: x,
                                                            pixelY: y,
                                                            rasterOffset: rasterOffset,

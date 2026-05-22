@@ -6,38 +6,38 @@ Reviewer stance: critical but fair. Goal: production quality.
 
 The codebase is not production-ready today. It is a serious renderer and app prototype with meaningful technical depth, but production quality needs a hard stabilization pass before more features land.
 
-Current grade after the latest 2026-05-15 reassessment: B- for renderer core progress, C+ for product engineering readiness.
+Current grade after the latest 2026-05-15 reassessment: B- for renderer core hygiene, B- for app-shell/render-orchestration cleanup, C+ for product engineering readiness, and C for advanced renderer correctness/performance confidence.
 
-The strongest parts are the growing regression suite, the recent diagnostics work, the renderer decomposition, the shared GUI/CLI render configuration path, the architecture-domain model/test coverage in `RayLoom_ArchitectKit`, and the local/CI preflight gates. The weakest parts are representative renderer coverage, Wavefront scheduler utilization, dependency policy, oversized orchestration files, product boundaries, and still-incomplete Swift/Metal contract hardening.
+The strongest parts are the growing regression suite, the diagnostics work, the renderer decomposition, the shared GUI/CLI render configuration path, the architecture-domain model/test coverage in `RayLoom_ArchitectKit`, and the local/CI preflight gates. The weakest parts are still representative renderer coverage, Wavefront scheduler utilization, dependency/release policy, package boundaries, and incomplete Swift/Metal contract hardening. The GUI render path is no longer the main quality drag; renderer behavior on representative scenes is.
 
 ## First-Principles Reassessment Addendum - 2026-05-15
 
-The bunny-fur incident changed the priority ordering. It exposed a production-quality gap that the existing assessment understated: renderer changes are still being validated mostly by generic smoke tests, not by user-visible scene contracts. The app can now build and survive more failures, but a renderer is only production-quality when representative scenes stay visually and interactively correct while performance work lands.
+This reassessment deliberately starts from the product contract instead of the refactor ledger. A production renderer has to build reproducibly, avoid crashing on user inputs, show trustworthy progress, preserve representative scene correctness, and leave enough evidence to diagnose failures. RayLoom is better on the first three than it was at the start of this audit. It is still under-proven on representative scene correctness and performance.
 
-What the incident proved:
+Current read:
 
-- A correct-looking low-level fix can still ship a broken user workflow. The bunny-fur material path was fixed, then a Release-app crash exposed a Metal encoder-ordering bug, then a performance readback optimization made the early GUI preview appear black at `6 / 8192` spp.
-- Our fixture suite is too thin for renderer behavior. Checked-in render fixtures now include tiny GPU Wavefront white-hair mesh, emissive-triangle, and uniform infinite-light fixtures, but there is still no checked-in native curve/fur scene that asserts early-preview nonblack output, curve response, or convergence/progress behavior.
-- Build success and gross image metrics are necessary but insufficient. `swift build`, smoke PNG validation, and warning checks did not represent the bunny-fur workflow closely enough.
-- The Wavefront scheduler still has CPU/GPU synchronization as a design smell, not just an optimization opportunity. The loop still waits after every bounce, reads queue counters on the CPU, and uses CPU state to decide path termination. This is a measurable production risk for hair/fur and other many-path scenes.
-- Observed bunny-fur GPU utilization remains minimal during rendering even after the crash and early-preview fixes. Do not treat the first utilization cleanup as sufficient; this still needs real GPU trace evidence and scheduler work.
-- GUI behavior needs its own renderer-facing contracts. A final image can be correct while live preview is broken, stale, or misleading.
+- Build and crash-resistance have materially improved. The audited Swift trap patterns under `Sources/mac_pbrt` are currently clean, direct core `print(` calls are gated by maintenance checks, Metal shader compilation passes, and focused render-session tests pass.
+- The render UI refactor is useful and now mostly "done enough" for this quality phase. `ContentViewRendering.swift` is a 288-line coordinator backed by small tested helpers for session state, scene preparation, setup, execution, failure presentation, and finalization. More slicing here is lower value unless it removes task-lifetime risk or duplicated behavior.
+- Renderer coverage is better but still not representative enough. Checked-in render fixtures now cover smoke AO, direct diffuse lighting, a tiny GPU white-hair mesh, GPU emissive triangles, GPU uniform infinite light, GPU image environment maps, CPU native curves, GPU native analytic-curve visibility via an emissive curve, direct-lit diffuse GPU analytic curves, homogeneous medium emission, uniform/RGB-grid medium emission, homogeneous/uniform-grid/RGB-grid/cloud camera-medium attenuation, missing albedo/bump/normal texture warnings, and film fallback warnings. Generated measured-BSDF render checks now exercise minimal, multi-angle, and larger angular GPU measured-material tensor paths without checking in opaque binary `.bsdf` files. A manual `tools/maintenance/compare_cloud_pbrt_v4.sh` harness now renders tiny PBRT-v4-compatible full-cloud scenes through both renderers and reports RGB/EXR comparison stats using a freshly compiled temporary metallib; it also supports controlled sampler/filter/jitter mutations for estimator-isolation runs. The Disney cloud pass has moved from "broken importer" to "known remaining renderer parity gap": active NanoVDB leaf tiles are now densified, NanoVDB leaf bit order/root bbox handling is corrected, NanoVDB-derived dense grids carry an explicit 3D texture-coordinate offset for PBRT/NanoVDB index-sample alignment, and the Wavefront medium phase-function convention now matches PBRT v4's `HGPhaseFunction::p(wo, wi)` / `Sample_p(wo, ...)`. Follow-up PBRT-backed fixes now set medium direct-light phase PDF to zero for delta lights, matching PBRT v4's wavefront `MediumScatterWorkItem` shadow-ray setup, and route medium direct-light sample selection through the render-option-aware sampler helper instead of stale hard-coded low-discrepancy samples. The full Disney 32x18, 64 spp comparison still has close channel means (PBRT mean RGB 0.307612/0.377846/0.542484 vs RayLoom 0.311281/0.374755/0.538297), but RGB RMSE remains 0.115677 on the tiny noisy comparison, so spatial/noise/sampler/spectral-light parity remains open. A controlled independent/box/no-jitter Disney probe improved from RGB RMSE 0.120375 to 0.108356 after the sampler-plumbing cleanup, which is useful evidence but not closure for the production Sobol scene. EXR runs show the remaining mean-energy gap shrinks with more samples on a 16x9 crop: `PARITY_OUTPUT_EXT=exr` reported average delta -12.79% at 64 spp and -3.28% at 256 spp before the rejected dimension-offset experiment, so variance is still a large part of the tiny-image mismatch. A PBRT v4 sampler-family probe found PBRT changes output across Sobol, Padded Sobol, and Z-Sobol while RayLoom's GPU path currently collapses those non-independent families to one approximate stream; `RenderConfigurationResolver` now emits explicit sampler setup/completion warnings for that limitation on GPU paths. The GUI render-execution helper now has a headless early-preview/progress contract: first positive progress must produce a preview image before throttling resumes. Coverage still does not include real RGL measured materials or convergence/performance contracts.
+- The bunny-fur path is a useful warning, not a solved class. The user-visible fur now looks correct, and tiny GPU analytic-curve fixtures now prove both native curve AS/intersection visibility and a direct-lit diffuse analytic-curve path. That is a real improvement after consulting PBRT v4's ray-space curve intersection design, but it is not the same as proving full production fur performance or convergence on representative scenes.
+- Wavefront scheduling remains the biggest known runtime design debt. The loop still waits on GPU work and reads queue counters from the CPU in the bounce loop. User observation of minimal GPU utilization while rendering bunny fur is recorded as a current performance-readiness risk, not something already fixed.
+- The project is now more diagnosable than before, but not yet observability-grade. We have warnings, diagnostics gates, artifact directories, and fixture scripts; we do not yet have enough structured render traces or user-facing failure reports to explain slow/black/partial renders without developer interpretation.
 
 Updated production-readiness call:
 
 - Internal development: acceptable only if renderer changes include a scene-specific regression check or a written reason one is not practical.
-- Private alpha / trusted-user testing: plausible for noncritical use, but hair/fur/heavy Wavefront scenes must be treated as known-risk areas until they have fixtures and trace evidence.
-- Public beta: still no. The app needs representative GPU-render fixtures, early-preview assertions, and performance traces before it can credibly ask users to trust long renders.
+- Private alpha / trusted-user testing: plausible for constrained use, but hair/fur/heavy Wavefront scenes, GPU analytic curves, media, measured materials, and long renders must be labeled known-risk areas.
+- Public beta: still no. The app needs more representative GPU-render fixtures and performance traces before it can credibly ask users to trust long renders.
 - Production release: no.
 
 Updated top priorities:
 
-1. Add representative renderer-correctness fixtures before further renderer optimization: native hair/fur curves, GUI early-preview behavior, image environment maps, media, measured BSDFs, and texture fallback. Direct lighting, emissive triangles, uniform infinite lighting, and a tiny white-hair mesh now have first metric fixtures, but they are not enough.
-2. Add an early-preview/progress contract for GUI Wavefront renders so performance throttling cannot leave the user staring at a black/stale image while samples advance.
-3. Replace CPU-driven Wavefront bounce termination with GPU-side scheduling/indirect dispatch or another design that removes per-bounce CPU waits and counter readbacks.
-4. Continue the Swift/Metal binding-contract work toward a generated or shared manifest.
-5. Continue replacing render setup silent returns with typed `RenderSetupError` / `GPUResourceError` flows that tests and UI can inspect.
-6. Turn dependency/bootstrap and release packaging into a reproducible CI/release policy.
+1. Capture a real Wavefront trace for bunny fur and replace CPU-driven bounce scheduling/readbacks with GPU-side scheduling, indirect dispatch, or another design that removes the current per-bounce CPU bottleneck.
+2. Add representative fixtures for production-scale measured BSDFs, richer texture fallback behavior, and more realistic volumetric scattering/emission. The current fixture set catches gross regressions, not renderer credibility.
+3. Continue the Swift/Metal binding-contract work toward a generated/shared manifest and explicit resource-limit schema.
+4. Turn dependency/bootstrap, release app signing/packaging, and product boundaries into a reproducible release policy.
+
+Work to deprioritize unless it removes a concrete bug: further line-count-only splitting of `ContentViewRendering.swift` or `WavefrontRenderLoop.swift`. The next splits should be behavior boundaries: `WavefrontKernelScheduler`, `WavefrontDenoiserBridge`, GPU curve/fur resource contracts, and release packaging.
 
 ## First-Principles Reassessment - 2026-05-15
 
@@ -47,8 +47,8 @@ What changed:
 
 - Build health is no longer the main blocker. Local SwiftPM build/test/preflight work has been made green, release-target confusion was corrected, and CI definitions now exist for strict preflight, shader compilation, scene fixture import, smoke render, render metric checks, and the Architect release build.
 - Crash resistance is much better in the audited paths. Several user-controlled malformed inputs and GPU allocation failures now degrade through diagnostics, fallbacks, empty results, or early guarded returns instead of terminating the process.
-- The renderer is no longer one hopeless integration blob. `WavefrontIntegrator.swift` is a facade, `WavefrontRenderLoop.swift` is down to 1,123 lines from its original 2,043-line state, and medium upload, light/emissive upload, collected scene buffer upload, and top-level AS assembly now live in focused extension files.
-- Diagnostics are less reckless. Debug prints and artifacts are mostly behind the diagnostics system, and fixed debug artifact paths were replaced with explicit artifact-directory routing.
+- The renderer is no longer one hopeless integration blob. `WavefrontIntegrator.swift` is a facade, `WavefrontRenderLoop.swift` is down to 1,113 lines from its original 2,043-line state, and medium upload, light/emissive upload, collected scene buffer upload, and top-level AS assembly now live in focused extension files.
+- Diagnostics are less reckless. Debug prints and artifacts are mostly behind the diagnostics system, fixed debug artifact paths were replaced with explicit artifact-directory routing, GPU-side medium/material diagnostic counters now require the explicit GPU readback diagnostics option instead of running unconditional atomics in normal renders, and Swift/Metal render-option flags now have a drift test.
 - The codebase now has real guardrails: local preflight, submodule validation, Draco validation/bootstrap, shader compile checks, smoke render checks, and checked-in render fixture metrics.
 
 What still blocks production:
@@ -65,21 +65,36 @@ Current production-readiness call:
 
 - Internal development: acceptable only if renderer changes include a scene-specific regression check or a written reason one is not practical.
 - Private alpha / trusted-user testing: plausible only with clear known-issues notes, crash/report collection, and known-risk labeling for hair/fur/heavy Wavefront scenes.
-- Public beta: not yet; needs typed render errors, binding-contract hardening, representative render fixture coverage, early-preview assertions, and release/dependency cleanup.
+- Public beta: not yet; needs typed render errors, binding-contract hardening, representative render fixture coverage, performance traces, and release/dependency cleanup.
 - Production release: no.
 
 Top priorities from here:
 
-1. Add targeted renderer-correctness fixtures for the gaps that still matter most: native curve/fur geometry, GUI live-preview progress, image environment maps, media, measured BSDF paths, and texture fallback.
+1. Add targeted renderer-correctness fixtures for the gaps that still matter most: native fur performance/convergence, production-scale measured BSDF paths, richer volumetric parity, and texture fallback.
 2. Create a single source of truth for Swift/Metal binding indices and resource limits.
 3. Replace CPU-driven Wavefront bounce scheduling with GPU-side scheduling/indirect dispatch where practical.
 4. Continue replacing render setup silent returns with typed `RenderSetupError` / `GPUResourceError` flows that tests and UI can inspect.
 5. Turn the Draco/dependency bootstrap into a documented CI/release policy, not just a local survival kit.
 6. Keep splitting by behavior, not by line count: kernel scheduling, denoiser bridge, render configuration resolution, and package boundaries are better next targets than moving code for sport.
 
-2026-05-15 status: priority 1 now has a named Swift/Metal binding-contract layer, parser-backed tests, and a CI gate. Priority 2 has started in the Wavefront path with `WavefrontIntegrator.RenderSetupFailure` plus `lastRenderSetupFailure` for top-level setup/resource/encoder failures. The SPPM path now has `SPPMIntegrator.RenderFailure` plus `lastRenderFailure` for Wavefront build-only failures, missing shared GPU resources, SPPM allocations, command buffers, and encoders. Texture upload now records `WavefrontIntegrator.TextureUploadIssue` values for material texture slot exhaustion, image load/decode failures, GPU texture allocation failures, skipped optimization, and skipped mipmap generation. The GUI and CLI paths surface these failure/warning states instead of writing a misleading output with no context. RayLoom now keeps completed-render warnings in status-bar state instead of only putting them in a transient status string. A missing-texture warning fixture, headless `--build-only` setup mode, and CI warning check now guard the CLI surfacing contract. The same fixture also exposed and now covers a Wavefront command-encoder ordering bug in the ray-generation pass; the 2026-05-15 bunny-fur Release-app crash report matches that bug in the stale launched bundle. The fur-scene UI path was also hardened so render startup cancels scene-graph building and inspector curve area no longer tessellates every strand. The first fur-scene utilization cleanup is in place: GPU film accumulation now spans samples, CPU readback folds deltas at a throttled cadence when denoising is off, and ray generation no longer waits on the CPU before the bounce loop. The render metric harness now compiles a temporary Metal shader library, accepts absolute `RENDER_FIXTURE_DIR` overrides, and tiny checked-in GPU `path` fixtures guard basic nonblack white-hair mesh response, emissive-triangle output, and uniform infinite-light environment output. The shared `RenderConfigurationResolver` / `RenderOutputWriter` path now keeps GUI and CLI output-writing, camera-resolution, film-construction, sampler, integrator-alias, integrator-construction, integrator-display, max-depth, GPU-camera-approximation, setup-warning, texture-warning extraction, and post-render completion reporting decisions aligned. A native analytic-curve attempt still rendered black even though debug counters showed curve hits, so curve/fur geometry remains a separate correctness gap. A homogeneous-medium fixture probe was not checked in because the current candidates either saturated or went black instead of producing a useful bounded signal. This still needs a fuller user-facing warning panel, early-preview/progress assertions, native curve/fur correctness coverage, stable media/BSDF fixtures, and real GPU trace evidence for the remaining utilization gaps.
+2026-05-15 status: priority 1 now has a named Swift/Metal binding-contract layer, parser-backed tests, and a CI gate. Priority 2 has started in the Wavefront path with `WavefrontIntegrator.RenderSetupFailure` plus `lastRenderSetupFailure` for top-level setup/resource/encoder failures. The SPPM path now has `SPPMIntegrator.RenderFailure` plus `lastRenderFailure` for Wavefront build-only failures, missing shared GPU resources, SPPM allocations, command buffers, and encoders. Texture upload now records `WavefrontIntegrator.TextureUploadIssue` values for material texture slot exhaustion, image load/decode failures, GPU texture allocation failures, skipped optimization, and skipped mipmap generation. The GUI and CLI paths surface these failure/warning states instead of writing a misleading output with no context. RayLoom now keeps completed-render warnings in status-bar state instead of only putting them in a transient status string; GUI render progress/status/warnings/start-time/cancellation state now lives behind `RenderSessionController`; GUI render scene preparation now lives behind `RenderScenePreparation`; GUI setup/integrator construction now lives behind `RenderIntegratorSetup`; GUI progress/cancellation/completion-report execution now lives behind `RenderExecution`; GUI failure/status presentation now lives behind `RenderTaskFailurePresentation`; and GUI render output/debug/final-image work now lives behind `RenderFinalization` instead of being embedded in the render task body. `RenderExecutionTests` now pin the early-preview contract: first positive progress produces a preview image immediately, then non-final progress updates are throttled. A missing-texture warning fixture, headless `--build-only` setup mode, and CI warning check now guard the CLI surfacing contract. The same fixture also exposed and now covers a Wavefront command-encoder ordering bug in the ray-generation pass; the 2026-05-15 bunny-fur Release-app crash report matches that bug in the stale launched bundle. The fur-scene UI path was also hardened so render startup cancels scene-graph building and inspector curve area no longer tessellates every strand. The first fur-scene utilization cleanup is in place: GPU film accumulation now spans samples, CPU readback folds deltas at a throttled cadence when denoising is off, and ray generation no longer waits on the CPU before the bounce loop. The render metric harness now compiles a temporary Metal shader library, accepts absolute `RENDER_FIXTURE_DIR` overrides, validates fixture scene/metrics pairing and required metric metadata before expensive renders, and tiny checked-in fixtures guard basic nonblack white-hair mesh response, emissive-triangle output, uniform infinite-light environment output, image environment-map output with relative asset loading, CPU native-curve geometry output, GPU emissive analytic-curve visibility, direct-lit diffuse GPU analytic-curve visibility, homogeneous medium emission, uniform/RGB-grid medium emission, and homogeneous/uniform-grid/RGB-grid/cloud camera-medium attenuation. The uniform-grid emission fixture exposed a real estimator ordering bug: grid `Le` was only credited on scattering events, so absorbing emissive grids could render black. After consulting PBRT v4's medium-emission estimator, grid `Le` is now accumulated at sampled majorant events before absorption/scattering/null selection; the RGB-grid emission fixture covers the separate RGB `Le` texture path. The generated measured-BSDF render check now creates minimal, multi-angle, and larger angular tensor files in a temp directory, renders them through the GPU measured-material path, and validates bounded output metrics; the packer also expands undersized RGB/test grids instead of trapping. The larger generated case improves offset, slice-stride, and CDF packing coverage, but it still is not representative RGL material validation. The direct-lit analytic-curve fix was made after consulting PBRT v4 curve intersection behavior; the shader now approximates PBRT's curve hit-error offset by committing the visible cylinder surface point, and direct-light visibility is queued through the shadow-trace kernel where analytic shape data is available. The shared `RenderConfigurationResolver` / `RenderOutputWriter` path now keeps GUI and CLI output-writing, camera-resolution, film-construction, sampler, integrator-alias, integrator-construction, integrator-display, max-depth, GPU-camera-approximation, setup-warning, texture-warning extraction, and post-render completion reporting decisions aligned. This still needs a fuller user-facing warning panel, real RGL measured-material fixtures, richer volumetric parity coverage, and real GPU trace evidence for the remaining utilization gaps.
 
 ## Verification
+
+Current reassessment checks run on 2026-05-15:
+
+- `git status --short`: dirty workspace with the current quality/refactor/test/doc changes; no attempt was made to revert unrelated work.
+- `tools/maintenance/preflight.sh`: passed after adding the maintenance mode, shell-syntax, docs-discoverability, docs personal-path, and legacy-`tmp` policy checks. This run covered submodule validation, Draco validation, maintenance check hygiene, whitespace, `swift build`, and full `swift test`; strict repository hygiene remains a separate `--strict-hygiene` release gate.
+- `tools/maintenance/preflight.sh --strict-hygiene`: passed again on 2026-05-21 with the newer maintenance shell-contract gate included. This run covered submodule validation, Draco validation, maintenance script mode/syntax/contract/docs checks, legacy `tmp` policy, docs personal-path policy, portable fixture policy, core print policy, whitespace, `swift build`, full `swift test`, and repository hygiene.
+- `rg -n "as!|URL\\(string: filename\\)!|fatalError|preconditionFailure|try!|makeCommandBuffer\\(\\)!|makeComputeCommandEncoder\\(\\)!|makeBlitCommandEncoder\\(\\)!" Sources/mac_pbrt --glob '*.swift'`: no matches for the audited Swift trap patterns.
+- `tools/maintenance/check_no_core_prints.sh`: passed.
+- `tools/maintenance/check_metal_shaders.sh`: passed and produced a temporary `default.metallib`.
+- `git diff --check`: passed.
+- `swift build`: passed.
+- `swift test --filter 'RenderTaskFailurePresentationTests|RenderExecutionTests|RenderIntegratorSetupTests|RenderFinalizationTests|RenderScenePreparationTests|RenderSessionControllerTests'`: passed, 9 XCTest cases.
+- `tools/maintenance/check_render_fixture_metrics.sh`: passed across cloud medium attenuation, direct red sphere, emissive triangle, direct-lit GPU analytic curve, GPU emissive analytic curve, homogeneous medium emission, uniform-grid medium emission, RGB-grid medium emission, homogeneous medium attenuation, uniform-grid medium attenuation, RGB-grid medium attenuation, image environment sphere, infinite light sphere, native CPU curve, smoke AO, and white hair mesh fixtures.
+- Current hotspot sizes: `Kernels.metal` 7,851 lines, `SceneBuilder.swift` 2,923, `LoomFormat.swift` 2,709, `WavefrontRenderLoop.swift` 1,113, `WavefrontLightUpload.swift` 761, `WavefrontSceneResources.swift` 574, and `ContentViewRendering.swift` 288.
+- Current source/test scope scan: 231 Swift/Metal/C/C++ source-like files under `Sources` and `Tests`, 64 files under `Tests`, and roughly 358 test declarations by simple `func test` / `@Test` scan.
 
 Commands run on 2026-05-14:
 
@@ -93,22 +108,30 @@ Additional spot checks during the 2026-05-15 reassessment:
 
 - `wc -l` on the major hotspots listed below.
 - Static scan for common Swift trap/debug patterns under `Sources` and `Tests`.
-- Source/test file count scan: 219 Swift/Metal/C/C++ source-like files under `Sources` and `Tests`, 53 files under `Tests`, and roughly 342 test declarations by simple `func test` / `@Test` scan.
+- Source/test file count scan at that time: 219 Swift/Metal/C/C++ source-like files under `Sources` and `Tests`, 53 files under `Tests`, and roughly 342 test declarations by simple `func test` / `@Test` scan.
 - `swift test --filter RenderSetupFailureTests`: passed after the render setup failure and texture warning surfacing work.
-- `tools/maintenance/check_render_warnings.sh`: passed with a full Release Wavefront render of the missing-texture warning fixture.
+- `tools/maintenance/check_render_warnings.sh`: passed with Release CLI renders of missing albedo-texture, missing bump-texture, missing normal-texture, and unsupported-film-output warning fixtures.
 - `tools/maintenance/check_smoke_render.sh`: passed after the bunny-fur crash fix.
-- Temporary homogeneous-medium fixture probes: not promoted to checked-in coverage because the candidate metric was not discriminating enough.
-- `swift test --filter RenderConfigurationResolverTests`: passed after extracting shared GUI/CLI render configuration policy, setup-warning policy, completion-report policy, integrator construction/display, film construction, output writing, and GUI render teardown helpers.
+- Homogeneous camera-medium attenuation fixture: promoted to checked-in render-metric coverage after comparing against PBRT v4's medium sampling structure and finding a bounded non-saturated scene.
+- `swift test --filter RenderConfigurationResolverTests`: passed after extracting shared GUI/CLI render configuration policy, setup-warning policy, completion-report policy, integrator construction/display, aggregate render setup, film construction, output writing, and GUI render teardown helpers.
 - `swift test --filter UserInputRecoveryTests`: passed after replacing fixed `/tmp` test paths with `FileManager.default.temporaryDirectory` paths.
+- `swift test --filter SpectralTests`: passed after replacing the remaining `SampledValues` `preconditionFailure` paths with clamped component access.
 - `swift test --filter 'RenderTests|PLYParserTests'`: passed after replacing absolute-path fixture skips with checked-in render and PLY fixtures.
 - `tools/maintenance/check_portable_test_fixtures.sh`: passed after adding a preflight guard against personal absolute paths and XCTest external-fixture skips in tests/sources/config.
+- `tools/maintenance/check_no_core_prints.sh`: passed after removing the last commented direct print from Metal acceleration-structure setup and allowing only the CLI entrypoint plus diagnostics sink.
 - `python3 -m py_compile` on the maintenance/shader Python helpers and `ruby -c` on the Xcode maintenance helpers: passed after removing machine-specific checkout paths from those scripts.
-- `swift build`: passed after the latest `ContentViewRendering` render teardown cleanup.
-- `tools/maintenance/check_render_fixture_metrics.sh`: passed after the latest shared completion-report and render teardown cleanup.
+- `swift build`: passed after introducing `RenderSessionController` and wiring GUI render-session state through it.
+- `swift test --filter RenderSessionControllerTests`: passed after adding lifecycle coverage for render progress, warning retention, cancellation, and non-render resets.
+- `swift test --filter 'RenderScenePreparationTests|RenderSessionControllerTests'`: passed after moving cached/parsed/fallback scene preparation behind `RenderScenePreparation`.
+- `swift test --filter 'RenderFinalizationTests|RenderScenePreparationTests|RenderSessionControllerTests'`: passed after moving GUI diagnostics/output/final-image creation behind `RenderFinalization`.
+- `swift test --filter 'RenderIntegratorSetupTests|RenderFinalizationTests|RenderScenePreparationTests|RenderSessionControllerTests'`: passed after moving GUI setup/integrator construction behind `RenderIntegratorSetup`.
+- `swift test --filter 'RenderExecutionTests|RenderIntegratorSetupTests|RenderFinalizationTests|RenderScenePreparationTests|RenderSessionControllerTests'`: passed after moving GUI progress/cancellation/completion-report execution behind `RenderExecution`.
+- `swift test --filter 'RenderTaskFailurePresentationTests|RenderExecutionTests|RenderIntegratorSetupTests|RenderFinalizationTests|RenderScenePreparationTests|RenderSessionControllerTests'`: passed after making GUI failure/status presentation explicit.
+- `tools/maintenance/check_render_fixture_metrics.sh`: passed after adding the CPU native-curve fixture and keeping the render fixture scene/metrics pairing gate green.
 - `git diff --check`: passed after the latest render teardown cleanup.
 - `./script/build_and_run.sh --verify`: built and launched the actual `mac_pbrt` Release app bundle.
-- `wc -l` after the bunny-fur fixes: `WavefrontRenderLoop.swift` is 1,123 lines, `WavefrontLightUpload.swift` is 761 lines, `WavefrontSceneResources.swift` is 574 lines, `Kernels.metal` is 7,859 lines, `SceneBuilder.swift` is 2,919 lines, and `LoomFormat.swift` is 2,706 lines.
-- `find Tests/Fixtures -type f` now includes eleven checked-in render fixture files: smoke AO scene/metrics, direct red sphere scene/metrics, white hair mesh scene/metrics, emissive triangle scene/metrics, infinite light sphere scene/metrics, and a missing-texture warning scene. The render-metric harness now compiles a temporary `default.metallib`, so GPU/Wavefront fixture scenes can run through the SwiftPM CLI path.
+- `wc -l` after the bunny-fur fixes: `WavefrontRenderLoop.swift` is 1,113 lines, `WavefrontLightUpload.swift` is 761 lines, `WavefrontSceneResources.swift` is 574 lines, `Kernels.metal` is 7,851 lines, `SceneBuilder.swift` is 2,923 lines, and `LoomFormat.swift` is 2,709 lines.
+- `find Tests/Fixtures/render -type f` now includes 38 checked-in render fixture files: smoke AO scene/metrics, direct red sphere scene/metrics, white hair mesh scene/metrics, native curve CPU scene/metrics, GPU emissive analytic curve scene/metrics, GPU direct-lit analytic curve scene/metrics, homogeneous medium emission scene/metrics, uniform-grid medium emission scene/metrics, RGB-grid medium emission scene/metrics, homogeneous/uniform-grid/RGB-grid/cloud medium attenuation scenes/metrics, emissive triangle scene/metrics, uniform infinite light scene/metrics, image environment scene/metrics plus its PPM asset, missing albedo/bump/normal texture warning scenes, an unsupported-film-output warning scene, and the warning fixture manifest. The render-metric harness now compiles a temporary `default.metallib`, validates scene/metrics pairing plus metric metadata before rendering, skips warning-only fixtures by manifest, and runs GPU/Wavefront fixture scenes through the SwiftPM CLI path where applicable.
 - Static Wavefront scheduling spot check still finds `waitUntilCompleted` and CPU counter readbacks in `WavefrontRenderLoop.swift`; these are now explicit scheduler debt rather than incidental debug code.
 - User observation: bunny-fur rendering still shows minimal GPU utilization. This was recorded without attempting another fix in this pass.
 
@@ -120,6 +143,7 @@ Progress since this assessment was first written:
 - Fixed EPW weather DNI override behavior so weather-backed sun-study samples keep direct radiation even when the synthetic sample's solar altitude is below the clear-sky sun threshold.
 - Added `tools/maintenance/check_repo_hygiene.sh` and expanded `.gitignore` for logs and `tmp/`.
 - Added `tools/maintenance/check_draco_dependency.sh` so local Draco dependency failures are explicit.
+- Added `tools/maintenance/check_draco_bootstrap_policy.sh` so the current local Draco policy is checked across `Package.swift`, `.gitmodules`, dependency docs, maintenance scripts, and CI bootstrap steps.
 - Added `tools/maintenance/bootstrap_draco.sh` and `docs/DEPENDENCIES.md` so the current Draco install can be rebuilt from vendored source.
 - Added `.gitmodules` and `tools/maintenance/check_git_submodules.sh` so root gitlinks are explicit and validated.
 - Added `tools/maintenance/preflight.sh` to run submodule validation, dependency validation, whitespace checks, build, and tests from one command; `--strict-hygiene` now passes locally and is the release gate.
@@ -142,6 +166,8 @@ Progress since this assessment was first written:
 - Hardened `MIPMap` texture sampling and URL handling. Float/Spectrum interpolation now uses typed `MIPMapSample` interpolation instead of runtime `as!` casts, and invalid texture URL strings now warn/fallback instead of force-unwrapping.
 - Hardened `Vector3` dynamic subscripting and AppKit coder initializers. Invalid vector indices now clamp with a debug diagnostic, while programmatic-only AppKit views fail coder initialization instead of terminating.
 - Hardened the base `Texture` evaluation path. `Texture<T>` is now constrained to supported sample values and returns typed Float/Spectrum fallbacks with a debug diagnostic instead of terminating through an abstract-method `fatalError`. Added `TextureTests` coverage.
+- Hardened `SampledValues` component access. Out-of-range reads/writes now clamp to the nearest valid channel with a debug diagnostic instead of terminating through `preconditionFailure`; `SpectralTests` covers the behavior.
+- Replaced the measured-material shader's sampled-light loop with direct indexing and verified the shader still compiles.
 - Split medium upload/resource setup out of `Sources/mac_pbrt/Core/Metal/WavefrontRenderLoop.swift` into `Sources/mac_pbrt/Core/Metal/WavefrontMediumUpload.swift`, including GPU medium slot mapping, volume texture upload, dummy density texture allocation, initial camera medium lookup, and medium spectral table packing.
 - Split light buffer, light PMF/CDF, and LightBVH upload out of `Sources/mac_pbrt/Core/Metal/WavefrontRenderLoop.swift` into `Sources/mac_pbrt/Core/Metal/WavefrontLightUpload.swift`. This also fixed the ordering smell where goniometric/projection light-map textures could be appended after `self.textures` had already been assigned.
 - Moved analytic/environment light conversion and environment/goniometric/projection texture side effects into `WavefrontLightUpload.swift`.
@@ -154,11 +180,12 @@ Progress since this assessment was first written:
 - Removed the local generated artifact set from the workspace and fixed `tools/maintenance/check_repo_hygiene.sh` so it handles empty results correctly. The script intentionally prunes the tracked legacy `tmp/` fixture tree; that tree needs a separate fixture policy rather than deletion as disposable output.
 - Added a diagnostics artifact directory API and moved the GUI/sensor debug artifact writes off fixed `/tmp/mac_pbrt...` paths. `PBRT_DEBUG_ARTIFACT_DIR` or `RAYLOOM_DEBUG_ARTIFACT_DIR` can now direct debug artifacts to an explicit location.
 - Fixed the bunny-fur Release-app crash and the follow-on early-preview regression. The crash was a Metal encoder-ordering bug; the preview regression came from throttling film readback before the first visible samples. Both are fixed, but they remain evidence that renderer work needs scene-specific visual/progress fixtures.
-- Added `RenderConfigurationResolver` so GUI and CLI render setup share camera resolution lookup, film construction, sampler override construction, integrator alias mapping, integrator construction, integrator display naming, max-depth override clamping, GPU-camera approximation policy, setup warning generation, texture warning extraction, and post-render completion reporting. Added `RenderOutputWriter` so GUI Save Image, GUI render output, and CLI output share image encoding behavior. Added `RenderConfigurationResolverTests`. `ContentViewRendering` now also centralizes render teardown/status updates through small `finishRender` helpers instead of repeating state-reset blocks across every failure/cancellation/success path.
+- Added `RenderConfigurationResolver` so GUI and CLI render setup share camera resolution lookup, aggregate render setup, film construction, sampler override construction, integrator alias mapping, integrator construction, integrator display naming, max-depth override clamping, GPU-camera approximation policy, setup warning generation, texture warning extraction, and post-render completion reporting. Added `RenderOutputWriter` so GUI Save Image, GUI render output, and CLI output share image encoding behavior. Added `RenderConfigurationResolverTests`. `ContentViewRendering` now also centralizes render teardown/status updates through small `finishRender` helpers instead of repeating state-reset blocks across every failure/cancellation/success path.
 - Replaced the two audited absolute-path fixture skips with checked-in fixtures: `RenderTests` now renders `Tests/Fixtures/render/direct_red_sphere.pbrt` through the CPU SimplePath integrator, and `PLYParserTests` now parses `Tests/Fixtures/ply/simple_quad.ply`.
 - Added `tools/maintenance/check_portable_test_fixtures.sh` to keep personal absolute paths and XCTest external-fixture skips out of production sources/tests/config, and wired it into `tools/maintenance/preflight.sh`.
 - Converted maintenance, shader-refactor, and manual-test helper scripts away from personal absolute paths. Production helpers now resolve paths from the repo root; manual probes now require explicit `RAYLOOM_MANUAL_*` inputs for external scenes/images.
 - Replaced the duplicated `/tmp/output.png` GUI/CLI fallback with `RenderOutputWriter.defaultOutputURL`, backed by `FileManager.default.temporaryDirectory`, and updated CLI/help text to describe the system temporary-directory default.
+- Added `tools/maintenance/check_no_core_prints.sh` to keep direct Swift `print(` calls out of app/library code except the CLI entrypoint and diagnostics sink, and wired it into preflight.
 
 The package is now build/test/preflight green locally. The current workspace is improving but still should not be treated as production-ready until dependency policy, renderer correctness coverage, typed render setup errors, remaining monoliths, crash paths, and Swift/Metal contracts are hardened.
 
@@ -167,34 +194,42 @@ The package is now build/test/preflight green locally. The current workspace is 
 Static scan:
 
 - About 177 Swift/Metal/C/C++/header source-like files under `Sources`.
-- About 219 Swift/Metal/C/C++/header source-like files under `Sources` and `Tests`.
-- About 83,391 lines across `Sources` and `Tests` for Swift/Metal/C++/headers.
-- `Sources/mac_pbrt` plus renderer tests: about 74,284 lines.
-- `Sources/mac_pbrt` alone: about 69,590 lines.
+- About 231 Swift/Metal/C/C++/header source-like files under `Sources` and `Tests`.
+- About 93,637 lines across `Sources` and `Tests` for Swift/Metal/C++/headers.
+- `Sources/mac_pbrt` plus renderer tests: about 75,161 lines.
+- `Sources/mac_pbrt` alone: about 70,051 lines.
 - `Sources/RayLoom_ArchitectKit` plus tests: about 13,808 lines.
 
 Largest hotspots:
 
 - `Sources/mac_pbrt/Shaders/RGBToSpectrum_sRGBTable.metalh`: 12,294 lines, generated lookup payload.
-- `Sources/mac_pbrt/Shaders/Kernels.metal`: 7,859 lines.
+- `Sources/mac_pbrt/Shaders/Kernels.metal`: 7,851 lines.
 - `Sources/RayLoom_Architect/RayLoomArchitectApp.swift`: 18 lines, down from 3,942 after mechanical view extraction.
 - `Sources/RayLoom_Architect/ArchitectWorkspaceView.swift`: 600 lines.
-- `Sources/mac_pbrt/Core/SceneBuilder.swift`: 2,919 lines.
-- `Sources/mac_pbrt/Core/LoomFormat.swift`: 2,706 lines.
-- `Sources/mac_pbrt/Core/Metal/WavefrontRenderLoop.swift`: 1,123 lines.
+- `Sources/mac_pbrt/Core/SceneBuilder.swift`: 2,923 lines.
+- `Sources/mac_pbrt/Core/LoomFormat.swift`: 2,709 lines.
+- `Sources/mac_pbrt/Core/Metal/WavefrontRenderLoop.swift`: 1,113 lines.
 - `Sources/mac_pbrt/Core/Metal/WavefrontSceneResources.swift`: 574 lines.
 - `Sources/mac_pbrt/Core/Metal/WavefrontLightUpload.swift`: 761 lines.
 - `Sources/mac_pbrt/Core/Metal/WavefrontMediumUpload.swift`: 279 lines.
 - `Sources/mac_pbrt/Core/RenderConfigurationResolver.swift`: 330 lines.
-- `Sources/mac_pbrt/Views/ContentViewRendering.swift`: 346 lines.
+- `Sources/mac_pbrt/Views/ContentViewRendering.swift`: 288 lines.
+- `Sources/mac_pbrt/Views/RenderTaskFailurePresentation.swift`: 28 lines.
+- `Sources/mac_pbrt/Views/RenderExecution.swift`: 49 lines.
+- `Sources/mac_pbrt/Views/RenderIntegratorSetup.swift`: 64 lines.
+- `Sources/mac_pbrt/Views/RenderFinalization.swift`: 71 lines.
+- `Sources/mac_pbrt/Views/RenderScenePreparation.swift`: 76 lines.
+- `Sources/mac_pbrt/Views/RenderSessionController.swift`: 46 lines.
 
 ## What Is Working
 
 - The project has real rendering ambition: measured BSDFs, spectral-ish paths, glTF import, GPU wavefront rendering, media, denoising hooks, scene preview, and architectural workflows.
 - The recent split of `WavefrontIntegrator` and `ContentView` was worthwhile. The facade files are much smaller and the system is less hopeless to reason about.
 - The shared `RenderConfigurationResolver` / `RenderOutputWriter` path removed a meaningful amount of duplicated GUI/CLI render policy. That is the right kind of refactor: one behavioral owner, not just fewer lines.
-- `ContentViewRendering` now has centralized render teardown helpers. It is still a view extension doing orchestration, but the state-reset behavior is no longer copy-pasted across every branch.
-- Diagnostics cleanup is moving in the right direction. Many previously unconditional logs/readbacks are now gated.
+- `ContentViewRendering` now has centralized render lifecycle helpers for startup, cancellation, progress/preview updates, and teardown, with render-only state owned by `RenderSessionController`, scene preparation owned by `RenderScenePreparation`, setup/integrator construction owned by `RenderIntegratorSetup`, progress/cancellation/completion-report execution owned by `RenderExecution`, failure/status text owned by `RenderTaskFailurePresentation`, and GUI output/final-image work owned by `RenderFinalization`. It is still a view extension doing orchestration, but state-reset, cached/parsed/fallback preparation, setup, execution plumbing, failure presentation, and diagnostics/output/final-image behavior are no longer embedded directly in the task body.
+- Render warnings are now more visibly user-facing in the GUI: the status-bar warning count opens a selectable popover with the actual warning messages instead of relying only on hover help.
+- Render completion warnings now preserve and summarize source categories for camera, film, and texture-upload warnings. The GUI status bar carries those typed warnings through to a grouped popover, and film RGB-output fallback now uses the same setup-warning path instead of a side-channel log/print. Warning category display order and labels now live on `RenderCompletionReport.Warning.Kind`, so future fallback reporting can keep grouping/summaries without scraping display strings or duplicating UI labels.
+- Diagnostics cleanup is moving in the right direction. Many previously unconditional logs/readbacks are now gated, shader diagnostic counters now increment only when GPU debug readbacks are explicitly enabled, and GPU render-option bit packing has a single Swift owner with tests against the Metal constants.
 - Binary parser tests were added for measured BSDF and glTF/GLB malformed inputs.
 - `RayLoom_ArchitectKit` has noticeably better domain-level tests than the older renderer UI layer. It is the clearest evidence of where the codebase should go: typed domain model, pure services, testable adapters.
 - `git diff --check` is clean, so the current edits are at least whitespace-safe.
@@ -296,7 +331,7 @@ Action:
 
 Evidence:
 
-- `Sources/mac_pbrt/Core/Metal/WavefrontRenderLoop.swift` is 1,123 lines after medium upload, light upload, collected scene buffer upload, top-level AS assembly extraction, and the bunny-fur crash/performance/preview fixes.
+- `Sources/mac_pbrt/Core/Metal/WavefrontRenderLoop.swift` is 1,113 lines after medium upload, light upload, collected scene buffer upload, top-level AS assembly extraction, and the bunny-fur crash/performance/preview fixes.
 - It still orchestrates primitive collection, configures denoising, and runs the sample loop.
 - It still waits for the GPU after every bounce and reads surface/medium queue counters back to the CPU to decide whether to continue.
 - Medium upload now lives in `Sources/mac_pbrt/Core/Metal/WavefrontMediumUpload.swift`, which is progress but still tightly coupled to `WavefrontIntegrator` state.
@@ -352,7 +387,8 @@ Evidence:
 - Status: addressed for `RGBToSpectrumTable` on 2026-05-15. Missing/unreadable app resources now log a diagnostic and degrade to grayscale spectrum fallback; malformed binary payloads throw validation errors in the testable initializer.
 - Status: addressed for base `Texture` evaluation on 2026-05-15. `Texture<T>` is constrained to supported sample values and returns a typed fallback with a debug diagnostic instead of terminating.
 - Status: addressed for `Vector3` on 2026-05-15. Invalid dynamic subscripts now clamp and emit a debug diagnostic instead of terminating.
-- `WavefrontRenderLoop` dummy density texture allocation plus the audited Wavefront/SPPM command-buffer and encoder setup are now guarded. A 2026-05-15 scan for the audited Swift trap patterns (`as!`, `try!`, `fatalError`, forced texture URL construction, and forced Metal command-buffer/encoder creation) returns no matches under `Sources/mac_pbrt`; remaining force unwraps are currently optional-value unwraps in validated branches, not the audited crash patterns.
+- Status: addressed for `SampledValues` on 2026-05-15. Invalid dynamic subscripts now clamp and emit a debug diagnostic instead of terminating.
+- `WavefrontRenderLoop` dummy density texture allocation plus the audited Wavefront/SPPM command-buffer and encoder setup are now guarded. A 2026-05-15 scan for the audited Swift trap patterns (`as!`, `try!`, `fatalError`, `preconditionFailure`, forced texture URL construction, and forced Metal command-buffer/encoder creation) returns no matches under `Sources/mac_pbrt`; remaining force unwraps are currently optional-value unwraps in validated branches, not the audited crash patterns.
 
 Why this matters:
 
@@ -411,6 +447,8 @@ Evidence:
 - `DiagnosticsLogger` is currently level-based with stdout as the sink.
 - Remaining direct prints are concentrated in CLI user-facing output, the diagnostics stdout sink, and false positives such as `materialFingerprint`.
 - Status: the audited fixed `/tmp/mac_pbrt...` debug artifact paths in `WavefrontTextureUpload.swift` and `ContentViewRendering.swift` now go through `DiagnosticsLogger.debugArtifactURL(named:)`.
+- Status: GPU-side medium/material debug counters are now controlled by a `GPU_RENDER_OPTION_GPU_DIAGNOSTICS` bit that is set only when `diagnostics.gpuReadbacksEnabled` is true.
+- Status: `GPURenderOptions` now owns Swift-side render-option bit packing for Wavefront and SPPM, and `GPURenderOptionsTests` pins those values to `KernelsCore.metalh`.
 - `PBRT_DEBUG_ARTIFACT_DIR` and `RAYLOOM_DEBUG_ARTIFACT_DIR` provide explicit artifact directories when debug artifact diagnostics are enabled.
 - `Tests/mac_pbrtTests/DiagnosticsTests.swift` covers disabled-by-default behavior, configured artifact directories, and filename sanitization.
 
@@ -435,23 +473,23 @@ Evidence:
 
 - Status: the two audited absolute-path tests were moved to checked-in fixtures. `RenderTests` now uses `Tests/Fixtures/render/direct_red_sphere.pbrt`, and `PLYParserTests` now uses `Tests/Fixtures/ply/simple_quad.ply`.
 - Many new Architect tests are strong, and `swift test` is now locally green, but any remaining fixture-dependent tests should keep moving toward checked-in or explicitly external fixture policy.
-- Checked-in render fixtures currently cover smoke AO, one direct-light red sphere, one tiny GPU white-hair mesh fixture, one tiny GPU emissive-triangle fixture, one tiny GPU uniform infinite-light fixture, and missing-texture warnings.
-- There is no checked-in native curve/fur render fixture, no early-preview assertion, and no performance/utilization trace baseline for heavy Wavefront scenes.
+- Checked-in render fixtures currently cover smoke AO, one direct-light red sphere, one tiny GPU white-hair mesh fixture, one tiny CPU native-curve fixture, one tiny GPU emissive analytic-curve fixture, one tiny GPU emissive-triangle fixture, one tiny GPU uniform infinite-light fixture, missing albedo/bump/normal texture warnings, and unsupported-film-output warnings.
+- There is now a checked-in direct-lit diffuse GPU native analytic curve fixture, a checked-in image environment-map fixture, and a headless early-preview/progress assertion, but there is still no performance/utilization trace baseline for heavy Wavefront scenes.
 - Bunny-fur rendering has been observed to leave GPU utilization minimal; this is now a tracked performance readiness issue, not a solved item.
 
 Why this matters:
 
 - Tests that skip local fixtures do not protect CI; the audited renderer/PLY skips are now gone.
 - GPU-required tests should be explicit and separate from CPU-only tests.
-- The bunny-fur crash and black-preview regression both slipped through the existing checks because the checks did not represent that scene class or GUI progress behavior.
+- The bunny-fur crash and black-preview regression both slipped through the older checks because the checks did not represent that scene class or GUI progress behavior. The first GUI progress contract is now covered, but the scene-class coverage and performance trace are still missing.
 
 Action:
 
 - Continue moving small PBRT/PLY/glTF/BSDF fixtures into `Tests/Fixtures`; the audited render and PLY absolute-path skips are now covered by checked-in fixtures.
 - Split CPU-only, GPU-optional, and external-scene test suites.
 - Add CI that runs CPU tests on every PR and GPU smoke tests on a known Metal host.
-- Add native curve/fur GPU fixture coverage with bounded expected behavior: nonblack early preview by sample 1-8, curve/fur response, and stable final image metrics at a tiny resolution.
-- Add a GUI-facing preview/progress test or headless equivalent that catches stale/black preview frames while sample count advances.
+- Done: add direct-lit native curve GPU fixture coverage with bounded expected behavior for a tiny direct-light case; representative fur-scene convergence still needs a separate trace/fixture.
+- Done: add a headless GUI execution test that catches the stale-preview class by requiring first positive progress to carry a preview image.
 
 ### 12. Package/product boundaries are confused
 
@@ -482,7 +520,7 @@ Action:
 Evidence:
 
 - `RGBToSpectrum_sRGBTable.metalh` is 12,294 lines.
-- Shader kernels are split somewhat, but `Kernels.metal` remains 7,859 lines.
+- Shader kernels are split somewhat, but `Kernels.metal` remains 7,851 lines.
 - Shader refactor scripts were moved to `tools/shaders`, which is good, but generated payloads and shader binding contracts are still informal.
 
 Why this matters:
@@ -527,6 +565,8 @@ Action:
 - Done: fix `RayLoom_Architect` compile failure.
 - Done locally: make `swift build` and `swift test` green.
 - Done: route `WavefrontRenderLoop` direct logs through diagnostics.
+- Done: gate Wavefront shader diagnostic counters behind the explicit GPU debug-readback diagnostics option.
+- Done: centralize GPU render-option bit packing and test the Swift constants against the Metal shader constants.
 - Done: replace the dummy density texture Metal allocation force unwrap with a guarded fallback.
 - Done: replace `SPPMIntegrator` Metal fallback buffer/texture and encoder force unwraps with guarded diagnostics.
 - Done: replace the main `WavefrontRenderLoop` command-buffer and encoder force unwraps with guarded diagnostics.
@@ -545,17 +585,47 @@ Action:
 - Done: add a second render fixture that exercises direct lighting and material color.
 - Done: teach the render metric harness to compile a temporary Metal shader library so GPU `path` fixtures can run from SwiftPM CLI.
 - Done: add a tiny GPU white-hair mesh render fixture with bounded neutral-channel metrics.
+- Done: add a tiny CPU native-curve render fixture plus tiny GPU emissive and direct-lit diffuse analytic-curve render fixtures with bounded image metrics.
 - Done: add a tiny GPU emissive-triangle render fixture with bounded neutral-channel metrics.
 - Done: add a tiny GPU uniform infinite-light render fixture with bounded image metrics.
+- Done: add tiny GPU uniform-grid and RGB-grid medium emission fixtures with bounded image metrics after fixing grid `Le` accumulation order against PBRT v4's medium-emission estimator.
+- Done: add `tools/maintenance/compare_cloud_pbrt_v4.sh` as a manual PBRT-v4/RayLoom cloud parity harness. The first tiny 32x18, 32 spp comparison against the full `clouds.pbrt` scene on 2026-05-21 produced close channel means and RGB RMSE around 0.075 after stripping alpha; that is useful evidence, but not enough to close the richer volumetric parity gap.
+- Done: extend the cloud parity harness so `CLOUD_SCENE=...` can target other full scenes. The Disney cloud scene exercises PBRT v4 `nanovdb`; the first 32x18, 16 spp comparison produced RGB RMSE around 0.129. The traced importer cause was not Monte Carlo noise: PBRT/NanoVDB reports 24,063,202 active voxels, while RayLoom's old leaf-mask-only densifier materialized 15,712,994; the missing 8,350,208 voxels exactly matched 16,309 active leaf tiles times 512 voxels. RayLoom now densifies those lower-node active leaf tiles, uses PBRT/NanoVDB's inclusive root active bbox, unpacks leaf voxel coordinates with NanoVDB's x-high/z-low bit order, and bounds-checks source coordinates before downsample division. `NanoVDBReaderTests.testDisneyCloudDensifiesActiveLeafTiles` pins a Disney active-tile coordinate. After consulting PBRT v4 `NanoVDBMedium` and NanoVDB `SampleFromVoxels`, NanoVDB-derived dense grids now preserve an explicit `textureCoordOffset` through `GridMedium`, `.loom`, GPU upload, `GPU_Medium`, and Metal medium texture sampling so PBRT/NanoVDB integer index samples align with Metal normalized 3D texture centers. A follow-up 32x18, 16 spp comparison remains at RGB RMSE 0.128341, so this pass fixed importer/sampler-contract debt but did not explain the remaining visual delta. Forcing native dense import with `RAYLOOM_NANOVDB_MAX_DENSE_VOXELS=134217728` did not improve the metric, switching colored light normalization to PBRT's direct `SpectrumToPhotometric(L)` rule over-brightened the scene in the current compact RGB/D65 GPU light path, and a PBRT-style fixed 64³ NanoVDB majorant experiment worsened the tiny comparison to RGB RMSE 0.133268 with RayLoom's current dense downsampled representation, so it was not kept. Remaining Disney parity work should move to medium sampling estimator details, film/sampler differences, explicit spectral light upload, or sparse NanoVDB sampling.
+- Done: make `compare_cloud_pbrt_v4.sh` compile a fresh temporary Metal shader library and pass it via `RAYLOOM_METALLIB_PATH`; `MetalContext` now honors that explicit override before bundled/default libraries. This closes a real audit hole where SwiftPM CLI comparisons could silently exercise a stale `default.metallib`.
+- Done: correct the Wavefront medium Henyey-Greenstein convention after checking PBRT v4 `HGPhaseFunction::p(wo, wi)`, `Sample_p(wo, ...)`, and wavefront medium direct-light sampling. Grid and homogeneous medium direct-light/continuation paths now use `wo` rather than `-wo`; the Disney distant-only 32x18, 64 spp comparison improved from RGB RMSE 0.117918 to 0.107788 after that pass. A PBRT `TraceTransmittance`-matched denominator cleanup was also made in grid-medium direct-light shadow transmittance.
+- Done: correct medium direct-light MIS for delta lights after checking PBRT v4 `MediumScatterWorkItem` shadow-ray setup and `RecordShadowRayResult`. RayLoom now uses phase PDF zero for point, distant, spot, goniometric, and projection lights in medium NEE, while keeping phase PDF for infinite/area lights. This removed the distant-light-only low-bias in channel means: the 32x18, 64 spp distant-only Disney comparison now has RayLoom mean RGB 0.205167/0.197052/0.185117 vs PBRT 0.196895/0.193471/0.183674, with noisy tiny-render RGB RMSE 0.116648. Full Disney 32x18, 64 spp now has close means (RayLoom 0.311281/0.374755/0.538297 vs PBRT 0.307612/0.377846/0.542484) and RGB RMSE 0.115677.
+- Done: extend the PBRT-v4 cloud harness with controlled sampler/filter/jitter mutations and use it to audit sampler plumbing. PBRT v4's wavefront media path generates `RaySamples` from the active sampler and then reuses `direct.uc`/`direct.u` for medium NEE; RayLoom's older grid/homogeneous medium branch still hard-coded some medium direct-light samples to `bdpt_ld_sample` or raw RNG. Direct light selection, environment samples, and bounded emissive-triangle samples now go through `bdpt_sampler_1d`, preserving the existing Sobol stream while making independent diagnostic runs actually use independent samples. The controlled independent/box/no-jitter Disney 32x18, 64 spp probe improved from RGB RMSE 0.120375 before this cleanup to 0.108356 after it. The harness also supports `PARITY_OUTPUT_EXT=exr` and uses PBRT `imgtool` for EXR channel stats/MSE when ImageMagick lacks an EXR delegate. Normal full Disney Sobol numbers remain RGB RMSE 0.115677, so remaining Disney parity work should investigate residual spatial/noise/spectral-light/sparse-NanoVDB differences rather than treating this as closed. An attempted one-line-ish switch to PBRT's `6 + 7 * depth` medium sample dimensions was rejected after measurement: it made the normal 32x18, 64 spp Disney run worse (RGB RMSE 0.122991) because RayLoom's current quasi-random helper is not PBRT's Sobol sampler. A follow-up sampler-family probe made the missing sampler parity visible: PBRT v4 produced different 16x9, 64 spp EXR stats for Sobol, Padded Sobol, and Z-Sobol, while RayLoom produced the same image for those non-independent families. Keep PBRT-style sampler/dimension parity as a real implementation project, not as isolated constant edits; until then, the shared setup path now warns users when GPU rendering approximates a non-independent sampler.
+- Done: start PBRT-style sampler-dimension cleanup in shared Swift sampler code. After checking PBRT v4 `StartPixelSample`, `GetCameraSample`, `PaddedSobolSampler`, `ZSobolSampler`, and wavefront camera/ray-sample generation, `Sampler` now exposes `startPixelSample(p:sampleIndex:dimension:)` and `getPixel2D()`; CPU integrators use those entry points for camera samples; Halton uses its pixel/sample-index setup path and PBRT-shaped pixel sample; Padded Sobol 1D sampling now uses Sobol dimension 0 with dimension-specific hash/permutation; and Z-Sobol now advances dimension before deriving the sample hash. This is CPU/shared sampler groundwork only. The GPU path still needs a real PBRT-style sampler/dimension implementation and still warns for non-independent sampler approximation.
 - Done: make the render metric harness accept absolute `RENDER_FIXTURE_DIR` overrides, so temporary renderer-contract probes work outside the repo fixture tree.
-- Done: extract the shared `RenderConfigurationResolver` / `RenderOutputWriter` path so GUI and CLI no longer maintain separate output/film/integrator-construction/integrator-display/sampler/camera-resolution/camera-warning/completion-report policy.
-- Next: decide whether image snapshots are worth the maintenance cost; otherwise continue with metric fixtures for specific renderer contracts, especially native curve/fur coverage.
+- Done: front-load render fixture scene/metrics pairing and required-metadata validation before expensive render fixture builds.
+- Done: extract the shared `RenderConfigurationResolver` / `RenderOutputWriter` path so GUI and CLI no longer maintain separate output/aggregate-render-setup/film/integrator-construction/integrator-display/sampler/camera-resolution/camera-warning/completion-report policy.
+- Done: make the GUI status-bar warning count clickable and show selectable render warning details in a popover.
+- Done: centralize the first GUI render-session lifecycle mutations for startup, cancellation, progress/preview updates, and finish paths behind small helpers.
+- Done: preserve camera-vs-film-vs-texture warning categories in `RenderCompletionReport`, summarize finished-render warnings by category, carry the categories through the GUI warning popover, and route film RGB-output fallback through the same completion-report warning path while keeping existing CLI warning messages stable.
+- Done: add checked-in albedo-texture, bump-texture, normal-texture, and film-output warning fixtures so CLI warning coverage includes multiple texture load failures plus film RGB-output fallback warnings.
+- Done: add `Tests/Fixtures/render/warning_fixtures.tsv` as the single manifest for warning-only render fixtures; the warning check validates manifest shape, duplicate entries, scene existence, warning-only ownership, and `_warning.pbrt` coverage before rendering those scenes, while the render-metric check skips them by manifest instead of by hard-coded duplicate lists.
+- Done: clean the current generated `.DS_Store` / Python bytecode cache artifacts from release-checked paths and tighten `check_repo_hygiene.sh` so `__pycache__` failures report the cache directory once instead of every child `.pyc`.
+- Done: add `tools/maintenance/check_legacy_tmp_policy.sh` and wire it into preflight. The legacy tracked `tmp/` payload remains a known content-policy problem, but ignored/untracked files under `tmp/` now fail the local release gate instead of silently accumulating.
+- Done: replace personal absolute paths in `docs/blender-import-test-scenes.md` with repo-relative legacy paths or explicit manual-scene environment-variable guidance, and add `tools/maintenance/check_docs_personal_paths.sh` to preflight so this machine's home path does not leak back into docs/policy files.
+- Done: add `tools/maintenance/check_maintenance_script_modes.sh` to preflight so newly added maintenance shell checks cannot silently lose executable bits and break direct CI/preflight invocation.
+- Done: add `tools/maintenance/check_maintenance_shell_syntax.sh` to preflight so maintenance shell syntax errors fail before longer build/render checks start.
+- Done: add `tools/maintenance/check_maintenance_shell_contracts.sh` to preflight so maintenance shell scripts keep the standard bash shebang and `set -euo pipefail` contract.
+- Done: add `tools/maintenance/check_maintenance_docs.sh` to preflight so new `check_*.sh` maintenance checks must be listed in `tools/maintenance/README.md` instead of becoming invisible local lore.
+- Done: add `tools/maintenance/check_draco_bootstrap_policy.sh` to preflight so the current local Draco dependency policy stays consistent across SwiftPM flags, the Draco source submodule, bootstrap/dependency scripts, dependency docs, and CI bootstrap steps. This is a guardrail, not the final replacement for the unsafe-flag dependency model.
+- Done: centralize render warning category display order and labels on `RenderCompletionReport.Warning.Kind` so completion summaries and GUI warning sections share one policy.
+- Done: introduce `RenderSessionController` so GUI render progress, rendering status, completion warnings, start time, and cancellation token have a focused owner instead of living as scattered `ContentView` state.
+- Done: introduce `RenderScenePreparation` so cached parse reuse, selected scene parsing/Blender conversion, fallback scene construction, and import metadata propagation are no longer embedded in the render task body.
+- Done: introduce `RenderIntegratorSetup` so shared setup resolution, setup diagnostics, integrator construction, and Wavefront denoiser wiring are no longer embedded in the render task body.
+- Done: introduce `RenderExecution` so progress-preview throttling, cancellation closure plumbing, and completion-report creation are no longer embedded in the render task body.
+- Done: introduce `RenderTaskFailurePresentation` so render failure/cancellation/no-geometry/GPU setup status policy is explicit and covered by tests.
+- Done: introduce `RenderFinalization` so GUI diagnostics summary text, optional debug artifacts, default output writing, and final preview image creation are no longer embedded in the render task body.
+- Next: decide whether image snapshots are worth the maintenance cost; otherwise continue with metric fixtures for specific renderer contracts, especially media, measured BSDFs, and fur performance/convergence.
 
 ### Week 2: Stabilize Boundaries
 
-- Add the remaining renderer-contract fixtures first: native GPU curve/fur, image environment-map lighting, media, measured BSDF, and GUI early-preview/progress behavior.
+- Add the remaining renderer-contract fixtures first: production-scale measured BSDF, richer volumetric parity cases, and fur performance/convergence behavior.
 - Continue splitting `WavefrontRenderLoop.swift`: medium upload, light/emissive upload, collected scene buffer upload, and top-level AS assembly are extracted; the next meaningful split is the scheduler, not another cosmetic line-count move.
-- Continue expanding shared render-session policy only where it removes real duplication; output, film, integrator, sampler, camera-resolution, camera-warning, and completion-report policy are now shared, but setup-check and fixture-facing contracts still need a cleaner boundary.
+- Continue expanding shared render-session policy only where it removes real duplication; output, film, integrator, sampler, camera-resolution, camera-warning, and completion-report policy are now shared, the first fixture-facing metadata boundary is in the render metric harness, the first categorized warning-detail popover is in the status bar, lifecycle state is helper-owned, completion warnings now retain and summarize camera, film, and texture fallback categories, scene preparation has a focused helper, integrator setup has a focused helper, execution has a focused helper with an early-preview contract, failure presentation has a focused helper, and finalization has a focused helper. The remaining boundary work is now lower-value than media, BSDF, and fur performance/convergence coverage.
 - Continue reducing `ArchitectWorkspaceView.swift` by extracting workspace actions/controllers; the app entrypoint is now 18 lines.
 - Replace the current local Draco unsafe-flag policy with a CI-ready dependency strategy.
 

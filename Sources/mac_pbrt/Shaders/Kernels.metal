@@ -128,6 +128,11 @@ kernel void generate_rays(
 }
 
 #include "KernelsLightMediaBDPT.metalh"
+
+inline bool is_delta_light_type(int lightType) {
+    return lightType == 0 || lightType == 1 || lightType == 3 || lightType == 4 || lightType == 5;
+}
+
 kernel void intersect_rays(
     device GPU_Ray *rays [[buffer(0)]],
     device GPU_Intersection *hits [[buffer(1)]],
@@ -706,6 +711,7 @@ kernel void process_medium_rays_queued(
     uint index = mediumRayIndices[tid];
     GPU_Ray ray = rays[index];
     if (!ray.active || ray.mediumIndex < 0) return;
+    bool diagnosticsEnabled = gpu_diagnostics_enabled(ray.renderOptions);
 
     GPU_Intersection hit = hits[index];
     bool hasSurfaceHit = (hit.materialIndex >= 0 && hit.distance >= 0.0f);
@@ -717,7 +723,7 @@ kernel void process_medium_rays_queued(
     if (distance <= 0.0f) return;
 
     if (ray.mediumIndex < 0 || uint(ray.mediumIndex) >= mediumSlotCount) {
-        atomic_fetch_add_explicit(&mediumDebugCounters[7], 1u, memory_order_relaxed);
+        increment_gpu_debug_counter(mediumDebugCounters, 7u, diagnosticsEnabled);
         return;
     }
 
@@ -728,9 +734,9 @@ kernel void process_medium_rays_queued(
                                                                          rgb2specData, spectralMediumData);
     float4 sigma_t_spectral = sigma_a_spectral + sigma_s_spectral;
 
-    // Debug counters: [0] = total processed, [1] = type0, [2] = type1,
-    // [3] = grid scatter, [4] = grid passthrough, [5] = grid majorant zero
-    atomic_fetch_add_explicit(&mediumDebugCounters[0], 1u, memory_order_relaxed);
+    // Diagnostics counters: [0] = total processed, [1] = type0, [2] = type1,
+    // [3] = grid scatter, [4] = grid passthrough, [5] = grid majorant zero.
+    increment_gpu_debug_counter(mediumDebugCounters, 0u, diagnosticsEnabled);
 
     RNG rng_local;
     init_rng(&rng_local,
@@ -740,7 +746,7 @@ kernel void process_medium_rays_queued(
     float tMax = distance;
 
     if (medium.type == 1 || medium.type == 2) {
-        atomic_fetch_add_explicit(&mediumDebugCounters[2], 1u, memory_order_relaxed);
+        increment_gpu_debug_counter(mediumDebugCounters, 2u, diagnosticsEnabled);
         // ---- Grid medium: DDA-based delta tracking with local majorants ----
         bool rgbGridMedium = (medium.type == 2);
         if (rgbGridMedium) {
@@ -750,7 +756,7 @@ kernel void process_medium_rays_queued(
         // Check for transparent grid using global majorant
         float globalMajorant = rgbGridMedium ? medium.maxDensity : (medium.maxDensity * max(0.0f, sigma_t_spectral[0]));
         if (globalMajorant <= 1e-8f) {
-            atomic_fetch_add_explicit(&mediumDebugCounters[5], 1u, memory_order_relaxed);
+            increment_gpu_debug_counter(mediumDebugCounters, 5u, diagnosticsEnabled);
             rays[index] = ray;
             return;
         }
@@ -876,6 +882,19 @@ kernel void process_medium_rays_queued(
                     float p_scatter = clamp(sigma_s_local_spectral[0] / max(localMajorant, 1e-8f), 0.0f, 1.0f);
                     float eventSample = rand_float(&rng_local);
 
+                    float4 mediumLe = sample_medium_Le_spectral(medium, uvw, ray.lambda.lambda, rgb2specData,
+                                                                 mediumTextures);
+                    if (any(mediumLe > float4(0.0f))) {
+                        float4 emissionWeight = Tr_ratio_spectral * TmajRatio * sigma_a_local_spectral /
+                                                max(localMajorant, 1e-8f);
+                        float4 emissionSpectral = ray.throughput.values * emissionWeight * mediumLe;
+                        float3 emissionRGB = clamp_max_component(spectral_packet_to_rgb(emissionSpectral, ray.lambda.lambda, ray.lambda.pdf, rgb2specData), rgb2specData);
+                        if (!isnan(emissionRGB.x) && !isnan(emissionRGB.y) && !isnan(emissionRGB.z) &&
+                            !isinf(emissionRGB.x) && !isinf(emissionRGB.y) && !isinf(emissionRGB.z)) {
+                            pixels[index].color += float4(emissionRGB, 0.0f);
+                        }
+                    }
+
                     if (eventSample < p_absorb) {
                         ray.active = false;
                         rays[index] = ray;
@@ -885,23 +904,8 @@ kernel void process_medium_rays_queued(
 
                     if (eventSample < p_absorb + p_scatter) {
                         // Real scatter event
-                        float4 sigma_t_loc_spectral = sigma_a_local_spectral + sigma_s_local_spectral;
-
                         float3 p = pWorld;
                         float3 wo = -ray.direction;
-
-                        float4 mediumLe = sample_medium_Le_spectral(medium, uvw, ray.lambda.lambda, rgb2specData,
-                                                                     mediumTextures);
-                        if (any(mediumLe > float4(0.0f))) {
-                            float4 absorbWeight = select(float4(0.0f), sigma_a_local_spectral / sigma_t_loc_spectral,
-                                                         sigma_t_loc_spectral > float4(1e-10f));
-                            float4 emissionSpectral = ray.throughput.values * Tr_ratio_spectral * absorbWeight * mediumLe;
-                            float3 emissionRGB = clamp_max_component(spectral_packet_to_rgb(emissionSpectral, ray.lambda.lambda, ray.lambda.pdf, rgb2specData), rgb2specData);
-                            if (!isnan(emissionRGB.x) && !isnan(emissionRGB.y) && !isnan(emissionRGB.z) &&
-                                !isinf(emissionRGB.x) && !isinf(emissionRGB.y) && !isinf(emissionRGB.z)) {
-                                pixels[index].color += float4(emissionRGB, 0.0f);
-                            }
-                        }
 
                         float4 scatterWeight = Tr_ratio_spectral * TmajRatio * sigma_s_local_spectral /
                                                max(sigma_s_local_spectral[0], 1e-8f);
@@ -911,7 +915,7 @@ kernel void process_medium_rays_queued(
 
                         // NEE
 	                        uint mediumSampleBase = 8u + pathDepth * 8u;
-	                        float uLight = bdpt_ld_sample(sampleIndex, index, mediumSampleBase, rngSeedBase);
+	                        float uLight = bdpt_sampler_1d(ray.renderOptions, &rng_local, sampleIndex, index, mediumSampleBase, rngSeedBase);
                         uint sampledLightIndex = 0;
                         float lightPMF_val = 1.0f;
                         sample_light_index_for_render_options(lightPMF, lightCount, lights, p,
@@ -928,10 +932,10 @@ kernel void process_medium_rays_queued(
                                 float p_light_inf = 0.0f;
                                 if (!is_null_texture(envMap)) {
 	                                    sample_infinite_light_with_samples(
-	                                        float2(bdpt_ld_sample(sampleIndex, index, mediumSampleBase + 1u, rngSeedBase),
-	                                               bdpt_ld_sample(sampleIndex, index, mediumSampleBase + 2u, rngSeedBase)),
-	                                        float2(bdpt_ld_sample(sampleIndex, index, mediumSampleBase + 3u, rngSeedBase),
-	                                               bdpt_ld_sample(sampleIndex, index, mediumSampleBase + 4u, rngSeedBase)),
+	                                        float2(bdpt_sampler_1d(ray.renderOptions, &rng_local, sampleIndex, index, mediumSampleBase + 1u, rngSeedBase),
+	                                               bdpt_sampler_1d(ray.renderOptions, &rng_local, sampleIndex, index, mediumSampleBase + 2u, rngSeedBase)),
+	                                        float2(bdpt_sampler_1d(ray.renderOptions, &rng_local, sampleIndex, index, mediumSampleBase + 3u, rngSeedBase),
+	                                               bdpt_sampler_1d(ray.renderOptions, &rng_local, sampleIndex, index, mediumSampleBase + 4u, rngSeedBase)),
 	                                        float3(0,1,0), l, envMap, envMapMarginalCDF, envMapConditionalCDF,
 	                                        p, L_dir, Li, lightDist, p_light_inf);
                                     p_light = p_light_inf;
@@ -952,14 +956,15 @@ kernel void process_medium_rays_queued(
                             } else if (l.type == 6) {
                                 float3 pLightOut, nLightOut;
                                 if (emissiveTriangleCount > 0) {
-                                    float uPick = rand_float(&rng_local);
+                                    float uPick = bdpt_sampler_1d(ray.renderOptions, &rng_local, sampleIndex, index, mediumSampleBase + 1u, rngSeedBase);
                                     uint rangeStart = uint(max(0.0f, floor(l.position.x + 0.5f)));
                                     uint rangeEnd = uint(max(0.0f, floor(l.position.y + 0.5f)));
                                     if (rangeStart < rangeEnd && rangeEnd <= emissiveTriangleCount) {
                                         sample_emissive_triangle_for_light_area(&rng_local, p, float3(0.0f), emissiveTriangles,
                                             emissiveTriangleCount,
                                             rangeStart, rangeEnd, uPick,
-                                            float2(rand_float(&rng_local), rand_float(&rng_local)),
+                                            float2(bdpt_sampler_1d(ray.renderOptions, &rng_local, sampleIndex, index, mediumSampleBase + 2u, rngSeedBase),
+                                                   bdpt_sampler_1d(ray.renderOptions, &rng_local, sampleIndex, index, mediumSampleBase + 3u, rngSeedBase)),
                                             L_dir, Li, lightDist, p_light, pLightOut, nLightOut);
                                     } else {
                                         sample_emissive_triangle(&rng_local, p, emissiveTriangles, emissiveTriangleCDF,
@@ -1034,7 +1039,7 @@ kernel void process_medium_rays_queued(
                             }
 
                             if (p_light > 0.0f && any(Li > 0.0f)) {
-                                float p_phase = hg_p(-wo, L_dir, medium.g);
+                                float p_phase = hg_p(wo, L_dir, medium.g);
 
                                 // DDA ratio-tracking for shadow transmittance
                                 float4 shadowTr_spectral = float4(1.0f);
@@ -1116,11 +1121,13 @@ kernel void process_medium_rays_queued(
 	                                                                                                            mediumTextures, spectralMediumData);
                                                     float4 sSigT_spectral = sSigA_spectral + sSigS_spectral;
                                                     float4 sigmaN_spectral = max(float4(0.0f), sSigmaMajSpectral - sSigT_spectral);
-                                                    float sigmaN0 = max(sigmaN_spectral[0], 1e-8f);
-                                                    float4 nullWeight = sTmajRatio * sigmaN_spectral / sigmaN0;
+                                                    // PBRT v4 TraceTransmittance samples events from the majorant
+                                                    // channel, so null-event transmittance divides by sigma_maj[0].
+                                                    float sigmaMaj0 = max(sLocMaj, 1e-8f);
+                                                    float4 nullWeight = sTmajRatio * sigmaN_spectral / sigmaMaj0;
                                                     shadowTr_spectral *= nullWeight;
                                                     shadowRU_spectral *= nullWeight;
-                                                    shadowRL_spectral *= sTmajRatio * sSigmaMajSpectral / sigmaN0;
+                                                    shadowRL_spectral *= sTmajRatio * sSigmaMajSpectral / sigmaMaj0;
                                                     tsMajStart = ts;
                                                 }
                                                 float sDtEnd = max(0.0f, sSegEnd - tsMajStart);
@@ -1151,6 +1158,7 @@ kernel void process_medium_rays_queued(
                                     p_phase;
 
                                 float pLightTotal = p_light * lightPMF_val;
+                                float phasePdf = is_delta_light_type(l.type) ? 0.0f : p_phase;
                                 uint sIdx = atomic_fetch_add_explicit(&shadowRayCount[0], 1, memory_order_relaxed);
                                 if (sIdx < shadowQueueCapacity) {
                                     GPU_ShadowRay sr;
@@ -1160,7 +1168,7 @@ kernel void process_medium_rays_queued(
                                     sr.pixelIndex = index;
                                     sr.contribution = spectral_packet_to_rgb(Ld.values, ray.lambda.lambda, ray.lambda.pdf, rgb2specData);
                                     sr.mediumIndex = -1;
-		                                    sr.r_u = eventRU * shadowRU_spectral * p_phase;
+		                                    sr.r_u = eventRU * shadowRU_spectral * phasePdf;
 		                                    sr.r_l = eventRU * shadowRL_spectral * pLightTotal;
 	                                    shadowRays[sIdx] = sr;
 	                                }
@@ -1169,7 +1177,7 @@ kernel void process_medium_rays_queued(
 
                         // Next bounce via phase function
                         float p_phase_bounce;
-	                        float3 wi = hg_sample_p(-wo, medium.g,
+	                        float3 wi = hg_sample_p(wo, medium.g,
 	                            float2(rand_float(&rng_local), rand_float(&rng_local)), &p_phase_bounce);
 	                        ray.prevRL = eventRU / max(p_phase_bounce, 1e-8f);
 	                        ray.origin = p;
@@ -1181,7 +1189,7 @@ kernel void process_medium_rays_queued(
                         rays[index] = ray;
                         hits[index].distance = -1.0f;
                         scattered = true;
-                        atomic_fetch_add_explicit(&mediumDebugCounters[3], 1u, memory_order_relaxed);
+                        increment_gpu_debug_counter(mediumDebugCounters, 3u, diagnosticsEnabled);
                         break; // break inner loop
                     }
                     // Null collision: PBRT updates beta/r_u by sigma_n/sigma_maj
@@ -1228,9 +1236,21 @@ kernel void process_medium_rays_queued(
                 float4 sigma_s_local_spectral = sample_medium_sigma_s_spectral(medium, uvw, ray.lambda.lambda, rgb2specData,
                                                                                mediumTextures, spectralMediumData);
                 float4 sigma_t_local_spectral = sigma_a_local_spectral + sigma_s_local_spectral;
-                    float p_absorb = clamp(sigma_a_local_spectral[0] / max(majorant, 1e-8f), 0.0f, 1.0f);
-                    float p_scatter = clamp(sigma_s_local_spectral[0] / max(majorant, 1e-8f), 0.0f, 1.0f);
-                    float eventSample = rand_float(&rng_local);
+                float p_absorb = clamp(sigma_a_local_spectral[0] / max(majorant, 1e-8f), 0.0f, 1.0f);
+                float p_scatter = clamp(sigma_s_local_spectral[0] / max(majorant, 1e-8f), 0.0f, 1.0f);
+                float eventSample = rand_float(&rng_local);
+
+                float4 mediumLe = sample_medium_Le_spectral(medium, uvw, ray.lambda.lambda, rgb2specData,
+                                                             mediumTextures);
+                if (any(mediumLe > float4(0.0f))) {
+                    float4 emissionWeight = Tr_ratio_spectral * sigma_a_local_spectral / max(majorant, 1e-8f);
+                    float4 emissionSpectral = ray.throughput.values * emissionWeight * mediumLe;
+                    float3 emissionRGB = clamp_max_component(spectral_packet_to_rgb(emissionSpectral, ray.lambda.lambda, ray.lambda.pdf, rgb2specData), rgb2specData);
+                    if (!isnan(emissionRGB.x) && !isnan(emissionRGB.y) && !isnan(emissionRGB.z) &&
+                        !isinf(emissionRGB.x) && !isinf(emissionRGB.y) && !isinf(emissionRGB.z)) {
+                        pixels[index].color += float4(emissionRGB, 0.0f);
+                    }
+                }
 
                 if (eventSample < p_absorb) {
                     ray.active = false;
@@ -1240,33 +1260,19 @@ kernel void process_medium_rays_queued(
                 }
 
                 if (eventSample < p_absorb + p_scatter) {
-		                    float4 sigma_t_loc_spectral = sigma_a_local_spectral + sigma_s_local_spectral;
-                    float4 mediumLe = sample_medium_Le_spectral(medium, uvw, ray.lambda.lambda, rgb2specData,
-                                                                 mediumTextures);
-                    if (any(mediumLe > float4(0.0f))) {
-                        float4 absorbWeight = select(float4(0.0f),
-                                                     sigma_a_local_spectral / sigma_t_loc_spectral,
-                                                     sigma_t_loc_spectral > float4(1e-10f));
-                        float4 emissionSpectral = ray.throughput.values * Tr_ratio_spectral * absorbWeight * mediumLe;
-                        float3 emissionRGB = clamp_max_component(spectral_packet_to_rgb(emissionSpectral, ray.lambda.lambda, ray.lambda.pdf, rgb2specData), rgb2specData);
-                        if (!isnan(emissionRGB.x) && !isnan(emissionRGB.y) && !isnan(emissionRGB.z) &&
-                            !isinf(emissionRGB.x) && !isinf(emissionRGB.y) && !isinf(emissionRGB.z)) {
-                            pixels[index].color += float4(emissionRGB, 0.0f);
-                        }
-                    }
-		                    float4 scatterWeight = Tr_ratio_spectral * sigma_s_local_spectral /
-		                                           max(sigma_s_local_spectral[0], 1e-8f);
-		                    float4 eventRU = max(ray.prevRU, float4(0.0f)) * scatterWeight;
-	                    ray.throughput.values *= scatterWeight;
-	                    ray.prevRU = eventRU;
+                    float4 scatterWeight = Tr_ratio_spectral * sigma_s_local_spectral /
+                                           max(sigma_s_local_spectral[0], 1e-8f);
+                    float4 eventRU = max(ray.prevRU, float4(0.0f)) * scatterWeight;
+                    ray.throughput.values *= scatterWeight;
+                    ray.prevRU = eventRU;
 
                     float3 p = pWorld;
                     float3 wo = -ray.direction;
-	                    float p_phase;
-	                    float3 wi = hg_sample_p(-wo, medium.g,
-	                        float2(rand_float(&rng_local), rand_float(&rng_local)), &p_phase);
-	                    ray.prevRL = eventRU / max(p_phase, 1e-8f);
-	                    ray.origin = p;
+                    float p_phase;
+                    float3 wi = hg_sample_p(wo, medium.g,
+                        float2(rand_float(&rng_local), rand_float(&rng_local)), &p_phase);
+                    ray.prevRL = eventRU / max(p_phase, 1e-8f);
+                    ray.origin = p;
                     ray.direction = wi;
                     ray.prevSurfacePoint = p;
                     ray.anyNonSpecularBounces = true;
@@ -1275,7 +1281,7 @@ kernel void process_medium_rays_queued(
                     rays[index] = ray;
                     hits[index].distance = -1.0f;
                     scattered = true;
-                    atomic_fetch_add_explicit(&mediumDebugCounters[3], 1u, memory_order_relaxed);
+                    increment_gpu_debug_counter(mediumDebugCounters, 3u, diagnosticsEnabled);
                     break;
                 }
                 float4 sigmaN_spectral = max(float4(0.0f), float4(majorant) - sigma_t_local_spectral);
@@ -1286,7 +1292,7 @@ kernel void process_medium_rays_queued(
         }
 
         if (!scattered) {
-            atomic_fetch_add_explicit(&mediumDebugCounters[4], 1u, memory_order_relaxed);
+            increment_gpu_debug_counter(mediumDebugCounters, 4u, diagnosticsEnabled);
             ray.throughput.values *= Tr_ratio_spectral;
             ray.prevRU = max(ray.prevRU, float4(0.0f)) * Tr_ratio_spectral;
             ray.prevRL = max(ray.prevRL, float4(0.0f)) * rL_ratio_spectral;
@@ -1296,7 +1302,7 @@ kernel void process_medium_rays_queued(
     }
 
     // ---- Type 0: Homogeneous delta tracking (original path) ----
-    atomic_fetch_add_explicit(&mediumDebugCounters[1], 1u, memory_order_relaxed);
+    increment_gpu_debug_counter(mediumDebugCounters, 1u, diagnosticsEnabled);
     float majorant = spectrum_max_component(sigma_t_spectral);
 
     // If medium is essentially a vacuum, just stream through
@@ -1308,7 +1314,7 @@ kernel void process_medium_rays_queued(
     float sigmaMaj0 = max(0.0f, sigma_t_spectral[0]);
     if (sigmaMaj0 <= 1e-8f) {
         rays[index] = ray;
-        atomic_fetch_add_explicit(&mediumDebugCounters[4], 1u, memory_order_relaxed);
+        increment_gpu_debug_counter(mediumDebugCounters, 4u, diagnosticsEnabled);
         return;
     }
 
@@ -1343,7 +1349,7 @@ kernel void process_medium_rays_queued(
             ray.throughput.values = float4(0.0f);
             rays[index] = ray;
             hits[index].distance = -1.0f;
-            atomic_fetch_add_explicit(&mediumDebugCounters[6], 1u, memory_order_relaxed);
+            increment_gpu_debug_counter(mediumDebugCounters, 6u, diagnosticsEnabled);
             return;
         }
 
@@ -1357,7 +1363,7 @@ kernel void process_medium_rays_queued(
 
         // 1. Direct Illumination (NEE)
 	        uint mediumSampleBase = 8u + pathDepth * 8u;
-	        float uLight = bdpt_ld_sample(sampleIndex, index, mediumSampleBase, rngSeedBase);
+	        float uLight = bdpt_sampler_1d(ray.renderOptions, &rng_local, sampleIndex, index, mediumSampleBase, rngSeedBase);
         uint sampledLightIndex = 0;
         float lightPMF_val = 1.0f;
         sample_light_index_for_render_options(lightPMF, lightCount, lights, p, float3(0,1,0),
@@ -1376,10 +1382,10 @@ kernel void process_medium_rays_queued(
                 float p_light_inf = 0.0f;
                 if (!is_null_texture(envMap)) {
 	                    sample_infinite_light_with_samples(
-	                        float2(bdpt_ld_sample(sampleIndex, index, mediumSampleBase + 1u, rngSeedBase),
-	                               bdpt_ld_sample(sampleIndex, index, mediumSampleBase + 2u, rngSeedBase)),
-	                        float2(bdpt_ld_sample(sampleIndex, index, mediumSampleBase + 3u, rngSeedBase),
-	                               bdpt_ld_sample(sampleIndex, index, mediumSampleBase + 4u, rngSeedBase)),
+	                        float2(bdpt_sampler_1d(ray.renderOptions, &rng_local, sampleIndex, index, mediumSampleBase + 1u, rngSeedBase),
+	                               bdpt_sampler_1d(ray.renderOptions, &rng_local, sampleIndex, index, mediumSampleBase + 2u, rngSeedBase)),
+	                        float2(bdpt_sampler_1d(ray.renderOptions, &rng_local, sampleIndex, index, mediumSampleBase + 3u, rngSeedBase),
+	                               bdpt_sampler_1d(ray.renderOptions, &rng_local, sampleIndex, index, mediumSampleBase + 4u, rngSeedBase)),
 	                        float3(0,1,0), l, envMap, envMapMarginalCDF, envMapConditionalCDF,
 	                        p, L_dir, Li, lightDist, p_light_inf);
                     p_light = p_light_inf;
@@ -1400,14 +1406,15 @@ kernel void process_medium_rays_queued(
             } else if (l.type == 6) { // Area
                 float3 pLightOut, nLightOut;
                 if (emissiveTriangleCount > 0) {
-                    float uPick = rand_float(&rng_local);
+                    float uPick = bdpt_sampler_1d(ray.renderOptions, &rng_local, sampleIndex, index, mediumSampleBase + 1u, rngSeedBase);
                     uint rangeStart = uint(max(0.0f, floor(l.position.x + 0.5f)));
                     uint rangeEnd = uint(max(0.0f, floor(l.position.y + 0.5f)));
                     if (rangeStart < rangeEnd && rangeEnd <= emissiveTriangleCount) {
                         sample_emissive_triangle_for_light_area(&rng_local, p, float3(0.0f), emissiveTriangles,
                             emissiveTriangleCount,
                             rangeStart, rangeEnd, uPick,
-                            float2(rand_float(&rng_local), rand_float(&rng_local)),
+                            float2(bdpt_sampler_1d(ray.renderOptions, &rng_local, sampleIndex, index, mediumSampleBase + 2u, rngSeedBase),
+                                   bdpt_sampler_1d(ray.renderOptions, &rng_local, sampleIndex, index, mediumSampleBase + 3u, rngSeedBase)),
                             L_dir, Li, lightDist, p_light, pLightOut, nLightOut);
                     } else {
                         sample_emissive_triangle(&rng_local, p, emissiveTriangles, emissiveTriangleCDF,
@@ -1482,7 +1489,7 @@ kernel void process_medium_rays_queued(
             }
 
             if (p_light > 0.0f && any(Li > 0.0f)) {
-                float p_phase = hg_p(-wo, L_dir, medium.g);
+                float p_phase = hg_p(wo, L_dir, medium.g);
 
                 float4 shadowTr_spectral = exp(-sigma_t_spectral * lightDist);
                 float4 shadowPDFRatio = shadowTr_spectral / max(shadowTr_spectral[0], 1e-8f);
@@ -1497,6 +1504,7 @@ kernel void process_medium_rays_queued(
                                    p_phase;
 
                 float pLightTotal = p_light * lightPMF_val;
+                float phasePdf = is_delta_light_type(l.type) ? 0.0f : p_phase;
                 uint sIdx = atomic_fetch_add_explicit(&shadowRayCount[0], 1, memory_order_relaxed);
                 if (sIdx < shadowQueueCapacity) {
                     GPU_ShadowRay sr;
@@ -1506,7 +1514,7 @@ kernel void process_medium_rays_queued(
                     sr.pixelIndex = index;
                     sr.contribution = spectral_packet_to_rgb(Ld.values, ray.lambda.lambda, ray.lambda.pdf, rgb2specData);
                     sr.mediumIndex = -1;
-                    sr.r_u = max(ray.prevRU, float4(0.0f)) * shadowPDFRatio * p_phase;
+                    sr.r_u = max(ray.prevRU, float4(0.0f)) * shadowPDFRatio * phasePdf;
                     sr.r_l = max(ray.prevRU, float4(0.0f)) * shadowPDFRatio * pLightTotal;
                     shadowRays[sIdx] = sr;
                 }
@@ -1515,7 +1523,7 @@ kernel void process_medium_rays_queued(
 
         // 2. Next Bounce
         float p_phase;
-        float3 wi = hg_sample_p(-wo, medium.g, float2(rand_float(&rng_local), rand_float(&rng_local)), &p_phase);
+        float3 wi = hg_sample_p(wo, medium.g, float2(rand_float(&rng_local), rand_float(&rng_local)), &p_phase);
         ray.prevRL = ray.prevRU / max(p_phase, 1e-8f);
         ray.origin = p;
         ray.direction = wi;
@@ -1527,7 +1535,7 @@ kernel void process_medium_rays_queued(
         // Mark hit as handled so surface/emissive kernels skip this ray.
         rays[index] = ray;
         hits[index].distance = -1.0f;
-        atomic_fetch_add_explicit(&mediumDebugCounters[3], 1u, memory_order_relaxed);
+        increment_gpu_debug_counter(mediumDebugCounters, 3u, diagnosticsEnabled);
 
     } else {
         // Pass-through
@@ -1537,7 +1545,7 @@ kernel void process_medium_rays_queued(
         ray.prevRU = max(ray.prevRU, float4(0.0f)) * passWeight;
         ray.prevRL = max(ray.prevRL, float4(0.0f)) * passWeight;
         rays[index] = ray;
-        atomic_fetch_add_explicit(&mediumDebugCounters[4], 1u, memory_order_relaxed);
+        increment_gpu_debug_counter(mediumDebugCounters, 4u, diagnosticsEnabled);
     }
 }
 
@@ -1881,6 +1889,7 @@ kernel void shade_surface_glass(
     GPU_Ray ray = rays[index];
     
     if (!ray.active) return;
+    bool diagnosticsEnabled = gpu_diagnostics_enabled(ray.renderOptions);
     
     GPU_Intersection hit = hits[index];
     
@@ -2377,19 +2386,19 @@ kernel void shade_surface_glass(
             int resolvedMedium = resolve_transmitted_medium(entering, ray.mediumIndex, inst.insideMediumIndex, inst.outsideMediumIndex);
             rays[index].mediumIndex = resolvedMedium;
             rays[index].etaScale = ray.etaScale * (etap * etap);
-            atomic_fetch_add_explicit(&mediumDebugCounters[0], 1u, memory_order_relaxed);
+            increment_gpu_debug_counter(mediumDebugCounters, 0u, diagnosticsEnabled);
             int targetMedium = entering ? inst.insideMediumIndex : inst.outsideMediumIndex;
             int otherSideMedium = entering ? inst.outsideMediumIndex : inst.insideMediumIndex;
             if (targetMedium >= 0) {
-                if (entering) atomic_fetch_add_explicit(&mediumDebugCounters[1], 1u, memory_order_relaxed);
-                else atomic_fetch_add_explicit(&mediumDebugCounters[2], 1u, memory_order_relaxed);
+                if (entering) increment_gpu_debug_counter(mediumDebugCounters, 1u, diagnosticsEnabled);
+                else increment_gpu_debug_counter(mediumDebugCounters, 2u, diagnosticsEnabled);
             } else if (otherSideMedium >= 0) {
-                atomic_fetch_add_explicit(&mediumDebugCounters[3], 1u, memory_order_relaxed);
+                increment_gpu_debug_counter(mediumDebugCounters, 3u, diagnosticsEnabled);
             } else {
-                atomic_fetch_add_explicit(&mediumDebugCounters[4], 1u, memory_order_relaxed);
+                increment_gpu_debug_counter(mediumDebugCounters, 4u, diagnosticsEnabled);
             }
             if (resolvedMedium == ray.mediumIndex) {
-                atomic_fetch_add_explicit(&mediumDebugCounters[5], 1u, memory_order_relaxed);
+                increment_gpu_debug_counter(mediumDebugCounters, 5u, diagnosticsEnabled);
             }
         } else {
             rays[index].mediumIndex = ray.mediumIndex;
@@ -4095,6 +4104,7 @@ kernel void shade_surface_matte(
     GPU_Ray ray = rays[index];
     
     if (!ray.active) return;
+    bool diagnosticsEnabled = gpu_diagnostics_enabled(ray.renderOptions);
     
     GPU_Intersection hit = hits[index];
     
@@ -4191,10 +4201,9 @@ kernel void shade_surface_matte(
  // Matte (Diffuse)
         float3 radiance = float3(0, 0, 0);
 
-        // DEBUG: count threads reaching matte shade body
-        atomic_fetch_add_explicit(&mediumDebugCounters[6], 1u, memory_order_relaxed);
+        increment_gpu_debug_counter(mediumDebugCounters, 6u, diagnosticsEnabled);
 
-        // (struct dump debug removed — counters [8]-[15] now used by spot light debug)
+        // Counters [8]-[15] are reserved for focused light diagnostics.
 
         RNG rng_dl;
         init_rng(&rng_dl, index, sampleIndex * 3812497ULL + 34567ULL);
@@ -4207,9 +4216,8 @@ kernel void shade_surface_matte(
             sample_light_index_for_render_options(lightPMF, lightCount, lights, lightCtxP, n,
                                                   emissiveTriangleCount, uLight, ray.renderOptions,
                                                   sampledLightIndex, lightChoicePMF);
-            // DEBUG: count threads entering light loop with PMF > 0
             if (lightChoicePMF > 0.0f) {
-                atomic_fetch_add_explicit(&mediumDebugCounters[7], 1u, memory_order_relaxed);
+                increment_gpu_debug_counter(mediumDebugCounters, 7u, diagnosticsEnabled);
             }
         }
 
@@ -4281,13 +4289,12 @@ kernel void shade_surface_matte(
                 }
 
                 Li = (light.color * falloff) / (dist * dist);
-                // DEBUG: count threads
-                atomic_fetch_add_explicit(&mediumDebugCounters[9], 1u, memory_order_relaxed);
+                increment_gpu_debug_counter(mediumDebugCounters, 9u, diagnosticsEnabled);
                 if (falloff > 0.0f) {
-                    atomic_fetch_add_explicit(&mediumDebugCounters[8], 1u, memory_order_relaxed);
+                    increment_gpu_debug_counter(mediumDebugCounters, 8u, diagnosticsEnabled);
                 }
                 if (falloff >= 1.0f) {
-                    atomic_fetch_add_explicit(&mediumDebugCounters[10], 1u, memory_order_relaxed);
+                    increment_gpu_debug_counter(mediumDebugCounters, 10u, diagnosticsEnabled);
                 }
                 lightPoint = light.position;
                 lightNormal = -L;
@@ -4384,19 +4391,6 @@ kernel void shade_surface_matte(
             float directDenomMIS = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
             float4 fCosSpectral = bsdfColorSpectral * (cosTheta * (1.0f / M_PI_F));
             float3 unoccluded = spectral_direct_estimate_light_spectral_f(ray.throughput.values, ray.lambda.lambda, ray.lambda.pdf, light, Li, fCosSpectral, rgb2specData);
-
-            // DEBUG: capture after spectral estimate for spot light
-            if (lights[i].type == 3) {
-                if (Li.x > 0.0f) {
-                    uint expected = 0u;
-                    if (atomic_compare_exchange_weak_explicit(&mediumDebugCounters[11], &expected, 1u, memory_order_relaxed, memory_order_relaxed)) {
-                        atomic_store_explicit(&mediumDebugCounters[12], as_type<uint>(Li.x), memory_order_relaxed);
-                        atomic_store_explicit(&mediumDebugCounters[13], as_type<uint>(unoccluded.x), memory_order_relaxed);
-                        atomic_store_explicit(&mediumDebugCounters[14], as_type<uint>(cosTheta), memory_order_relaxed);
-                        atomic_store_explicit(&mediumDebugCounters[15], as_type<uint>(fCosSpectral.x), memory_order_relaxed);
-                    }
-                }
-            }
 
             // For DiffuseTransmission (type 11) with light behind surface, flip normals for shadow origin
             float3 shadow_geom_n = geom_n;

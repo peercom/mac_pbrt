@@ -938,7 +938,7 @@ inline float sample_grid_medium_density(
     float3 uvw,
     array<texture3d<float>, 8> mediumTextures
 ) {
-    return sample_medium_texture(medium.densityTexIndex, uvw, mediumTextures).r * medium.scale;
+    return sample_medium_texture(medium, medium.densityTexIndex, uvw, mediumTextures).r * medium.scale;
 }
 
 inline bool sppm_sample_grid_medium_event(

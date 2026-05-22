@@ -1,0 +1,13 @@
+Integrator "path" "integer maxdepth" [2]
+Sampler "independent" "integer pixelsamples" [8]
+Film "rgb" "integer xresolution" [16] "integer yresolution" [16] "string filename" ["uniformgrid_medium_attenuation.png"]
+LookAt 0 0 4  0 0 0  0 1 0
+Camera "perspective" "float fov" [35] "string medium" ["gridfog"]
+
+MakeNamedMedium "gridfog" "string type" ["uniformgrid"] "integer nx" [2] "integer ny" [2] "integer nz" [2] "point3 p0" [-2 -2 -1] "point3 p1" [2 2 4.5] "float density" [0.4 0.5  0.6 0.7  0.8 0.9  1.0 1.1] "rgb sigma_a" [0.16 0.16 0.16] "rgb sigma_s" [0 0 0] "float g" [0]
+
+WorldBegin
+  AreaLightSource "diffuse" "rgb L" [14 14 14]
+  Material "diffuse" "rgb reflectance" [1 1 1]
+  Shape "trianglemesh" "point3 P" [-0.7 -0.7 0  0.7 -0.7 0  0 0.7 0] "integer indices" [0 1 2]
+WorldEnd

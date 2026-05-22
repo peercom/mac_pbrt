@@ -5,7 +5,7 @@ import simd
 // Serializes SceneBuilder state for fast loading.
 
 private let loomMagic: UInt32 = 0x4D4F4F4C // "LOOM" in little-endian
-private let loomVersion: UInt32 = 21
+private let loomVersion: UInt32 = 22
 private let nilSentinel: UInt32 = 0xFFFF_FFFF
 private let radiansToDegrees: Float = 180.0 / .pi
 
@@ -822,6 +822,7 @@ public class LoomWriter {
                 w.writeFloatArray(g.densityGrid)
                 w.writeSIMD4x4(g.mediumToWorld)
                 w.writeSIMD4x4(g.worldToMedium)
+                w.writeSIMD3(g.textureCoordOffset)
             } else if let g = medium as? RGBGridMedium {
                 w.writeUInt32(2)
                 w.writeSpectrumfArray(g.sigmaAGrid)
@@ -1844,13 +1845,15 @@ public class LoomReader {
                 let density = r.readFloatArray()
                 let m2w = r.readSIMD4x4()
                 let w2m = r.readSIMD4x4()
+                let textureCoordOffset = fileVersion >= 22 ? r.readSIMD3() : .zero
                 builder.namedMedia[name] = GridMedium(sigma_a: sigma_a, sigma_s: sigma_s,
                     le: le, leScale: leScale, leScaleGrid: leScaleGrid,
                     temperatureGrid: temperatureGrid, temperatureScale: temperatureScale, temperatureOffset: temperatureOffset,
                     g: g,
                     densityGrid: density, nx: nx, ny: ny, nz: nz,
                     mediumToWorld: m2w, worldToMedium: w2m, scale: scale,
-                    homogeneousMajorantDensity: homogeneousMajorantDensity)
+                    homogeneousMajorantDensity: homogeneousMajorantDensity,
+                    textureCoordOffset: textureCoordOffset)
             } else if type == 2 {
                 let sigmaA = r.readSpectrumfArray()
                 let sigmaS = r.readSpectrumfArray()

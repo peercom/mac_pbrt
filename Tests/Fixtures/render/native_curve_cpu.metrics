@@ -1,0 +1,16 @@
+samples=4
+width=16
+height=16
+nonBlackMin=75
+nonBlackMax=100
+luminanceMin=36000
+luminanceMax=46000
+redSumMin=12000
+redSumMax=15500
+greenSumMin=12000
+greenSumMax=15500
+blueSumMin=11500
+blueSumMax=15000
+maxRedMin=240
+maxGreenMin=240
+maxBlueMin=240

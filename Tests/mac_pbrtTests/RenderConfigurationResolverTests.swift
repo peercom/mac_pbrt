@@ -126,8 +126,97 @@ final class RenderConfigurationResolverTests: XCTestCase {
 
         XCTAssertNil(report.failureMessage)
         XCTAssertFalse(report.hasFailure)
+        XCTAssertEqual(report.warnings, [
+            RenderCompletionReport.Warning(kind: .camera, message: "Camera approximation")
+        ])
         XCTAssertEqual(report.warningMessages, ["Camera approximation"])
-        XCTAssertEqual(report.finishedStatusMessage, "Finished with 1 warning")
+        XCTAssertEqual(report.warningSummary, "1 camera warning")
+        XCTAssertEqual(report.finishedStatusMessage, "Finished with 1 camera warning")
+    }
+
+    func testTextureUploadWarningsAreTyped() {
+        let warnings = RenderConfigurationResolver.textureUploadWarnings(from: [
+            "Failed to load image texture albedo.png: missing.",
+            "Skipped mipmap generation for roughness.png.",
+        ])
+
+        XCTAssertEqual(warnings.map(\.kind), [.texture, .texture])
+        XCTAssertEqual(warnings.map(\.message), [
+            "Failed to load image texture albedo.png: missing.",
+            "Skipped mipmap generation for roughness.png.",
+        ])
+    }
+
+    func testCompletionReportSummarizesWarningsByKind() {
+        let report = RenderCompletionReport(
+            failureMessage: nil,
+            warnings: [
+                RenderCompletionReport.Warning(kind: .texture, message: "Texture A"),
+                RenderCompletionReport.Warning(kind: .film, message: "Film A"),
+                RenderCompletionReport.Warning(kind: .texture, message: "Texture B"),
+            ]
+        )
+
+        XCTAssertEqual(report.warningSummary, "1 film warning, 2 texture warnings")
+        XCTAssertEqual(report.finishedStatusMessage, "Finished with 1 film warning, 2 texture warnings")
+    }
+
+    func testWarningKindDisplayPolicyIsCentralized() {
+        XCTAssertEqual(RenderCompletionReport.Warning.Kind.displayOrder, [.camera, .film, .sampler, .texture])
+        XCTAssertEqual(RenderCompletionReport.Warning.Kind.displayOrder.map(\.singularTitle),
+                       ["Camera", "Film", "Sampler", "Texture"])
+        XCTAssertEqual(RenderCompletionReport.Warning.Kind.displayOrder.map(\.summaryName),
+                       ["camera", "film", "sampler", "texture"])
+    }
+
+    func testFilmFallbackWarningUsesSharedSetupWarningPath() {
+        let camera = PerspectiveCamera(cameraToWorld: Transform(),
+                                       screenWindow: Bounds3f(Point3f(-1, -1, 0), Point3f(1, 1, 0)),
+                                       shutterOpen: 0,
+                                       shutterClose: 1,
+                                       lensRadius: 0,
+                                       focalDistance: 10,
+                                       fov: 45,
+                                       fullResolution: (8, 8))
+        let filmSettings = FilmSettings(typeName: "gbuffer",
+                                        filename: "aovs.exr",
+                                        diagonal: 35)
+
+        let warnings = RenderConfigurationResolver.setupWarnings(camera: camera,
+                                                                 filmSettings: filmSettings,
+                                                                 integratorName: "simplepath")
+
+        XCTAssertEqual(warnings.count, 1)
+        XCTAssertEqual(warnings.first?.kind, .filmOutputFallback)
+        XCTAssertTrue(warnings.first?.message.contains("RGB film output") == true)
+        XCTAssertTrue(warnings.first?.logMessage.contains("[Film Warning]") == true)
+    }
+
+    func testGPUSamplerApproximationWarningUsesSharedSetupWarningPath() {
+        let camera = PerspectiveCamera(cameraToWorld: Transform(),
+                                       screenWindow: Bounds3f(Point3f(-1, -1, 0), Point3f(1, 1, 0)),
+                                       shutterOpen: 0,
+                                       shutterClose: 1,
+                                       lensRadius: 0,
+                                       focalDistance: 10,
+                                       fov: 45,
+                                       fullResolution: (8, 8))
+        let sobol = SobolSampler(samplesPerPixel: 16, fullResolution: (8, 8))
+
+        let gpuWarnings = RenderConfigurationResolver.setupWarnings(camera: camera,
+                                                                    sampler: sobol,
+                                                                    integratorName: "volpath")
+        XCTAssertEqual(gpuWarnings.count, 1)
+        XCTAssertEqual(gpuWarnings.first?.kind, .samplerApproximation)
+        XCTAssertTrue(gpuWarnings.first?.message.contains("Sobol sampler is approximated") == true)
+        XCTAssertTrue(gpuWarnings.first?.logMessage.contains("[Sampler Warning]") == true)
+
+        XCTAssertTrue(RenderConfigurationResolver.setupWarnings(camera: camera,
+                                                                sampler: sobol,
+                                                                integratorName: "simplepath").isEmpty)
+        XCTAssertTrue(RenderConfigurationResolver.setupWarnings(camera: camera,
+                                                                sampler: IndependentSampler(samplesPerPixel: 16),
+                                                                integratorName: "volpath").isEmpty)
     }
 
     func testMaxDepthOverrideIsClamped() {
@@ -166,6 +255,52 @@ final class RenderConfigurationResolverTests: XCTestCase {
         XCTAssertEqual(film.outputColorSpaceName, "rec2020")
         XCTAssertEqual(film.sampleBoundsMin.x, 100)
         XCTAssertEqual(film.sampleBoundsMin.y, 100)
+    }
+
+    func testResolvedSetupBundlesSharedGUIAndCLIRenderPolicy() {
+        let scene = PBRTScene(aggregate: SimpleAggregate(primitives: []),
+                              integratorName: "mlt",
+                              maxDepth: 9,
+                              filmSettings: FilmSettings(typeName: "rgb",
+                                                         filename: "setup.exr",
+                                                         diagonal: 36),
+                              filmSensorSettings: FilmSensorSettings(outputColorSpaceName: "rec2020"),
+                              filmCropWindow: FilmCropWindow(xMin: 0.25,
+                                                            xMax: 0.75,
+                                                            yMin: 0.0,
+                                                            yMax: 0.5),
+                              renderOptions: RenderOptions(seed: 17))
+        let camera = PerspectiveCamera(cameraToWorld: Transform(),
+                                       screenWindow: Bounds3f(Point3f(-1, -1, 0), Point3f(1, 1, 0)),
+                                       shutterOpen: 0,
+                                       shutterClose: 1,
+                                       lensRadius: 0,
+                                       focalDistance: 10,
+                                       fov: 45,
+                                       fullResolution: (400, 200))
+
+        let setup = RenderConfigurationResolver.resolveSetup(scene: scene,
+                                                             camera: camera,
+                                                             resolution: (200, 100),
+                                                             samplesPerPixel: 12,
+                                                             samplerOverrideName: "independent",
+                                                             preserveSceneStratifiedShape: false,
+                                                             integratorOverrideName: "scene",
+                                                             maxDepthOverride: 3)
+
+        XCTAssertEqual(setup.fullCameraResolution.x, 400)
+        XCTAssertEqual(setup.fullCameraResolution.y, 200)
+        XCTAssertEqual(setup.resolution.x, 200)
+        XCTAssertEqual(setup.resolution.y, 100)
+        XCTAssertEqual(setup.samplesPerPixel, 12)
+        XCTAssertEqual(setup.film.filename, "setup.exr")
+        XCTAssertEqual(setup.film.outputColorSpaceName, "rec2020")
+        XCTAssertEqual(setup.film.sampleBoundsMin.x, 100)
+        XCTAssertEqual(setup.integratorConfiguration.mappedName, "sppm")
+        XCTAssertEqual(setup.integratorConfiguration.effectiveName, "sppm")
+        XCTAssertEqual(setup.effectiveMaxDepth, 3)
+        XCTAssertTrue(setup.sampler is IndependentSampler)
+        XCTAssertTrue(setup.setupWarnings.isEmpty)
     }
 
     func testSamplerOverrideCreatesRequestedSampler() {

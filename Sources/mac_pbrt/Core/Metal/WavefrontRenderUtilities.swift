@@ -14,19 +14,6 @@ extension WavefrontIntegrator {
         return max(1, min(pipeline.maxTotalThreadsPerThreadgroup, width * 4))
     }
 
-    static func lightSamplerModeBits(_ strategy: String) -> UInt32 {
-        switch strategy.lowercased() {
-        case "uniform":
-            return 1
-        case "power":
-            return 2
-        case "bvh", "exhaustive":
-            return 0
-        default:
-            return 0
-        }
-    }
-
     static func defaultScreenWindow(for resolution: (x: Int, y: Int)) -> Bounds3f {
         let aspect = Float(max(1, resolution.x)) / Float(max(1, resolution.y))
         if aspect > 1.0 {

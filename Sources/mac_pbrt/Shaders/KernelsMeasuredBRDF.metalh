@@ -712,11 +712,8 @@ kernel void shade_surface_measured(
                                               sampledLightIndex, lightChoicePMF);
     }
 
-    for (uint i = 0; i < lightCount; ++i) {
-        if (i != sampledLightIndex) continue;
-        if (lightChoicePMF <= 0.0f) continue;
-
-        GPU_Light light = lights[i];
+    if (lightChoicePMF > 0.0f && sampledLightIndex < lightCount) {
+        GPU_Light light = lights[sampledLightIndex];
         float3 L; float3 Li; float dist;
         float p_light_infinite = 1.0f, p_light_area = 0.0f;
         float3 lightPoint = float3(0); float3 lightNormal = float3(0, 1, 0);
@@ -724,9 +721,14 @@ kernel void shade_surface_measured(
 
         if (light.type == 2) {
             if (is_null_texture(envMap)) {
-                continue;
+                L = n;
+                Li = float3(0.0f);
+                dist = infinite_light_shadow_distance(light);
+                p_light_infinite = 0.0f;
+                lightChoicePMF = 0.0f;
+            } else {
+                sample_infinite_light(&rng_dl, n, light, envMap, envMapMarginalCDF, envMapConditionalCDF, lightCtxP, L, Li, dist, p_light_infinite);
             }
-            sample_infinite_light(&rng_dl, n, light, envMap, envMapMarginalCDF, envMapConditionalCDF, lightCtxP, L, Li, dist, p_light_infinite);
         } else if (light.type == 0) {
             float3 toLight = light.position - lightCtxP; dist = length(toLight); L = toLight / dist;
             Li = light.color / (dist * dist);

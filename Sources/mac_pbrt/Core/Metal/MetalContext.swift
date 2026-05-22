@@ -69,31 +69,38 @@ public final class MetalContext: Sendable {
         }
         self.commandQueue = queue
         
-        // Try to load the default library
+        // Try to load the default library. The explicit override is used by
+        // parity/fixture harnesses that compile a fresh temporary metallib.
         let loadedLibrary: MTLLibrary?
+        if let overridePath = ProcessInfo.processInfo.environment["RAYLOOM_METALLIB_PATH"],
+           !overridePath.isEmpty,
+           let lib = try? device.makeLibrary(URL: URL(fileURLWithPath: overridePath)) {
+            loadedLibrary = lib
+        } else {
         #if SWIFT_PACKAGE
-        if let lib = try? device.makeDefaultLibrary(bundle: Bundle.module) {
-            loadedLibrary = lib
-        } else if let url = Bundle.module.url(forResource: "default", withExtension: "metallib"),
-                  let lib = try? device.makeLibrary(URL: url) {
-            loadedLibrary = lib
-        } else if let lib = try? device.makeLibrary(URL: URL(fileURLWithPath: "default.metallib")) {
-            loadedLibrary = lib
-        } else {
-            loadedLibrary = device.makeDefaultLibrary()
-        }
+            if let lib = try? device.makeDefaultLibrary(bundle: Bundle.module) {
+                loadedLibrary = lib
+            } else if let url = Bundle.module.url(forResource: "default", withExtension: "metallib"),
+                      let lib = try? device.makeLibrary(URL: url) {
+                loadedLibrary = lib
+            } else if let lib = try? device.makeLibrary(URL: URL(fileURLWithPath: "default.metallib")) {
+                loadedLibrary = lib
+            } else {
+                loadedLibrary = device.makeDefaultLibrary()
+            }
         #else
-        if let lib = device.makeDefaultLibrary() {
-            loadedLibrary = lib
-        } else if let url = Bundle.main.url(forResource: "default", withExtension: "metallib"),
-                  let lib = try? device.makeLibrary(URL: url) {
-            loadedLibrary = lib
-        } else if let lib = try? device.makeLibrary(URL: URL(fileURLWithPath: "default.metallib")) {
-            loadedLibrary = lib
-        } else {
-            loadedLibrary = nil
-        }
+            if let lib = device.makeDefaultLibrary() {
+                loadedLibrary = lib
+            } else if let url = Bundle.main.url(forResource: "default", withExtension: "metallib"),
+                      let lib = try? device.makeLibrary(URL: url) {
+                loadedLibrary = lib
+            } else if let lib = try? device.makeLibrary(URL: URL(fileURLWithPath: "default.metallib")) {
+                loadedLibrary = lib
+            } else {
+                loadedLibrary = nil
+            }
         #endif
+        }
 
         guard let loadedLibrary else {
             throw Error.libraryUnavailable
