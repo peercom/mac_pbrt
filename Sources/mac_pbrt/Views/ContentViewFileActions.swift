@@ -213,7 +213,6 @@ extension ContentView {
                     if let ss = sceneSamples, ss > 0 {
                         self.samples = ss
                     }
-                    self.activeIntegratorName = integratorName
                     self.isLoadingScene = false
                     if isBlenderImport {
                         self.currentStep = "Imported \(sourceURL.lastPathComponent): \(stats.meshCount) meshes, \(stats.triangleCount) triangles."

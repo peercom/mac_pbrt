@@ -1,3 +1,4 @@
+import Metal
 import simd
 
 public struct GPU_SampledWavelengths {
@@ -35,8 +36,9 @@ public struct GPU_Ray {
     public var etaScale: Float
     public var lambda: GPU_SampledWavelengths
     public var renderOptions: UInt32
+    public var rngSeed: UInt32
     
-    public init(origin: simd_float3, direction: simd_float3, prevSurfacePoint: simd_float3 = .zero, throughput: GPU_SampledSpectrum = GPU_SampledSpectrum(values: simd_float4(1,1,1,1)), tMax: Float, active: Bool, anyNonSpecularBounces: Bool = false, lastSpecularBounce: UInt32 = 1, mediumIndex: Int32 = -1, prevSurfaceNormal: simd_float3 = .zero, prevRU: simd_float4 = simd_float4(1, 1, 1, 1), prevRL: simd_float4 = simd_float4(1, 1, 1, 1), etaScale: Float = 1.0, lambda: GPU_SampledWavelengths = GPU_SampledWavelengths(), renderOptions: UInt32 = 0) {
+    public init(origin: simd_float3, direction: simd_float3, prevSurfacePoint: simd_float3 = .zero, throughput: GPU_SampledSpectrum = GPU_SampledSpectrum(values: simd_float4(1,1,1,1)), tMax: Float, active: Bool, anyNonSpecularBounces: Bool = false, lastSpecularBounce: UInt32 = 1, mediumIndex: Int32 = -1, prevSurfaceNormal: simd_float3 = .zero, prevRU: simd_float4 = simd_float4(1, 1, 1, 1), prevRL: simd_float4 = simd_float4(1, 1, 1, 1), etaScale: Float = 1.0, lambda: GPU_SampledWavelengths = GPU_SampledWavelengths(), renderOptions: UInt32 = 0, rngSeed: UInt32 = 0) {
         self.origin = origin
         self.direction = direction
         self.prevSurfacePoint = prevSurfacePoint
@@ -52,6 +54,7 @@ public struct GPU_Ray {
         self.etaScale = etaScale
         self.lambda = lambda
         self.renderOptions = renderOptions
+        self.rngSeed = rngSeed
     }
 }
 
@@ -75,9 +78,10 @@ public struct GPU_Medium {
     public var temperatureTexIndex: Int32 // Grid/NanoVDB temperature texture, otherwise -1
     public var temperatureScale: Float
     public var temperatureOffset: Float
-    public var pad5: Float
+    public var temperatureTexChannel: Float // 0 = red, 1 = green
     public var textureCoordOffset: simd_float3
     public var pad6: Float
+    public var mediumToTemperature = matrix_identity_float4x4
 
     public init(sigma_a: simd_float3 = .zero, g: Float = 0, sigma_s: simd_float3 = .zero,
                 maxDensity: Float = 0, worldToMedium: simd_float4x4 = matrix_identity_float4x4,
@@ -86,7 +90,7 @@ public struct GPU_Medium {
                 pad2: Int32 = 0, leTexIndex: Int32 = -1, leScale: Float = 0.0,
                 pad3: simd_float2 = .zero, le: simd_float3 = .zero, pad4: Float = 0.0,
                 temperatureTexIndex: Int32 = -1, temperatureScale: Float = 1.0,
-                temperatureOffset: Float = 0.0, pad5: Float = 0.0,
+                temperatureOffset: Float = 0.0, temperatureTexChannel: Float = 0.0,
                 textureCoordOffset: simd_float3 = .zero, pad6: Float = 0.0) {
         self.sigma_a = sigma_a
         self.g = g
@@ -107,7 +111,7 @@ public struct GPU_Medium {
         self.temperatureTexIndex = temperatureTexIndex
         self.temperatureScale = temperatureScale
         self.temperatureOffset = temperatureOffset
-        self.pad5 = pad5
+        self.temperatureTexChannel = temperatureTexChannel
         self.textureCoordOffset = textureCoordOffset
         self.pad6 = pad6
     }
@@ -287,6 +291,12 @@ public struct GPU_LightBVHNode {
     }
 }
 
+struct GPU_EnvironmentImage {
+    var texture: MTLResourceID
+    var marginalCDFOffset: UInt32
+    var conditionalCDFOffset: UInt32
+}
+
 public struct GPU_Light {
     public var worldToLight: simd_float4x4
     public var color: simd_float3
@@ -312,6 +322,9 @@ public struct GPU_Light {
     public var portalArea: Float = 0
     public var hasPortal: Int32 = 0
     public var portalPad: Int32 = 0 // RGB color space table: 0=sRGB/D65, 1=ACES2065-1/D60
+    // Zero denotes uniform radiance, one the directly bound texture. Larger
+    // values index GPU_EnvironmentImage records in the tail of the light buffer.
+    public var environmentMapIndex: UInt32 = 0
 
     public init(color: simd_float3, position: simd_float3, direction: simd_float3, type: Int32,
                 worldToLight: simd_float4x4 = matrix_identity_float4x4,
@@ -357,6 +370,9 @@ public struct GPU_EmissiveTriangle {
     public var outsideMediumIndex: Int32
     public var blackbodyTemperature: Float
     public var blackbodyScale: Float
+
+    /// Area prefix within this emitter, including the current triangle.
+    public var cumulativeArea: Float = 0
 
     public init(p0: simd_float3, p1: simd_float3, p2: simd_float3, normal: simd_float3 = simd_float3(0, 1, 0), emission: simd_float3, area: Float, twoSidedFlag: Float = 0, emitterSlot: Float = 0, outsideMediumIndex: Int32 = -1, blackbodyTemperature: Float = 0, blackbodyScale: Float = 0) {
         self.p0 = p0

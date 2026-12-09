@@ -219,6 +219,8 @@ public class PBRTLexer {
 // MARK: - Parser
 
 public class PBRTParser {
+    public private(set) var hadParseError = false
+
     private static let directiveNames: Set<String> = [
         "Accelerator", "ActiveTransform", "AreaLightSource", "Attribute",
         "AttributeBegin", "AttributeEnd", "Camera", "ColorSpace",
@@ -328,6 +330,8 @@ public class PBRTParser {
             processDirective(directive)
         }
         
+        guard !hadParseError, builder.assetError == nil else { return nil }
+
         // Finalize Camera with correct aspect-ratio screenWindow
         // The CTM specifies WorldToCamera, but PerspectiveCamera expects CameraToWorld!
         let transform = state.cameraTransform.inverse()
@@ -351,7 +355,7 @@ public class PBRTParser {
         case "orthographic":
             camera = OrthographicCamera(
                 cameraToWorld: transform,
-                screenWindow: screenWindow,
+                screenWindow: screenWindow, usesFilmAspect: state.screenWindow == nil && state.frameAspectRatio == nil,
                 shutterOpen: state.shutterOpen,
                 shutterClose: state.shutterClose,
                 lensRadius: state.lensRadius,
@@ -387,7 +391,7 @@ public class PBRTParser {
                 diagnostics.log("Warning: Camera 'realistic' could not load its lens description; using perspective fallback.")
                 camera = PerspectiveCamera(
                     cameraToWorld: transform,
-                    screenWindow: screenWindow,
+                    screenWindow: screenWindow, usesFilmAspect: state.screenWindow == nil && state.frameAspectRatio == nil,
                     shutterOpen: state.shutterOpen,
                     shutterClose: state.shutterClose,
                     lensRadius: state.lensRadius,
@@ -400,7 +404,7 @@ public class PBRTParser {
         default:
             camera = PerspectiveCamera(
                 cameraToWorld: transform,
-                screenWindow: screenWindow,
+                screenWindow: screenWindow, usesFilmAspect: state.screenWindow == nil && state.frameAspectRatio == nil,
                 shutterOpen: state.shutterOpen,
                 shutterClose: state.shutterClose,
                 lensRadius: state.lensRadius,
@@ -642,6 +646,7 @@ public class PBRTParser {
                 let mediumNamesBefore = Set(builder.namedMedia.keys)
                 let includeParser = PBRTParser(lexer: includeLexer, state: state, builder: builder)
                 includeParser.parseWorld()
+                hadParseError = hadParseError || includeParser.hadParseError
                 // PBRT Include is textual insertion: trailing params after Include
                 // belong to the last directive in the included file. Handle the common
                 // case where MakeNamedMedium in the included file gets extra params
@@ -673,6 +678,8 @@ public class PBRTParser {
                                 let updated = GridMedium(sigma_a: sigma_a, sigma_s: sigma_s,
                                                          le: le, leScale: leScale, leScaleGrid: leScaleGrid,
                                                          temperatureGrid: temperatureGrid,
+                                                         temperatureMapping: trailingParams["temperature"] == nil ? gm.temperatureMapping : nil,
+                                                         temperatureUsesDensityGrid: gm.temperatureUsesDensityGrid,
                                                          temperatureScale: temperatureScale,
                                                          temperatureOffset: temperatureOffset,
                                                          g: g,
@@ -1020,7 +1027,7 @@ public class PBRTParser {
             case "integer":
                 if isArray {
                     var vals: [Int] = []
-                    while lexer.peekByte() != PBRTLexer.rbracketByte {
+                    while let byte = lexer.peekByte(), byte != PBRTLexer.rbracketByte {
                         vals.append(Int(parseFloat()))
                     }
                     // Single-element bracket is still a scalar in pbrt syntax
@@ -1031,7 +1038,7 @@ public class PBRTParser {
             case "float":
                 if isArray {
                     var vals: [Float] = []
-                    while lexer.peekByte() != PBRTLexer.rbracketByte {
+                    while let byte = lexer.peekByte(), byte != PBRTLexer.rbracketByte {
                         vals.append(parseFloat())
                     }
                     params[name] = vals.count == 1 ? vals[0] : vals
@@ -1041,7 +1048,7 @@ public class PBRTParser {
             case "string":
                 if isArray {
                     var vals: [String] = []
-                    while lexer.peekByte() != PBRTLexer.rbracketByte {
+                    while let byte = lexer.peekByte(), byte != PBRTLexer.rbracketByte {
                         vals.append(parseString())
                     }
                     params[name] = vals.count == 1 ? vals[0] : vals
@@ -1054,7 +1061,7 @@ public class PBRTParser {
                 }
                 if isArray {
                     var vals: [Bool] = []
-                    while lexer.peekByte() != PBRTLexer.rbracketByte {
+                    while let byte = lexer.peekByte(), byte != PBRTLexer.rbracketByte {
                         vals.append(parseBool())
                     }
                     params[name] = vals.count == 1 ? vals[0] : vals
@@ -1064,7 +1071,7 @@ public class PBRTParser {
             case "color", "rgb":
                 if isArray {
                     var vals: [Spectrumf] = []
-                    while lexer.peekByte() != PBRTLexer.rbracketByte {
+                    while let byte = lexer.peekByte(), byte != PBRTLexer.rbracketByte {
                         let r = parseFloat()
                         let g = parseFloat()
                         let b = parseFloat()
@@ -1080,7 +1087,7 @@ public class PBRTParser {
             case "point", "point3": // Point3
                 if isArray {
                     var vals: [Point3f] = []
-                    while lexer.peekByte() != PBRTLexer.rbracketByte {
+                    while let byte = lexer.peekByte(), byte != PBRTLexer.rbracketByte {
                         let x = parseFloat()
                         let y = parseFloat()
                         let z = parseFloat()
@@ -1097,7 +1104,7 @@ public class PBRTParser {
             case "normal", "normal3": // Normal3f — same structure as point
                 if isArray {
                     var vals: [Normal3f] = []
-                    while lexer.peekByte() != PBRTLexer.rbracketByte {
+                    while let byte = lexer.peekByte(), byte != PBRTLexer.rbracketByte {
                         let x = parseFloat()
                         let y = parseFloat()
                         let z = parseFloat()
@@ -1113,7 +1120,7 @@ public class PBRTParser {
             case "vector", "vector3": // Vector3f
                 if isArray {
                     var vals: [Vector3f] = []
-                    while lexer.peekByte() != PBRTLexer.rbracketByte {
+                    while let byte = lexer.peekByte(), byte != PBRTLexer.rbracketByte {
                         let x = parseFloat()
                         let y = parseFloat()
                         let z = parseFloat()
@@ -1129,7 +1136,7 @@ public class PBRTParser {
             case "point4":
                 if isArray {
                     var vals: [Float] = []
-                    while lexer.peekByte() != PBRTLexer.rbracketByte {
+                    while let byte = lexer.peekByte(), byte != PBRTLexer.rbracketByte {
                         vals.append(parseFloat())
                         vals.append(parseFloat())
                         vals.append(parseFloat())
@@ -1142,7 +1149,7 @@ public class PBRTParser {
             case "point2": // UV arrays
                 if isArray {
                     var vals: [(u: Float, v: Float)] = []
-                    while lexer.peekByte() != PBRTLexer.rbracketByte {
+                    while let byte = lexer.peekByte(), byte != PBRTLexer.rbracketByte {
                         let u = parseFloat()
                         let v = parseFloat()
                         vals.append((u, v))
@@ -1166,7 +1173,7 @@ public class PBRTParser {
                         params[name] = vals.count == 1 ? vals[0] : vals
                     } else {
                         var vals: [Float] = []
-                        while lexer.peekByte() != PBRTLexer.rbracketByte {
+                        while let byte = lexer.peekByte(), byte != PBRTLexer.rbracketByte {
                             vals.append(parseFloat())
                         }
                         params[name] = spectrumFromNumericValues(vals)
@@ -1183,7 +1190,7 @@ public class PBRTParser {
                 var blackbodyTemperature: Float = 0
                 if isArray {
                     var vals: [Float] = []
-                    while lexer.peekByte() != PBRTLexer.rbracketByte {
+                    while let byte = lexer.peekByte(), byte != PBRTLexer.rbracketByte {
                         vals.append(parseFloat())
                     }
                     if vals.count == 2 {
@@ -1219,6 +1226,10 @@ public class PBRTParser {
                 // Ensure right bracket is consumed
                 if lexer.peekByte() == PBRTLexer.rbracketByte {
                     _ = lexer.nextToken()
+                } else {
+                    hadParseError = true
+                    diagnostics.log("Error: Unterminated array for parameter '\(name)'")
+                    return params
                 }
             }
         }

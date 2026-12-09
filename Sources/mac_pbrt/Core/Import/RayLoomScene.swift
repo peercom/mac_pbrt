@@ -92,6 +92,8 @@ public struct RayLoomMaterial: Sendable {
     public var alphaCutoff: Float
     public var doubleSided: Bool
 
+    public var baseColorTexCoord = 0
+    public var baseColorUVTransform = RayLoomUVTransform()
     public var baseColorTexture: Int?
     public var metallicRoughnessTexture: Int?
     public var normalTexture: Int?

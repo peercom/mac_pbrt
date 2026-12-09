@@ -28,6 +28,7 @@ typedef struct {
   float etaScale;
   GPU_SampledWavelengths lambda;
   unsigned int renderOptions;
+  unsigned int rngSeed;
 } GPU_Ray;
 
 typedef struct {
@@ -90,7 +91,18 @@ typedef struct {
   float portalArea;
   int hasPortal;
   int portalPad; // RGB color space table: 0=sRGB/D65, 1=ACES2065-1/D60
+  unsigned int environmentMapIndex;
 } GPU_Light;
+
+typedef struct {
+#ifdef __METAL_VERSION__
+  metal::texture2d<float> texture;
+#else
+  uint64_t texture;
+#endif
+  unsigned int marginalCDFOffset;
+  unsigned int conditionalCDFOffset;
+} GPU_EnvironmentImage;
 
 typedef struct {
   simd_float3 p0;
@@ -104,6 +116,7 @@ typedef struct {
   int outsideMediumIndex;
   float blackbodyTemperature;
   float blackbodyScale;
+  float cumulativeArea;
 } GPU_EmissiveTriangle;
 
 typedef struct {
@@ -196,9 +209,10 @@ typedef struct {
   int temperatureTexIndex; // Grid/NanoVDB temperature texture, otherwise -1
   float temperatureScale;
   float temperatureOffset;
-  float pad5;
+  float temperatureTexChannel; // 0 = red, 1 = green
   simd_float3 textureCoordOffset;
   float pad6;
+  simd_float4x4 mediumToTemperature;
 } GPU_Medium;
 
 typedef struct {

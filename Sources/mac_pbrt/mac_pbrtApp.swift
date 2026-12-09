@@ -157,16 +157,16 @@ enum MainLoader {
             }
             
             // Render headlessly
-            await runHeadless(sceneURL: fileURL,
+            let succeeded = await runHeadless(sceneURL: fileURL,
                               outPath: outPath,
                               samplesOverride: samplesOpt,
                               buildOnly: buildOnly,
                               importOnly: importOnly,
                               importDebug: importDebug)
-            exit(0)
+            exit(succeeded ? EXIT_SUCCESS : EXIT_FAILURE)
         } else if let rawPath = filePath {
             print("Failed to resolve scene path: \(rawPath)")
-            exit(0)
+            exit(EXIT_FAILURE)
         } else {
             // No CLI Arguments, run standard SwiftUI app
             mac_pbrtApp.main()
@@ -178,7 +178,9 @@ enum MainLoader {
                             samplesOverride: Int?,
                             buildOnly: Bool,
                             importOnly: Bool,
-                            importDebug: Bool) async {
+                            importDebug: Bool) async -> Bool {
+        RenderMemoryBenchmark.shared.begin("parse")
+        defer { RenderMemoryBenchmark.shared.finish() }
         do {
             let diagnosticsLogger = DiagnosticsLogger()
             let ext = sceneURL.pathExtension.lowercased()
@@ -198,7 +200,7 @@ enum MainLoader {
                 let parser = PBRTParser(lexer: lexer)
                 guard let parsed = parser.parse() else {
                     print("Failed to parse exported Blender scene!")
-                    return
+                    return false
                 }
                 parsedScene = parsed.scene
                 parsedCamera = parsed.camera
@@ -222,12 +224,12 @@ enum MainLoader {
                 }
                 if imported.report.hasErrors {
                     print("glTF import failed with \(imported.report.errors.count) error(s).")
-                    return
+                    return false
                 }
                 if importOnly {
                     // Useful for validating asset packs and URI resolution without paying render cost.
                     print("Import-only complete.")
-                    return
+                    return true
                 }
 
                 parsedScene = imported.pbrtScene
@@ -236,8 +238,8 @@ enum MainLoader {
                 let lexer = try PBRTLexer(contentsOf: sceneURL)
                 let parser = PBRTParser(lexer: lexer)
                 guard let parsed = parser.parse() else {
-                    print("Failed to parse scene!")
-                    return
+                    print(parser.builder.assetError ?? "Failed to parse scene!")
+                    return false
                 }
                 parsedScene = parsed.scene
                 parsedCamera = parsed.camera
@@ -248,10 +250,11 @@ enum MainLoader {
 
             if importOnly {
                 print("Import-only complete.")
-                return
+                return true
             }
             
             let fullCameraRes = RenderConfigurationResolver.cameraFullResolution(camera, fallback: (400, 300))
+            RenderMemoryBenchmark.shared.begin("setup")
             let res = scene.filmCropWindow.croppedResolution(fullResolution: fullCameraRes)
             
             let sceneSamples = scene.sampler?.samplesPerPixel ?? 16
@@ -283,20 +286,21 @@ enum MainLoader {
                                                                             film: film,
                                                                             maxDepth: resolvedSetup.effectiveMaxDepth,
                                                                             diagnosticsOptions: diagnosticsLogger.options,
-                                                                            functionDefaultOutputFilename: outPath)
+                                                                            functionDefaultOutputFilename: outPath,
+                                                                            buildOnly: buildOnly)
                 if let displayName = RenderConfigurationResolver.integratorDisplayName(for: effectiveIntegratorName) {
                     print("Using \(displayName) Integrator")
                 }
             } catch {
                 print("A compatible GPU is required.")
                 print("GPU setup failed: \(error.localizedDescription)")
-                return
+                return false
             }
 
             if buildOnly {
                 guard let wavefront = integrator as? WavefrontIntegrator else {
                     print("Build-only mode is only supported for the Wavefront integrator.")
-                    return
+                    return false
                 }
 
                 print("Building GPU render resources...")
@@ -305,13 +309,13 @@ enum MainLoader {
                                                                                    setupWarnings: resolvedSetup.setupWarnings)
                 if let failureMessage = completionReport.failureMessage {
                     print(failureMessage)
-                    return
+                    return false
                 }
                 for message in completionReport.warningMessages {
                     print("Render warning: \(message)")
                 }
                 print("Build-only complete.")
-                return
+                return true
             }
             
             print("Building Acceleration Structures & Tracing Rays...")
@@ -319,11 +323,12 @@ enum MainLoader {
                 print("Render Progress: \(String(format: "%.1f", p * 100))%")
             }
 
+            (integrator as? WavefrontIntegrator)?.releaseBufferPool()
             let completionReport = RenderConfigurationResolver.completionReport(for: integrator,
                                                                                setupWarnings: resolvedSetup.setupWarnings)
             if let failureMessage = completionReport.failureMessage {
                 print(failureMessage)
-                return
+                return false
             }
             for message in completionReport.warningMessages {
                 print("Render warning: \(message)")
@@ -332,17 +337,20 @@ enum MainLoader {
             if effectiveIntegratorName == "function" {
                 let functionOut = scene.functionSettings.filename.isEmpty ? outPath : scene.functionSettings.filename
                 print("Finished Function Integrator. MSE report saved to \(functionOut)")
-                return
+                return true
             }
             
             let cliExposure = Float(ProcessInfo.processInfo.environment["PBRT_EXPOSURE"] ?? "1.0") ?? 1.0
+            RenderMemoryBenchmark.shared.begin("output")
             try RenderOutputWriter.writeRenderOutput(to: URL(fileURLWithPath: outPath),
                                                      film: film,
                                                      exposure: cliExposure,
                                                      useACES: false)
             print("Finished Render. Output saved to \(outPath)")
+            return true
         } catch {
             print("CLI Render Error: \(error)")
+            return false
         }
     }
 

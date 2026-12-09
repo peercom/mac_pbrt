@@ -1,0 +1,202 @@
+{
+  "method": "textures 512 \u00d7 512, one sample, same files as matrix, one warmup and 12 measurement blocks, two baseline launches and one candidate per block in seeded randomized order. Startup only. Diagnostic independent of six-pair acceptance decision.",
+  "runs": [
+    {
+      "block": 0,
+      "label": "baselineA",
+      "startupSeconds": 1.068540083244443
+    },
+    {
+      "block": 0,
+      "label": "baselineB",
+      "startupSeconds": 0.9345609997399151
+    },
+    {
+      "block": 0,
+      "label": "candidate",
+      "startupSeconds": 0.8810758339241147
+    },
+    {
+      "block": 1,
+      "label": "baselineA",
+      "startupSeconds": 0.8785576662048697
+    },
+    {
+      "block": 1,
+      "label": "baselineB",
+      "startupSeconds": 0.8918407084420323
+    },
+    {
+      "block": 1,
+      "label": "candidate",
+      "startupSeconds": 0.8652250003069639
+    },
+    {
+      "block": 2,
+      "label": "baselineA",
+      "startupSeconds": 0.8673108336515725
+    },
+    {
+      "block": 2,
+      "label": "candidate",
+      "startupSeconds": 0.8609472089447081
+    },
+    {
+      "block": 2,
+      "label": "baselineB",
+      "startupSeconds": 0.8665467505343258
+    },
+    {
+      "block": 3,
+      "label": "baselineA",
+      "startupSeconds": 0.8932229583151639
+    },
+    {
+      "block": 3,
+      "label": "baselineB",
+      "startupSeconds": 0.8692892915569246
+    },
+    {
+      "block": 3,
+      "label": "candidate",
+      "startupSeconds": 0.8575584995560348
+    },
+    {
+      "block": 4,
+      "label": "candidate",
+      "startupSeconds": 0.8623664164915681
+    },
+    {
+      "block": 4,
+      "label": "baselineB",
+      "startupSeconds": 0.8839422496967018
+    },
+    {
+      "block": 4,
+      "label": "baselineA",
+      "startupSeconds": 0.8915415410883725
+    },
+    {
+      "block": 5,
+      "label": "baselineB",
+      "startupSeconds": 0.9400597084313631
+    },
+    {
+      "block": 5,
+      "label": "candidate",
+      "startupSeconds": 0.9589992091059685
+    },
+    {
+      "block": 5,
+      "label": "baselineA",
+      "startupSeconds": 0.9189479164779186
+    },
+    {
+      "block": 6,
+      "label": "baselineA",
+      "startupSeconds": 0.9435981246642768
+    },
+    {
+      "block": 6,
+      "label": "baselineB",
+      "startupSeconds": 0.8951190835796297
+    },
+    {
+      "block": 6,
+      "label": "candidate",
+      "startupSeconds": 0.8690160000696778
+    },
+    {
+      "block": 7,
+      "label": "candidate",
+      "startupSeconds": 0.8641703748144209
+    },
+    {
+      "block": 7,
+      "label": "baselineA",
+      "startupSeconds": 0.8928240416571498
+    },
+    {
+      "block": 7,
+      "label": "baselineB",
+      "startupSeconds": 0.8632106664590538
+    },
+    {
+      "block": 8,
+      "label": "baselineB",
+      "startupSeconds": 0.9753501671366394
+    },
+    {
+      "block": 8,
+      "label": "candidate",
+      "startupSeconds": 0.9561664997600019
+    },
+    {
+      "block": 8,
+      "label": "baselineA",
+      "startupSeconds": 0.9419802497141063
+    },
+    {
+      "block": 9,
+      "label": "candidate",
+      "startupSeconds": 0.8965382501482964
+    },
+    {
+      "block": 9,
+      "label": "baselineA",
+      "startupSeconds": 0.9213448334485292
+    },
+    {
+      "block": 9,
+      "label": "baselineB",
+      "startupSeconds": 0.9287522919476032
+    },
+    {
+      "block": 10,
+      "label": "baselineB",
+      "startupSeconds": 0.983830333687365
+    },
+    {
+      "block": 10,
+      "label": "baselineA",
+      "startupSeconds": 0.8946879580616951
+    },
+    {
+      "block": 10,
+      "label": "candidate",
+      "startupSeconds": 0.9717504996806383
+    },
+    {
+      "block": 11,
+      "label": "baselineB",
+      "startupSeconds": 0.8960796250030398
+    },
+    {
+      "block": 11,
+      "label": "candidate",
+      "startupSeconds": 0.8808053745888174
+    },
+    {
+      "block": 11,
+      "label": "baselineA",
+      "startupSeconds": 0.9197712917812169
+    },
+    {
+      "block": 12,
+      "label": "candidate",
+      "startupSeconds": 0.8654146669432521
+    },
+    {
+      "block": 12,
+      "label": "baselineB",
+      "startupSeconds": 0.8820677502080798
+    },
+    {
+      "block": 12,
+      "label": "baselineA",
+      "startupSeconds": 0.8555884999223053
+    }
+  ],
+  "medianCandidateVsBaselineA": -2.1049974993141705,
+  "medianBaselineBVsBaselineA": 0.3579426666850849
+}

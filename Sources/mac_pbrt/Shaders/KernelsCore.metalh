@@ -38,8 +38,24 @@ inline float4 sample_texture_wrap(texture2d<float> tex, float2 uv, int wrapMode)
     return tex.sample(repeatSampler, uv);
 }
 
-inline float3 sample_environment_map_nearest(texture2d<float> envMap, float2 uv) {
+// Specialize medium, photon and bidirectional kernels after the scene has been uploaded.
+// Other kernels handle all environment configurations.
+constant ushort transportPipelineOptions [[function_constant(44)]];
+constant bool specializedTransport = is_function_constant_defined(transportPipelineOptions);
+constant ushort environmentMode = specializedTransport ? (transportPipelineOptions & 3u) : 3u;
+constant bool bidirectionalSPPM = specializedTransport ? ((transportPipelineOptions & 4u) != 0u) : false;
+
+static_assert(sizeof(GPU_Light) == 256 && sizeof(GPU_EnvironmentImage) == 16, "Environment record layout");
+inline device const GPU_EnvironmentImage& environment_image(device const GPU_Light *lights, uint index) {
+    return reinterpret_cast<device const GPU_EnvironmentImage *>(lights)[index];
+}
+
+inline float3 sample_environment_map_nearest(texture2d<float> envMap, device const GPU_Light *lights,
+                                              GPU_Light light, float2 uv) {
     constexpr sampler envSampler(coord::normalized, filter::nearest, address::clamp_to_edge);
+    if (environmentMode < 2u || light.environmentMapIndex == 0u) return float3(1);
+    if (environmentMode == 3u && light.environmentMapIndex > 1u)
+        return environment_image(lights, light.environmentMapIndex).texture.sample(envSampler, uv).xyz;
     return envMap.sample(envSampler, uv).xyz;
 }
 
@@ -126,6 +142,14 @@ inline int resolve_mix_material(int startMatIdx, uint pixelIndex, uint sampleIdx
     }
     outMat = mat;
     return resolvedMatIdx;
+}
+
+inline void apply_conductor_reflectance(thread GPU_Material &mat, float3 reflectance) {
+    float3 r = clamp(reflectance, 0.0f, 0.9999f);
+    mat.albedo = r;
+    mat.eta = 1.0f;
+    mat.k = 2.0f * sqrt(r / (1.0f - r));
+    mat.albedoTexIndex = -1;
 }
 
 inline int resolve_mix_material_sppm(int startMatIdx, uint pixelIndex, uint sampleIdx,
@@ -1045,6 +1069,38 @@ constant uint GPU_CAMERA_LENS_SAMPLE_DIM_Y = 4u;
 // has one place to replace it instead of another round of scattered literals.
 inline uint gpu_compact_path_light_sample_base_dim(uint depth) {
     return 8u + depth * 8u;
+}
+
+inline uint gpu_compact_path_surface_direct_light_select_dim(uint depth) {
+    return gpu_compact_path_light_sample_base_dim(depth);
+}
+
+inline uint gpu_compact_path_surface_direct_light_sample_dim_x(uint depth) {
+    return gpu_compact_path_light_sample_base_dim(depth) + 1u;
+}
+
+inline uint gpu_compact_path_surface_direct_light_sample_dim_y(uint depth) {
+    return gpu_compact_path_light_sample_base_dim(depth) + 2u;
+}
+
+inline uint gpu_compact_path_surface_direct_infinite_select_dim(uint depth) {
+    return gpu_compact_path_light_sample_base_dim(depth) + 7u;
+}
+
+inline uint gpu_compact_path_surface_indirect_bsdf_select_dim(uint depth) {
+    return gpu_compact_path_light_sample_base_dim(depth) + 3u;
+}
+
+inline uint gpu_compact_path_surface_indirect_bsdf_sample_dim_x(uint depth) {
+    return gpu_compact_path_light_sample_base_dim(depth) + 4u;
+}
+
+inline uint gpu_compact_path_surface_indirect_bsdf_sample_dim_y(uint depth) {
+    return gpu_compact_path_light_sample_base_dim(depth) + 5u;
+}
+
+inline uint gpu_compact_path_surface_indirect_rr_dim(uint depth) {
+    return gpu_compact_path_light_sample_base_dim(depth) + 6u;
 }
 
 inline uint gpu_sppm_camera_surface_light_sample_base_dim(uint depth) {

@@ -1,0 +1,176 @@
+{
+  "firstFixBuild": {
+    "baseline": {
+      "phases": [
+        {
+          "peakFootprintBytes": 204948128,
+          "peakMetalBytes": 0,
+          "phase": "parse",
+          "seconds": 10.502243292052299
+        },
+        {
+          "peakFootprintBytes": 323617680,
+          "peakMetalBytes": 0,
+          "phase": "setup",
+          "seconds": 0.10026883333921432
+        },
+        {
+          "peakFootprintBytes": 2097808416,
+          "peakMetalBytes": 2230583296,
+          "phase": "scene-build",
+          "seconds": 1.123933124821633
+        },
+        {
+          "peakFootprintBytes": 2742945064,
+          "peakMetalBytes": 2230583296,
+          "phase": "render",
+          "seconds": 0.4210532084107399
+        },
+        {
+          "peakFootprintBytes": 2768586072,
+          "peakMetalBytes": 2230583296,
+          "phase": "output",
+          "seconds": 1.1599943335168064
+        }
+      ],
+      "wallSeconds": 13.37,
+      "userCPUSeconds": 11.62,
+      "systemCPUSeconds": 0.65
+    },
+    "candidate": {
+      "phases": [
+        {
+          "peakFootprintBytes": 205538000,
+          "peakMetalBytes": 0,
+          "phase": "parse",
+          "seconds": 0.7879577917046845
+        },
+        {
+          "peakFootprintBytes": 324223936,
+          "peakMetalBytes": 0,
+          "phase": "setup",
+          "seconds": 0.11352091655135155
+        },
+        {
+          "peakFootprintBytes": 2253702368,
+          "peakMetalBytes": 2228453376,
+          "phase": "scene-build",
+          "seconds": 0.7963245417922735
+        },
+        {
+          "peakFootprintBytes": 2741126464,
+          "peakMetalBytes": 2228453376,
+          "phase": "render",
+          "seconds": 0.4698557499796152
+        },
+        {
+          "peakFootprintBytes": 2741126464,
+          "peakMetalBytes": 992542720,
+          "phase": "output",
+          "seconds": 1.0329180834814906
+        }
+      ],
+      "wallSeconds": 4.03,
+      "userCPUSeconds": 1.97,
+      "systemCPUSeconds": 0.45
+    },
+    "scene": "Ganesha",
+    "resolution": [
+      1440,
+      1440
+    ],
+    "samplesPerPixel": 1,
+    "image": {
+      "finite": true,
+      "maxAbs": 0.0,
+      "relativeRMSE": 0.0
+    }
+  },
+  "finalBuild": {
+    "baseline": {
+      "phases": [
+        {
+          "peakFootprintBytes": 205013688,
+          "peakMetalBytes": 0,
+          "phase": "parse",
+          "seconds": 11.247973083052784
+        },
+        {
+          "peakFootprintBytes": 323847056,
+          "peakMetalBytes": 0,
+          "phase": "setup",
+          "seconds": 0.12645870819687843
+        },
+        {
+          "peakFootprintBytes": 2123809848,
+          "peakMetalBytes": 2230583296,
+          "phase": "scene-build",
+          "seconds": 1.2971925418823957
+        },
+        {
+          "peakFootprintBytes": 2743158032,
+          "peakMetalBytes": 2230583296,
+          "phase": "render",
+          "seconds": 0.47259816667065024
+        },
+        {
+          "peakFootprintBytes": 2768553256,
+          "peakMetalBytes": 2230583296,
+          "phase": "output",
+          "seconds": 1.2201538337394595
+        }
+      ],
+      "wallSeconds": 14.44,
+      "userCPUSeconds": 11.88,
+      "systemCPUSeconds": 0.82
+    },
+    "candidate": {
+      "phases": [
+        {
+          "peakFootprintBytes": 204980944,
+          "peakMetalBytes": 0,
+          "phase": "parse",
+          "seconds": 0.8412702917121351
+        },
+        {
+          "peakFootprintBytes": 285754280,
+          "peakMetalBytes": 0,
+          "phase": "setup",
+          "seconds": 0.11063504172489047
+        },
+        {
+          "peakFootprintBytes": 2233959624,
+          "peakMetalBytes": 2228453376,
+          "phase": "scene-build",
+          "seconds": 0.8317539999261498
+        },
+        {
+          "peakFootprintBytes": 2721400104,
+          "peakMetalBytes": 2228453376,
+          "phase": "render",
+          "seconds": 0.46158220805227757
+        },
+        {
+          "peakFootprintBytes": 2721400104,
+          "peakMetalBytes": 992542720,
+          "phase": "output",
+          "seconds": 1.074554208200425
+        }
+      ],
+      "wallSeconds": 3.4,
+      "userCPUSeconds": 2.02,
+      "systemCPUSeconds": 0.39
+    },
+    "scene": "Ganesha",
+    "resolution": [
+      1440,
+      1440
+    ],
+    "samplesPerPixel": 1,
+    "image": {
+      "finite": true,
+      "maxAbs": 0.0,
+      "relativeRMSE": 0.0
+    }
+  }
+}

@@ -4,6 +4,30 @@ import MetalPerformanceShaders
 import Foundation
 import simd
 
+struct WavefrontRenderPipelines {
+    let generateRaysPipeline: MTLComputePipelineState
+    let intersectRaysPipeline: MTLComputePipelineState
+    let compactActiveRaysPipeline: MTLComputePipelineState
+    let handleEscapedRaysPipeline: MTLComputePipelineState
+    let handleEmissiveHitsPipeline: MTLComputePipelineState
+    let compactSurfaceHitsPipeline: MTLComputePipelineState
+    let continueNullBoundaryHitsPipeline: MTLComputePipelineState
+    let traceShadowRaysPipeline: MTLComputePipelineState
+    let accumulateShadowContributionsPipeline: MTLComputePipelineState
+
+    init(context: MetalContext) throws {
+        generateRaysPipeline = try context.makeComputePipelineState(functionName: WavefrontKernelNames.generateRays)
+        intersectRaysPipeline = try context.makeComputePipelineState(functionName: WavefrontKernelNames.intersectRaysQueued)
+        compactActiveRaysPipeline = try context.makeComputePipelineState(functionName: WavefrontKernelNames.compactActiveRays)
+        handleEscapedRaysPipeline = try context.makeComputePipelineState(functionName: WavefrontKernelNames.handleEscapedRaysQueued)
+        handleEmissiveHitsPipeline = try context.makeComputePipelineState(functionName: WavefrontKernelNames.handleEmissiveHitsQueued)
+        compactSurfaceHitsPipeline = try context.makeComputePipelineState(functionName: WavefrontKernelNames.compactSurfaceHits)
+        continueNullBoundaryHitsPipeline = try context.makeComputePipelineState(functionName: WavefrontKernelNames.continueNullBoundaryHits)
+        traceShadowRaysPipeline = try context.makeComputePipelineState(functionName: WavefrontKernelNames.traceShadowRaysQueued)
+        accumulateShadowContributionsPipeline = try context.makeComputePipelineState(functionName: WavefrontKernelNames.accumulateShadowContributionsQueued)
+    }
+}
+
 public class WavefrontIntegrator: Integrator {
     static let rgb2specScaleCount = 64
     static let rgb2specCoeffCount = 3 * 64 * 64 * 64 * 3
@@ -35,6 +59,10 @@ public class WavefrontIntegrator: Integrator {
 
     public enum RenderSetupFailure: Equatable, LocalizedError {
         case mediumResources
+        case mediumTextureCapacity(required: Int)
+        case geometryBudget(Int)
+        case geometryBuild
+        case gpuExecution(String)
         case sceneBufferUpload
         case topLevelAccelerationStructure
         case missingSceneResources([String])
@@ -45,8 +73,16 @@ public class WavefrontIntegrator: Integrator {
 
         public var errorDescription: String? {
             switch self {
+            case .mediumTextureCapacity(let required):
+                return "Scene requires \(required) volume textures. The GPU supports eight."
             case .mediumResources:
                 return "Failed to build GPU medium resources."
+            case .geometryBudget(let limit):
+                return "Scene geometry exceeds the configured limit of \(limit) vertices."
+            case .geometryBuild:
+                return "Failed to build a geometry acceleration structure."
+            case .gpuExecution(let message):
+                return "GPU execution failed: \(message)"
             case .sceneBufferUpload:
                 return "Failed to upload collected scene buffers."
             case .topLevelAccelerationStructure:
@@ -100,29 +136,48 @@ public class WavefrontIntegrator: Integrator {
     // Metal resources
     let context: MetalContext
     let asBuilder: MetalAccelerationStructureBuilder
-    let generateRaysPipeline: MTLComputePipelineState
-    let intersectRaysPipeline: MTLComputePipelineState
-    let shadeSurfaceMattePipeline: MTLComputePipelineState
-    let shadeSurfaceMirrorPipeline: MTLComputePipelineState
-    let shadeSurfaceGlassPipeline: MTLComputePipelineState
-    let shadeSurfaceMetalPipeline: MTLComputePipelineState
-    let shadeSurfacePlasticCoatedPipeline: MTLComputePipelineState
-    let shadeSurfaceHairPipeline: MTLComputePipelineState
+    // Bits 0–1 select absent, uniform, single-image or multi-image environment lighting.
+    // Bit 2 selects the bidirectional camera walk in the shared visible-point kernel.
+    static let bidirectionalTransportBit: UInt16 = 4
+
+    func transportOptions(for scene: PBRTScene, bidirectional: Bool = false) -> UInt16 {
+        let environment: UInt16
+        if !secondaryEnvironmentMaps.isEmpty { environment = 3 }
+        else if environmentMap != nil { environment = 2 }
+        else if scene.lights.contains(where: { $0 is EnvironmentLight }) { environment = 1 }
+        else { environment = 0 }
+        return environment | (bidirectional ? Self.bidirectionalTransportBit : 0)
+    }
+
+    static func transportConstants(options: UInt16) -> MTLFunctionConstantValues {
+        var options = options
+        let constants = MTLFunctionConstantValues()
+        constants.setConstantValue(&options, type: .ushort, index: 44)
+        return constants
+    }
+
+    struct MediumPipelines {
+        let options: UInt16
+        let compact: MTLComputePipelineState
+        let process: MTLComputePipelineState
+
+        init(context: MetalContext, options: UInt16) throws {
+            self.options = options
+            compact = try context.makeComputePipelineState(functionName: WavefrontKernelNames.compactMediumRays)
+            process = try context.makeComputePipelineState(functionName: WavefrontKernelNames.processMediumRaysQueued,
+                                                          constants: WavefrontIntegrator.transportConstants(options: options))
+        }
+    }
+
+    var mediumPipelines: MediumPipelines?
+    var renderPipelines: WavefrontRenderPipelines?
+    var shadingPipelines: [String: MTLComputePipelineState] = [:]
     var shadeSurfaceMeasuredPipeline: MTLComputePipelineState?
-    let compactActiveRaysPipeline: MTLComputePipelineState
-    let handleEscapedRaysPipeline: MTLComputePipelineState
-    let handleEmissiveHitsPipeline: MTLComputePipelineState
-    let compactSurfaceHitsPipeline: MTLComputePipelineState
-    let continueNullBoundaryHitsPipeline: MTLComputePipelineState
-    let compactMediumRaysPipeline: MTLComputePipelineState
-    let processMediumRaysPipeline: MTLComputePipelineState
-    let traceShadowRaysPipeline: MTLComputePipelineState
-    let accumulateShadowContributionsPipeline: MTLComputePipelineState
 
     // Denoiser pipelines
-    var capturePrimaryAOVPipeline: MTLComputePipelineState?
-    var prepareDenoiserInputPipeline: MTLComputePipelineState?
-    var writeDenoiserOutputPipeline: MTLComputePipelineState?
+    lazy var capturePrimaryAOVPipeline = try? context.makeComputePipelineState(functionName: WavefrontKernelNames.capturePrimaryAOV)
+    lazy var prepareDenoiserInputPipeline = try? context.makeComputePipelineState(functionName: WavefrontKernelNames.prepareDenoiserInput)
+    lazy var writeDenoiserOutputPipeline = try? context.makeComputePipelineState(functionName: WavefrontKernelNames.writeDenoiserOutput)
 
     public var denoiserEnabled: Bool = false
 
@@ -131,8 +186,29 @@ public class WavefrontIntegrator: Integrator {
     var iasDescriptorBuffer: MTLBuffer?
     var primitiveAccelerationStructures: [MTLAccelerationStructure] = []
     var gpuAnalyticShapes: [GPU_AnalyticShape] = []
+    let vertexBudget: Int = {
+        guard let value = ProcessInfo.processInfo.environment["PBRT_MAX_VERTICES"].flatMap(Int.init),
+              value > 0 else { return 40_000_000 }
+        return value
+    }()
+    var meshGeometryCache: [ObjectIdentifier: (accel: MTLAccelerationStructure, vertexOffset: UInt32, indexOffset: UInt32)] = [:]
+    var hasNullBoundaries = false
+    var hasSurfaceEmission = false
+    var materialQueueKinds: Set<Int> = Set(0..<7)
 
-    var primitiveGeometryBuffers: [(vBuf: MTLBuffer, iBuf: MTLBuffer)] = []
+    /// Mirrors compact_surface_hits, including its fallback for unresolved mixes.
+    static func materialQueueKind(type: Int32) -> Int {
+        switch type {
+        case 1: return 1
+        case 2, 5: return 2
+        case 3: return 3
+        case 4, 7, 8, 10: return 4
+        case 6: return 5
+        case 12: return 6
+        default: return 0
+        }
+    }
+
     var vertexBuffer: MTLBuffer?
     var normalBuffer: MTLBuffer?
     var indexBuffer: MTLBuffer?
@@ -154,6 +230,8 @@ public class WavefrontIntegrator: Integrator {
     var instanceDataBuffer: MTLBuffer?
     var textures: [MTLTexture] = []
     var environmentMap: MTLTexture?
+    var secondaryEnvironmentMaps: [MTLResource] = []
+    var environmentImageRecords: [GPU_EnvironmentImage] = []
     var envMapMarginalCDF: MTLBuffer?
     var envMapConditionalCDF: MTLBuffer?
     var envMapCompensatedMarginalCDF: MTLBuffer?
@@ -210,7 +288,8 @@ public class WavefrontIntegrator: Integrator {
                 film: Film,
                 maxDepth: Int,
                 sensorSettings: FilmSensorSettings = FilmSensorSettings(),
-                diagnosticsOptions: RendererDiagnosticsOptions = .fromEnvironment()) throws {
+                diagnosticsOptions: RendererDiagnosticsOptions = .fromEnvironment(),
+                prepareRenderPipelines: Bool = true) throws {
         self.diagnostics = DiagnosticsLogger(options: diagnosticsOptions)
         self.diagnostics.log(.debug, "[WFI init] sensorSettings: name=\(sensorSettings.sensorName), iso=\(sensorSettings.iso), wb=\(sensorSettings.whiteBalance)")
         memoryTrackers.append(DeallocationTracker("WavefrontIntegrator"))
@@ -228,67 +307,11 @@ public class WavefrontIntegrator: Integrator {
         }
         self.asBuilder = MetalAccelerationStructureBuilder(device: context.device, commandQueue: context.commandQueue)
         
-        // Setup pipelines
-        let genPipeline: MTLComputePipelineState
-        let intersectPipeline: MTLComputePipelineState
-        let compactPipeline: MTLComputePipelineState
-        let escapedPipeline: MTLComputePipelineState
-        let emissivePipeline: MTLComputePipelineState
-        let compactHitsPipeline: MTLComputePipelineState
-        let nullBoundaryPipeline: MTLComputePipelineState
-        let compactMediumPipeline: MTLComputePipelineState
-        let processMediumPipeline: MTLComputePipelineState
-        let traceShadowPipeline: MTLComputePipelineState
-        let accumulateShadowPipeline: MTLComputePipelineState
-        let shadeMattePipeline: MTLComputePipelineState
-        let shadeMirrorPipeline: MTLComputePipelineState
-        let shadeGlassPipeline: MTLComputePipelineState
-        let shadeMetalPipeline: MTLComputePipelineState
-        let shadePlasticCoatedPipeline: MTLComputePipelineState
-        let shadeHairPipeline: MTLComputePipelineState
         do {
-            genPipeline = try context.makeComputePipelineState(functionName: WavefrontKernelNames.generateRays)
-            intersectPipeline = try context.makeComputePipelineState(functionName: WavefrontKernelNames.intersectRaysQueued)
-            shadeMattePipeline = try context.makeComputePipelineState(functionName: WavefrontKernelNames.shadeSurfaceMatte)
-            shadeMirrorPipeline = try context.makeComputePipelineState(functionName: WavefrontKernelNames.shadeSurfaceMirror)
-            shadeGlassPipeline = try context.makeComputePipelineState(functionName: WavefrontKernelNames.shadeSurfaceGlass)
-            shadeMetalPipeline = try context.makeComputePipelineState(functionName: WavefrontKernelNames.shadeSurfaceMetal)
-            shadePlasticCoatedPipeline = try context.makeComputePipelineState(functionName: WavefrontKernelNames.shadeSurfacePlasticCoated)
-            shadeHairPipeline = try context.makeComputePipelineState(functionName: WavefrontKernelNames.shadeSurfaceHair)
-            compactPipeline = try context.makeComputePipelineState(functionName: WavefrontKernelNames.compactActiveRays)
-            escapedPipeline = try context.makeComputePipelineState(functionName: WavefrontKernelNames.handleEscapedRaysQueued)
-            emissivePipeline = try context.makeComputePipelineState(functionName: WavefrontKernelNames.handleEmissiveHitsQueued)
-            compactHitsPipeline = try context.makeComputePipelineState(functionName: WavefrontKernelNames.compactSurfaceHits)
-            nullBoundaryPipeline = try context.makeComputePipelineState(functionName: WavefrontKernelNames.continueNullBoundaryHits)
-            compactMediumPipeline = try context.makeComputePipelineState(functionName: WavefrontKernelNames.compactMediumRays)
-            processMediumPipeline = try context.makeComputePipelineState(functionName: WavefrontKernelNames.processMediumRaysQueued)
-            traceShadowPipeline = try context.makeComputePipelineState(functionName: WavefrontKernelNames.traceShadowRaysQueued)
-            accumulateShadowPipeline = try context.makeComputePipelineState(functionName: WavefrontKernelNames.accumulateShadowContributionsQueued)
+            renderPipelines = prepareRenderPipelines ? try WavefrontRenderPipelines(context: context) : nil
         } catch let error as MetalContext.Error {
             throw SetupError.metalContext(error)
         }
-        self.generateRaysPipeline = genPipeline
-        self.intersectRaysPipeline = intersectPipeline
-        self.shadeSurfaceMattePipeline = shadeMattePipeline
-        self.shadeSurfaceMirrorPipeline = shadeMirrorPipeline
-        self.shadeSurfaceGlassPipeline = shadeGlassPipeline
-        self.shadeSurfaceMetalPipeline = shadeMetalPipeline
-        self.shadeSurfacePlasticCoatedPipeline = shadePlasticCoatedPipeline
-        self.shadeSurfaceHairPipeline = shadeHairPipeline
-        self.compactActiveRaysPipeline = compactPipeline
-        self.handleEscapedRaysPipeline = escapedPipeline
-        self.handleEmissiveHitsPipeline = emissivePipeline
-        self.compactSurfaceHitsPipeline = compactHitsPipeline
-        self.continueNullBoundaryHitsPipeline = nullBoundaryPipeline
-        self.compactMediumRaysPipeline = compactMediumPipeline
-        self.processMediumRaysPipeline = processMediumPipeline
-        self.traceShadowRaysPipeline = traceShadowPipeline
-        self.accumulateShadowContributionsPipeline = accumulateShadowPipeline
-
-        // Denoiser kernels (optional — don't fail init if missing)
-        self.capturePrimaryAOVPipeline = try? context.makeComputePipelineState(functionName: WavefrontKernelNames.capturePrimaryAOV)
-        self.prepareDenoiserInputPipeline = try? context.makeComputePipelineState(functionName: WavefrontKernelNames.prepareDenoiserInput)
-        self.writeDenoiserOutputPipeline = try? context.makeComputePipelineState(functionName: WavefrontKernelNames.writeDenoiserOutput)
 
         let shutterDelta = max(0.0, camera.shutterClose - camera.shutterOpen)
         let cameraExposureTime: Float? = shutterDelta > 0 ? shutterDelta : nil

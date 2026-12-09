@@ -1,0 +1,26 @@
+{
+  "macOS": "26.2",
+  "hardware": "Apple M2",
+  "physicalMemoryBytes": 8589934592,
+  "xcode": "Xcode 26.6\nBuild version 17F113",
+  "baseCommit": "92775e52a25a18b191465500a8ee55a248be8643",
+  "builds": {
+    "baseline": {
+      "executableSHA256": "5ec00d95e9e6fae02a7e8f7dab80f0a4118f7cfddc4a7c75a9c14f95b60c21de",
+      "metallibSHA256": "aaef5a1c49b52fe2c1274e5d70097bb8397a983bb338172eb868dec7a8d301dd"
+    },
+    "candidate": {
+      "executableSHA256": "16252f020485485fed95b166901a9f32151e753ffe39bc9a025a909faeb0e278",
+      "metallibSHA256": "141baa89f0f3f374ae5d2fb79779c6e1ca809ed070bb55983922ccdabf753393",
+      "command": "swift build -c release --product mac_pbrt"
+    },
+    "singleImageEstimatorControl": {
+      "executableSHA256": "77ff5b6026057509e86d743f5e350d384211bd9ce526eb09108fb49592734ee0",
+      "metallibSHA256": "a8d4a9881eccf6be7c5d207931c10594945cd635058174031f1f044d01fd7395"
+    },
+    "verifiedMacApp": {
+      "executableSHA256": "1d43e16c36618dcc79a0e54bd9e70bb8e8d39e3e3896d1710fe518eeebb7c685",
+      "metallibSHA256": "2aa85d2764cab39557a2c0941a475558ef41294562eaeaba26009121772d9f1a"
+    }
+  }
+}

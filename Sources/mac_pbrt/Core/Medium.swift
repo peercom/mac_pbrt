@@ -23,6 +23,12 @@ public struct HomogeneousMedium: Medium {
     }
 }
 
+/// Sampling geometry of a temperature field on a different voxel lattice.
+public struct TemperatureGridMapping {
+    public let dimensions: SIMD3<Int32>
+    public let mediumToTexture: simd_float4x4
+}
+
 public struct GridMedium: Medium {
     public let sigma_a: Spectrumf
     public let sigma_s: Spectrumf
@@ -30,6 +36,8 @@ public struct GridMedium: Medium {
     public let leScale: Float
     public let leScaleGrid: [Float]
     public let temperatureGrid: [Float]
+    public let temperatureMapping: TemperatureGridMapping?
+    public let temperatureUsesDensityGrid: Bool
     public let temperatureScale: Float
     public let temperatureOffset: Float
     public let g: Float
@@ -46,7 +54,9 @@ public struct GridMedium: Medium {
 
     public init(sigma_a: Spectrumf, sigma_s: Spectrumf,
                 le: Spectrumf = Spectrumf(constant: 0.0), leScale: Float = 1.0, leScaleGrid: [Float] = [],
-                temperatureGrid: [Float] = [], temperatureScale: Float = 1.0, temperatureOffset: Float = 0.0,
+                temperatureGrid: [Float] = [], temperatureMapping: TemperatureGridMapping? = nil,
+                temperatureUsesDensityGrid: Bool = false,
+                temperatureScale: Float = 1.0, temperatureOffset: Float = 0.0,
                 g: Float,
                 densityGrid: [Float], nx: Int, ny: Int, nz: Int,
                 mediumToWorld: simd_float4x4, worldToMedium: simd_float4x4, scale: Float,
@@ -58,6 +68,8 @@ public struct GridMedium: Medium {
         self.leScale = leScale
         self.leScaleGrid = leScaleGrid
         self.temperatureGrid = temperatureGrid
+        self.temperatureMapping = temperatureMapping
+        self.temperatureUsesDensityGrid = temperatureUsesDensityGrid
         self.temperatureScale = temperatureScale
         self.temperatureOffset = temperatureOffset
         self.g = g

@@ -1,0 +1,949 @@
+{
+  "native": [
+    {
+      "name": "native-original",
+      "version": "original",
+      "phases": [
+        {
+          "peakFootprintBytes": 205095584,
+          "peakMetalBytes": 0,
+          "phase": "parse",
+          "seconds": 10.527564750052989
+        },
+        {
+          "peakFootprintBytes": 323994512,
+          "peakMetalBytes": 0,
+          "phase": "setup",
+          "seconds": 0.06269308319315314
+        },
+        {
+          "peakFootprintBytes": 2191967336,
+          "peakMetalBytes": 2230583296,
+          "phase": "scene-build",
+          "seconds": 1.1800424582324922
+        },
+        {
+          "peakFootprintBytes": 2743371048,
+          "peakMetalBytes": 2230583296,
+          "phase": "render",
+          "seconds": 0.42995237512513995
+        },
+        {
+          "peakFootprintBytes": 2768815424,
+          "peakMetalBytes": 2230583296,
+          "phase": "output",
+          "seconds": 1.0997706251218915
+        }
+      ],
+      "peakMiB": 2640.5481567382812,
+      "wallSeconds": 13.34,
+      "cpuSeconds": 12.120000000000001
+    },
+    {
+      "name": "cli",
+      "version": "cli",
+      "phases": [
+        {
+          "peakFootprintBytes": 205194032,
+          "peakMetalBytes": 0,
+          "phase": "parse",
+          "seconds": 0.8219819166697562
+        },
+        {
+          "peakFootprintBytes": 268026792,
+          "peakMetalBytes": 0,
+          "phase": "setup",
+          "seconds": 0.03365475032478571
+        },
+        {
+          "peakFootprintBytes": 2148959360,
+          "peakMetalBytes": 2227961856,
+          "phase": "scene-build",
+          "seconds": 1.0832769582048059
+        },
+        {
+          "peakFootprintBytes": 2704049424,
+          "peakMetalBytes": 2227961856,
+          "phase": "render",
+          "seconds": 0.37986574973911047
+        },
+        {
+          "peakFootprintBytes": 2704049424,
+          "peakMetalBytes": 992051200,
+          "phase": "output",
+          "seconds": 0.9181761252693832
+        }
+      ],
+      "peakMiB": 2578.782485961914,
+      "wallSeconds": 3.33,
+      "cpuSeconds": 2.24
+    }
+  ],
+  "nativeQuality": {
+    "relativeRMSE": 0.0,
+    "maxAbs": 0.0,
+    "meanRelativeDifference": 0.0
+  },
+  "4k": [
+    {
+      "name": "4k-before",
+      "version": "before",
+      "phases": [
+        {
+          "peakFootprintBytes": 2572696,
+          "peakMetalBytes": 0,
+          "phase": "parse",
+          "seconds": 0.0054632918909192085
+        },
+        {
+          "peakFootprintBytes": 494863296,
+          "peakMetalBytes": 0,
+          "phase": "setup",
+          "seconds": 0.20362566644325852
+        },
+        {
+          "peakFootprintBytes": 732447848,
+          "peakMetalBytes": 1364049920,
+          "phase": "scene-build",
+          "seconds": 0.1801737081259489
+        },
+        {
+          "peakFootprintBytes": 2072872280,
+          "peakMetalBytes": 1364049920,
+          "phase": "render",
+          "seconds": 12.556446000002325
+        },
+        {
+          "peakFootprintBytes": 2072888664,
+          "peakMetalBytes": 290439168,
+          "phase": "output",
+          "seconds": 3.0828662081621587
+        }
+      ],
+      "peakMiB": 1976.8606796264648,
+      "wallSeconds": 16.05,
+      "cpuSeconds": 4.25
+    },
+    {
+      "name": "4k-app",
+      "version": "app",
+      "phases": [
+        {
+          "peakFootprintBytes": 2752920,
+          "peakMetalBytes": 0,
+          "phase": "parse",
+          "seconds": 0.005836916621774435
+        },
+        {
+          "peakFootprintBytes": 195576552,
+          "peakMetalBytes": 0,
+          "phase": "setup",
+          "seconds": 0.13395145814865828
+        },
+        {
+          "peakFootprintBytes": 365757304,
+          "peakMetalBytes": 1361428480,
+          "phase": "scene-build",
+          "seconds": 0.03472529165446758
+        },
+        {
+          "peakFootprintBytes": 1706099768,
+          "peakMetalBytes": 1361428480,
+          "phase": "render",
+          "seconds": 11.793060624971986
+        },
+        {
+          "peakFootprintBytes": 1706099768,
+          "peakMetalBytes": 287948800,
+          "phase": "output",
+          "seconds": 2.50219141645357
+        }
+      ],
+      "peakMiB": 1627.0635299682617,
+      "wallSeconds": 14.52,
+      "cpuSeconds": 3.67
+    }
+  ],
+  "4kQuality": {
+    "shape": [
+      2160,
+      3840,
+      3
+    ],
+    "mean": 0.16526801884174347,
+    "maxAbs": 6.103515625e-05,
+    "relativeRMSE": 4.310209718999133e-08
+  },
+  "glTF": [
+    {
+      "name": "inactive-before-0",
+      "version": "before",
+      "phases": [
+        {
+          "peakFootprintBytes": 35373560,
+          "peakMetalBytes": 0,
+          "phase": "parse",
+          "seconds": 0.03670970816165209
+        }
+      ],
+      "peakMiB": 33.73485565185547,
+      "wallSeconds": 0.11,
+      "cpuSeconds": 0.05
+    },
+    {
+      "name": "control-before-0",
+      "version": "before",
+      "phases": [
+        {
+          "peakFootprintBytes": 12042672,
+          "peakMetalBytes": 0,
+          "phase": "parse",
+          "seconds": 0.002094208262860775
+        }
+      ],
+      "peakMiB": 11.484786987304688,
+      "wallSeconds": 0.01,
+      "cpuSeconds": 0.0
+    },
+    {
+      "name": "inactive-after-0",
+      "version": "after",
+      "phases": [
+        {
+          "peakFootprintBytes": 2507160,
+          "peakMetalBytes": 0,
+          "phase": "parse",
+          "seconds": 0.0034065833315253258
+        }
+      ],
+      "peakMiB": 2.3910140991210938,
+      "wallSeconds": 0.01,
+      "cpuSeconds": 0.0
+    },
+    {
+      "name": "control-after-0",
+      "version": "after",
+      "phases": [
+        {
+          "peakFootprintBytes": 2539952,
+          "peakMetalBytes": 0,
+          "phase": "parse",
+          "seconds": 0.0008117500692605972
+        }
+      ],
+      "peakMiB": 2.4222869873046875,
+      "wallSeconds": 0.0,
+      "cpuSeconds": 0.0
+    },
+    {
+      "name": "inactive-after-1",
+      "version": "after",
+      "phases": [
+        {
+          "peakFootprintBytes": 2507160,
+          "peakMetalBytes": 0,
+          "phase": "parse",
+          "seconds": 0.0008358750492334366
+        }
+      ],
+      "peakMiB": 2.3910140991210938,
+      "wallSeconds": 0.0,
+      "cpuSeconds": 0.0
+    },
+    {
+      "name": "control-after-1",
+      "version": "after",
+      "phases": [
+        {
+          "peakFootprintBytes": 2507160,
+          "peakMetalBytes": 0,
+          "phase": "parse",
+          "seconds": 0.0007793749682605267
+        }
+      ],
+      "peakMiB": 2.3910140991210938,
+      "wallSeconds": 0.0,
+      "cpuSeconds": 0.0
+    },
+    {
+      "name": "inactive-before-1",
+      "version": "before",
+      "phases": [
+        {
+          "peakFootprintBytes": 35340792,
+          "peakMetalBytes": 0,
+          "phase": "parse",
+          "seconds": 0.020395624917000532
+        }
+      ],
+      "peakMiB": 33.70360565185547,
+      "wallSeconds": 0.02,
+      "cpuSeconds": 0.02
+    },
+    {
+      "name": "control-before-1",
+      "version": "before",
+      "phases": [
+        {
+          "peakFootprintBytes": 12059080,
+          "peakMetalBytes": 0,
+          "phase": "parse",
+          "seconds": 0.0017209998331964016
+        }
+      ],
+      "peakMiB": 11.500434875488281,
+      "wallSeconds": 0.0,
+      "cpuSeconds": 0.0
+    },
+    {
+      "name": "inactive-before-2",
+      "version": "before",
+      "phases": [
+        {
+          "peakFootprintBytes": 35324384,
+          "peakMetalBytes": 0,
+          "phase": "parse",
+          "seconds": 0.020409833639860153
+        }
+      ],
+      "peakMiB": 33.687957763671875,
+      "wallSeconds": 0.02,
+      "cpuSeconds": 0.02
+    },
+    {
+      "name": "control-before-2",
+      "version": "before",
+      "phases": [
+        {
+          "peakFootprintBytes": 12075464,
+          "peakMetalBytes": 0,
+          "phase": "parse",
+          "seconds": 0.001845791470259428
+        }
+      ],
+      "peakMiB": 11.516059875488281,
+      "wallSeconds": 0.0,
+      "cpuSeconds": 0.0
+    },
+    {
+      "name": "inactive-after-2",
+      "version": "after",
+      "phases": [
+        {
+          "peakFootprintBytes": 2539952,
+          "peakMetalBytes": 0,
+          "phase": "parse",
+          "seconds": 0.0008105835877358913
+        }
+      ],
+      "peakMiB": 2.4222869873046875,
+      "wallSeconds": 0.0,
+      "cpuSeconds": 0.0
+    },
+    {
+      "name": "control-after-2",
+      "version": "after",
+      "phases": [
+        {
+          "peakFootprintBytes": 2539928,
+          "peakMetalBytes": 0,
+          "phase": "parse",
+          "seconds": 0.0007671667262911797
+        }
+      ],
+      "peakMiB": 2.4222640991210938,
+      "wallSeconds": 0.0,
+      "cpuSeconds": 0.0
+    },
+    {
+      "name": "inactive-after-3",
+      "version": "after",
+      "phases": [
+        {
+          "peakFootprintBytes": 2507160,
+          "peakMetalBytes": 0,
+          "phase": "parse",
+          "seconds": 0.0008142082951962948
+        }
+      ],
+      "peakMiB": 2.3910140991210938,
+      "wallSeconds": 0.0,
+      "cpuSeconds": 0.0
+    },
+    {
+      "name": "control-after-3",
+      "version": "after",
+      "phases": [
+        {
+          "peakFootprintBytes": 2507160,
+          "peakMetalBytes": 0,
+          "phase": "parse",
+          "seconds": 0.0007595834322273731
+        }
+      ],
+      "peakMiB": 2.3910140991210938,
+      "wallSeconds": 0.0,
+      "cpuSeconds": 0.0
+    },
+    {
+      "name": "inactive-before-3",
+      "version": "before",
+      "phases": [
+        {
+          "peakFootprintBytes": 35324384,
+          "peakMetalBytes": 0,
+          "phase": "parse",
+          "seconds": 0.020445125177502632
+        }
+      ],
+      "peakMiB": 33.687957763671875,
+      "wallSeconds": 0.02,
+      "cpuSeconds": 0.02
+    },
+    {
+      "name": "control-before-3",
+      "version": "before",
+      "phases": [
+        {
+          "peakFootprintBytes": 12059080,
+          "peakMetalBytes": 0,
+          "phase": "parse",
+          "seconds": 0.0017128749750554562
+        }
+      ],
+      "peakMiB": 11.500434875488281,
+      "wallSeconds": 0.0,
+      "cpuSeconds": 0.0
+    }
+  ],
+  "cpu": [
+    {
+      "name": "cpu-before-0",
+      "version": "before",
+      "phases": [
+        {
+          "peakFootprintBytes": 2638232,
+          "peakMetalBytes": 0,
+          "phase": "parse",
+          "seconds": 0.0038166665472090244
+        },
+        {
+          "peakFootprintBytes": 3703240,
+          "peakMetalBytes": 0,
+          "phase": "setup",
+          "seconds": 0.14784641657024622
+        },
+        {
+          "peakFootprintBytes": 5767672,
+          "peakMetalBytes": 0,
+          "phase": "output",
+          "seconds": 0.01077683363109827
+        }
+      ],
+      "peakMiB": 5.500480651855469,
+      "wallSeconds": 0.16,
+      "cpuSeconds": 0.15
+    },
+    {
+      "name": "cpu-after-0",
+      "version": "after",
+      "phases": [
+        {
+          "peakFootprintBytes": 2687408,
+          "peakMetalBytes": 0,
+          "phase": "parse",
+          "seconds": 0.00351808313280344
+        },
+        {
+          "peakFootprintBytes": 3539424,
+          "peakMetalBytes": 0,
+          "phase": "setup",
+          "seconds": 0.1292577083222568
+        },
+        {
+          "peakFootprintBytes": 5685800,
+          "peakMetalBytes": 0,
+          "phase": "output",
+          "seconds": 0.009688249789178371
+        }
+      ],
+      "peakMiB": 5.422401428222656,
+      "wallSeconds": 0.14,
+      "cpuSeconds": 0.13
+    },
+    {
+      "name": "cpu-after-1",
+      "version": "after",
+      "phases": [
+        {
+          "peakFootprintBytes": 2671024,
+          "peakMetalBytes": 0,
+          "phase": "parse",
+          "seconds": 0.001069250050932169
+        },
+        {
+          "peakFootprintBytes": 3523040,
+          "peakMetalBytes": 0,
+          "phase": "setup",
+          "seconds": 0.12564925011247396
+        },
+        {
+          "peakFootprintBytes": 5669416,
+          "peakMetalBytes": 0,
+          "phase": "output",
+          "seconds": 0.009720041416585445
+        }
+      ],
+      "peakMiB": 5.406776428222656,
+      "wallSeconds": 0.14,
+      "cpuSeconds": 0.13
+    },
+    {
+      "name": "cpu-before-1",
+      "version": "before",
+      "phases": [
+        {
+          "peakFootprintBytes": 2654616,
+          "peakMetalBytes": 0,
+          "phase": "parse",
+          "seconds": 0.0011244169436395168
+        },
+        {
+          "peakFootprintBytes": 3703240,
+          "peakMetalBytes": 0,
+          "phase": "setup",
+          "seconds": 0.145668666344136
+        },
+        {
+          "peakFootprintBytes": 5800440,
+          "peakMetalBytes": 0,
+          "phase": "output",
+          "seconds": 0.01059250021353364
+        }
+      ],
+      "peakMiB": 5.531730651855469,
+      "wallSeconds": 0.16,
+      "cpuSeconds": 0.15
+    },
+    {
+      "name": "cpu-before-2",
+      "version": "before",
+      "phases": [
+        {
+          "peakFootprintBytes": 2671000,
+          "peakMetalBytes": 0,
+          "phase": "parse",
+          "seconds": 0.0010960833169519901
+        },
+        {
+          "peakFootprintBytes": 3719624,
+          "peakMetalBytes": 0,
+          "phase": "setup",
+          "seconds": 0.14639216661453247
+        },
+        {
+          "peakFootprintBytes": 5784056,
+          "peakMetalBytes": 0,
+          "phase": "output",
+          "seconds": 0.010834666434675455
+        }
+      ],
+      "peakMiB": 5.516105651855469,
+      "wallSeconds": 0.16,
+      "cpuSeconds": 0.15
+    },
+    {
+      "name": "cpu-after-2",
+      "version": "after",
+      "phases": [
+        {
+          "peakFootprintBytes": 2638232,
+          "peakMetalBytes": 0,
+          "phase": "parse",
+          "seconds": 0.0010875831358134747
+        },
+        {
+          "peakFootprintBytes": 3506632,
+          "peakMetalBytes": 0,
+          "phase": "setup",
+          "seconds": 0.12425954174250364
+        },
+        {
+          "peakFootprintBytes": 5620216,
+          "peakMetalBytes": 0,
+          "phase": "output",
+          "seconds": 0.009353875182569027
+        }
+      ],
+      "peakMiB": 5.359855651855469,
+      "wallSeconds": 0.14,
+      "cpuSeconds": 0.13
+    },
+    {
+      "name": "cpu-after-3",
+      "version": "after",
+      "phases": [
+        {
+          "peakFootprintBytes": 2671000,
+          "peakMetalBytes": 0,
+          "phase": "parse",
+          "seconds": 0.0010568336583673954
+        },
+        {
+          "peakFootprintBytes": 3506632,
+          "peakMetalBytes": 0,
+          "phase": "setup",
+          "seconds": 0.12450570845976472
+        },
+        {
+          "peakFootprintBytes": 5603832,
+          "peakMetalBytes": 0,
+          "phase": "output",
+          "seconds": 0.009188791736960411
+        }
+      ],
+      "peakMiB": 5.344230651855469,
+      "wallSeconds": 0.14,
+      "cpuSeconds": 0.13
+    },
+    {
+      "name": "cpu-before-3",
+      "version": "before",
+      "phases": [
+        {
+          "peakFootprintBytes": 2654640,
+          "peakMetalBytes": 0,
+          "phase": "parse",
+          "seconds": 0.001107875257730484
+        },
+        {
+          "peakFootprintBytes": 3719648,
+          "peakMetalBytes": 0,
+          "phase": "setup",
+          "seconds": 0.1464700000360608
+        },
+        {
+          "peakFootprintBytes": 5800464,
+          "peakMetalBytes": 0,
+          "phase": "output",
+          "seconds": 0.011057749856263399
+        }
+      ],
+      "peakMiB": 5.5317535400390625,
+      "wallSeconds": 0.16,
+      "cpuSeconds": 0.15
+    },
+    {
+      "name": "cpu-before-4",
+      "version": "before",
+      "phases": [
+        {
+          "peakFootprintBytes": 2654616,
+          "peakMetalBytes": 0,
+          "phase": "parse",
+          "seconds": 0.0012466665357351303
+        },
+        {
+          "peakFootprintBytes": 3719624,
+          "peakMetalBytes": 0,
+          "phase": "setup",
+          "seconds": 0.1525338334031403
+        },
+        {
+          "peakFootprintBytes": 5816824,
+          "peakMetalBytes": 0,
+          "phase": "output",
+          "seconds": 0.010994624812155962
+        }
+      ],
+      "peakMiB": 5.547355651855469,
+      "wallSeconds": 0.17,
+      "cpuSeconds": 0.16
+    },
+    {
+      "name": "cpu-after-4",
+      "version": "after",
+      "phases": [
+        {
+          "peakFootprintBytes": 2654616,
+          "peakMetalBytes": 0,
+          "phase": "parse",
+          "seconds": 0.0011209165677428246
+        },
+        {
+          "peakFootprintBytes": 3523016,
+          "peakMetalBytes": 0,
+          "phase": "setup",
+          "seconds": 0.12444974994286895
+        },
+        {
+          "peakFootprintBytes": 5636600,
+          "peakMetalBytes": 0,
+          "phase": "output",
+          "seconds": 0.009284833446145058
+        }
+      ],
+      "peakMiB": 5.375480651855469,
+      "wallSeconds": 0.14,
+      "cpuSeconds": 0.13
+    },
+    {
+      "name": "cpu-after-5",
+      "version": "after",
+      "phases": [
+        {
+          "peakFootprintBytes": 2654616,
+          "peakMetalBytes": 0,
+          "phase": "parse",
+          "seconds": 0.0010557915084064007
+        },
+        {
+          "peakFootprintBytes": 3555784,
+          "peakMetalBytes": 0,
+          "phase": "setup",
+          "seconds": 0.12412491673603654
+        },
+        {
+          "peakFootprintBytes": 5652984,
+          "peakMetalBytes": 0,
+          "phase": "output",
+          "seconds": 0.009524499997496605
+        }
+      ],
+      "peakMiB": 5.391105651855469,
+      "wallSeconds": 0.14,
+      "cpuSeconds": 0.13
+    },
+    {
+      "name": "cpu-before-5",
+      "version": "before",
+      "phases": [
+        {
+          "peakFootprintBytes": 2654616,
+          "peakMetalBytes": 0,
+          "phase": "parse",
+          "seconds": 0.0011046668514609337
+        },
+        {
+          "peakFootprintBytes": 3719624,
+          "peakMetalBytes": 0,
+          "phase": "setup",
+          "seconds": 0.145690375007689
+        },
+        {
+          "peakFootprintBytes": 5784056,
+          "peakMetalBytes": 0,
+          "phase": "output",
+          "seconds": 0.010483624879270792
+        }
+      ],
+      "peakMiB": 5.516105651855469,
+      "wallSeconds": 0.16,
+      "cpuSeconds": 0.15
+    },
+    {
+      "name": "cpu-before-6",
+      "version": "before",
+      "phases": [
+        {
+          "peakFootprintBytes": 2687408,
+          "peakMetalBytes": 0,
+          "phase": "parse",
+          "seconds": 0.0010863752104341984
+        },
+        {
+          "peakFootprintBytes": 3719648,
+          "peakMetalBytes": 0,
+          "phase": "setup",
+          "seconds": 0.14769304171204567
+        },
+        {
+          "peakFootprintBytes": 5800464,
+          "peakMetalBytes": 0,
+          "phase": "output",
+          "seconds": 0.011526958551257849
+        }
+      ],
+      "peakMiB": 5.5317535400390625,
+      "wallSeconds": 0.16,
+      "cpuSeconds": 0.15
+    },
+    {
+      "name": "cpu-after-6",
+      "version": "after",
+      "phases": [
+        {
+          "peakFootprintBytes": 2654616,
+          "peakMetalBytes": 0,
+          "phase": "parse",
+          "seconds": 0.0011140001006424427
+        },
+        {
+          "peakFootprintBytes": 3506632,
+          "peakMetalBytes": 0,
+          "phase": "setup",
+          "seconds": 0.12392729194834828
+        },
+        {
+          "peakFootprintBytes": 5636600,
+          "peakMetalBytes": 0,
+          "phase": "output",
+          "seconds": 0.009384333156049252
+        }
+      ],
+      "peakMiB": 5.375480651855469,
+      "wallSeconds": 0.14,
+      "cpuSeconds": 0.13
+    }
+  ],
+  "cpuQuality": {
+    "shape": [
+      144,
+      144,
+      3
+    ],
+    "mean": 0.6719932556152344,
+    "maxAbs": 0.0,
+    "relativeRMSE": 0.0
+  },
+  "nativeApp": {
+    "name": "app",
+    "version": "app",
+    "phases": [
+      {
+        "peakFootprintBytes": 205210392,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.8945950833149254
+      },
+      {
+        "peakFootprintBytes": 269534096,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.09552549989894032
+      },
+      {
+        "peakFootprintBytes": 2217067720,
+        "peakMetalBytes": 2169405440,
+        "phase": "scene-build",
+        "seconds": 0.8206148752942681
+      },
+      {
+        "peakFootprintBytes": 2647344424,
+        "peakMetalBytes": 2169405440,
+        "phase": "render",
+        "seconds": 0.43039116682484746
+      },
+      {
+        "peakFootprintBytes": 2647344424,
+        "peakMetalBytes": 933494784,
+        "phase": "output",
+        "seconds": 0.9087324170395732
+      }
+    ],
+    "peakMiB": 2524.7043838500977,
+    "wallSeconds": 3.48,
+    "cpuSeconds": 2.34
+  },
+  "nativeBuildComparison": {
+    "matched-CLI": {
+      "relativeRMSE": 0.0,
+      "maxAbs": 0.0,
+      "meanRelativeDifference": 0.0
+    },
+    "matched-app-shader": {
+      "relativeRMSE": 0.006036100072305931,
+      "maxAbs": 20.72992103267461,
+      "meanRelativeDifference": 2.2362342856160208e-05
+    },
+    "app-vs-cli-with-app-shader": {
+      "relativeRMSE": 0.006036100072305931,
+      "maxAbs": 20.72992103267461,
+      "meanRelativeDifference": 2.2362342856160208e-05
+    },
+    "app-vs-cli-with-cli-shader": {
+      "relativeRMSE": 0.006036100072305931,
+      "maxAbs": 20.72992103267461,
+      "meanRelativeDifference": 2.2362342856160208e-05
+    },
+    "shader-configuration": {
+      "relativeRMSE": 0.0,
+      "maxAbs": 0.0,
+      "meanRelativeDifference": 0.0
+    }
+  },
+  "4kWarmups": {
+    "before": {
+      "phases": [
+        {
+          "peakFootprintBytes": 2572696,
+          "peakMetalBytes": 0,
+          "phase": "parse",
+          "seconds": 0.0013655414804816246
+        },
+        {
+          "peakFootprintBytes": 30360200,
+          "peakMetalBytes": 0,
+          "phase": "setup",
+          "seconds": 0.038616083562374115
+        },
+        {
+          "peakFootprintBytes": 35504776,
+          "peakMetalBytes": 31571968,
+          "phase": "scene-build",
+          "seconds": 0.017397250048816204
+        },
+        {
+          "peakFootprintBytes": 42156704,
+          "peakMetalBytes": 31571968,
+          "phase": "render",
+          "seconds": 0.0521081667393446
+        },
+        {
+          "peakFootprintBytes": 42648248,
+          "peakMetalBytes": 25149440,
+          "phase": "output",
+          "seconds": 0.003868458326905966
+        }
+      ],
+      "wallSeconds": 0.12,
+      "cpuSeconds": 0.05
+    },
+    "app": {
+      "phases": [
+        {
+          "peakFootprintBytes": 2752944,
+          "peakMetalBytes": 0,
+          "phase": "parse",
+          "seconds": 0.005914958659559488
+        },
+        {
+          "peakFootprintBytes": 31883888,
+          "peakMetalBytes": 0,
+          "phase": "setup",
+          "seconds": 14.298312791623175
+        },
+        {
+          "peakFootprintBytes": 36029064,
+          "peakMetalBytes": 28950528,
+          "phase": "scene-build",
+          "seconds": 0.034694500267505646
+        },
+        {
+          "peakFootprintBytes": 42582688,
+          "peakMetalBytes": 28950528,
+          "phase": "render",
+          "seconds": 0.04780254187062383
+        },
+        {
+          "peakFootprintBytes": 43041464,
+          "peakMetalBytes": 22659072,
+          "phase": "output",
+          "seconds": 0.0037360419519245625
+        }
+      ],
+      "wallSeconds": 14.4,
+      "cpuSeconds": 0.07
+    }
+  }
+}

@@ -9,10 +9,6 @@ private let architecturalMaterialLibraryByteLimit: Int64 = 32 * 1024 * 1024
 private let architecturalTextLineByteLimit = 4 * 1024 * 1024
 private let architecturalTextReadChunkSize = 64 * 1024
 
-private func resolvedImportResourceURL(path: String, relativeTo directory: URL) -> URL? {
-    CADBIMImportResourceResolver(rootDirectory: directory).resolve(path)
-}
-
 public struct ImportedArchitecturalScene: Codable, Equatable, Identifiable, Sendable {
     public enum Status: String, Codable, Sendable {
         case imported
@@ -114,6 +110,835 @@ public enum ArchitecturalSceneImportError: LocalizedError {
     }
 }
 
+private struct ArchitecturalImportAssetResolver {
+    var directory: URL
+
+    init(relativeTo directory: URL) {
+        self.directory = directory
+    }
+
+    func resolve(path: String) -> URL? {
+        CADBIMImportResourceResolver(rootDirectory: directory).resolve(path)
+    }
+
+    func reference(kind: CADBIMImportAssetKind,
+                   path: String) -> CADBIMImportAssetReference {
+        guard let resolvedURL = resolve(path: path) else {
+            return CADBIMImportAssetReference(kind: kind,
+                                              path: path,
+                                              exists: false)
+        }
+        return CADBIMImportAssetReference(kind: kind,
+                                          path: path,
+                                          exists: FileManager.default.fileExists(atPath: resolvedURL.path))
+    }
+
+    static func uniqueReferences(_ references: [CADBIMImportAssetReference]) -> [CADBIMImportAssetReference] {
+        var seen = Set<String>()
+        var result: [CADBIMImportAssetReference] = []
+        for reference in references {
+            let key = "\(reference.kind.rawValue):\(reference.path)"
+            guard !seen.contains(key) else { continue }
+            seen.insert(key)
+            result.append(reference)
+        }
+        return result
+    }
+}
+
+private enum ArchitecturalImportFileIO {
+    static func forEachTextLine(in url: URL,
+                                maxBytes: Int64,
+                                _ body: (String) throws -> Void) throws {
+        try validateImportFileSize(url, maxBytes: maxBytes)
+        let sourceName = url.lastPathComponent
+        let handle: FileHandle
+        do {
+            handle = try FileHandle(forReadingFrom: url)
+        } catch {
+            throw ArchitecturalSceneImportError.unreadableText(sourceName)
+        }
+        defer { try? handle.close() }
+
+        var pending = Data()
+        while true {
+            let chunk: Data
+            do {
+                chunk = try handle.read(upToCount: architecturalTextReadChunkSize) ?? Data()
+            } catch {
+                throw ArchitecturalSceneImportError.unreadableText(sourceName)
+            }
+            guard !chunk.isEmpty else {
+                break
+            }
+            pending.append(chunk)
+            try processCompleteTextLines(&pending, sourceName: sourceName, body)
+            if pending.count > architecturalTextLineByteLimit {
+                throw ArchitecturalSceneImportError.inputLineTooLarge(sourceName,
+                                                                      pending.count,
+                                                                      architecturalTextLineByteLimit)
+            }
+        }
+
+        if !pending.isEmpty {
+            try processTextLine(pending, sourceName: sourceName, body)
+        }
+    }
+
+    static func dataContents(of url: URL, maxBytes: Int64) throws -> Data {
+        try validateImportFileSize(url, maxBytes: maxBytes)
+        return try Data(contentsOf: url)
+    }
+
+    private static func processCompleteTextLines(_ pending: inout Data,
+                                                 sourceName: String,
+                                                 _ body: (String) throws -> Void) throws {
+        while let newlineIndex = pending.firstIndex(of: 0x0A) {
+            let lineData = pending[..<newlineIndex]
+            try processTextLine(lineData, sourceName: sourceName, body)
+            pending.removeSubrange(..<pending.index(after: newlineIndex))
+        }
+    }
+
+    private static func processTextLine(_ lineData: Data,
+                                        sourceName: String,
+                                        _ body: (String) throws -> Void) throws {
+        guard lineData.count <= architecturalTextLineByteLimit else {
+            throw ArchitecturalSceneImportError.inputLineTooLarge(sourceName,
+                                                                  lineData.count,
+                                                                  architecturalTextLineByteLimit)
+        }
+        guard let line = String(data: lineData, encoding: .utf8) else {
+            throw ArchitecturalSceneImportError.unreadableText(sourceName)
+        }
+        try body(line)
+    }
+
+    private static func validateImportFileSize(_ url: URL, maxBytes: Int64) throws {
+        guard let fileSize = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+              Int64(fileSize) > maxBytes else {
+            return
+        }
+        throw ArchitecturalSceneImportError.inputTooLarge(url.lastPathComponent, Int64(fileSize), maxBytes)
+    }
+}
+
+private enum GLBContainerReader {
+    static func read(url: URL) throws -> (jsonData: Data, binaryChunk: Data?) {
+        let data = try ArchitecturalImportFileIO.dataContents(of: url, maxBytes: architecturalBinaryImportByteLimit)
+        guard data.count >= 20 else { throw ArchitecturalSceneImportError.unreadableGLB }
+        let magic = littleEndianUInt32(in: data, offset: 0)
+        guard magic == 0x46546C67 else { throw ArchitecturalSceneImportError.unreadableGLB }
+        let totalLength = Int(littleEndianUInt32(in: data, offset: 8))
+        guard totalLength <= data.count else { throw ArchitecturalSceneImportError.unreadableGLB }
+
+        var offset = 12
+        var jsonData: Data?
+        var binChunk: Data?
+        while offset + 8 <= totalLength {
+            let chunkLength = Int(littleEndianUInt32(in: data, offset: offset))
+            let chunkType = littleEndianUInt32(in: data, offset: offset + 4)
+            offset += 8
+            guard offset + chunkLength <= totalLength else {
+                throw ArchitecturalSceneImportError.unreadableGLB
+            }
+            let chunk = data.subdata(in: offset..<(offset + chunkLength))
+            if chunkType == 0x4E4F534A {
+                jsonData = chunk
+            } else if chunkType == 0x004E4942 {
+                binChunk = chunk
+            }
+            offset += chunkLength
+        }
+
+        guard let jsonData else { throw ArchitecturalSceneImportError.unreadableGLB }
+        return (jsonData, binChunk)
+    }
+
+    private static func littleEndianUInt32(in data: Data, offset: Int) -> UInt32 {
+        UInt32(data[offset])
+            | UInt32(data[offset + 1]) << 8
+            | UInt32(data[offset + 2]) << 16
+            | UInt32(data[offset + 3]) << 24
+    }
+}
+
+private enum GltfReferencedBufferCollector {
+    static func bufferIndices(meshes: [[String: Any]],
+                              nodes: [[String: Any]],
+                              accessors: [[String: Any]],
+                              bufferViews: [[String: Any]]) -> Set<Int> {
+        let accessorIndices = referencedAccessorIndices(meshes: meshes)
+            .union(referencedInstancingAccessorIndices(nodes: nodes))
+        var bufferViewIndices = Set<Int>()
+        for accessorIndex in accessorIndices where accessors.indices.contains(accessorIndex) {
+            let accessor = accessors[accessorIndex]
+            if let bufferViewIndex = accessor["bufferView"] as? Int {
+                bufferViewIndices.insert(bufferViewIndex)
+            }
+            if let sparse = accessor["sparse"] as? [String: Any] {
+                if let indices = sparse["indices"] as? [String: Any],
+                   let bufferViewIndex = indices["bufferView"] as? Int {
+                    bufferViewIndices.insert(bufferViewIndex)
+                }
+                if let values = sparse["values"] as? [String: Any],
+                   let bufferViewIndex = values["bufferView"] as? Int {
+                    bufferViewIndices.insert(bufferViewIndex)
+                }
+            }
+        }
+        for mesh in meshes {
+            let primitives = mesh["primitives"] as? [[String: Any]] ?? []
+            for primitive in primitives {
+                guard let extensions = primitive["extensions"] as? [String: Any],
+                      let draco = extensions["KHR_draco_mesh_compression"] as? [String: Any],
+                      let bufferViewIndex = draco["bufferView"] as? Int else {
+                    continue
+                }
+                bufferViewIndices.insert(bufferViewIndex)
+            }
+        }
+        return Set(bufferViewIndices.compactMap { bufferViewIndex in
+            guard bufferViews.indices.contains(bufferViewIndex) else {
+                return nil
+            }
+            return bufferViews[bufferViewIndex]["buffer"] as? Int ?? 0
+        })
+    }
+
+    private static func referencedAccessorIndices(meshes: [[String: Any]]) -> Set<Int> {
+        var indices = Set<Int>()
+        for mesh in meshes {
+            let primitives = mesh["primitives"] as? [[String: Any]] ?? []
+            for primitive in primitives {
+                if let indexAccessor = primitive["indices"] as? Int {
+                    indices.insert(indexAccessor)
+                }
+                if let attributes = primitive["attributes"] as? [String: Any] {
+                    for value in attributes.values {
+                        if let accessorIndex = value as? Int {
+                            indices.insert(accessorIndex)
+                        }
+                    }
+                }
+                if let targets = primitive["targets"] as? [[String: Any]] {
+                    for target in targets {
+                        for value in target.values {
+                            if let accessorIndex = value as? Int {
+                                indices.insert(accessorIndex)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return indices
+    }
+
+    private static func referencedInstancingAccessorIndices(nodes: [[String: Any]]) -> Set<Int> {
+        var indices = Set<Int>()
+        for node in nodes {
+            guard let extensions = node["extensions"] as? [String: Any],
+                  let instancing = extensions["EXT_mesh_gpu_instancing"] as? [String: Any],
+                  let attributes = instancing["attributes"] as? [String: Any] else {
+                continue
+            }
+            for value in attributes.values {
+                if let accessorIndex = value as? Int {
+                    indices.insert(accessorIndex)
+                }
+            }
+        }
+        return indices
+    }
+}
+
+private enum GltfTextureReferenceCollector {
+    static func materialTextureReferences(_ material: [String: Any],
+                                          textures: [[String: Any]],
+                                          images: [[String: Any]]) -> [String] {
+        let pbr = material["pbrMetallicRoughness"] as? [String: Any] ?? [:]
+        var references: [String] = []
+        for entry in materialTextureInfos(material, pbr: pbr) {
+            if let reference = textureReference(entry.textureInfo,
+                                                slot: entry.slot,
+                                                textures: textures,
+                                                images: images) {
+                references.append(reference)
+            }
+        }
+        return references
+    }
+
+    static func referencedImageIndices(materials: [[String: Any]],
+                                       textures: [[String: Any]],
+                                       activeMaterialIndices: Set<Int>) -> Set<Int> {
+        let materialEntries = activeMaterialIndices.isEmpty && !materials.isEmpty
+            ? Array(materials.enumerated())
+            : materials.enumerated().filter { activeMaterialIndices.contains($0.offset) }
+        var imageIndices = Set<Int>()
+        for (_, material) in materialEntries {
+            let pbr = material["pbrMetallicRoughness"] as? [String: Any] ?? [:]
+            for entry in materialTextureInfos(material, pbr: pbr) {
+                if let sourceIndex = textureSourceIndex(entry.textureInfo, textures: textures) {
+                    imageIndices.insert(sourceIndex)
+                }
+            }
+        }
+        return imageIndices
+    }
+
+    private static func materialTextureInfos(_ material: [String: Any],
+                                             pbr: [String: Any]) -> [(slot: String, textureInfo: Any)] {
+        var infos: [(slot: String, textureInfo: Any)] = []
+        for entry in [
+            ("baseColor", pbr["baseColorTexture"]),
+            ("metallicRoughness", pbr["metallicRoughnessTexture"]),
+            ("normal", material["normalTexture"]),
+            ("occlusion", material["occlusionTexture"]),
+            ("emissive", material["emissiveTexture"])
+        ] {
+            if let textureInfo = entry.1 {
+                infos.append((entry.0, textureInfo))
+            }
+        }
+        let extensions = material["extensions"] as? [String: Any] ?? [:]
+        if let transmission = extensions["KHR_materials_transmission"] as? [String: Any],
+           let textureInfo = transmission["transmissionTexture"] {
+            infos.append(("transmission", textureInfo))
+        }
+        if let specular = extensions["KHR_materials_specular"] as? [String: Any],
+           let textureInfo = specular["specularTexture"] {
+            infos.append(("specular", textureInfo))
+        }
+        infos.append(contentsOf: extensionTextureInfosBySlot(extensions))
+        return infos
+    }
+
+    private static func textureSourceIndex(_ textureInfo: Any?,
+                                           textures: [[String: Any]]) -> Int? {
+        guard let textureInfo = textureInfo as? [String: Any],
+              let textureIndex = textureInfo["index"] as? Int,
+              textures.indices.contains(textureIndex) else {
+            return nil
+        }
+        let texture = textures[textureIndex]
+        return (((texture["extensions"] as? [String: Any])?["EXT_texture_webp"] as? [String: Any])?["source"] as? Int)
+            ?? (texture["source"] as? Int)
+    }
+
+    private static func textureReference(_ textureInfo: Any?,
+                                         slot: String,
+                                         textures: [[String: Any]],
+                                         images: [[String: Any]]) -> String? {
+        guard let textureInfo = textureInfo as? [String: Any],
+              let textureIndex = textureInfo["index"] as? Int,
+              textures.indices.contains(textureIndex) else {
+            return nil
+        }
+        guard let sourceIndex = textureSourceIndex(textureInfo, textures: textures),
+              images.indices.contains(sourceIndex) else {
+            return "\(slot):Texture \(textureIndex + 1)"
+        }
+        return "\(slot):\(imageReference(images[sourceIndex], index: sourceIndex))"
+    }
+
+    private static func imageReference(_ image: [String: Any], index: Int) -> String {
+        if let uri = image["uri"] as? String {
+            if uri.hasPrefix("data:") {
+                return image["name"] as? String ?? "Embedded image \(index + 1)"
+            }
+            return uri
+        }
+        if image["bufferView"] != nil {
+            return image["name"] as? String ?? "Embedded image \(index + 1)"
+        }
+        return image["name"] as? String ?? "Image \(index + 1)"
+    }
+
+    private static func extensionTextureInfosBySlot(_ extensions: [String: Any]) -> [(slot: String, textureInfo: Any)] {
+        let candidates: [(extensionName: String, textureKeys: [(slot: String, key: String)])] = [
+            ("KHR_materials_clearcoat", [
+                ("clearcoat", "clearcoatTexture"),
+                ("clearcoatRoughness", "clearcoatRoughnessTexture"),
+                ("clearcoatNormal", "clearcoatNormalTexture")
+            ]),
+            ("KHR_materials_sheen", [
+                ("sheenColor", "sheenColorTexture"),
+                ("sheenRoughness", "sheenRoughnessTexture")
+            ]),
+            ("KHR_materials_specular", [
+                ("specularColor", "specularColorTexture")
+            ]),
+            ("KHR_materials_volume", [
+                ("thickness", "thicknessTexture")
+            ]),
+            ("KHR_materials_iridescence", [
+                ("iridescence", "iridescenceTexture"),
+                ("iridescenceThickness", "iridescenceThicknessTexture")
+            ]),
+            ("KHR_materials_anisotropy", [
+                ("anisotropy", "anisotropyTexture")
+            ])
+        ]
+        var infos: [(slot: String, textureInfo: Any)] = []
+        for candidate in candidates {
+            guard let extensionObject = extensions[candidate.extensionName] as? [String: Any] else {
+                continue
+            }
+            for texture in candidate.textureKeys {
+                if let textureInfo = extensionObject[texture.key] {
+                    infos.append((texture.slot, textureInfo))
+                }
+            }
+        }
+        return infos
+    }
+}
+
+private enum GltfJSONValue {
+    static func numericArray(_ value: Any?) -> [Double]? {
+        guard let values = value as? [Any] else {
+            return nil
+        }
+        return values.compactMap { item in
+            if let double = item as? Double { return double }
+            if let int = item as? Int { return Double(int) }
+            if let number = item as? NSNumber { return number.doubleValue }
+            return nil
+        }
+    }
+
+    static func numericValue(_ value: Any?) -> Double? {
+        if let double = value as? Double { return double }
+        if let int = value as? Int { return Double(int) }
+        if let number = value as? NSNumber { return number.doubleValue }
+        return nil
+    }
+}
+
+private enum GltfMaterialCollector {
+    static func activeMaterialIndices(meshes: [[String: Any]]) -> Set<Int> {
+        var indices = Set<Int>()
+        for mesh in meshes {
+            let primitives = mesh["primitives"] as? [[String: Any]] ?? []
+            for primitive in primitives {
+                if let material = primitive["material"] as? Int {
+                    indices.insert(material)
+                }
+            }
+        }
+        return indices
+    }
+
+    static func materials(_ materials: [[String: Any]],
+                          activeMaterialIndices: Set<Int>,
+                          textures: [[String: Any]],
+                          images: [[String: Any]]) -> [CADBIMImportedMaterial] {
+        materialEntries(materials, activeMaterialIndices: activeMaterialIndices).map { index, material in
+            let pbr = material["pbrMetallicRoughness"] as? [String: Any] ?? [:]
+            let baseColorFactor = GltfJSONValue.numericArray(pbr["baseColorFactor"]) ?? [0.8, 0.8, 0.8, 1]
+            let alphaMode = material["alphaMode"] as? String
+            let alphaCutoff = GltfJSONValue.numericValue(material["alphaCutoff"])
+            var opacity = baseColorFactor.count > 3 ? baseColorFactor[3] : nil
+            if alphaMode == "MASK", let alphaCutoff {
+                opacity = alphaCutoff
+            } else if alphaMode == "OPAQUE" {
+                opacity = 1
+            }
+            return CADBIMImportedMaterial(
+                name: materialName(material, index: index),
+                baseColor: CADBIMLinearColor(
+                    red: baseColorFactor.indices.contains(0) ? baseColorFactor[0] : 0.8,
+                    green: baseColorFactor.indices.contains(1) ? baseColorFactor[1] : 0.8,
+                    blue: baseColorFactor.indices.contains(2) ? baseColorFactor[2] : 0.8,
+                    alpha: baseColorFactor.indices.contains(3) ? baseColorFactor[3] : 1
+                ),
+                roughness: GltfJSONValue.numericValue(pbr["roughnessFactor"]),
+                metallic: GltfJSONValue.numericValue(pbr["metallicFactor"]),
+                opacity: opacity,
+                textureReferences: GltfTextureReferenceCollector.materialTextureReferences(material,
+                                                                                           textures: textures,
+                                                                                           images: images)
+            )
+        }
+    }
+
+    static func materialNameLookup(_ materials: [[String: Any]],
+                                   activeMaterialIndices: Set<Int>) -> [Int: String] {
+        Dictionary(uniqueKeysWithValues: materialEntries(materials, activeMaterialIndices: activeMaterialIndices).map { index, material in
+            (index, materialName(material, index: index))
+        })
+    }
+
+    static func glassMaterialCandidateCount(_ materials: [[String: Any]],
+                                            activeMaterialIndices: Set<Int>) -> Int {
+        materials.enumerated().filter { index, material in
+            guard activeMaterialIndices.contains(index) else { return false }
+            return isGlassName(materialName(material, index: index)) || hasArchitecturalTransparencyCue(material)
+        }.count
+    }
+
+    private static func materialEntries(_ materials: [[String: Any]],
+                                        activeMaterialIndices: Set<Int>) -> [(offset: Int, element: [String: Any])] {
+        activeMaterialIndices.isEmpty && !materials.isEmpty
+            ? Array(materials.enumerated())
+            : materials.enumerated().filter { activeMaterialIndices.contains($0.offset) }
+    }
+
+    private static func materialName(_ material: [String: Any], index: Int) -> String {
+        material["name"] as? String ?? "Material \(index + 1)"
+    }
+
+    private static func isGlassName(_ name: String) -> Bool {
+        name.localizedCaseInsensitiveContains("glass")
+            || name.localizedCaseInsensitiveContains("glazing")
+            || name.localizedCaseInsensitiveContains("window")
+    }
+
+    private static func hasArchitecturalTransparencyCue(_ material: [String: Any]) -> Bool {
+        if let alphaMode = material["alphaMode"] as? String,
+           alphaMode == "BLEND" || alphaMode == "MASK" {
+            return true
+        }
+        guard let extensions = material["extensions"] as? [String: Any] else {
+            return false
+        }
+        if let transmission = extensions["KHR_materials_transmission"] as? [String: Any],
+           (GltfJSONValue.numericValue(transmission["transmissionFactor"]) ?? 0) > 0 {
+            return true
+        }
+        return extensions["KHR_materials_volume"] != nil
+    }
+}
+
+private enum GltfTriangleCounter {
+    static func count(meshes: [[String: Any]], accessors: [[String: Any]]) -> Int {
+        meshes.reduce(0) { meshTotal, mesh in
+            let primitives = mesh["primitives"] as? [[String: Any]] ?? []
+            return primitives.reduce(meshTotal) { primitiveTotal, primitive in
+                let count = primitiveTriangleCount(primitive, accessors: accessors)
+                let (sum, overflow) = primitiveTotal.addingReportingOverflow(count)
+                return overflow ? Int.max : sum
+            }
+        }
+    }
+
+    static func count(meshIndex: Int, meshes: [[String: Any]], accessors: [[String: Any]]) -> Int {
+        guard meshes.indices.contains(meshIndex) else {
+            return 0
+        }
+        return count(meshes: [meshes[meshIndex]], accessors: accessors)
+    }
+
+    private static func primitiveTriangleCount(_ primitive: [String: Any], accessors: [[String: Any]]) -> Int {
+        let mode = primitive["mode"] as? Int ?? 4
+        let elementCount = primitiveElementCount(primitive, accessors: accessors)
+
+        guard elementCount > 0 else {
+            return 0
+        }
+
+        switch mode {
+        case 4:
+            return elementCount / 3
+        case 5, 6:
+            return max(0, elementCount - 2)
+        default:
+            return 0
+        }
+    }
+
+    private static func primitiveElementCount(_ primitive: [String: Any], accessors: [[String: Any]]) -> Int {
+        if let indices = primitive["indices"] as? Int {
+            return accessorCount(indices, accessors: accessors)
+        }
+        guard let attributes = primitive["attributes"] as? [String: Any],
+              let position = attributes["POSITION"] as? Int else {
+            return 0
+        }
+        return accessorCount(position, accessors: accessors)
+    }
+
+    private static func accessorCount(_ index: Int, accessors: [[String: Any]]) -> Int {
+        guard accessors.indices.contains(index) else {
+            return 0
+        }
+        return max(0, accessors[index]["count"] as? Int ?? 0)
+    }
+}
+
+private enum GltfObjectCollector {
+    static func objects(nodes: [[String: Any]],
+                        activeNodeIndices: Set<Int>,
+                        meshes: [[String: Any]],
+                        accessors: [[String: Any]]) -> [CADBIMImportedObject] {
+        nodes.enumerated().compactMap { index, node in
+            guard activeNodeIndices.contains(index) else {
+                return nil
+            }
+            let hasLight = ((node["extensions"] as? [String: Any])?["KHR_lights_punctual"] as? [String: Any])?["light"] != nil
+            guard node["mesh"] != nil || hasLight || node["name"] != nil else {
+                return nil
+            }
+            let name = node["name"] as? String ?? "Node \(index + 1)"
+            if hasLight, node["mesh"] == nil {
+                return CADBIMImportedObject(name: name,
+                                           kind: .light,
+                                           visible: !GltfNodeVisibility.isHidden(node))
+            }
+            let meshIndex = node["mesh"] as? Int
+            let triangles = meshIndex.map { GltfTriangleCounter.count(meshIndex: $0, meshes: meshes, accessors: accessors) } ?? 0
+            return CADBIMImportedObject(name: name,
+                                       kind: meshIndex == nil ? .node : .mesh,
+                                       visible: !GltfNodeVisibility.isHidden(node),
+                                       triangleCount: triangles)
+        }
+    }
+}
+
+private enum GltfLightCollector {
+    static func lights(_ object: [String: Any],
+                       nodes: [[String: Any]],
+                       activeNodeIndices: Set<Int>,
+                       worldTransforms: [Int: GltfPreviewTransform]) -> [CADBIMImportedLight] {
+        guard let extensions = object["extensions"] as? [String: Any],
+              let punctual = extensions["KHR_lights_punctual"] as? [String: Any],
+              let lights = punctual["lights"] as? [[String: Any]] else {
+            return []
+        }
+        var usedNames = Set<String>()
+        return activeNodeIndices.sorted().compactMap { nodeIndex in
+            guard nodes.indices.contains(nodeIndex) else {
+                return nil
+            }
+            let node = nodes[nodeIndex]
+            let nodeExtensions = node["extensions"] as? [String: Any]
+            let nodePunctual = nodeExtensions?["KHR_lights_punctual"] as? [String: Any]
+            guard let lightIndex = nodePunctual?["light"] as? Int,
+                  lights.indices.contains(lightIndex) else {
+                return nil
+            }
+            let light = lights[lightIndex]
+            let colorValues = GltfJSONValue.numericArray(light["color"]) ?? [1, 1, 1]
+            let spot = light["spot"] as? [String: Any]
+            let transform = worldTransforms[nodeIndex] ?? .identity
+            let position = transform.translationArray
+            let type = lightType(light["type"] as? String)
+            let direction = type == .point
+                ? nil
+                : transform.directionArray(localDirection: (0, 0, -1))
+            let baseName = light["name"] as? String
+                ?? node["name"] as? String
+                ?? "Light \(lightIndex + 1)"
+            let name: String
+            if usedNames.contains(baseName), let nodeName = node["name"] as? String {
+                name = "\(baseName) (\(nodeName))"
+            } else {
+                name = baseName
+            }
+            usedNames.insert(name)
+            return CADBIMImportedLight(
+                name: name,
+                type: type,
+                color: CADBIMLinearColor(
+                    red: colorValues.indices.contains(0) ? colorValues[0] : 1,
+                    green: colorValues.indices.contains(1) ? colorValues[1] : 1,
+                    blue: colorValues.indices.contains(2) ? colorValues[2] : 1
+                ),
+                intensity: GltfJSONValue.numericValue(light["intensity"]),
+                range: GltfJSONValue.numericValue(light["range"]),
+                innerConeAngle: GltfJSONValue.numericValue(spot?["innerConeAngle"]),
+                outerConeAngle: GltfJSONValue.numericValue(spot?["outerConeAngle"]),
+                position: position,
+                direction: direction
+            )
+        }
+    }
+
+    private static func lightType(_ type: String?) -> CADBIMImportedLightType {
+        switch type {
+        case "point":
+            return .point
+        case "spot":
+            return .spot
+        case "directional":
+            return .directional
+        default:
+            return .unknown
+        }
+    }
+}
+
+private enum GltfNodeVisibility {
+    static func isHidden(_ node: [String: Any]) -> Bool {
+        if let name = node["name"] as? String {
+            if name.localizedCaseInsensitiveContains("hidden")
+                || name.localizedCaseInsensitiveContains("construction") {
+                return true
+            }
+        }
+        if booleanMetadataValue(node["visible"]) == false {
+            return true
+        }
+        guard let extras = node["extras"] as? [String: Any] else {
+            return false
+        }
+        for key in ["visible", "visibility", "isVisible", "show", "shown"] {
+            if booleanMetadataValue(extras[key]) == false {
+                return true
+            }
+        }
+        for key in ["hidden", "isHidden", "hide", "disabled", "excludeFromRender"] {
+            if booleanMetadataValue(extras[key]) == true {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func booleanMetadataValue(_ value: Any?) -> Bool? {
+        if let bool = value as? Bool {
+            return bool
+        }
+        if let number = value as? NSNumber {
+            return number.boolValue
+        }
+        if let string = value as? String {
+            switch string.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            case "true", "yes", "1", "on":
+                return true
+            case "false", "no", "0", "off":
+                return false
+            default:
+                return nil
+            }
+        }
+        return nil
+    }
+}
+
+private enum GltfSceneTopology {
+    static func visibleActiveNodeIndices(_ object: [String: Any],
+                                         nodes: [[String: Any]]) -> Set<Int> {
+        let roots = selectedSceneRootNodeIndices(object, nodes: nodes)
+        guard !roots.isEmpty else {
+            return reachableNodeIndices(object, nodes: nodes).filter { index in
+                nodes.indices.contains(index) && !GltfNodeVisibility.isHidden(nodes[index])
+            }
+        }
+
+        var active = Set<Int>()
+        func visit(_ index: Int) {
+            guard nodes.indices.contains(index),
+                  !active.contains(index),
+                  !GltfNodeVisibility.isHidden(nodes[index]) else {
+                return
+            }
+            active.insert(index)
+            let children = nodes[index]["children"] as? [Int] ?? []
+            for child in children {
+                visit(child)
+            }
+        }
+        for root in roots {
+            visit(root)
+        }
+        return active
+    }
+
+    static func reachableNodeIndices(_ object: [String: Any],
+                                     nodes: [[String: Any]]) -> Set<Int> {
+        let roots = selectedSceneRootNodeIndices(object, nodes: nodes)
+        guard !roots.isEmpty else {
+            return Set(nodes.indices)
+        }
+
+        var reachable = Set<Int>()
+        func visit(_ index: Int) {
+            guard nodes.indices.contains(index), !reachable.contains(index) else {
+                return
+            }
+            reachable.insert(index)
+            let children = nodes[index]["children"] as? [Int] ?? []
+            for child in children {
+                visit(child)
+            }
+        }
+        for root in roots {
+            visit(root)
+        }
+        return reachable
+    }
+
+    static func activeMeshIndices(nodes: [[String: Any]],
+                                  activeNodeIndices: Set<Int>) -> [Int] {
+        let indices = activeNodeIndices.compactMap { nodeIndex -> Int? in
+            guard nodes.indices.contains(nodeIndex) else { return nil }
+            return nodes[nodeIndex]["mesh"] as? Int
+        }
+        return Array(Set(indices)).sorted()
+    }
+
+    static func hiddenRootCount(reachableNodeIndices: Set<Int>,
+                                nodes: [[String: Any]]) -> Int {
+        hiddenRootNodeIndices(reachableNodeIndices: reachableNodeIndices, nodes: nodes).count
+    }
+
+    static func repeatedMeshReferenceCount(_ nodes: [[String: Any]],
+                                           activeNodeIndices: Set<Int>) -> Int {
+        var counts: [Int: Int] = [:]
+        for (index, node) in nodes.enumerated() where activeNodeIndices.contains(index) {
+            if let mesh = node["mesh"] as? Int {
+                counts[mesh, default: 0] += 1
+            }
+        }
+        return counts.values.reduce(0) { $0 + max(0, $1 - 1) }
+    }
+
+    private static func hiddenRootNodeIndices(reachableNodeIndices: Set<Int>,
+                                              nodes: [[String: Any]]) -> Set<Int> {
+        var hiddenRoots = Set<Int>()
+        func visit(_ index: Int, ancestorHidden: Bool) {
+            guard nodes.indices.contains(index), reachableNodeIndices.contains(index) else {
+                return
+            }
+            let hidden = GltfNodeVisibility.isHidden(nodes[index])
+            if hidden && !ancestorHidden {
+                hiddenRoots.insert(index)
+            }
+            let children = nodes[index]["children"] as? [Int] ?? []
+            for child in children {
+                visit(child, ancestorHidden: ancestorHidden || hidden)
+            }
+        }
+        let roots = nodes.indices.filter { index in
+            reachableNodeIndices.contains(index)
+                && !nodes.contains { node in
+                    (node["children"] as? [Int] ?? []).contains(index)
+                }
+        }
+        for root in roots {
+            visit(root, ancestorHidden: false)
+        }
+        return hiddenRoots
+    }
+
+    private static func selectedSceneRootNodeIndices(_ object: [String: Any],
+                                                     nodes: [[String: Any]]) -> [Int] {
+        let scenes = object["scenes"] as? [[String: Any]] ?? []
+        guard !scenes.isEmpty else {
+            return []
+        }
+        let sceneIndex = object["scene"] as? Int ?? 0
+        guard scenes.indices.contains(sceneIndex) else {
+            return []
+        }
+        let roots = scenes[sceneIndex]["nodes"] as? [Int] ?? []
+        return roots.filter { nodes.indices.contains($0) }
+    }
+}
+
 public struct ArchitecturalSceneImportService: Sendable {
     private static let objPreviewTriangleBudget = 50_000
 
@@ -170,7 +995,7 @@ public struct ArchitecturalSceneImportService: Sendable {
     public func summarize(url: URL) throws -> CADBIMImportSummary {
         switch url.pathExtension.lowercased() {
         case "obj":
-            return try summarizeOBJ(url: url)
+            return try OBJSceneSummarizer().summarize(url: url)
         case "gltf":
             return try summarizeGLTF(url: url, format: .gltf)
         case "glb":
@@ -211,361 +1036,18 @@ public struct ArchitecturalSceneImportService: Sendable {
         return warnings
     }
 
-    private func summarizeOBJ(url: URL) throws -> CADBIMImportSummary {
-        var meshNames = Set<String>()
-        var materialNames = Set<String>()
-        var materialPreviews: [String: CADBIMImportedMaterial] = [:]
-        var assetReferences: [CADBIMImportAssetReference] = []
-        var objectBuilders: [String: OBJObjectBuilder] = [:]
-        var previewMeshBuilders: [String: OBJPreviewMeshBuilder] = [:]
-        var currentObjectName = url.deletingPathExtension().lastPathComponent
-        var currentObjectKind = CADBIMImportedObjectKind.object
-        var currentMaterialName: String?
-        var vertices: [CADBIMPreviewVertex] = []
-        var previewTriangleCount = 0
-        var vertexCount = 0
-        var triangleCount = 0
-        var detectedUnit: ArchitecturalUnit?
-        var boundsBuilder = CADBIMBoundsBuilder()
-
-        try forEachTextLine(in: url, maxBytes: architecturalTextImportByteLimit) { rawLine in
-            let line = rawLine.trimmingCharacters(in: .whitespaces)
-            if line.hasPrefix("#") {
-                detectedUnit = detectedUnit ?? unitHint(in: line)
-                return
-            }
-            guard !line.isEmpty else { return }
-            let parts = line.split(separator: " ", omittingEmptySubsequences: true)
-            guard let keyword = parts.first else { return }
-            switch keyword {
-            case "v":
-                vertexCount += 1
-                if let vertex = objVertex(from: parts) {
-                    vertices.append(CADBIMPreviewVertex(x: vertex.x, y: vertex.y, z: vertex.z))
-                    boundsBuilder.include(x: vertex.x, y: vertex.y, z: vertex.z)
-                }
-            case "f":
-                let corners = max(0, parts.count - 1)
-                let triangles = max(0, corners - 2)
-                triangleCount += triangles
-                var builder = objectBuilders[currentObjectName] ?? OBJObjectBuilder(name: currentObjectName, kind: currentObjectKind)
-                builder.triangleCount += triangles
-                builder.materialName = builder.materialName ?? currentMaterialName
-                objectBuilders[currentObjectName] = builder
-                if previewTriangleCount < Self.objPreviewTriangleBudget {
-                    let previewTriangles = objPreviewTriangles(from: parts,
-                                                               vertices: vertices,
-                                                               materialName: currentMaterialName,
-                                                               remainingBudget: Self.objPreviewTriangleBudget - previewTriangleCount)
-                    if !previewTriangles.isEmpty {
-                        var previewBuilder = previewMeshBuilders[currentObjectName]
-                            ?? OBJPreviewMeshBuilder(name: currentObjectName, kind: currentObjectKind)
-                        previewBuilder.triangles.append(contentsOf: previewTriangles)
-                        previewMeshBuilders[currentObjectName] = previewBuilder
-                        previewTriangleCount += previewTriangles.count
-                    }
-                }
-            case "o", "g":
-                if parts.count > 1 {
-                    currentObjectName = parts.dropFirst().joined(separator: " ")
-                    currentObjectKind = keyword == "g" ? .group : .object
-                    meshNames.insert(currentObjectName)
-                    if objectBuilders[currentObjectName] == nil {
-                        objectBuilders[currentObjectName] = OBJObjectBuilder(name: currentObjectName, kind: currentObjectKind)
-                    }
-                    if previewMeshBuilders[currentObjectName] == nil {
-                        previewMeshBuilders[currentObjectName] = OBJPreviewMeshBuilder(name: currentObjectName, kind: currentObjectKind)
-                    }
-                }
-            case "usemtl":
-                if parts.count > 1 {
-                    let name = parts.dropFirst().joined(separator: " ")
-                    currentMaterialName = name
-                    materialNames.insert(name)
-                    if materialPreviews[name] == nil {
-                        materialPreviews[name] = CADBIMImportedMaterial(name: name)
-                    }
-                }
-            case "mtllib":
-                if parts.count > 1 {
-                    let fileName = parts.dropFirst().joined(separator: " ")
-                    let mtlURL = resolvedImportResourceURL(path: fileName,
-                                                           relativeTo: url.deletingLastPathComponent())
-                    assetReferences.append(assetReference(kind: .materialLibrary, path: fileName, relativeTo: url.deletingLastPathComponent()))
-                    if let mtlURL {
-                        for material in readMaterials(inMTLFile: mtlURL) {
-                            materialNames.insert(material.name)
-                            materialPreviews[material.name] = material
-                        }
-                    }
-                }
-            default:
-                break
-            }
-        }
-
-        let meshCount = meshNames.isEmpty ? (vertexCount > 0 || triangleCount > 0 ? 1 : 0) : meshNames.count
-        let sortedMaterials = materialPreviews.values.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-        let textureReferences = sortedMaterials.flatMap(\.textureReferences).map {
-            assetReference(kind: .texture, path: $0, relativeTo: url.deletingLastPathComponent())
-        }
-        assetReferences.append(contentsOf: textureReferences)
-
-        let previewMeshes = previewMeshBuilders.values
-            .map(\.mesh)
-            .filter { !$0.triangles.isEmpty }
-            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-
-        return CADBIMImportSummary(
-            format: .obj,
-            sourceName: url.lastPathComponent,
-            detectedUnit: detectedUnit,
-            geometryFidelity: previewGeometryFidelity(previewMeshes: previewMeshes,
-                                                      triangleCount: triangleCount),
-            bounds: boundsBuilder.bounds,
-            materialPreviews: sortedMaterials,
-            assetReferences: uniqueAssetReferences(assetReferences),
-            objectPreviews: objectBuilders.values.map(\.object).sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending },
-            previewMeshes: previewMeshes,
-            meshCount: meshCount,
-            triangleCount: triangleCount,
-            materialCount: materialNames.count,
-            lightCount: 0,
-            repeatedGeometryCandidateCount: repeatedNameCandidateCount(meshNames),
-            glassMaterialCandidateCount: materialNames.filter { isGlassName($0) }.count
-        )
-    }
-
-    private func objVertex(from parts: [Substring]) -> (x: Double, y: Double, z: Double)? {
-        guard parts.count >= 4,
-              let x = Double(parts[1]),
-              let y = Double(parts[2]),
-              let z = Double(parts[3]) else {
-            return nil
-        }
-        return (x, y, z)
-    }
-
-    private func objPreviewTriangles(from parts: [Substring],
-                                     vertices: [CADBIMPreviewVertex],
-                                     materialName: String?,
-                                     remainingBudget: Int) -> [CADBIMPreviewTriangle] {
-        guard parts.count >= 4, remainingBudget > 0 else {
-            return []
-        }
-        let faceVertices = parts.dropFirst().compactMap { objVertexIndex(from: $0, vertexCount: vertices.count) }
-        guard faceVertices.count >= 3 else {
-            return []
-        }
-        var triangles: [CADBIMPreviewTriangle] = []
-        for index in 1..<(faceVertices.count - 1) {
-            guard triangles.count < remainingBudget else { break }
-            let aIndex = faceVertices[0]
-            let bIndex = faceVertices[index]
-            let cIndex = faceVertices[index + 1]
-            guard vertices.indices.contains(aIndex),
-                  vertices.indices.contains(bIndex),
-                  vertices.indices.contains(cIndex) else {
-                continue
-            }
-            triangles.append(CADBIMPreviewTriangle(a: vertices[aIndex],
-                                                   b: vertices[bIndex],
-                                                   c: vertices[cIndex],
-                                                   materialName: materialName))
-        }
-        return triangles
-    }
-
-    private func objVertexIndex(from token: Substring, vertexCount: Int) -> Int? {
-        guard let vertexToken = token.split(separator: "/").first,
-              let rawIndex = Int(vertexToken),
-              rawIndex != 0 else {
-            return nil
-        }
-        if rawIndex > 0 {
-            return rawIndex - 1
-        }
-        return vertexCount + rawIndex
-    }
-
-    private func readMaterials(inMTLFile url: URL) -> [CADBIMImportedMaterial] {
-        var materials: [CADBIMImportedMaterial] = []
-        var current: MTLMaterialBuilder?
-
-        func finishCurrent() {
-            if let material = current?.material {
-                materials.append(material)
-            }
-            current = nil
-        }
-
-        do {
-            try forEachTextLine(in: url, maxBytes: architecturalMaterialLibraryByteLimit) { rawLine in
-                let line = rawLine.trimmingCharacters(in: .whitespaces)
-                guard !line.isEmpty, !line.hasPrefix("#") else { return }
-                let parts = line.split(separator: " ", omittingEmptySubsequences: true)
-                guard let keyword = parts.first else { return }
-
-                switch keyword {
-                case "newmtl":
-                    finishCurrent()
-                    if parts.count > 1 {
-                        current = MTLMaterialBuilder(name: parts.dropFirst().joined(separator: " "))
-                    }
-                case "Kd":
-                    if let color = color(from: parts) {
-                        current?.baseColor = color
-                    }
-                case "d":
-                    if parts.count > 1, let opacity = Double(parts[1]) {
-                        current?.opacity = opacity
-                    }
-                case "Tr":
-                    if parts.count > 1, let transparency = Double(parts[1]) {
-                        current?.opacity = 1 - transparency
-                    }
-                case "Ns":
-                    if parts.count > 1, let shininess = Double(parts[1]) {
-                        current?.roughness = roughness(fromMTLShininess: shininess)
-                    }
-                case "Pm":
-                    if parts.count > 1, let metallic = Double(parts[1]) {
-                        current?.metallic = metallic
-                    }
-                case "Pr":
-                    if parts.count > 1, let roughness = Double(parts[1]) {
-                        current?.roughness = roughness
-                    }
-                case "map_Kd", "map_d", "map_Pr", "map_Pm", "map_Bump", "bump", "map_Ns":
-                    if parts.count > 1 {
-                        current?.textureReferences.append(parts.dropFirst().joined(separator: " "))
-                    }
-                default:
-                    break
-                }
-            }
-        } catch {
-            return []
-        }
-        finishCurrent()
-        return materials
-    }
-
     private func summarizeGLB(url: URL) throws -> CADBIMImportSummary {
-        let data = try dataContents(of: url, maxBytes: architecturalBinaryImportByteLimit)
-        guard data.count >= 20 else { throw ArchitecturalSceneImportError.unreadableGLB }
-        let magic = littleEndianUInt32(in: data, offset: 0)
-        guard magic == 0x46546C67 else { throw ArchitecturalSceneImportError.unreadableGLB }
-        let totalLength = Int(littleEndianUInt32(in: data, offset: 8))
-        guard totalLength <= data.count else { throw ArchitecturalSceneImportError.unreadableGLB }
-
-        var offset = 12
-        var jsonData: Data?
-        var binChunk: Data?
-        while offset + 8 <= totalLength {
-            let chunkLength = Int(littleEndianUInt32(in: data, offset: offset))
-            let chunkType = littleEndianUInt32(in: data, offset: offset + 4)
-            offset += 8
-            guard offset + chunkLength <= totalLength else {
-                throw ArchitecturalSceneImportError.unreadableGLB
-            }
-            let chunk = data.subdata(in: offset..<(offset + chunkLength))
-            if chunkType == 0x4E4F534A {
-                jsonData = chunk
-            } else if chunkType == 0x004E4942 {
-                binChunk = chunk
-            }
-            offset += chunkLength
-        }
-
-        guard let jsonData else { throw ArchitecturalSceneImportError.unreadableGLB }
-        return try summarizeGLTFJSON(jsonData, url: url, format: .gltf, glbBinChunk: binChunk)
-    }
-
-    private func littleEndianUInt32(in data: Data, offset: Int) -> UInt32 {
-        UInt32(data[offset])
-            | UInt32(data[offset + 1]) << 8
-            | UInt32(data[offset + 2]) << 16
-            | UInt32(data[offset + 3]) << 24
+        let container = try GLBContainerReader.read(url: url)
+        return try summarizeGLTFJSON(container.jsonData,
+                                     url: url,
+                                     format: .gltf,
+                                     glbBinChunk: container.binaryChunk)
     }
 
     private func summarizeGLTF(url: URL, format: ArchitecturalImportFormat) throws -> CADBIMImportSummary {
-        try summarizeGLTFJSON(dataContents(of: url, maxBytes: architecturalTextImportByteLimit), url: url, format: format)
-    }
-
-    private func forEachTextLine(in url: URL,
-                                 maxBytes: Int64,
-                                 _ body: (String) throws -> Void) throws {
-        try validateImportFileSize(url, maxBytes: maxBytes)
-        let sourceName = url.lastPathComponent
-        let handle: FileHandle
-        do {
-            handle = try FileHandle(forReadingFrom: url)
-        } catch {
-            throw ArchitecturalSceneImportError.unreadableText(sourceName)
-        }
-        defer { try? handle.close() }
-
-        var pending = Data()
-        while true {
-            let chunk: Data
-            do {
-                chunk = try handle.read(upToCount: architecturalTextReadChunkSize) ?? Data()
-            } catch {
-                throw ArchitecturalSceneImportError.unreadableText(sourceName)
-            }
-            guard !chunk.isEmpty else {
-                break
-            }
-            pending.append(chunk)
-            try processCompleteTextLines(&pending, sourceName: sourceName, body)
-            if pending.count > architecturalTextLineByteLimit {
-                throw ArchitecturalSceneImportError.inputLineTooLarge(sourceName,
-                                                                      pending.count,
-                                                                      architecturalTextLineByteLimit)
-            }
-        }
-
-        if !pending.isEmpty {
-            try processTextLine(pending, sourceName: sourceName, body)
-        }
-    }
-
-    private func processCompleteTextLines(_ pending: inout Data,
-                                          sourceName: String,
-                                          _ body: (String) throws -> Void) throws {
-        while let newlineIndex = pending.firstIndex(of: 0x0A) {
-            let lineData = pending[..<newlineIndex]
-            try processTextLine(lineData, sourceName: sourceName, body)
-            pending.removeSubrange(..<pending.index(after: newlineIndex))
-        }
-    }
-
-    private func processTextLine(_ lineData: Data,
-                                 sourceName: String,
-                                 _ body: (String) throws -> Void) throws {
-        guard lineData.count <= architecturalTextLineByteLimit else {
-            throw ArchitecturalSceneImportError.inputLineTooLarge(sourceName,
-                                                                  lineData.count,
-                                                                  architecturalTextLineByteLimit)
-        }
-        guard let line = String(data: lineData, encoding: .utf8) else {
-            throw ArchitecturalSceneImportError.unreadableText(sourceName)
-        }
-        try body(line)
-    }
-
-    private func dataContents(of url: URL, maxBytes: Int64) throws -> Data {
-        try validateImportFileSize(url, maxBytes: maxBytes)
-        return try Data(contentsOf: url)
-    }
-
-    private func validateImportFileSize(_ url: URL, maxBytes: Int64) throws {
-        guard let fileSize = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-              Int64(fileSize) > maxBytes else {
-            return
-        }
-        throw ArchitecturalSceneImportError.inputTooLarge(url.lastPathComponent, Int64(fileSize), maxBytes)
+        try summarizeGLTFJSON(ArchitecturalImportFileIO.dataContents(of: url, maxBytes: architecturalTextImportByteLimit),
+                              url: url,
+                              format: format)
     }
 
     private func summarizeGLTFJSON(_ data: Data,
@@ -583,19 +1065,22 @@ public struct ArchitecturalSceneImportService: Sendable {
         let accessors = object["accessors"] as? [[String: Any]] ?? []
         let bufferViews = object["bufferViews"] as? [[String: Any]] ?? []
         let buffers = object["buffers"] as? [[String: Any]] ?? []
-        let activeNodeIndices = gltfVisibleActiveNodeIndices(object, nodes: nodes)
-        let reachableNodeIndices = gltfReachableNodeIndices(object, nodes: nodes)
+        let activeNodeIndices = GltfSceneTopology.visibleActiveNodeIndices(object, nodes: nodes)
+        let reachableNodeIndices = GltfSceneTopology.reachableNodeIndices(object, nodes: nodes)
         let activeMeshIndices = nodes.isEmpty
             ? Array(meshes.indices)
-            : gltfActiveMeshIndices(nodes: nodes, activeNodeIndices: activeNodeIndices)
+            : GltfSceneTopology.activeMeshIndices(nodes: nodes, activeNodeIndices: activeNodeIndices)
         let activeMeshes = activeMeshIndices.map { meshIndex in
             meshes.indices.contains(meshIndex) ? meshes[meshIndex] : nil
         }.compactMap { $0 }
         let activeNodes = activeNodeIndices.map { nodeIndex in
             nodes.indices.contains(nodeIndex) ? nodes[nodeIndex] : nil
         }.compactMap { $0 }
-        let activeMaterialIndices = gltfActiveMaterialIndices(meshes: activeMeshes)
-        let lightPreviews = gltfLights(object, nodes: nodes, activeNodeIndices: activeNodeIndices)
+        let activeMaterialIndices = GltfMaterialCollector.activeMaterialIndices(meshes: activeMeshes)
+        let lightPreviews = GltfLightCollector.lights(object,
+                                                      nodes: nodes,
+                                                      activeNodeIndices: activeNodeIndices,
+                                                      worldTransforms: gltfWorldTransforms(nodes))
         let assetReferences = gltfAssetReferences(object,
                                                   activeMeshes: activeMeshes,
                                                   activeNodes: activeNodes,
@@ -604,19 +1089,15 @@ public struct ArchitecturalSceneImportService: Sendable {
                                                   bufferViews: bufferViews,
                                                   buffers: buffers,
                                                   relativeTo: url.deletingLastPathComponent())
-        let triangleCount = gltfTriangleCount(meshes: activeMeshes, accessors: accessors)
-        let materialPreviews = gltfMaterials(materials,
-                                             activeMaterialIndices: activeMaterialIndices,
-                                             textures: textures,
-                                             images: images)
-        let materialNameLookup = gltfMaterialNameLookup(materials,
-                                                        activeMaterialIndices: activeMaterialIndices)
-        let glassCandidates = materials.enumerated().filter { index, material in
-            guard activeMaterialIndices.contains(index) else { return false }
-            let name = (material["name"] as? String)
-                ?? "Material \(index + 1)"
-            return isGlassName(name) || hasArchitecturalTransparencyCue(material)
-        }.count
+        let triangleCount = GltfTriangleCounter.count(meshes: activeMeshes, accessors: accessors)
+        let materialPreviews = GltfMaterialCollector.materials(materials,
+                                                               activeMaterialIndices: activeMaterialIndices,
+                                                               textures: textures,
+                                                               images: images)
+        let materialNameLookup = GltfMaterialCollector.materialNameLookup(materials,
+                                                                          activeMaterialIndices: activeMaterialIndices)
+        let glassCandidates = GltfMaterialCollector.glassMaterialCandidateCount(materials,
+                                                                                activeMaterialIndices: activeMaterialIndices)
         let previewMeshes = gltfPreviewMeshes(nodes: nodes,
                                               activeNodeIndices: activeNodeIndices,
                                               meshes: meshes,
@@ -626,7 +1107,12 @@ public struct ArchitecturalSceneImportService: Sendable {
                                               buffers: buffers,
                                               directory: url.deletingLastPathComponent(),
                                               glbBinChunk: glbBinChunk)
-        let proxyPreviewRequired = gltfProxyPreviewRequired(meshes: activeMeshes, accessors: accessors)
+        let proxyPreviewRequired = gltfProxyPreviewRequired(meshes: activeMeshes,
+                                                            accessors: accessors,
+                                                            bufferViews: bufferViews,
+                                                            buffers: buffers,
+                                                            directory: url.deletingLastPathComponent(),
+                                                            glbBinChunk: glbBinChunk)
             || (gltfCompressedGeometryPresent(meshes: activeMeshes) && previewMeshes.isEmpty)
         let bounds = gltfSceneBounds(nodes: nodes,
                                      activeNodeIndices: activeNodeIndices,
@@ -650,166 +1136,27 @@ public struct ArchitecturalSceneImportService: Sendable {
             materialPreviews: materialPreviews,
             lightPreviews: lightPreviews,
             assetReferences: assetReferences,
-            objectPreviews: gltfObjects(nodes: nodes,
-                                        activeNodeIndices: activeNodeIndices,
-                                        meshes: meshes,
-                                        accessors: accessors),
+            objectPreviews: GltfObjectCollector.objects(nodes: nodes,
+                                                        activeNodeIndices: activeNodeIndices,
+                                                        meshes: meshes,
+                                                        accessors: accessors),
             previewMeshes: previewMeshes,
             meshCount: activeMeshIndices.count,
             triangleCount: triangleCount,
             materialCount: activeMaterialIndices.count,
             lightCount: lightPreviews.count,
-            hiddenObjectCount: gltfHiddenRootCount(reachableNodeIndices: reachableNodeIndices,
-                                                   nodes: nodes),
-            repeatedGeometryCandidateCount: repeatedMeshReferenceCount(nodes, activeNodeIndices: activeNodeIndices),
+            hiddenObjectCount: GltfSceneTopology.hiddenRootCount(reachableNodeIndices: reachableNodeIndices,
+                                                                 nodes: nodes),
+            repeatedGeometryCandidateCount: GltfSceneTopology.repeatedMeshReferenceCount(nodes,
+                                                                                        activeNodeIndices: activeNodeIndices),
             glassMaterialCandidateCount: glassCandidates
         )
-    }
-
-    private func gltfTriangleCount(meshes: [[String: Any]], accessors: [[String: Any]]) -> Int {
-        meshes.reduce(0) { meshTotal, mesh in
-            let primitives = mesh["primitives"] as? [[String: Any]] ?? []
-            return primitives.reduce(meshTotal) { primitiveTotal, primitive in
-                let count = gltfTriangleCount(primitive: primitive, accessors: accessors)
-                let (sum, overflow) = primitiveTotal.addingReportingOverflow(count)
-                return overflow ? Int.max : sum
-            }
-        }
-    }
-
-    private func gltfVisibleActiveNodeIndices(_ object: [String: Any],
-                                              nodes: [[String: Any]]) -> Set<Int> {
-        let roots = gltfSelectedSceneRootNodeIndices(object, nodes: nodes)
-        guard !roots.isEmpty else {
-            return gltfReachableNodeIndices(object, nodes: nodes).filter { index in
-                nodes.indices.contains(index) && !isHiddenNode(nodes[index])
-            }
-        }
-
-        var active = Set<Int>()
-        func visit(_ index: Int) {
-            guard nodes.indices.contains(index), !active.contains(index), !isHiddenNode(nodes[index]) else {
-                return
-            }
-            active.insert(index)
-            let children = nodes[index]["children"] as? [Int] ?? []
-            for child in children {
-                visit(child)
-            }
-        }
-        for root in roots {
-            visit(root)
-        }
-        return active
-    }
-
-    private func gltfReachableNodeIndices(_ object: [String: Any],
-                                          nodes: [[String: Any]]) -> Set<Int> {
-        let roots = gltfSelectedSceneRootNodeIndices(object, nodes: nodes)
-        guard !roots.isEmpty else {
-            return Set(nodes.indices)
-        }
-
-        var reachable = Set<Int>()
-        func visit(_ index: Int) {
-            guard nodes.indices.contains(index), !reachable.contains(index) else {
-                return
-            }
-            reachable.insert(index)
-            let children = nodes[index]["children"] as? [Int] ?? []
-            for child in children {
-                visit(child)
-            }
-        }
-        for root in roots {
-            visit(root)
-        }
-        return reachable
-    }
-
-    private func gltfHiddenRootNodeIndices(reachableNodeIndices: Set<Int>,
-                                           nodes: [[String: Any]]) -> Set<Int> {
-        var hiddenRoots = Set<Int>()
-        func visit(_ index: Int, ancestorHidden: Bool) {
-            guard nodes.indices.contains(index), reachableNodeIndices.contains(index) else {
-                return
-            }
-            let hidden = isHiddenNode(nodes[index])
-            if hidden && !ancestorHidden {
-                hiddenRoots.insert(index)
-            }
-            let children = nodes[index]["children"] as? [Int] ?? []
-            for child in children {
-                visit(child, ancestorHidden: ancestorHidden || hidden)
-            }
-        }
-        let roots = nodes.indices.filter { index in
-            reachableNodeIndices.contains(index)
-                && !nodes.contains { node in
-                    (node["children"] as? [Int] ?? []).contains(index)
-                }
-        }
-        for root in roots {
-            visit(root, ancestorHidden: false)
-        }
-        return hiddenRoots
-    }
-
-    private func gltfHiddenRootCount(reachableNodeIndices: Set<Int>,
-                                     nodes: [[String: Any]]) -> Int {
-        gltfHiddenRootNodeIndices(reachableNodeIndices: reachableNodeIndices, nodes: nodes).count
-    }
-
-    private func gltfSelectedSceneRootNodeIndices(_ object: [String: Any],
-                                                  nodes: [[String: Any]]) -> [Int] {
-        let scenes = object["scenes"] as? [[String: Any]] ?? []
-        guard !scenes.isEmpty else {
-            return []
-        }
-        let sceneIndex = object["scene"] as? Int ?? 0
-        guard scenes.indices.contains(sceneIndex) else {
-            return []
-        }
-        let roots = scenes[sceneIndex]["nodes"] as? [Int] ?? []
-        return roots.filter { nodes.indices.contains($0) }
-    }
-
-    private func gltfActiveMeshIndices(nodes: [[String: Any]],
-                                       activeNodeIndices: Set<Int>) -> [Int] {
-        let indices = activeNodeIndices.compactMap { nodeIndex -> Int? in
-            guard nodes.indices.contains(nodeIndex) else { return nil }
-            return nodes[nodeIndex]["mesh"] as? Int
-        }
-        return Array(Set(indices)).sorted()
-    }
-
-    private func gltfActiveMaterialIndices(meshes: [[String: Any]]) -> Set<Int> {
-        var indices = Set<Int>()
-        for mesh in meshes {
-            let primitives = mesh["primitives"] as? [[String: Any]] ?? []
-            for primitive in primitives {
-                if let material = primitive["material"] as? Int {
-                    indices.insert(material)
-                }
-            }
-        }
-        return indices
-    }
-
-    private func gltfActiveLightIndices(nodes: [[String: Any]],
-                                        activeNodeIndices: Set<Int>) -> Set<Int> {
-        Set(activeNodeIndices.compactMap { nodeIndex -> Int? in
-            guard nodes.indices.contains(nodeIndex) else { return nil }
-            let extensions = nodes[nodeIndex]["extensions"] as? [String: Any]
-            let punctual = extensions?["KHR_lights_punctual"] as? [String: Any]
-            return punctual?["light"] as? Int
-        })
     }
 
     private func gltfGeometryFidelity(previewMeshes: [CADBIMPreviewMesh],
                                       triangleCount: Int,
                                       proxyPreviewRequired: Bool) -> CADBIMImportGeometryFidelity {
-        if proxyPreviewRequired && previewMeshes.isEmpty {
+        if proxyPreviewRequired {
             return .proxyPreview
         }
         guard !previewMeshes.isEmpty else {
@@ -831,7 +1178,16 @@ public struct ArchitecturalSceneImportService: Sendable {
     }
 
     private func gltfProxyPreviewRequired(meshes: [[String: Any]],
-                                          accessors: [[String: Any]]) -> Bool {
+                                          accessors: [[String: Any]],
+                                          bufferViews: [[String: Any]],
+                                          buffers: [[String: Any]],
+                                          directory: URL,
+                                          glbBinChunk: Data?) -> Bool {
+        let resolver = GltfPreviewBufferResolver(buffers: buffers,
+                                                 bufferViews: bufferViews,
+                                                 accessors: accessors,
+                                                 directory: directory,
+                                                 glbBinChunk: glbBinChunk)
         for mesh in meshes {
             let primitives = mesh["primitives"] as? [[String: Any]] ?? []
             for primitive in primitives {
@@ -844,8 +1200,12 @@ public struct ArchitecturalSceneImportService: Sendable {
                     continue
                 }
                 let accessor = accessors[positionAccessor]
-                if accessor["bufferView"] == nil,
-                   gltfAccessorBounds(accessor) != nil {
+                guard gltfAccessorBounds(accessor) != nil else {
+                    continue
+                }
+                guard let resolver,
+                      let positions = try? resolver.positions(accessorIndex: positionAccessor),
+                      !positions.isEmpty else {
                     return true
                 }
             }
@@ -858,237 +1218,6 @@ public struct ArchitecturalSceneImportService: Sendable {
             let primitives = mesh["primitives"] as? [[String: Any]] ?? []
             return primitives.contains { gltfPrimitiveUsesCompressedGeometry($0) }
         }
-    }
-
-    private func unitHint(in line: String) -> ArchitecturalUnit? {
-        let normalized = line.lowercased()
-        let likelyUnitComment = normalized.contains("unit")
-            || normalized.contains("scale")
-            || normalized.contains("meters")
-            || normalized.contains("centimeters")
-            || normalized.contains("millimeters")
-            || normalized.contains("inches")
-            || normalized.contains("feet")
-        guard likelyUnitComment else {
-            return nil
-        }
-
-        if normalized.contains("millimeter") || normalized.contains(" mm") {
-            return .millimeters
-        }
-        if normalized.contains("centimeter") || normalized.contains(" cm") {
-            return .centimeters
-        }
-        if normalized.contains("inch") || normalized.contains(" inches") || normalized.contains(" in") {
-            return .inches
-        }
-        if normalized.contains("feet") || normalized.contains("foot") || normalized.contains(" ft") {
-            return .feet
-        }
-        if normalized.contains("meter") || normalized.contains(" metre") || normalized.contains(" m") {
-            return .meters
-        }
-        return nil
-    }
-
-    private func color(from parts: [Substring]) -> CADBIMLinearColor? {
-        guard parts.count >= 4,
-              let red = Double(parts[1]),
-              let green = Double(parts[2]),
-              let blue = Double(parts[3]) else {
-            return nil
-        }
-        return CADBIMLinearColor(red: red, green: green, blue: blue)
-    }
-
-    private func assetReference(kind: CADBIMImportAssetKind,
-                                path: String,
-                                relativeTo directory: URL) -> CADBIMImportAssetReference {
-        guard let resolvedURL = resolvedImportResourceURL(path: path, relativeTo: directory) else {
-            return CADBIMImportAssetReference(kind: kind,
-                                              path: path,
-                                              exists: false)
-        }
-        let absolutePath = resolvedURL.path
-        return CADBIMImportAssetReference(kind: kind,
-                                          path: path,
-                                          exists: FileManager.default.fileExists(atPath: absolutePath))
-    }
-
-    private func uniqueAssetReferences(_ references: [CADBIMImportAssetReference]) -> [CADBIMImportAssetReference] {
-        var seen = Set<String>()
-        var result: [CADBIMImportAssetReference] = []
-        for reference in references {
-            let key = "\(reference.kind.rawValue):\(reference.path)"
-            guard !seen.contains(key) else { continue }
-            seen.insert(key)
-            result.append(reference)
-        }
-        return result
-    }
-
-    private func roughness(fromMTLShininess shininess: Double) -> Double {
-        sqrt(2 / (max(0, shininess) + 2))
-    }
-
-    private func gltfMaterials(_ materials: [[String: Any]],
-                               activeMaterialIndices: Set<Int>,
-                               textures: [[String: Any]],
-                               images: [[String: Any]]) -> [CADBIMImportedMaterial] {
-        let materialEntries = activeMaterialIndices.isEmpty && !materials.isEmpty
-            ? Array(materials.enumerated())
-            : materials.enumerated().filter { activeMaterialIndices.contains($0.offset) }
-        return materialEntries.map { index, material in
-            let pbr = material["pbrMetallicRoughness"] as? [String: Any] ?? [:]
-            let baseColorFactor = numericArray(pbr["baseColorFactor"]) ?? [0.8, 0.8, 0.8, 1]
-            let alphaMode = material["alphaMode"] as? String
-            let alphaCutoff = numericValue(material["alphaCutoff"])
-            var opacity = baseColorFactor.count > 3 ? baseColorFactor[3] : nil
-            if alphaMode == "MASK", let alphaCutoff {
-                opacity = alphaCutoff
-            } else if alphaMode == "OPAQUE" {
-                opacity = 1
-            }
-            var textureReferences: [String] = []
-            if let reference = gltfTextureReference(pbr["baseColorTexture"],
-                                                    slot: "baseColor",
-                                                    textures: textures,
-                                                    images: images) {
-                textureReferences.append(reference)
-            }
-            if let reference = gltfTextureReference(pbr["metallicRoughnessTexture"],
-                                                    slot: "metallicRoughness",
-                                                    textures: textures,
-                                                    images: images) {
-                textureReferences.append(reference)
-            }
-            if let reference = gltfTextureReference(material["normalTexture"],
-                                                    slot: "normal",
-                                                    textures: textures,
-                                                    images: images) {
-                textureReferences.append(reference)
-            }
-            if let reference = gltfTextureReference(material["occlusionTexture"],
-                                                    slot: "occlusion",
-                                                    textures: textures,
-                                                    images: images) {
-                textureReferences.append(reference)
-            }
-            if let reference = gltfTextureReference(material["emissiveTexture"],
-                                                    slot: "emissive",
-                                                    textures: textures,
-                                                    images: images) {
-                textureReferences.append(reference)
-            }
-            if let extensions = material["extensions"] as? [String: Any],
-               let transmission = extensions["KHR_materials_transmission"] as? [String: Any],
-               let reference = gltfTextureReference(transmission["transmissionTexture"],
-                                                    slot: "transmission",
-                                                    textures: textures,
-                                                    images: images) {
-                textureReferences.append(reference)
-            }
-            if let extensions = material["extensions"] as? [String: Any],
-               let specular = extensions["KHR_materials_specular"] as? [String: Any],
-               let reference = gltfTextureReference(specular["specularTexture"],
-                                                    slot: "specular",
-                                                    textures: textures,
-                                                    images: images) {
-                textureReferences.append(reference)
-            }
-            textureReferences.append(contentsOf: gltfExtensionTextureReferences(material["extensions"],
-                                                                               textures: textures,
-                                                                               images: images))
-
-            return CADBIMImportedMaterial(
-                name: material["name"] as? String ?? "Material \(index + 1)",
-                baseColor: CADBIMLinearColor(
-                    red: baseColorFactor.indices.contains(0) ? baseColorFactor[0] : 0.8,
-                    green: baseColorFactor.indices.contains(1) ? baseColorFactor[1] : 0.8,
-                    blue: baseColorFactor.indices.contains(2) ? baseColorFactor[2] : 0.8,
-                    alpha: baseColorFactor.indices.contains(3) ? baseColorFactor[3] : 1
-                ),
-                roughness: numericValue(pbr["roughnessFactor"]),
-                metallic: numericValue(pbr["metallicFactor"]),
-                opacity: opacity,
-                textureReferences: textureReferences
-            )
-        }
-    }
-
-    private func gltfMaterialNameLookup(_ materials: [[String: Any]],
-                                        activeMaterialIndices: Set<Int>) -> [Int: String] {
-        let materialEntries = activeMaterialIndices.isEmpty && !materials.isEmpty
-            ? Array(materials.enumerated())
-            : materials.enumerated().filter { activeMaterialIndices.contains($0.offset) }
-        return Dictionary(uniqueKeysWithValues: materialEntries.map { index, material in
-            (index, material["name"] as? String ?? "Material \(index + 1)")
-        })
-    }
-
-    private func gltfTextureReference(_ textureInfo: Any?,
-                                      slot: String,
-                                      textures: [[String: Any]],
-                                      images: [[String: Any]]) -> String? {
-        guard let textureInfo = textureInfo as? [String: Any],
-              let textureIndex = textureInfo["index"] as? Int,
-              textures.indices.contains(textureIndex) else {
-            return nil
-        }
-        let texture = textures[textureIndex]
-        let sourceIndex = (((texture["extensions"] as? [String: Any])?["EXT_texture_webp"] as? [String: Any])?["source"] as? Int)
-            ?? (texture["source"] as? Int)
-        guard let sourceIndex, images.indices.contains(sourceIndex) else {
-            return "\(slot):Texture \(textureIndex + 1)"
-        }
-        return "\(slot):\(gltfImageReference(images[sourceIndex], index: sourceIndex))"
-    }
-
-    private func gltfImageReference(_ image: [String: Any], index: Int) -> String {
-        if let uri = image["uri"] as? String {
-            if uri.hasPrefix("data:") {
-                return image["name"] as? String ?? "Embedded image \(index + 1)"
-            }
-            return uri
-        }
-        if image["bufferView"] != nil {
-            return image["name"] as? String ?? "Embedded image \(index + 1)"
-        }
-        return image["name"] as? String ?? "Image \(index + 1)"
-    }
-
-    private func gltfObjects(nodes: [[String: Any]],
-                             activeNodeIndices: Set<Int>,
-                             meshes: [[String: Any]],
-                             accessors: [[String: Any]]) -> [CADBIMImportedObject] {
-        nodes.enumerated().compactMap { index, node in
-            guard activeNodeIndices.contains(index) else {
-                return nil
-            }
-            let hasLight = ((node["extensions"] as? [String: Any])?["KHR_lights_punctual"] as? [String: Any])?["light"] != nil
-            guard node["mesh"] != nil || hasLight || node["name"] != nil else {
-                return nil
-            }
-            let name = node["name"] as? String ?? "Node \(index + 1)"
-            if hasLight, node["mesh"] == nil {
-                return CADBIMImportedObject(name: name,
-                                           kind: .light,
-                                           visible: !isHiddenNode(node))
-            }
-            let meshIndex = node["mesh"] as? Int
-            let triangles = meshIndex.map { gltfTriangleCount(meshIndex: $0, meshes: meshes, accessors: accessors) } ?? 0
-            return CADBIMImportedObject(name: name,
-                                       kind: meshIndex == nil ? .node : .mesh,
-                                       visible: !isHiddenNode(node),
-                                       triangleCount: triangles)
-        }
-    }
-
-    private func gltfTriangleCount(meshIndex: Int, meshes: [[String: Any]], accessors: [[String: Any]]) -> Int {
-        guard meshes.indices.contains(meshIndex) else {
-            return 0
-        }
-        return gltfTriangleCount(meshes: [meshes[meshIndex]], accessors: accessors)
     }
 
     private func gltfPreviewMeshes(nodes: [[String: Any]],
@@ -1130,7 +1259,7 @@ public struct ArchitecturalSceneImportService: Sendable {
             let nodeName = entry.node["name"] as? String
                 ?? mesh["name"] as? String
                 ?? "Node \(entry.index + 1)"
-            let visible = !isHiddenNode(entry.node)
+            let visible = !GltfNodeVisibility.isHidden(entry.node)
             let instanceTransforms = gltfInstanceTransforms(node: entry.node, resolver: resolver)
 
             for primitive in primitives {
@@ -1485,13 +1614,13 @@ public struct ArchitecturalSceneImportService: Sendable {
     }
 
     private func gltfLocalTransform(_ node: [String: Any]) -> GltfPreviewTransform {
-        if let values = numericArray(node["matrix"]), values.count == 16 {
+        if let values = GltfJSONValue.numericArray(node["matrix"]), values.count == 16 {
             return GltfPreviewTransform(values)
         }
 
-        let translation = numericArray(node["translation"]) ?? [0, 0, 0]
-        let rotation = numericArray(node["rotation"]) ?? [0, 0, 0, 1]
-        let scale = numericArray(node["scale"]) ?? [1, 1, 1]
+        let translation = GltfJSONValue.numericArray(node["translation"]) ?? [0, 0, 0]
+        let rotation = GltfJSONValue.numericArray(node["rotation"]) ?? [0, 0, 0, 1]
+        let scale = GltfJSONValue.numericArray(node["scale"]) ?? [1, 1, 1]
         return GltfPreviewTransform.trs(
             translation: (
                 translation.indices.contains(0) ? translation[0] : 0,
@@ -1520,9 +1649,13 @@ public struct ArchitecturalSceneImportService: Sendable {
                                      bufferViews: [[String: Any]],
                                      buffers: [[String: Any]],
                                      relativeTo directory: URL) -> [CADBIMImportAssetReference] {
+        let assetResolver = ArchitecturalImportAssetResolver(relativeTo: directory)
+        let materials = object["materials"] as? [[String: Any]] ?? []
+        let textures = object["textures"] as? [[String: Any]] ?? []
         let images = object["images"] as? [[String: Any]] ?? []
-        let referencedImageIndices = gltfReferencedImageIndices(object,
-                                                                activeMaterialIndices: activeMaterialIndices)
+        let referencedImageIndices = GltfTextureReferenceCollector.referencedImageIndices(materials: materials,
+                                                                                          textures: textures,
+                                                                                          activeMaterialIndices: activeMaterialIndices)
         let imageEntries = referencedImageIndices.isEmpty && !images.isEmpty
             ? Array(images.enumerated())
             : images.enumerated().filter { referencedImageIndices.contains($0.offset) }
@@ -1533,7 +1666,7 @@ public struct ArchitecturalSceneImportService: Sendable {
                                                       path: image["name"] as? String ?? "Embedded image \(index + 1)",
                                                       exists: true)
                 }
-                return assetReference(kind: .image, path: uri, relativeTo: directory)
+                return assetResolver.reference(kind: .image, path: uri)
             }
             if image["bufferView"] != nil {
                 return CADBIMImportAssetReference(kind: .embedded,
@@ -1544,242 +1677,18 @@ public struct ArchitecturalSceneImportService: Sendable {
                                               path: image["name"] as? String ?? "Image \(index + 1)",
                                               exists: nil)
         }
-        let bufferReferences = gltfReferencedBufferIndices(meshes: activeMeshes,
-                                                           nodes: activeNodes,
-                                                           accessors: accessors,
-                                                           bufferViews: bufferViews).compactMap { bufferIndex -> CADBIMImportAssetReference? in
+        let bufferReferences = GltfReferencedBufferCollector.bufferIndices(meshes: activeMeshes,
+                                                                           nodes: activeNodes,
+                                                                           accessors: accessors,
+                                                                           bufferViews: bufferViews).compactMap { bufferIndex -> CADBIMImportAssetReference? in
             guard buffers.indices.contains(bufferIndex),
                   let uri = buffers[bufferIndex]["uri"] as? String,
                   !uri.hasPrefix("data:") else {
                 return nil
             }
-            return assetReference(kind: .buffer, path: uri, relativeTo: directory)
+            return assetResolver.reference(kind: .buffer, path: uri)
         }
-        return uniqueAssetReferences(references + bufferReferences)
-    }
-
-    private func gltfReferencedBufferIndices(meshes: [[String: Any]],
-                                             nodes: [[String: Any]],
-                                             accessors: [[String: Any]],
-                                             bufferViews: [[String: Any]]) -> Set<Int> {
-        let accessorIndices = gltfReferencedAccessorIndices(meshes: meshes)
-            .union(gltfReferencedInstancingAccessorIndices(nodes: nodes))
-        var bufferViewIndices = Set<Int>()
-        for accessorIndex in accessorIndices where accessors.indices.contains(accessorIndex) {
-            let accessor = accessors[accessorIndex]
-            if let bufferViewIndex = accessor["bufferView"] as? Int {
-                bufferViewIndices.insert(bufferViewIndex)
-            }
-            if let sparse = accessor["sparse"] as? [String: Any] {
-                if let indices = sparse["indices"] as? [String: Any],
-                   let bufferViewIndex = indices["bufferView"] as? Int {
-                    bufferViewIndices.insert(bufferViewIndex)
-                }
-                if let values = sparse["values"] as? [String: Any],
-                   let bufferViewIndex = values["bufferView"] as? Int {
-                    bufferViewIndices.insert(bufferViewIndex)
-                }
-            }
-        }
-        for mesh in meshes {
-            let primitives = mesh["primitives"] as? [[String: Any]] ?? []
-            for primitive in primitives {
-                guard let extensions = primitive["extensions"] as? [String: Any],
-                      let draco = extensions["KHR_draco_mesh_compression"] as? [String: Any],
-                      let bufferViewIndex = draco["bufferView"] as? Int else {
-                    continue
-                }
-                bufferViewIndices.insert(bufferViewIndex)
-            }
-        }
-        return Set(bufferViewIndices.compactMap { bufferViewIndex in
-            guard bufferViews.indices.contains(bufferViewIndex) else {
-                return nil
-            }
-            return bufferViews[bufferViewIndex]["buffer"] as? Int ?? 0
-        })
-    }
-
-    private func gltfReferencedAccessorIndices(meshes: [[String: Any]]) -> Set<Int> {
-        var indices = Set<Int>()
-        for mesh in meshes {
-            let primitives = mesh["primitives"] as? [[String: Any]] ?? []
-            for primitive in primitives {
-                if let indexAccessor = primitive["indices"] as? Int {
-                    indices.insert(indexAccessor)
-                }
-                if let attributes = primitive["attributes"] as? [String: Any] {
-                    for value in attributes.values {
-                        if let accessorIndex = value as? Int {
-                            indices.insert(accessorIndex)
-                        }
-                    }
-                }
-                if let targets = primitive["targets"] as? [[String: Any]] {
-                    for target in targets {
-                        for value in target.values {
-                            if let accessorIndex = value as? Int {
-                                indices.insert(accessorIndex)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        return indices
-    }
-
-    private func gltfReferencedInstancingAccessorIndices(nodes: [[String: Any]]) -> Set<Int> {
-        var indices = Set<Int>()
-        for node in nodes {
-            guard let extensions = node["extensions"] as? [String: Any],
-                  let instancing = extensions["EXT_mesh_gpu_instancing"] as? [String: Any],
-                  let attributes = instancing["attributes"] as? [String: Any] else {
-                continue
-            }
-            for value in attributes.values {
-                if let accessorIndex = value as? Int {
-                    indices.insert(accessorIndex)
-                }
-            }
-        }
-        return indices
-    }
-
-    private func gltfReferencedImageIndices(_ object: [String: Any],
-                                            activeMaterialIndices: Set<Int>) -> Set<Int> {
-        let materials = object["materials"] as? [[String: Any]] ?? []
-        let textures = object["textures"] as? [[String: Any]] ?? []
-        let materialEntries = activeMaterialIndices.isEmpty && !materials.isEmpty
-            ? Array(materials.enumerated())
-            : materials.enumerated().filter { activeMaterialIndices.contains($0.offset) }
-        var imageIndices = Set<Int>()
-
-        func includeTexture(_ textureInfo: Any?) {
-            guard let textureInfo = textureInfo as? [String: Any],
-                  let textureIndex = textureInfo["index"] as? Int,
-                  textures.indices.contains(textureIndex) else {
-                return
-            }
-            let texture = textures[textureIndex]
-            if let source = (((texture["extensions"] as? [String: Any])?["EXT_texture_webp"] as? [String: Any])?["source"] as? Int)
-                ?? (texture["source"] as? Int) {
-                imageIndices.insert(source)
-            }
-        }
-
-        for (_, material) in materialEntries {
-            let pbr = material["pbrMetallicRoughness"] as? [String: Any] ?? [:]
-            includeTexture(pbr["baseColorTexture"])
-            includeTexture(pbr["metallicRoughnessTexture"])
-            includeTexture(material["normalTexture"])
-            includeTexture(material["occlusionTexture"])
-            includeTexture(material["emissiveTexture"])
-            let extensions = material["extensions"] as? [String: Any] ?? [:]
-            if let transmission = extensions["KHR_materials_transmission"] as? [String: Any] {
-                includeTexture(transmission["transmissionTexture"])
-            }
-            if let specular = extensions["KHR_materials_specular"] as? [String: Any] {
-                includeTexture(specular["specularTexture"])
-            }
-            for textureInfo in gltfExtensionTextureInfos(extensions) {
-                includeTexture(textureInfo)
-            }
-        }
-        return imageIndices
-    }
-
-    private func gltfExtensionTextureReferences(_ extensionsValue: Any?,
-                                                textures: [[String: Any]],
-                                                images: [[String: Any]]) -> [String] {
-        guard let extensions = extensionsValue as? [String: Any] else {
-            return []
-        }
-        return gltfExtensionTextureInfosBySlot(extensions).compactMap { slot, textureInfo in
-            gltfTextureReference(textureInfo,
-                                 slot: slot,
-                                 textures: textures,
-                                 images: images)
-        }
-    }
-
-    private func gltfExtensionTextureInfos(_ extensions: [String: Any]) -> [Any] {
-        gltfExtensionTextureInfosBySlot(extensions).map(\.textureInfo)
-    }
-
-    private func gltfExtensionTextureInfosBySlot(_ extensions: [String: Any]) -> [(slot: String, textureInfo: Any)] {
-        let candidates: [(extensionName: String, textureKeys: [(slot: String, key: String)])] = [
-            ("KHR_materials_clearcoat", [
-                ("clearcoat", "clearcoatTexture"),
-                ("clearcoatRoughness", "clearcoatRoughnessTexture"),
-                ("clearcoatNormal", "clearcoatNormalTexture")
-            ]),
-            ("KHR_materials_sheen", [
-                ("sheenColor", "sheenColorTexture"),
-                ("sheenRoughness", "sheenRoughnessTexture")
-            ]),
-            ("KHR_materials_specular", [
-                ("specularColor", "specularColorTexture")
-            ]),
-            ("KHR_materials_volume", [
-                ("thickness", "thicknessTexture")
-            ]),
-            ("KHR_materials_iridescence", [
-                ("iridescence", "iridescenceTexture"),
-                ("iridescenceThickness", "iridescenceThicknessTexture")
-            ]),
-            ("KHR_materials_anisotropy", [
-                ("anisotropy", "anisotropyTexture")
-            ])
-        ]
-        var infos: [(slot: String, textureInfo: Any)] = []
-        for candidate in candidates {
-            guard let extensionObject = extensions[candidate.extensionName] as? [String: Any] else {
-                continue
-            }
-            for texture in candidate.textureKeys {
-                if let textureInfo = extensionObject[texture.key] {
-                    infos.append((texture.slot, textureInfo))
-                }
-            }
-        }
-        return infos
-    }
-
-    private func gltfTriangleCount(primitive: [String: Any], accessors: [[String: Any]]) -> Int {
-        let mode = primitive["mode"] as? Int ?? 4
-        let elementCount = gltfPrimitiveElementCount(primitive: primitive, accessors: accessors)
-
-        guard elementCount > 0 else {
-            return 0
-        }
-
-        switch mode {
-        case 4:
-            return elementCount / 3
-        case 5, 6:
-            return max(0, elementCount - 2)
-        default:
-            return 0
-        }
-    }
-
-    private func gltfPrimitiveElementCount(primitive: [String: Any], accessors: [[String: Any]]) -> Int {
-        if let indices = primitive["indices"] as? Int {
-            return gltfAccessorCount(indices, accessors: accessors)
-        }
-        guard let attributes = primitive["attributes"] as? [String: Any],
-              let position = attributes["POSITION"] as? Int else {
-            return 0
-        }
-        return gltfAccessorCount(position, accessors: accessors)
-    }
-
-    private func gltfAccessorCount(_ index: Int, accessors: [[String: Any]]) -> Int {
-        guard accessors.indices.contains(index) else {
-            return 0
-        }
-        return max(0, accessors[index]["count"] as? Int ?? 0)
+        return ArchitecturalImportAssetResolver.uniqueReferences(references + bufferReferences)
     }
 
     private func gltfBounds(meshes: [[String: Any]], accessors: [[String: Any]]) -> CADBIMImportBounds? {
@@ -1812,8 +1721,8 @@ public struct ArchitecturalSceneImportService: Sendable {
     }
 
     private func gltfAccessorBounds(_ accessor: [String: Any]) -> CADBIMImportBounds? {
-        guard let minValues = numericArray(accessor["min"]),
-              let maxValues = numericArray(accessor["max"]),
+        guard let minValues = GltfJSONValue.numericArray(accessor["min"]),
+              let maxValues = GltfJSONValue.numericArray(accessor["max"]),
               minValues.count >= 3,
               maxValues.count >= 3 else {
             return nil
@@ -1828,104 +1737,228 @@ public struct ArchitecturalSceneImportService: Sendable {
         )
     }
 
-    private func numericArray(_ value: Any?) -> [Double]? {
-        guard let values = value as? [Any] else {
-            return nil
+}
+
+private struct OBJSceneSummarizer {
+    private static let previewTriangleBudget = 50_000
+
+    func summarize(url: URL) throws -> CADBIMImportSummary {
+        var meshNames = Set<String>()
+        var materialNames = Set<String>()
+        var materialPreviews: [String: CADBIMImportedMaterial] = [:]
+        var assetReferences: [CADBIMImportAssetReference] = []
+        var objectBuilders: [String: OBJObjectBuilder] = [:]
+        var previewMeshBuilders: [String: OBJPreviewMeshBuilder] = [:]
+        var currentObjectName = url.deletingPathExtension().lastPathComponent
+        var currentObjectKind = CADBIMImportedObjectKind.object
+        var currentMaterialName: String?
+        var vertices: [CADBIMPreviewVertex] = []
+        var previewTriangleCount = 0
+        var vertexCount = 0
+        var triangleCount = 0
+        var detectedUnit: ArchitecturalUnit?
+        var boundsBuilder = CADBIMBoundsBuilder()
+        let assetResolver = ArchitecturalImportAssetResolver(relativeTo: url.deletingLastPathComponent())
+
+        try ArchitecturalImportFileIO.forEachTextLine(in: url, maxBytes: architecturalTextImportByteLimit) { rawLine in
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("#") {
+                detectedUnit = detectedUnit ?? unitHint(in: line)
+                return
+            }
+            guard !line.isEmpty else { return }
+            let parts = line.split(separator: " ", omittingEmptySubsequences: true)
+            guard let keyword = parts.first else { return }
+            switch keyword {
+            case "v":
+                vertexCount += 1
+                if let vertex = objVertex(from: parts) {
+                    vertices.append(CADBIMPreviewVertex(x: vertex.x, y: vertex.y, z: vertex.z))
+                    boundsBuilder.include(x: vertex.x, y: vertex.y, z: vertex.z)
+                }
+            case "f":
+                let corners = max(0, parts.count - 1)
+                let triangles = max(0, corners - 2)
+                triangleCount += triangles
+                var builder = objectBuilders[currentObjectName] ?? OBJObjectBuilder(name: currentObjectName, kind: currentObjectKind)
+                builder.triangleCount += triangles
+                builder.materialName = builder.materialName ?? currentMaterialName
+                objectBuilders[currentObjectName] = builder
+                if previewTriangleCount < Self.previewTriangleBudget {
+                    let previewTriangles = objPreviewTriangles(from: parts,
+                                                               vertices: vertices,
+                                                               materialName: currentMaterialName,
+                                                               remainingBudget: Self.previewTriangleBudget - previewTriangleCount)
+                    if !previewTriangles.isEmpty {
+                        previewMeshBuilders[currentObjectName, default: OBJPreviewMeshBuilder(
+                            name: currentObjectName, kind: currentObjectKind
+                        )].triangles.append(contentsOf: previewTriangles)
+                        previewTriangleCount += previewTriangles.count
+                    }
+                }
+            case "o", "g":
+                if parts.count > 1 {
+                    currentObjectName = parts.dropFirst().joined(separator: " ")
+                    currentObjectKind = keyword == "g" ? .group : .object
+                    meshNames.insert(currentObjectName)
+                    if objectBuilders[currentObjectName] == nil {
+                        objectBuilders[currentObjectName] = OBJObjectBuilder(name: currentObjectName, kind: currentObjectKind)
+                    }
+                    if previewMeshBuilders[currentObjectName] == nil {
+                        previewMeshBuilders[currentObjectName] = OBJPreviewMeshBuilder(name: currentObjectName, kind: currentObjectKind)
+                    }
+                }
+            case "usemtl":
+                if parts.count > 1 {
+                    let name = parts.dropFirst().joined(separator: " ")
+                    currentMaterialName = name
+                    materialNames.insert(name)
+                    if materialPreviews[name] == nil {
+                        materialPreviews[name] = CADBIMImportedMaterial(name: name)
+                    }
+                }
+            case "mtllib":
+                if parts.count > 1 {
+                    let fileName = parts.dropFirst().joined(separator: " ")
+                    let mtlURL = assetResolver.resolve(path: fileName)
+                    assetReferences.append(assetResolver.reference(kind: .materialLibrary, path: fileName))
+                    if let mtlURL {
+                        for material in MTLMaterialReader.readMaterials(in: mtlURL) {
+                            materialNames.insert(material.name)
+                            materialPreviews[material.name] = material
+                        }
+                    }
+                }
+            default:
+                break
+            }
         }
-        return values.compactMap { item in
-            if let double = item as? Double { return double }
-            if let int = item as? Int { return Double(int) }
-            if let number = item as? NSNumber { return number.doubleValue }
-            return nil
+
+        let meshCount = meshNames.isEmpty ? (vertexCount > 0 || triangleCount > 0 ? 1 : 0) : meshNames.count
+        let sortedMaterials = materialPreviews.values.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        let textureReferences = sortedMaterials.flatMap(\.textureReferences).map {
+            assetResolver.reference(kind: .texture, path: $0)
         }
+        assetReferences.append(contentsOf: textureReferences)
+
+        let previewMeshes = previewMeshBuilders.values
+            .map(\.mesh)
+            .filter { !$0.triangles.isEmpty }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+
+        return CADBIMImportSummary(
+            format: .obj,
+            sourceName: url.lastPathComponent,
+            detectedUnit: detectedUnit,
+            geometryFidelity: previewGeometryFidelity(previewMeshes: previewMeshes,
+                                                      triangleCount: triangleCount),
+            bounds: boundsBuilder.bounds,
+            materialPreviews: sortedMaterials,
+            assetReferences: ArchitecturalImportAssetResolver.uniqueReferences(assetReferences),
+            objectPreviews: objectBuilders.values.map(\.object).sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending },
+            previewMeshes: previewMeshes,
+            meshCount: meshCount,
+            triangleCount: triangleCount,
+            materialCount: materialNames.count,
+            lightCount: 0,
+            repeatedGeometryCandidateCount: repeatedNameCandidateCount(meshNames),
+            glassMaterialCandidateCount: materialNames.filter { isGlassName($0) }.count
+        )
     }
 
-    private func numericValue(_ value: Any?) -> Double? {
-        if let double = value as? Double { return double }
-        if let int = value as? Int { return Double(int) }
-        if let number = value as? NSNumber { return number.doubleValue }
-        return nil
+    private func objVertex(from parts: [Substring]) -> (x: Double, y: Double, z: Double)? {
+        guard parts.count >= 4,
+              let x = Double(parts[1]),
+              let y = Double(parts[2]),
+              let z = Double(parts[3]) else {
+            return nil
+        }
+        return (x, y, z)
     }
 
-    private func gltfLights(_ object: [String: Any],
-                            nodes: [[String: Any]],
-                            activeNodeIndices: Set<Int>) -> [CADBIMImportedLight] {
-        guard let extensions = object["extensions"] as? [String: Any],
-              let punctual = extensions["KHR_lights_punctual"] as? [String: Any],
-              let lights = punctual["lights"] as? [[String: Any]] else {
+    private func objPreviewTriangles(from parts: [Substring],
+                                     vertices: [CADBIMPreviewVertex],
+                                     materialName: String?,
+                                     remainingBudget: Int) -> [CADBIMPreviewTriangle] {
+        guard parts.count >= 4, remainingBudget > 0 else {
             return []
         }
-        let worldTransforms = gltfWorldTransforms(nodes)
-        var usedNames = Set<String>()
-        return activeNodeIndices.sorted().compactMap { nodeIndex in
-            guard nodes.indices.contains(nodeIndex) else {
-                return nil
-            }
-            let node = nodes[nodeIndex]
-            let nodeExtensions = node["extensions"] as? [String: Any]
-            let nodePunctual = nodeExtensions?["KHR_lights_punctual"] as? [String: Any]
-            guard let lightIndex = nodePunctual?["light"] as? Int,
-                  lights.indices.contains(lightIndex) else {
-                return nil
-            }
-            let light = lights[lightIndex]
-            let colorValues = numericArray(light["color"]) ?? [1, 1, 1]
-            let spot = light["spot"] as? [String: Any]
-            let transform = worldTransforms[nodeIndex] ?? .identity
-            let position = transform.translationArray
-            let direction = gltfLightType(light["type"] as? String) == .point
-                ? nil
-                : transform.directionArray(localDirection: (0, 0, -1))
-            let baseName = light["name"] as? String
-                ?? node["name"] as? String
-                ?? "Light \(lightIndex + 1)"
-            let name: String
-            if usedNames.contains(baseName), let nodeName = node["name"] as? String {
-                name = "\(baseName) (\(nodeName))"
-            } else {
-                name = baseName
-            }
-            usedNames.insert(name)
-            return CADBIMImportedLight(
-                name: name,
-                type: gltfLightType(light["type"] as? String),
-                color: CADBIMLinearColor(
-                    red: colorValues.indices.contains(0) ? colorValues[0] : 1,
-                    green: colorValues.indices.contains(1) ? colorValues[1] : 1,
-                    blue: colorValues.indices.contains(2) ? colorValues[2] : 1
-                ),
-                intensity: numericValue(light["intensity"]),
-                range: numericValue(light["range"]),
-                innerConeAngle: numericValue(spot?["innerConeAngle"]),
-                outerConeAngle: numericValue(spot?["outerConeAngle"]),
-                position: position,
-                direction: direction
-            )
+        let faceVertices = parts.dropFirst().compactMap { objVertexIndex(from: $0, vertexCount: vertices.count) }
+        guard faceVertices.count >= 3 else {
+            return []
         }
+        var triangles: [CADBIMPreviewTriangle] = []
+        for index in 1..<(faceVertices.count - 1) {
+            guard triangles.count < remainingBudget else { break }
+            let aIndex = faceVertices[0]
+            let bIndex = faceVertices[index]
+            let cIndex = faceVertices[index + 1]
+            guard vertices.indices.contains(aIndex),
+                  vertices.indices.contains(bIndex),
+                  vertices.indices.contains(cIndex) else {
+                continue
+            }
+            triangles.append(CADBIMPreviewTriangle(a: vertices[aIndex],
+                                                   b: vertices[bIndex],
+                                                   c: vertices[cIndex],
+                                                   materialName: materialName))
+        }
+        return triangles
     }
 
-    private func gltfLightType(_ type: String?) -> CADBIMImportedLightType {
-        switch type {
-        case "point":
-            return .point
-        case "spot":
-            return .spot
-        case "directional":
-            return .directional
-        default:
-            return .unknown
+    private func objVertexIndex(from token: Substring, vertexCount: Int) -> Int? {
+        guard let vertexToken = token.split(separator: "/").first,
+              let rawIndex = Int(vertexToken),
+              rawIndex != 0 else {
+            return nil
         }
+        if rawIndex > 0 {
+            return rawIndex - 1
+        }
+        return vertexCount + rawIndex
     }
 
-    private func repeatedMeshReferenceCount(_ nodes: [[String: Any]],
-                                            activeNodeIndices: Set<Int>) -> Int {
-        var counts: [Int: Int] = [:]
-        for (index, node) in nodes.enumerated() where activeNodeIndices.contains(index) {
-            if let mesh = node["mesh"] as? Int {
-                counts[mesh, default: 0] += 1
-            }
+    private func previewGeometryFidelity(previewMeshes: [CADBIMPreviewMesh],
+                                         triangleCount: Int) -> CADBIMImportGeometryFidelity {
+        let previewTriangleCount = previewMeshes.reduce(0) { $0 + $1.triangleCount }
+        guard previewTriangleCount > 0 else {
+            return .metadataOnly
         }
-        return counts.values.reduce(0) { $0 + max(0, $1 - 1) }
+        guard triangleCount > 0 else {
+            return .exactPreview
+        }
+        return previewTriangleCount >= triangleCount ? .exactPreview : .partialPreview
+    }
+
+    private func unitHint(in line: String) -> ArchitecturalUnit? {
+        let normalized = line.lowercased()
+        let likelyUnitComment = normalized.contains("unit")
+            || normalized.contains("scale")
+            || normalized.contains("meters")
+            || normalized.contains("centimeters")
+            || normalized.contains("millimeters")
+            || normalized.contains("inches")
+            || normalized.contains("feet")
+        guard likelyUnitComment else {
+            return nil
+        }
+
+        if normalized.contains("millimeter") || normalized.contains(" mm") {
+            return .millimeters
+        }
+        if normalized.contains("centimeter") || normalized.contains(" cm") {
+            return .centimeters
+        }
+        if normalized.contains("inch") || normalized.contains(" inches") || normalized.contains(" in") {
+            return .inches
+        }
+        if normalized.contains("feet") || normalized.contains("foot") || normalized.contains(" ft") {
+            return .feet
+        }
+        if normalized.contains("meter") || normalized.contains(" metre") || normalized.contains(" m") {
+            return .meters
+        }
+        return nil
     }
 
     private func repeatedNameCandidateCount(_ names: Set<String>) -> Int {
@@ -1937,71 +1970,89 @@ public struct ArchitecturalSceneImportService: Sendable {
         return bases.values.reduce(0) { $0 + max(0, $1 - 1) }
     }
 
-    private func isHiddenNode(_ node: [String: Any]) -> Bool {
-        if let name = node["name"] as? String {
-            if name.localizedCaseInsensitiveContains("hidden")
-                || name.localizedCaseInsensitiveContains("construction") {
-                return true
-            }
-        }
-        if booleanMetadataValue(node["visible"]) == false {
-            return true
-        }
-        guard let extras = node["extras"] as? [String: Any] else {
-            return false
-        }
-        for key in ["visible", "visibility", "isVisible", "show", "shown"] {
-            if booleanMetadataValue(extras[key]) == false {
-                return true
-            }
-        }
-        for key in ["hidden", "isHidden", "hide", "disabled", "excludeFromRender"] {
-            if booleanMetadataValue(extras[key]) == true {
-                return true
-            }
-        }
-        return false
-    }
-
-    private func booleanMetadataValue(_ value: Any?) -> Bool? {
-        if let bool = value as? Bool {
-            return bool
-        }
-        if let number = value as? NSNumber {
-            return number.boolValue
-        }
-        if let string = value as? String {
-            switch string.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-            case "true", "yes", "1", "on":
-                return true
-            case "false", "no", "0", "off":
-                return false
-            default:
-                return nil
-            }
-        }
-        return nil
-    }
-
     private func isGlassName(_ name: String) -> Bool {
         name.localizedCaseInsensitiveContains("glass")
             || name.localizedCaseInsensitiveContains("glazing")
             || name.localizedCaseInsensitiveContains("window")
     }
+}
 
-    private func hasArchitecturalTransparencyCue(_ material: [String: Any]) -> Bool {
-        if let alphaMode = material["alphaMode"] as? String,
-           alphaMode == "BLEND" || alphaMode == "MASK" {
-            return true
+private enum MTLMaterialReader {
+    static func readMaterials(in url: URL) -> [CADBIMImportedMaterial] {
+        var materials: [CADBIMImportedMaterial] = []
+        var current: MTLMaterialBuilder?
+
+        func finishCurrent() {
+            if let material = current?.material {
+                materials.append(material)
+            }
+            current = nil
         }
-        guard let extensions = material["extensions"] as? [String: Any] else {
-            return false
+
+        do {
+            try ArchitecturalImportFileIO.forEachTextLine(in: url, maxBytes: architecturalMaterialLibraryByteLimit) { rawLine in
+                let line = rawLine.trimmingCharacters(in: .whitespaces)
+                guard !line.isEmpty, !line.hasPrefix("#") else { return }
+                let parts = line.split(separator: " ", omittingEmptySubsequences: true)
+                guard let keyword = parts.first else { return }
+
+                switch keyword {
+                case "newmtl":
+                    finishCurrent()
+                    if parts.count > 1 {
+                        current = MTLMaterialBuilder(name: parts.dropFirst().joined(separator: " "))
+                    }
+                case "Kd":
+                    if let color = color(from: parts) {
+                        current?.baseColor = color
+                    }
+                case "d":
+                    if parts.count > 1, let opacity = Double(parts[1]) {
+                        current?.opacity = opacity
+                    }
+                case "Tr":
+                    if parts.count > 1, let transparency = Double(parts[1]) {
+                        current?.opacity = 1 - transparency
+                    }
+                case "Ns":
+                    if parts.count > 1, let shininess = Double(parts[1]) {
+                        current?.roughness = roughness(fromMTLShininess: shininess)
+                    }
+                case "Pm":
+                    if parts.count > 1, let metallic = Double(parts[1]) {
+                        current?.metallic = metallic
+                    }
+                case "Pr":
+                    if parts.count > 1, let roughness = Double(parts[1]) {
+                        current?.roughness = roughness
+                    }
+                case "map_Kd", "map_d", "map_Pr", "map_Pm", "map_Bump", "bump", "map_Ns":
+                    if parts.count > 1 {
+                        current?.textureReferences.append(parts.dropFirst().joined(separator: " "))
+                    }
+                default:
+                    break
+                }
+            }
+        } catch {
+            return []
         }
-        if let transmission = extensions["KHR_materials_transmission"] as? [String: Any],
-           (numericValue(transmission["transmissionFactor"]) ?? 0) > 0 {
-            return true
+        finishCurrent()
+        return materials
+    }
+
+    private static func color(from parts: [Substring]) -> CADBIMLinearColor? {
+        guard parts.count >= 4,
+              let red = Double(parts[1]),
+              let green = Double(parts[2]),
+              let blue = Double(parts[3]) else {
+            return nil
         }
-        return extensions["KHR_materials_volume"] != nil
+        return CADBIMLinearColor(red: red, green: green, blue: blue)
+    }
+
+    private static func roughness(fromMTLShininess shininess: Double) -> Double {
+        sqrt(2 / (max(0, shininess) + 2))
     }
 }
 
@@ -2541,7 +2592,7 @@ private struct GltfPreviewBufferResolver {
             }
             return String(payload).removingPercentEncoding?.data(using: .utf8)
         }
-        guard let url = resolvedImportResourceURL(path: uri, relativeTo: directory) else {
+        guard let url = ArchitecturalImportAssetResolver(relativeTo: directory).resolve(path: uri) else {
             return nil
         }
         return try? Data(contentsOf: url)

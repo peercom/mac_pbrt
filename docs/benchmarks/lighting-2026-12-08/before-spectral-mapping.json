@@ -1,0 +1,105 @@
+{
+  "timing": {
+    "bdpt": {
+      "measuredPairs": 18,
+      "pairedMedianPercent": {
+        "startup": 13.6820355550332,
+        "render": -21.95979717025565
+      },
+      "medianPairedStartupDeltaMs": 8.630458265542984
+    },
+    "bdpt-caustic": {
+      "measuredPairs": 6,
+      "pairedMedianPercent": {
+        "startup": -22.01080608605831,
+        "render": -27.544354505639355
+      },
+      "medianPairedStartupDeltaMs": -74.89135442301631
+    },
+    "geometry": {
+      "measuredPairs": 6,
+      "pairedMedianPercent": {
+        "startup": -19.369057303540835,
+        "render": -2.8842786210765583
+      },
+      "medianPairedStartupDeltaMs": -640.6349164899439
+    },
+    "gpubdpt": {
+      "measuredPairs": 6,
+      "pairedMedianPercent": {
+        "startup": 0.8060655437576281,
+        "render": -27.82499558411786
+      },
+      "medianPairedStartupDeltaMs": 0.9445836767554283
+    },
+    "gpubdpt-caustic": {
+      "measuredPairs": 18,
+      "pairedMedianPercent": {
+        "startup": 10.326857809710654,
+        "render": -4.806338720353354
+      },
+      "medianPairedStartupDeltaMs": 11.205020127817988
+    },
+    "gzip": {
+      "measuredPairs": 6,
+      "pairedMedianPercent": {
+        "startup": -5.239396265534957
+      },
+      "medianPairedStartupDeltaMs": -137.35329150222242
+    },
+    "instances": {
+      "measuredPairs": 6,
+      "pairedMedianPercent": {
+        "startup": -7.680399186333558
+      },
+      "medianPairedStartupDeltaMs": -16.597208799794316
+    },
+    "sppm": {
+      "measuredPairs": 18,
+      "pairedMedianPercent": {
+        "startup": 7.686952715456686,
+        "render": -15.15441995501876
+      },
+      "medianPairedStartupDeltaMs": 6.9090204779058695
+    },
+    "sppm-caustic": {
+      "measuredPairs": 6,
+      "pairedMedianPercent": {
+        "startup": 1.095405715423281,
+        "render": -4.923332139785209
+      },
+      "medianPairedStartupDeltaMs": 0.6063126493245363
+    },
+    "textures": {
+      "measuredPairs": 6,
+      "pairedMedianPercent": {
+        "startup": -15.736180528995819,
+        "render": -16.87471227219767
+      },
+      "medianPairedStartupDeltaMs": -282.1930209174752
+    },
+    "volume": {
+      "measuredPairs": 6,
+      "pairedMedianPercent": {
+        "startup": 0.04392207672008208,
+        "render": 1.369405778010313
+      },
+      "medianPairedStartupDeltaMs": 0.4095621407032013
+    },
+    "wavefront": {
+      "measuredPairs": 18,
+      "pairedMedianPercent": {
+        "startup": 20.845295739582358,
+        "render": -21.81804432841367
+      },
+      "medianPairedStartupDeltaMs": 25.318104308098555
+    }
+  },
+  "timingFailures": [
+    "bdpt startup (+13.68%)",
+    "gpubdpt-caustic startup (+10.33%)",
+    "sppm startup (+7.69%)",
+    "wavefront startup (+20.85%)"
+  ],
+  "imageFailures": []
+}

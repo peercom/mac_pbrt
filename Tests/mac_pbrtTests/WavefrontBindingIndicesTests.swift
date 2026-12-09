@@ -233,7 +233,7 @@ final class WavefrontBindingIndicesTests: XCTestCase {
                 ("nPixels", SPPMPhotonTraceBindings.pixelCount),
                 ("gridSize", SPPMPhotonTraceBindings.gridSize),
                 ("gridMin", SPPMPhotonTraceBindings.gridMin),
-                ("invCellSize", SPPMPhotonTraceBindings.inverseCellSize),
+                ("gridScaleAndVisibility", SPPMPhotonTraceBindings.gridScaleAndVisibility),
                 ("listNodes", SPPMPhotonTraceBindings.listNodePool),
                 ("maxNodes", SPPMPhotonTraceBindings.maxNodes),
                 ("materials", SPPMPhotonTraceBindings.materials),
@@ -361,7 +361,7 @@ final class WavefrontBindingIndicesTests: XCTestCase {
         XCTAssertEqual(SPPMPhotonTraceBindings.pixelCount, 2)
         XCTAssertEqual(SPPMPhotonTraceBindings.gridSize, 3)
         XCTAssertEqual(SPPMPhotonTraceBindings.gridMin, 4)
-        XCTAssertEqual(SPPMPhotonTraceBindings.inverseCellSize, 5)
+        XCTAssertEqual(SPPMPhotonTraceBindings.gridScaleAndVisibility, 5)
         XCTAssertEqual(SPPMPhotonTraceBindings.listNodePool, 6)
         XCTAssertEqual(SPPMPhotonTraceBindings.maxNodes, 7)
         XCTAssertEqual(SPPMPhotonTraceBindings.materials, 8)

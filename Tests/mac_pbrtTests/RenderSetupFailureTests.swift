@@ -1,7 +1,14 @@
 import XCTest
+import Metal
 @testable import mac_pbrt
 
 final class RenderSetupFailureTests: XCTestCase {
+    func testGPUExecutionFailureUsesCommandError() {
+        let fault = NSError(domain: "MetalTest", code: 1, userInfo: [NSLocalizedDescriptionKey: "GPU fault"])
+        XCTAssertNil(MetalContext.executionFailure(status: .completed, error: nil))
+        XCTAssertEqual(MetalContext.executionFailure(status: .error, error: fault), .gpuExecution("GPU fault"))
+    }
+
     func testRenderSetupFailureDescriptionsAreActionable() {
         let failures: [WavefrontIntegrator.RenderSetupFailure] = [
             .mediumResources,

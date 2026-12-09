@@ -1,0 +1,153 @@
+{
+  "matrix": {
+    "bdpt": {
+      "exact": true,
+      "maxAbs": 0.0,
+      "relativeRMSE": 0.0,
+      "meanRelativeDifference": 0.0,
+      "baselineRepeatRelativeRMSE": 0.0,
+      "comparedPairs": 6,
+      "relativeRMSELimit": 1e-06
+    },
+    "bdpt-caustic": {
+      "exact": true,
+      "maxAbs": 0.0,
+      "relativeRMSE": 0.0,
+      "meanRelativeDifference": 0.0,
+      "baselineRepeatRelativeRMSE": 0.0,
+      "comparedPairs": 6,
+      "relativeRMSELimit": 1e-06
+    },
+    "geometry": {
+      "exact": false,
+      "maxAbs": 0.0017548799514770508,
+      "relativeRMSE": 1.0265348453803709e-06,
+      "meanRelativeDifference": 8.565151604031544e-09,
+      "baselineRepeatRelativeRMSE": 1.0265348452877107e-06,
+      "comparedPairs": 6,
+      "relativeRMSELimit": 1.036800193740588e-06
+    },
+    "gpubdpt": {
+      "exact": true,
+      "maxAbs": 0.0,
+      "relativeRMSE": 0.0,
+      "meanRelativeDifference": 0.0,
+      "baselineRepeatRelativeRMSE": 0.0,
+      "comparedPairs": 6,
+      "relativeRMSELimit": 1e-06
+    },
+    "gpubdpt-caustic": {
+      "exact": false,
+      "maxAbs": 1.9073486328125e-05,
+      "relativeRMSE": 9.747536953736796e-08,
+      "meanRelativeDifference": 4.182361012510183e-10,
+      "baselineRepeatRelativeRMSE": 9.321870469699717e-08,
+      "comparedPairs": 6,
+      "relativeRMSELimit": 1e-06
+    },
+    "sppm": {
+      "exact": true,
+      "maxAbs": 0.0,
+      "relativeRMSE": 0.0,
+      "meanRelativeDifference": 0.0,
+      "baselineRepeatRelativeRMSE": 0.0,
+      "comparedPairs": 6,
+      "relativeRMSELimit": 1e-06
+    },
+    "sppm-caustic": {
+      "exact": false,
+      "maxAbs": 3.0517578125e-05,
+      "relativeRMSE": 3.002056188305745e-08,
+      "meanRelativeDifference": 3.8712028518199936e-10,
+      "baselineRepeatRelativeRMSE": 2.9388186706915005e-08,
+      "comparedPairs": 6,
+      "relativeRMSELimit": 1e-06
+    },
+    "textures": {
+      "exact": true,
+      "maxAbs": 0.0,
+      "relativeRMSE": 0.0,
+      "meanRelativeDifference": 0.0,
+      "baselineRepeatRelativeRMSE": 0.0,
+      "comparedPairs": 6,
+      "relativeRMSELimit": 1e-06
+    },
+    "volume": {
+      "exact": true,
+      "maxAbs": 0.0,
+      "relativeRMSE": 0.0,
+      "meanRelativeDifference": 0.0,
+      "baselineRepeatRelativeRMSE": 0.0,
+      "comparedPairs": 6,
+      "relativeRMSELimit": 1e-06
+    },
+    "wavefront": {
+      "exact": true,
+      "maxAbs": 0.0,
+      "relativeRMSE": 0.0,
+      "meanRelativeDifference": 0.0,
+      "baselineRepeatRelativeRMSE": 0.0,
+      "comparedPairs": 6,
+      "relativeRMSELimit": 1e-06
+    }
+  },
+  "glassAgainstPBRTv4": {
+    "samplesPerPixel": 256,
+    "referenceMean": 1.1648478964343667,
+    "measurements": {
+      "baseline": [
+        {
+          "relativeRMSE": 0.2401007476333025,
+          "mean": 1.3544830563040478
+        },
+        {
+          "relativeRMSE": 0.2401007476333025,
+          "mean": 1.3544830563040478
+        },
+        {
+          "relativeRMSE": 0.2401007476333025,
+          "mean": 1.3544830563040478
+        },
+        {
+          "relativeRMSE": 0.2401007476333025,
+          "mean": 1.3544830563040478
+        },
+        {
+          "relativeRMSE": 0.2401007476333025,
+          "mean": 1.3544830563040478
+        },
+        {
+          "relativeRMSE": 0.2401007476333025,
+          "mean": 1.3544830563040478
+        }
+      ],
+      "candidate": [
+        {
+          "relativeRMSE": 0.2401007476333025,
+          "mean": 1.3544830563040478
+        },
+        {
+          "relativeRMSE": 0.2401007476333025,
+          "mean": 1.3544830563040478
+        },
+        {
+          "relativeRMSE": 0.2401007476333025,
+          "mean": 1.3544830563040478
+        },
+        {
+          "relativeRMSE": 0.2401007476333025,
+          "mean": 1.3544830563040478
+        },
+        {
+          "relativeRMSE": 0.2401007476333025,
+          "mean": 1.3544830563040478
+        },
+        {
+          "relativeRMSE": 0.2401007476333025,
+          "mean": 1.3544830563040478
+        }
+      ]
+    }
+  },
+  "unexpectedImageDifferences": []
+}

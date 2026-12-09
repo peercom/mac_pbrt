@@ -1,0 +1,7226 @@
+[
+  {
+    "label": "baseline",
+    "case": "sppm-caustic",
+    "config": {
+      "name": "sppm-caustic",
+      "scene": "sppm-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 0,
+    "wallSeconds": 1.4318594159558415,
+    "cpuSeconds": 0.207677,
+    "phases": [
+      {
+        "peakFootprintBytes": 2507160,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0015868330374360085
+      },
+      {
+        "peakFootprintBytes": 72024712,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.0859185834415257
+      },
+      {
+        "peakFootprintBytes": 81855136,
+        "peakMetalBytes": 62717952,
+        "phase": "scene-build",
+        "seconds": 0.029142291750758886
+      },
+      {
+        "peakFootprintBytes": 115409616,
+        "peakMetalBytes": 62717952,
+        "phase": "render",
+        "seconds": 1.231983583420515
+      },
+      {
+        "peakFootprintBytes": 116802304,
+        "peakMetalBytes": 48152576,
+        "phase": "output",
+        "seconds": 0.03192245867103338
+      }
+    ],
+    "image": "results/baseline/sppm-caustic-0.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "sppm-caustic",
+    "config": {
+      "name": "sppm-caustic",
+      "scene": "sppm-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 0,
+    "wallSeconds": 1.1124849170446396,
+    "cpuSeconds": 0.151273,
+    "phases": [
+      {
+        "peakFootprintBytes": 2605464,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.005815291311591864
+      },
+      {
+        "peakFootprintBytes": 28820056,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03881795844063163
+      },
+      {
+        "peakFootprintBytes": 33243736,
+        "peakMetalBytes": 55263232,
+        "phase": "scene-build",
+        "seconds": 0.016807541716843843
+      },
+      {
+        "peakFootprintBytes": 66683504,
+        "peakMetalBytes": 55263232,
+        "phase": "render",
+        "seconds": 1.0133754997514188
+      },
+      {
+        "peakFootprintBytes": 68600456,
+        "peakMetalBytes": 40828928,
+        "phase": "output",
+        "seconds": 0.02604933362454176
+      }
+    ],
+    "image": "results/candidate/sppm-caustic-0.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "sppm-caustic",
+    "config": {
+      "name": "sppm-caustic",
+      "scene": "sppm-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 1,
+    "wallSeconds": 1.1089359996840358,
+    "cpuSeconds": 0.157123,
+    "phases": [
+      {
+        "peakFootprintBytes": 2589080,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.000962541438639164
+      },
+      {
+        "peakFootprintBytes": 28803672,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03305195877328515
+      },
+      {
+        "peakFootprintBytes": 33243736,
+        "peakMetalBytes": 55263232,
+        "phase": "scene-build",
+        "seconds": 0.01618958357721567
+      },
+      {
+        "peakFootprintBytes": 66683504,
+        "peakMetalBytes": 55263232,
+        "phase": "render",
+        "seconds": 1.0243595829233527
+      },
+      {
+        "peakFootprintBytes": 68584072,
+        "peakMetalBytes": 40828928,
+        "phase": "output",
+        "seconds": 0.025950999930500984
+      }
+    ],
+    "image": "results/candidate/sppm-caustic-1.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "sppm-caustic",
+    "config": {
+      "name": "sppm-caustic",
+      "scene": "sppm-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 1,
+    "wallSeconds": 1.321425958070904,
+    "cpuSeconds": 0.18384499999999995,
+    "phases": [
+      {
+        "peakFootprintBytes": 2490776,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0009759999811649323
+      },
+      {
+        "peakFootprintBytes": 71959152,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.041659708600491285
+      },
+      {
+        "peakFootprintBytes": 81773216,
+        "peakMetalBytes": 62717952,
+        "phase": "scene-build",
+        "seconds": 0.024269833229482174
+      },
+      {
+        "peakFootprintBytes": 115327696,
+        "peakMetalBytes": 62717952,
+        "phase": "render",
+        "seconds": 1.2153472085483372
+      },
+      {
+        "peakFootprintBytes": 115327696,
+        "peakMetalBytes": 48152576,
+        "phase": "output",
+        "seconds": 0.030512874945998192
+      }
+    ],
+    "image": "results/baseline/sppm-caustic-1.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "sppm-caustic",
+    "config": {
+      "name": "sppm-caustic",
+      "scene": "sppm-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 2,
+    "wallSeconds": 1.3574023749679327,
+    "cpuSeconds": 0.1929780000000001,
+    "phases": [
+      {
+        "peakFootprintBytes": 2556336,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0009504584595561028
+      },
+      {
+        "peakFootprintBytes": 72008328,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03847091645002365
+      },
+      {
+        "peakFootprintBytes": 81822368,
+        "peakMetalBytes": 62717952,
+        "phase": "scene-build",
+        "seconds": 0.023013249970972538
+      },
+      {
+        "peakFootprintBytes": 115376848,
+        "peakMetalBytes": 62717952,
+        "phase": "render",
+        "seconds": 1.255595958326012
+      },
+      {
+        "peakFootprintBytes": 116998888,
+        "peakMetalBytes": 48152576,
+        "phase": "output",
+        "seconds": 0.030067541636526585
+      }
+    ],
+    "image": "results/baseline/sppm-caustic-2.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "sppm-caustic",
+    "config": {
+      "name": "sppm-caustic",
+      "scene": "sppm-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 2,
+    "wallSeconds": 1.094386958051473,
+    "cpuSeconds": 0.15207300000000004,
+    "phases": [
+      {
+        "peakFootprintBytes": 2572696,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0009598750621080399
+      },
+      {
+        "peakFootprintBytes": 28754520,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.035725874826312065
+      },
+      {
+        "peakFootprintBytes": 33243760,
+        "peakMetalBytes": 55263232,
+        "phase": "scene-build",
+        "seconds": 0.016050541773438454
+      },
+      {
+        "peakFootprintBytes": 66667144,
+        "peakMetalBytes": 55263232,
+        "phase": "render",
+        "seconds": 1.006820000242442
+      },
+      {
+        "peakFootprintBytes": 68567712,
+        "peakMetalBytes": 40828928,
+        "phase": "output",
+        "seconds": 0.026009333319962025
+      }
+    ],
+    "image": "results/candidate/sppm-caustic-2.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "sppm-caustic",
+    "config": {
+      "name": "sppm-caustic",
+      "scene": "sppm-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 3,
+    "wallSeconds": 1.138855959288776,
+    "cpuSeconds": 0.14656499999999995,
+    "phases": [
+      {
+        "peakFootprintBytes": 2589080,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0009724167175590992
+      },
+      {
+        "peakFootprintBytes": 28770904,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03322254167869687
+      },
+      {
+        "peakFootprintBytes": 33260120,
+        "peakMetalBytes": 55263232,
+        "phase": "scene-build",
+        "seconds": 0.016152916941791773
+      },
+      {
+        "peakFootprintBytes": 66683504,
+        "peakMetalBytes": 55263232,
+        "phase": "render",
+        "seconds": 1.0546185835264623
+      },
+      {
+        "peakFootprintBytes": 68534920,
+        "peakMetalBytes": 40828928,
+        "phase": "output",
+        "seconds": 0.025634999852627516
+      }
+    ],
+    "image": "results/candidate/sppm-caustic-3.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "sppm-caustic",
+    "config": {
+      "name": "sppm-caustic",
+      "scene": "sppm-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 3,
+    "wallSeconds": 1.3165554157458246,
+    "cpuSeconds": 0.17777099999999985,
+    "phases": [
+      {
+        "peakFootprintBytes": 2572720,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0009416248649358749
+      },
+      {
+        "peakFootprintBytes": 72041096,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03924595844000578
+      },
+      {
+        "peakFootprintBytes": 81805984,
+        "peakMetalBytes": 62717952,
+        "phase": "scene-build",
+        "seconds": 0.023537749890238047
+      },
+      {
+        "peakFootprintBytes": 115360464,
+        "peakMetalBytes": 62717952,
+        "phase": "render",
+        "seconds": 1.2128152502700686
+      },
+      {
+        "peakFootprintBytes": 116998888,
+        "peakMetalBytes": 48152576,
+        "phase": "output",
+        "seconds": 0.03010845836251974
+      }
+    ],
+    "image": "results/baseline/sppm-caustic-3.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "sppm-caustic",
+    "config": {
+      "name": "sppm-caustic",
+      "scene": "sppm-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 4,
+    "wallSeconds": 1.3563373750075698,
+    "cpuSeconds": 0.19909100000000024,
+    "phases": [
+      {
+        "peakFootprintBytes": 2490800,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0009398749098181725
+      },
+      {
+        "peakFootprintBytes": 71975560,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.041303083300590515
+      },
+      {
+        "peakFootprintBytes": 81805984,
+        "peakMetalBytes": 62717952,
+        "phase": "scene-build",
+        "seconds": 0.024829541333019733
+      },
+      {
+        "peakFootprintBytes": 115376872,
+        "peakMetalBytes": 62717952,
+        "phase": "render",
+        "seconds": 1.2498014164157212
+      },
+      {
+        "peakFootprintBytes": 115720936,
+        "peakMetalBytes": 48152576,
+        "phase": "output",
+        "seconds": 0.030473291408270597
+      }
+    ],
+    "image": "results/baseline/sppm-caustic-4.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "sppm-caustic",
+    "config": {
+      "name": "sppm-caustic",
+      "scene": "sppm-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 4,
+    "wallSeconds": 1.1029127920046449,
+    "cpuSeconds": 0.14620400000000006,
+    "phases": [
+      {
+        "peakFootprintBytes": 2589080,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0009663752280175686
+      },
+      {
+        "peakFootprintBytes": 28787288,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03346120845526457
+      },
+      {
+        "peakFootprintBytes": 33194584,
+        "peakMetalBytes": 55263232,
+        "phase": "scene-build",
+        "seconds": 0.01625920832157135
+      },
+      {
+        "peakFootprintBytes": 66634376,
+        "peakMetalBytes": 55263232,
+        "phase": "render",
+        "seconds": 1.0181357082910836
+      },
+      {
+        "peakFootprintBytes": 68518560,
+        "peakMetalBytes": 40828928,
+        "phase": "output",
+        "seconds": 0.025519208051264286
+      }
+    ],
+    "image": "results/candidate/sppm-caustic-4.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "sppm-caustic",
+    "config": {
+      "name": "sppm-caustic",
+      "scene": "sppm-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 5,
+    "wallSeconds": 1.1007067081518471,
+    "cpuSeconds": 0.14710899999999977,
+    "phases": [
+      {
+        "peakFootprintBytes": 2589080,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0009507080540060997
+      },
+      {
+        "peakFootprintBytes": 28820056,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03515483299270272
+      },
+      {
+        "peakFootprintBytes": 33243736,
+        "peakMetalBytes": 55263232,
+        "phase": "scene-build",
+        "seconds": 0.01582183362916112
+      },
+      {
+        "peakFootprintBytes": 66667120,
+        "peakMetalBytes": 55263232,
+        "phase": "render",
+        "seconds": 1.0146362916566432
+      },
+      {
+        "peakFootprintBytes": 68551304,
+        "peakMetalBytes": 40828928,
+        "phase": "output",
+        "seconds": 0.025818333495408297
+      }
+    ],
+    "image": "results/candidate/sppm-caustic-5.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "sppm-caustic",
+    "config": {
+      "name": "sppm-caustic",
+      "scene": "sppm-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 5,
+    "wallSeconds": 1.316471666097641,
+    "cpuSeconds": 0.18574299999999994,
+    "phases": [
+      {
+        "peakFootprintBytes": 2507160,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0009573749266564846
+      },
+      {
+        "peakFootprintBytes": 71959152,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.04156316630542278
+      },
+      {
+        "peakFootprintBytes": 81773216,
+        "peakMetalBytes": 62717952,
+        "phase": "scene-build",
+        "seconds": 0.023444749880582094
+      },
+      {
+        "peakFootprintBytes": 115327696,
+        "peakMetalBytes": 62717952,
+        "phase": "render",
+        "seconds": 1.211149042006582
+      },
+      {
+        "peakFootprintBytes": 115720912,
+        "peakMetalBytes": 48152576,
+        "phase": "output",
+        "seconds": 0.030113291461020708
+      }
+    ],
+    "image": "results/baseline/sppm-caustic-5.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "sppm-caustic",
+    "config": {
+      "name": "sppm-caustic",
+      "scene": "sppm-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 6,
+    "wallSeconds": 1.320605999790132,
+    "cpuSeconds": 0.1856899999999999,
+    "phases": [
+      {
+        "peakFootprintBytes": 2539952,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0009465832263231277
+      },
+      {
+        "peakFootprintBytes": 71991944,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.039690958335995674
+      },
+      {
+        "peakFootprintBytes": 81740448,
+        "peakMetalBytes": 62717952,
+        "phase": "scene-build",
+        "seconds": 0.024573666509240866
+      },
+      {
+        "peakFootprintBytes": 115311312,
+        "peakMetalBytes": 62717952,
+        "phase": "render",
+        "seconds": 1.2160929581150413
+      },
+      {
+        "peakFootprintBytes": 116982504,
+        "peakMetalBytes": 48152576,
+        "phase": "output",
+        "seconds": 0.03075379179790616
+      }
+    ],
+    "image": "results/baseline/sppm-caustic-6.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "sppm-caustic",
+    "config": {
+      "name": "sppm-caustic",
+      "scene": "sppm-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 6,
+    "wallSeconds": 1.1233182502910495,
+    "cpuSeconds": 0.1597059999999998,
+    "phases": [
+      {
+        "peakFootprintBytes": 2572696,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0009387503378093243
+      },
+      {
+        "peakFootprintBytes": 28754496,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03532033320516348
+      },
+      {
+        "peakFootprintBytes": 33178176,
+        "peakMetalBytes": 55263232,
+        "phase": "scene-build",
+        "seconds": 0.016770666930824518
+      },
+      {
+        "peakFootprintBytes": 66601560,
+        "peakMetalBytes": 55263232,
+        "phase": "render",
+        "seconds": 1.0267434581182897
+      },
+      {
+        "peakFootprintBytes": 68534896,
+        "peakMetalBytes": 40828928,
+        "phase": "output",
+        "seconds": 0.03503945795819163
+      }
+    ],
+    "image": "results/candidate/sppm-caustic-6.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "gpubdpt-caustic",
+    "config": {
+      "name": "gpubdpt-caustic",
+      "scene": "gpubdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 0,
+    "wallSeconds": 4.277514167129993,
+    "cpuSeconds": 0.23726900000000029,
+    "phases": [
+      {
+        "peakFootprintBytes": 2507160,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.000995416659861803
+      },
+      {
+        "peakFootprintBytes": 71959152,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.04113512486219406
+      },
+      {
+        "peakFootprintBytes": 81724064,
+        "peakMetalBytes": 132169728,
+        "phase": "scene-build",
+        "seconds": 0.023441124707460403
+      },
+      {
+        "peakFootprintBytes": 184746680,
+        "peakMetalBytes": 132169728,
+        "phase": "render",
+        "seconds": 4.171008249744773
+      },
+      {
+        "peakFootprintBytes": 186401488,
+        "peakMetalBytes": 31375360,
+        "phase": "output",
+        "seconds": 0.031078250147402287
+      }
+    ],
+    "image": "results/baseline/gpubdpt-caustic-0.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "gpubdpt-caustic",
+    "config": {
+      "name": "gpubdpt-caustic",
+      "scene": "gpubdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 0,
+    "wallSeconds": 3.4442958338186145,
+    "cpuSeconds": 0.18447100000000005,
+    "phases": [
+      {
+        "peakFootprintBytes": 2605488,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0009644166566431522
+      },
+      {
+        "peakFootprintBytes": 29295240,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03777737496420741
+      },
+      {
+        "peakFootprintBytes": 33751688,
+        "peakMetalBytes": 125288448,
+        "phase": "scene-build",
+        "seconds": 0.017058124765753746
+      },
+      {
+        "peakFootprintBytes": 136626848,
+        "peakMetalBytes": 125288448,
+        "phase": "render",
+        "seconds": 3.353315833490342
+      },
+      {
+        "peakFootprintBytes": 138461880,
+        "peakMetalBytes": 24625152,
+        "phase": "output",
+        "seconds": 0.026446333155035973
+      }
+    ],
+    "image": "results/candidate/gpubdpt-caustic-0.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "gpubdpt-caustic",
+    "config": {
+      "name": "gpubdpt-caustic",
+      "scene": "gpubdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 1,
+    "wallSeconds": 3.4651224170811474,
+    "cpuSeconds": 0.1854330000000003,
+    "phases": [
+      {
+        "peakFootprintBytes": 2589104,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0009664581157267094
+      },
+      {
+        "peakFootprintBytes": 29262448,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.0349110416136682
+      },
+      {
+        "peakFootprintBytes": 33751664,
+        "peakMetalBytes": 125288448,
+        "phase": "scene-build",
+        "seconds": 0.01629537483677268
+      },
+      {
+        "peakFootprintBytes": 136626824,
+        "peakMetalBytes": 125288448,
+        "phase": "render",
+        "seconds": 3.3779089585877955
+      },
+      {
+        "peakFootprintBytes": 138445472,
+        "peakMetalBytes": 24625152,
+        "phase": "output",
+        "seconds": 0.02630320843309164
+      }
+    ],
+    "image": "results/candidate/gpubdpt-caustic-1.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "gpubdpt-caustic",
+    "config": {
+      "name": "gpubdpt-caustic",
+      "scene": "gpubdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 1,
+    "wallSeconds": 4.081024374812841,
+    "cpuSeconds": 0.23944799999999966,
+    "phases": [
+      {
+        "peakFootprintBytes": 2507184,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0009712083265185356
+      },
+      {
+        "peakFootprintBytes": 71959176,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.04009620798751712
+      },
+      {
+        "peakFootprintBytes": 81805984,
+        "peakMetalBytes": 132169728,
+        "phase": "scene-build",
+        "seconds": 0.024550083559006453
+      },
+      {
+        "peakFootprintBytes": 184828624,
+        "peakMetalBytes": 132169728,
+        "phase": "render",
+        "seconds": 3.9747913335449994
+      },
+      {
+        "peakFootprintBytes": 186499816,
+        "peakMetalBytes": 31375360,
+        "phase": "output",
+        "seconds": 0.03109204163774848
+      }
+    ],
+    "image": "results/baseline/gpubdpt-caustic-1.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "gpubdpt-caustic",
+    "config": {
+      "name": "gpubdpt-caustic",
+      "scene": "gpubdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 2,
+    "wallSeconds": 4.117465916089714,
+    "cpuSeconds": 0.2499220000000001,
+    "phases": [
+      {
+        "peakFootprintBytes": 2523568,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0009674583561718464
+      },
+      {
+        "peakFootprintBytes": 71959176,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.04122279165312648
+      },
+      {
+        "peakFootprintBytes": 81756832,
+        "peakMetalBytes": 132169728,
+        "phase": "scene-build",
+        "seconds": 0.025112916249781847
+      },
+      {
+        "peakFootprintBytes": 184763064,
+        "peakMetalBytes": 132169728,
+        "phase": "render",
+        "seconds": 4.000796374864876
+      },
+      {
+        "peakFootprintBytes": 186483432,
+        "peakMetalBytes": 31375360,
+        "phase": "output",
+        "seconds": 0.03940499993041158
+      }
+    ],
+    "image": "results/baseline/gpubdpt-caustic-2.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "gpubdpt-caustic",
+    "config": {
+      "name": "gpubdpt-caustic",
+      "scene": "gpubdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 2,
+    "wallSeconds": 3.3002847912721336,
+    "cpuSeconds": 0.19817600000000002,
+    "phases": [
+      {
+        "peakFootprintBytes": 2605464,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0010819584131240845
+      },
+      {
+        "peakFootprintBytes": 29344344,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.038273416459560394
+      },
+      {
+        "peakFootprintBytes": 33817176,
+        "peakMetalBytes": 125288448,
+        "phase": "scene-build",
+        "seconds": 0.01832712534815073
+      },
+      {
+        "peakFootprintBytes": 136692336,
+        "peakMetalBytes": 125288448,
+        "phase": "render",
+        "seconds": 3.2039788332767785
+      },
+      {
+        "peakFootprintBytes": 136987248,
+        "peakMetalBytes": 24625152,
+        "phase": "output",
+        "seconds": 0.029667833354324102
+      }
+    ],
+    "image": "results/candidate/gpubdpt-caustic-2.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "gpubdpt-caustic",
+    "config": {
+      "name": "gpubdpt-caustic",
+      "scene": "gpubdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 3,
+    "wallSeconds": 3.358943125233054,
+    "cpuSeconds": 0.20322099999999998,
+    "phases": [
+      {
+        "peakFootprintBytes": 2572696,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0010397504083812237
+      },
+      {
+        "peakFootprintBytes": 29278784,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.0358923333697021
+      },
+      {
+        "peakFootprintBytes": 33702464,
+        "peakMetalBytes": 125288448,
+        "phase": "scene-build",
+        "seconds": 0.0173590830527246
+      },
+      {
+        "peakFootprintBytes": 136577624,
+        "peakMetalBytes": 125288448,
+        "phase": "render",
+        "seconds": 3.2648265417665243
+      },
+      {
+        "peakFootprintBytes": 138461808,
+        "peakMetalBytes": 24625152,
+        "phase": "output",
+        "seconds": 0.027307250071316957
+      }
+    ],
+    "image": "results/candidate/gpubdpt-caustic-3.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "gpubdpt-caustic",
+    "config": {
+      "name": "gpubdpt-caustic",
+      "scene": "gpubdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 3,
+    "wallSeconds": 3.7914862083271146,
+    "cpuSeconds": 0.2569589999999998,
+    "phases": [
+      {
+        "peakFootprintBytes": 2523544,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0010007498785853386
+      },
+      {
+        "peakFootprintBytes": 71991920,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.04277199972420931
+      },
+      {
+        "peakFootprintBytes": 81822368,
+        "peakMetalBytes": 132169728,
+        "phase": "scene-build",
+        "seconds": 0.026769624557346106
+      },
+      {
+        "peakFootprintBytes": 184812216,
+        "peakMetalBytes": 132169728,
+        "phase": "render",
+        "seconds": 3.6782527496106923
+      },
+      {
+        "peakFootprintBytes": 186483408,
+        "peakMetalBytes": 31375360,
+        "phase": "output",
+        "seconds": 0.03218591678887606
+      }
+    ],
+    "image": "results/baseline/gpubdpt-caustic-3.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "gpubdpt-caustic",
+    "config": {
+      "name": "gpubdpt-caustic",
+      "scene": "gpubdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 4,
+    "wallSeconds": 4.102419917006046,
+    "cpuSeconds": 0.23725900000000066,
+    "phases": [
+      {
+        "peakFootprintBytes": 2490776,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0011125416494905949
+      },
+      {
+        "peakFootprintBytes": 72008304,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.04059450002387166
+      },
+      {
+        "peakFootprintBytes": 81822368,
+        "peakMetalBytes": 132169728,
+        "phase": "scene-build",
+        "seconds": 0.02514975005760789
+      },
+      {
+        "peakFootprintBytes": 184828600,
+        "peakMetalBytes": 132169728,
+        "phase": "render",
+        "seconds": 3.993187750224024
+      },
+      {
+        "peakFootprintBytes": 186450640,
+        "peakMetalBytes": 31375360,
+        "phase": "output",
+        "seconds": 0.031037666369229555
+      }
+    ],
+    "image": "results/baseline/gpubdpt-caustic-4.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "gpubdpt-caustic",
+    "config": {
+      "name": "gpubdpt-caustic",
+      "scene": "gpubdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 4,
+    "wallSeconds": 3.468416291754693,
+    "cpuSeconds": 0.1910029999999998,
+    "phases": [
+      {
+        "peakFootprintBytes": 2589080,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0011275834403932095
+      },
+      {
+        "peakFootprintBytes": 29278808,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.035856999922543764
+      },
+      {
+        "peakFootprintBytes": 33768024,
+        "peakMetalBytes": 125288448,
+        "phase": "scene-build",
+        "seconds": 0.016927916556596756
+      },
+      {
+        "peakFootprintBytes": 136659568,
+        "peakMetalBytes": 125288448,
+        "phase": "render",
+        "seconds": 3.3788596666418016
+      },
+      {
+        "peakFootprintBytes": 138527368,
+        "peakMetalBytes": 24625152,
+        "phase": "output",
+        "seconds": 0.026701374910771847
+      }
+    ],
+    "image": "results/candidate/gpubdpt-caustic-4.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "gpubdpt-caustic",
+    "config": {
+      "name": "gpubdpt-caustic",
+      "scene": "gpubdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 5,
+    "wallSeconds": 3.5048576248809695,
+    "cpuSeconds": 0.18227200000000043,
+    "phases": [
+      {
+        "peakFootprintBytes": 2605464,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0009537083096802235
+      },
+      {
+        "peakFootprintBytes": 29262424,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.033581958152353764
+      },
+      {
+        "peakFootprintBytes": 33751640,
+        "peakMetalBytes": 125288448,
+        "phase": "scene-build",
+        "seconds": 0.015903041698038578
+      },
+      {
+        "peakFootprintBytes": 136626800,
+        "peakMetalBytes": 125288448,
+        "phase": "render",
+        "seconds": 3.4198810420930386
+      },
+      {
+        "peakFootprintBytes": 138461832,
+        "peakMetalBytes": 24625152,
+        "phase": "output",
+        "seconds": 0.026168374810367823
+      }
+    ],
+    "image": "results/candidate/gpubdpt-caustic-5.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "gpubdpt-caustic",
+    "config": {
+      "name": "gpubdpt-caustic",
+      "scene": "gpubdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 5,
+    "wallSeconds": 4.007836208213121,
+    "cpuSeconds": 0.24363900000000016,
+    "phases": [
+      {
+        "peakFootprintBytes": 2507160,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0009619584307074547
+      },
+      {
+        "peakFootprintBytes": 71975536,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.0396939585916698
+      },
+      {
+        "peakFootprintBytes": 81789600,
+        "peakMetalBytes": 132169728,
+        "phase": "scene-build",
+        "seconds": 0.024814041797071695
+      },
+      {
+        "peakFootprintBytes": 184812216,
+        "peakMetalBytes": 132169728,
+        "phase": "render",
+        "seconds": 3.9006200414150953
+      },
+      {
+        "peakFootprintBytes": 186450640,
+        "peakMetalBytes": 31375360,
+        "phase": "output",
+        "seconds": 0.03286024974659085
+      }
+    ],
+    "image": "results/baseline/gpubdpt-caustic-5.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "gpubdpt-caustic",
+    "config": {
+      "name": "gpubdpt-caustic",
+      "scene": "gpubdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 6,
+    "wallSeconds": 4.047022916376591,
+    "cpuSeconds": 0.23423600000000033,
+    "phases": [
+      {
+        "peakFootprintBytes": 2507160,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0009577497839927673
+      },
+      {
+        "peakFootprintBytes": 71975536,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.039256750140339136
+      },
+      {
+        "peakFootprintBytes": 81756832,
+        "peakMetalBytes": 132169728,
+        "phase": "scene-build",
+        "seconds": 0.02503816643729806
+      },
+      {
+        "peakFootprintBytes": 184779448,
+        "peakMetalBytes": 132169728,
+        "phase": "render",
+        "seconds": 3.9419960835948586
+      },
+      {
+        "peakFootprintBytes": 186434256,
+        "peakMetalBytes": 31375360,
+        "phase": "output",
+        "seconds": 0.03099483298137784
+      }
+    ],
+    "image": "results/baseline/gpubdpt-caustic-6.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "gpubdpt-caustic",
+    "config": {
+      "name": "gpubdpt-caustic",
+      "scene": "gpubdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 6,
+    "wallSeconds": 3.4399190419353545,
+    "cpuSeconds": 0.18848999999999871,
+    "phases": [
+      {
+        "peakFootprintBytes": 2621872,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0009852503426373005
+      },
+      {
+        "peakFootprintBytes": 29262448,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.036607000045478344
+      },
+      {
+        "peakFootprintBytes": 33735280,
+        "peakMetalBytes": 125288448,
+        "phase": "scene-build",
+        "seconds": 0.015886375214904547
+      },
+      {
+        "peakFootprintBytes": 136610440,
+        "peakMetalBytes": 125288448,
+        "phase": "render",
+        "seconds": 3.35089399991557
+      },
+      {
+        "peakFootprintBytes": 138511008,
+        "peakMetalBytes": 24625152,
+        "phase": "output",
+        "seconds": 0.026632875204086304
+      }
+    ],
+    "image": "results/candidate/gpubdpt-caustic-6.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "wavefront",
+    "config": {
+      "name": "wavefront",
+      "scene": "wavefront.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 0,
+    "wallSeconds": 12.009766499977559,
+    "cpuSeconds": 1.085836,
+    "phases": [
+      {
+        "peakFootprintBytes": 2359704,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0008844584226608276
+      },
+      {
+        "peakFootprintBytes": 94225032,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.046336916740983725
+      },
+      {
+        "peakFootprintBytes": 131859128,
+        "peakMetalBytes": 642203648,
+        "phase": "scene-build",
+        "seconds": 0.012761416845023632
+      },
+      {
+        "peakFootprintBytes": 720192232,
+        "peakMetalBytes": 642203648,
+        "phase": "render",
+        "seconds": 11.453782208263874
+      },
+      {
+        "peakFootprintBytes": 734593816,
+        "peakMetalBytes": 642203648,
+        "phase": "output",
+        "seconds": 0.4866355415433645
+      }
+    ],
+    "image": "results/baseline/wavefront-0.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "wavefront",
+    "config": {
+      "name": "wavefront",
+      "scene": "wavefront.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 0,
+    "wallSeconds": 11.487904457841069,
+    "cpuSeconds": 0.9132520000000001,
+    "phases": [
+      {
+        "peakFootprintBytes": 2490800,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0006741667166352272
+      },
+      {
+        "peakFootprintBytes": 46416544,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03578949999064207
+      },
+      {
+        "peakFootprintBytes": 84574904,
+        "peakMetalBytes": 641368064,
+        "phase": "scene-build",
+        "seconds": 0.013165458105504513
+      },
+      {
+        "peakFootprintBytes": 672531176,
+        "peakMetalBytes": 641368064,
+        "phase": "render",
+        "seconds": 11.004526208620518
+      },
+      {
+        "peakFootprintBytes": 686850792,
+        "peakMetalBytes": 20611072,
+        "phase": "output",
+        "seconds": 0.42481462517753243
+      }
+    ],
+    "image": "results/candidate/wavefront-0.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "wavefront",
+    "config": {
+      "name": "wavefront",
+      "scene": "wavefront.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 1,
+    "wallSeconds": 11.791837082710117,
+    "cpuSeconds": 0.9122980000000004,
+    "phases": [
+      {
+        "peakFootprintBytes": 2523568,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.000708041712641716
+      },
+      {
+        "peakFootprintBytes": 46432928,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.035056333523243666
+      },
+      {
+        "peakFootprintBytes": 84591288,
+        "peakMetalBytes": 641368064,
+        "phase": "scene-build",
+        "seconds": 0.01339995814487338
+      },
+      {
+        "peakFootprintBytes": 672563944,
+        "peakMetalBytes": 641368064,
+        "phase": "render",
+        "seconds": 11.306134916376323
+      },
+      {
+        "peakFootprintBytes": 690324224,
+        "peakMetalBytes": 20611072,
+        "phase": "output",
+        "seconds": 0.4272002913057804
+      }
+    ],
+    "image": "results/candidate/wavefront-1.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "wavefront",
+    "config": {
+      "name": "wavefront",
+      "scene": "wavefront.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 1,
+    "wallSeconds": 12.090016833972186,
+    "cpuSeconds": 1.075095,
+    "phases": [
+      {
+        "peakFootprintBytes": 2376112,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0008448748849332333
+      },
+      {
+        "peakFootprintBytes": 94225056,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.04663129150867462
+      },
+      {
+        "peakFootprintBytes": 131810000,
+        "peakMetalBytes": 642203648,
+        "phase": "scene-build",
+        "seconds": 0.01295337500050664
+      },
+      {
+        "peakFootprintBytes": 720208616,
+        "peakMetalBytes": 642203648,
+        "phase": "render",
+        "seconds": 11.521053375210613
+      },
+      {
+        "peakFootprintBytes": 734511920,
+        "peakMetalBytes": 642203648,
+        "phase": "output",
+        "seconds": 0.49450241681188345
+      }
+    ],
+    "image": "results/baseline/wavefront-1.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "wavefront",
+    "config": {
+      "name": "wavefront",
+      "scene": "wavefront.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 2,
+    "wallSeconds": 12.036922709085047,
+    "cpuSeconds": 1.0540500000000006,
+    "phases": [
+      {
+        "peakFootprintBytes": 2343344,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0006785830482840538
+      },
+      {
+        "peakFootprintBytes": 94241440,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.047748041804879904
+      },
+      {
+        "peakFootprintBytes": 131875536,
+        "peakMetalBytes": 642203648,
+        "phase": "scene-build",
+        "seconds": 0.01312054181471467
+      },
+      {
+        "peakFootprintBytes": 720208640,
+        "peakMetalBytes": 642203648,
+        "phase": "render",
+        "seconds": 11.469817125238478
+      },
+      {
+        "peakFootprintBytes": 734561072,
+        "peakMetalBytes": 642203648,
+        "phase": "output",
+        "seconds": 0.4958823751658201
+      }
+    ],
+    "image": "results/baseline/wavefront-2.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "wavefront",
+    "config": {
+      "name": "wavefront",
+      "scene": "wavefront.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 2,
+    "wallSeconds": 12.032080583274364,
+    "cpuSeconds": 1.0067629999999996,
+    "phases": [
+      {
+        "peakFootprintBytes": 2490800,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.000886041671037674
+      },
+      {
+        "peakFootprintBytes": 46432928,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03761508362367749
+      },
+      {
+        "peakFootprintBytes": 84640440,
+        "peakMetalBytes": 641368064,
+        "phase": "scene-build",
+        "seconds": 0.013027708046138287
+      },
+      {
+        "peakFootprintBytes": 672613096,
+        "peakMetalBytes": 641368064,
+        "phase": "render",
+        "seconds": 11.267049958463758
+      },
+      {
+        "peakFootprintBytes": 693814016,
+        "peakMetalBytes": 20611072,
+        "phase": "output",
+        "seconds": 0.7013626666739583
+      }
+    ],
+    "image": "results/candidate/wavefront-2.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "wavefront",
+    "config": {
+      "name": "wavefront",
+      "scene": "wavefront.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 3,
+    "wallSeconds": 13.027674375101924,
+    "cpuSeconds": 1.1137020000000002,
+    "phases": [
+      {
+        "peakFootprintBytes": 2523568,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.003384749870747328
+      },
+      {
+        "peakFootprintBytes": 46531208,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.21316683338955045
+      },
+      {
+        "peakFootprintBytes": 84771488,
+        "peakMetalBytes": 641368064,
+        "phase": "scene-build",
+        "seconds": 0.08710262505337596
+      },
+      {
+        "peakFootprintBytes": 672826088,
+        "peakMetalBytes": 641368064,
+        "phase": "render",
+        "seconds": 12.132369208615273
+      },
+      {
+        "peakFootprintBytes": 686113512,
+        "peakMetalBytes": 20611072,
+        "phase": "output",
+        "seconds": 0.5376745834946632
+      }
+    ],
+    "image": "results/candidate/wavefront-3.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "wavefront",
+    "config": {
+      "name": "wavefront",
+      "scene": "wavefront.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 3,
+    "wallSeconds": 12.71556679205969,
+    "cpuSeconds": 1.21352,
+    "phases": [
+      {
+        "peakFootprintBytes": 2408880,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.015733458567410707
+      },
+      {
+        "peakFootprintBytes": 94356128,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.21321775019168854
+      },
+      {
+        "peakFootprintBytes": 131924688,
+        "peakMetalBytes": 642203648,
+        "phase": "scene-build",
+        "seconds": 0.0642747082747519
+      },
+      {
+        "peakFootprintBytes": 720257768,
+        "peakMetalBytes": 642203648,
+        "phase": "render",
+        "seconds": 11.712048875167966
+      },
+      {
+        "peakFootprintBytes": 734577432,
+        "peakMetalBytes": 642203648,
+        "phase": "output",
+        "seconds": 0.49622124992311
+      }
+    ],
+    "image": "results/baseline/wavefront-3.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "wavefront",
+    "config": {
+      "name": "wavefront",
+      "scene": "wavefront.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 4,
+    "wallSeconds": 12.104730041697621,
+    "cpuSeconds": 1.08224,
+    "phases": [
+      {
+        "peakFootprintBytes": 2376112,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0009537502191960812
+      },
+      {
+        "peakFootprintBytes": 94241440,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.05872633308172226
+      },
+      {
+        "peakFootprintBytes": 131924688,
+        "peakMetalBytes": 642203648,
+        "phase": "scene-build",
+        "seconds": 0.013989000115543604
+      },
+      {
+        "peakFootprintBytes": 720274176,
+        "peakMetalBytes": 642203648,
+        "phase": "render",
+        "seconds": 11.52890433324501
+      },
+      {
+        "peakFootprintBytes": 734577456,
+        "peakMetalBytes": 642203648,
+        "phase": "output",
+        "seconds": 0.4866551668383181
+      }
+    ],
+    "image": "results/baseline/wavefront-4.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "wavefront",
+    "config": {
+      "name": "wavefront",
+      "scene": "wavefront.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 4,
+    "wallSeconds": 11.647212625015527,
+    "cpuSeconds": 0.9476030000000011,
+    "phases": [
+      {
+        "peakFootprintBytes": 2523568,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.005843666847795248
+      },
+      {
+        "peakFootprintBytes": 46383752,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.07532108342275023
+      },
+      {
+        "peakFootprintBytes": 84640464,
+        "peakMetalBytes": 641368064,
+        "phase": "scene-build",
+        "seconds": 0.01624750019982457
+      },
+      {
+        "peakFootprintBytes": 672613120,
+        "peakMetalBytes": 641368064,
+        "phase": "render",
+        "seconds": 11.11035666661337
+      },
+      {
+        "peakFootprintBytes": 692814616,
+        "peakMetalBytes": 20611072,
+        "phase": "output",
+        "seconds": 0.42411387525498867
+      }
+    ],
+    "image": "results/candidate/wavefront-4.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "wavefront",
+    "config": {
+      "name": "wavefront",
+      "scene": "wavefront.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 5,
+    "wallSeconds": 11.823121167253703,
+    "cpuSeconds": 0.928491,
+    "phases": [
+      {
+        "peakFootprintBytes": 2523568,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0009512081742286682
+      },
+      {
+        "peakFootprintBytes": 46449312,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.06605429155752063
+      },
+      {
+        "peakFootprintBytes": 84624056,
+        "peakMetalBytes": 641368064,
+        "phase": "scene-build",
+        "seconds": 0.014775875024497509
+      },
+      {
+        "peakFootprintBytes": 672629480,
+        "peakMetalBytes": 641368064,
+        "phase": "render",
+        "seconds": 11.300011291634291
+      },
+      {
+        "peakFootprintBytes": 692863744,
+        "peakMetalBytes": 20611072,
+        "phase": "output",
+        "seconds": 0.42891829181462526
+      }
+    ],
+    "image": "results/candidate/wavefront-5.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "wavefront",
+    "config": {
+      "name": "wavefront",
+      "scene": "wavefront.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 5,
+    "wallSeconds": 12.233499499969184,
+    "cpuSeconds": 1.1163099999999995,
+    "phases": [
+      {
+        "peakFootprintBytes": 2343344,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.003615833353251219
+      },
+      {
+        "peakFootprintBytes": 94225056,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.057801458053290844
+      },
+      {
+        "peakFootprintBytes": 131908304,
+        "peakMetalBytes": 642203648,
+        "phase": "scene-build",
+        "seconds": 0.015228166710585356
+      },
+      {
+        "peakFootprintBytes": 720323328,
+        "peakMetalBytes": 642203648,
+        "phase": "render",
+        "seconds": 11.649532958399504
+      },
+      {
+        "peakFootprintBytes": 734610224,
+        "peakMetalBytes": 642203648,
+        "phase": "output",
+        "seconds": 0.49188362481072545
+      }
+    ],
+    "image": "results/baseline/wavefront-5.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "wavefront",
+    "config": {
+      "name": "wavefront",
+      "scene": "wavefront.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 6,
+    "wallSeconds": 12.196466625202447,
+    "cpuSeconds": 1.1148760000000015,
+    "phases": [
+      {
+        "peakFootprintBytes": 2343344,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.002469124738126993
+      },
+      {
+        "peakFootprintBytes": 94241440,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.06793075008317828
+      },
+      {
+        "peakFootprintBytes": 131875536,
+        "peakMetalBytes": 642203648,
+        "phase": "scene-build",
+        "seconds": 0.014930916484445333
+      },
+      {
+        "peakFootprintBytes": 720257768,
+        "peakMetalBytes": 642203648,
+        "phase": "render",
+        "seconds": 11.574452958535403
+      },
+      {
+        "peakFootprintBytes": 734610200,
+        "peakMetalBytes": 642203648,
+        "phase": "output",
+        "seconds": 0.5235544587485492
+      }
+    ],
+    "image": "results/baseline/wavefront-6.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "wavefront",
+    "config": {
+      "name": "wavefront",
+      "scene": "wavefront.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 6,
+    "wallSeconds": 11.719341957941651,
+    "cpuSeconds": 0.9523509999999993,
+    "phases": [
+      {
+        "peakFootprintBytes": 2474392,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.007415666710585356
+      },
+      {
+        "peakFootprintBytes": 46416496,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.08631295850500464
+      },
+      {
+        "peakFootprintBytes": 84624032,
+        "peakMetalBytes": 641368064,
+        "phase": "scene-build",
+        "seconds": 0.01832024985924363
+      },
+      {
+        "peakFootprintBytes": 672580304,
+        "peakMetalBytes": 641368064,
+        "phase": "render",
+        "seconds": 11.158170250244439
+      },
+      {
+        "peakFootprintBytes": 674333392,
+        "peakMetalBytes": 20611072,
+        "phase": "output",
+        "seconds": 0.4314739163964987
+      }
+    ],
+    "image": "results/candidate/wavefront-6.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "sppm",
+    "config": {
+      "name": "sppm",
+      "scene": "sppm.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 0,
+    "wallSeconds": 10.807959749829024,
+    "cpuSeconds": 2.8402049999999988,
+    "phases": [
+      {
+        "peakFootprintBytes": 2376112,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0035582087002694607
+      },
+      {
+        "peakFootprintBytes": 82772640,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.0631426670588553
+      },
+      {
+        "peakFootprintBytes": 86409912,
+        "peakMetalBytes": 157286400,
+        "phase": "scene-build",
+        "seconds": 0.019612791948020458
+      },
+      {
+        "peakFootprintBytes": 219956040,
+        "peakMetalBytes": 157286400,
+        "phase": "render",
+        "seconds": 10.627837541513145
+      },
+      {
+        "peakFootprintBytes": 220611424,
+        "peakMetalBytes": 99467264,
+        "phase": "output",
+        "seconds": 0.07589666685089469
+      }
+    ],
+    "image": "results/baseline/sppm-0.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "sppm",
+    "config": {
+      "name": "sppm",
+      "scene": "sppm.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 0,
+    "wallSeconds": 5.767602667212486,
+    "cpuSeconds": 2.381111,
+    "phases": [
+      {
+        "peakFootprintBytes": 2474416,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.005690791644155979
+      },
+      {
+        "peakFootprintBytes": 32785032,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.05312449997290969
+      },
+      {
+        "peakFootprintBytes": 40682120,
+        "peakMetalBytes": 154894336,
+        "phase": "scene-build",
+        "seconds": 0.014431000221520662
+      },
+      {
+        "peakFootprintBytes": 174064360,
+        "peakMetalBytes": 154894336,
+        "phase": "render",
+        "seconds": 5.583296583499759
+      },
+      {
+        "peakFootprintBytes": 176816920,
+        "peakMetalBytes": 97189888,
+        "phase": "output",
+        "seconds": 0.09561620838940144
+      }
+    ],
+    "image": "results/candidate/sppm-0.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "sppm",
+    "config": {
+      "name": "sppm",
+      "scene": "sppm.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 1,
+    "wallSeconds": 5.711415209341794,
+    "cpuSeconds": 2.337697000000002,
+    "phases": [
+      {
+        "peakFootprintBytes": 2474392,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0009322916157543659
+      },
+      {
+        "peakFootprintBytes": 32752216,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.04542483342811465
+      },
+      {
+        "peakFootprintBytes": 40616536,
+        "peakMetalBytes": 154894336,
+        "phase": "scene-build",
+        "seconds": 0.013369708321988583
+      },
+      {
+        "peakFootprintBytes": 173998776,
+        "peakMetalBytes": 154894336,
+        "phase": "render",
+        "seconds": 5.560601541772485
+      },
+      {
+        "peakFootprintBytes": 176456400,
+        "peakMetalBytes": 97189888,
+        "phase": "output",
+        "seconds": 0.08071550028398633
+      }
+    ],
+    "image": "results/candidate/sppm-1.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "sppm",
+    "config": {
+      "name": "sppm",
+      "scene": "sppm.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 1,
+    "wallSeconds": 10.783630541991442,
+    "cpuSeconds": 2.8492709999999994,
+    "phases": [
+      {
+        "peakFootprintBytes": 2326936,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0034610829316079617
+      },
+      {
+        "peakFootprintBytes": 82772616,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.04708125023171306
+      },
+      {
+        "peakFootprintBytes": 86409888,
+        "peakMetalBytes": 157286400,
+        "phase": "scene-build",
+        "seconds": 0.0191277083940804
+      },
+      {
+        "peakFootprintBytes": 220054320,
+        "peakMetalBytes": 157286400,
+        "phase": "render",
+        "seconds": 10.620394624769688
+      },
+      {
+        "peakFootprintBytes": 220742472,
+        "peakMetalBytes": 99467264,
+        "phase": "output",
+        "seconds": 0.07820891682058573
+      }
+    ],
+    "image": "results/baseline/sppm-1.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "sppm",
+    "config": {
+      "name": "sppm",
+      "scene": "sppm.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 2,
+    "wallSeconds": 10.694810166954994,
+    "cpuSeconds": 2.736673000000001,
+    "phases": [
+      {
+        "peakFootprintBytes": 2343344,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0009787916205823421
+      },
+      {
+        "peakFootprintBytes": 82723488,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.058857208117842674
+      },
+      {
+        "peakFootprintBytes": 86377144,
+        "peakMetalBytes": 157286400,
+        "phase": "scene-build",
+        "seconds": 0.01781487511470914
+      },
+      {
+        "peakFootprintBytes": 219890456,
+        "peakMetalBytes": 157286400,
+        "phase": "render",
+        "seconds": 10.522567458450794
+      },
+      {
+        "peakFootprintBytes": 220578608,
+        "peakMetalBytes": 99467264,
+        "phase": "output",
+        "seconds": 0.07699712505564094
+      }
+    ],
+    "image": "results/baseline/sppm-2.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "sppm",
+    "config": {
+      "name": "sppm",
+      "scene": "sppm.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 2,
+    "wallSeconds": 5.7818666668608785,
+    "cpuSeconds": 2.361373,
+    "phases": [
+      {
+        "peakFootprintBytes": 2458008,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0052820416167378426
+      },
+      {
+        "peakFootprintBytes": 32686680,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.08258754201233387
+      },
+      {
+        "peakFootprintBytes": 40600152,
+        "peakMetalBytes": 154894336,
+        "phase": "scene-build",
+        "seconds": 0.01433800021186471
+      },
+      {
+        "peakFootprintBytes": 173982392,
+        "peakMetalBytes": 154894336,
+        "phase": "render",
+        "seconds": 5.5829825000837445
+      },
+      {
+        "peakFootprintBytes": 176472784,
+        "peakMetalBytes": 97189888,
+        "phase": "output",
+        "seconds": 0.08154449984431267
+      }
+    ],
+    "image": "results/candidate/sppm-2.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "sppm",
+    "config": {
+      "name": "sppm",
+      "scene": "sppm.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 3,
+    "wallSeconds": 5.7334482916630805,
+    "cpuSeconds": 2.359749000000001,
+    "phases": [
+      {
+        "peakFootprintBytes": 2507160,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0009184167720377445
+      },
+      {
+        "peakFootprintBytes": 32703040,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.040837833657860756
+      },
+      {
+        "peakFootprintBytes": 40600152,
+        "peakMetalBytes": 154894336,
+        "phase": "scene-build",
+        "seconds": 0.012727541849017143
+      },
+      {
+        "peakFootprintBytes": 173982392,
+        "peakMetalBytes": 154894336,
+        "phase": "render",
+        "seconds": 5.588624833617359
+      },
+      {
+        "peakFootprintBytes": 176521936,
+        "peakMetalBytes": 97189888,
+        "phase": "output",
+        "seconds": 0.07968641677871346
+      }
+    ],
+    "image": "results/candidate/sppm-3.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "sppm",
+    "config": {
+      "name": "sppm",
+      "scene": "sppm.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 3,
+    "wallSeconds": 10.90363754099235,
+    "cpuSeconds": 2.9359970000000017,
+    "phases": [
+      {
+        "peakFootprintBytes": 2326936,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.003494208212941885
+      },
+      {
+        "peakFootprintBytes": 82739848,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.05177387502044439
+      },
+      {
+        "peakFootprintBytes": 86442680,
+        "peakMetalBytes": 157286400,
+        "phase": "scene-build",
+        "seconds": 0.021153875160962343
+      },
+      {
+        "peakFootprintBytes": 219972400,
+        "peakMetalBytes": 157286400,
+        "phase": "render",
+        "seconds": 10.73285883339122
+      },
+      {
+        "peakFootprintBytes": 219939632,
+        "peakMetalBytes": 99467264,
+        "phase": "output",
+        "seconds": 0.07704929169267416
+      }
+    ],
+    "image": "results/baseline/sppm-3.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "sppm",
+    "config": {
+      "name": "sppm",
+      "scene": "sppm.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 4,
+    "wallSeconds": 10.727346957661211,
+    "cpuSeconds": 2.791215000000003,
+    "phases": [
+      {
+        "peakFootprintBytes": 2326936,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0021440000273287296
+      },
+      {
+        "peakFootprintBytes": 82805384,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.058328875340521336
+      },
+      {
+        "peakFootprintBytes": 86459040,
+        "peakMetalBytes": 157286400,
+        "phase": "scene-build",
+        "seconds": 0.019998958334326744
+      },
+      {
+        "peakFootprintBytes": 219988760,
+        "peakMetalBytes": 157286400,
+        "phase": "render",
+        "seconds": 10.55340062500909
+      },
+      {
+        "peakFootprintBytes": 220611376,
+        "peakMetalBytes": 99467264,
+        "phase": "output",
+        "seconds": 0.08095604134723544
+      }
+    ],
+    "image": "results/baseline/sppm-4.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "sppm",
+    "config": {
+      "name": "sppm",
+      "scene": "sppm.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 4,
+    "wallSeconds": 5.741323874797672,
+    "cpuSeconds": 2.3368009999999937,
+    "phases": [
+      {
+        "peakFootprintBytes": 2474416,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.004987791646271944
+      },
+      {
+        "peakFootprintBytes": 32719472,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.06843670830130577
+      },
+      {
+        "peakFootprintBytes": 40649352,
+        "peakMetalBytes": 154894336,
+        "phase": "scene-build",
+        "seconds": 0.014611083082854748
+      },
+      {
+        "peakFootprintBytes": 174031568,
+        "peakMetalBytes": 154894336,
+        "phase": "render",
+        "seconds": 5.558357000350952
+      },
+      {
+        "peakFootprintBytes": 176538344,
+        "peakMetalBytes": 97189888,
+        "phase": "output",
+        "seconds": 0.07987358327955008
+      }
+    ],
+    "image": "results/candidate/sppm-4.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "sppm",
+    "config": {
+      "name": "sppm",
+      "scene": "sppm.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 5,
+    "wallSeconds": 5.704434250015765,
+    "cpuSeconds": 2.3228139999999984,
+    "phases": [
+      {
+        "peakFootprintBytes": 2490776,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0006965417414903641
+      },
+      {
+        "peakFootprintBytes": 32719448,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03738174960017204
+      },
+      {
+        "peakFootprintBytes": 40583768,
+        "peakMetalBytes": 154894336,
+        "phase": "scene-build",
+        "seconds": 0.012069125194102526
+      },
+      {
+        "peakFootprintBytes": 173966008,
+        "peakMetalBytes": 154894336,
+        "phase": "render",
+        "seconds": 5.565958458464593
+      },
+      {
+        "peakFootprintBytes": 176456400,
+        "peakMetalBytes": 97189888,
+        "phase": "output",
+        "seconds": 0.07971379160881042
+      }
+    ],
+    "image": "results/candidate/sppm-5.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "sppm",
+    "config": {
+      "name": "sppm",
+      "scene": "sppm.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 5,
+    "wallSeconds": 10.736928666941822,
+    "cpuSeconds": 2.786530000000004,
+    "phases": [
+      {
+        "peakFootprintBytes": 2376112,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0009315419010818005
+      },
+      {
+        "peakFootprintBytes": 82772640,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.04540741676464677
+      },
+      {
+        "peakFootprintBytes": 86426296,
+        "peakMetalBytes": 157286400,
+        "phase": "scene-build",
+        "seconds": 0.017741958610713482
+      },
+      {
+        "peakFootprintBytes": 219939608,
+        "peakMetalBytes": 157286400,
+        "phase": "render",
+        "seconds": 10.581319458317012
+      },
+      {
+        "peakFootprintBytes": 220103448,
+        "peakMetalBytes": 99467264,
+        "phase": "output",
+        "seconds": 0.07761262496933341
+      }
+    ],
+    "image": "results/baseline/sppm-5.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "sppm",
+    "config": {
+      "name": "sppm",
+      "scene": "sppm.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 6,
+    "wallSeconds": 10.556134624872357,
+    "cpuSeconds": 2.6326359999999993,
+    "phases": [
+      {
+        "peakFootprintBytes": 2343344,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.001036458183079958
+      },
+      {
+        "peakFootprintBytes": 82772640,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.052709166426211596
+      },
+      {
+        "peakFootprintBytes": 86393528,
+        "peakMetalBytes": 157286400,
+        "phase": "scene-build",
+        "seconds": 0.017577041406184435
+      },
+      {
+        "peakFootprintBytes": 219906840,
+        "peakMetalBytes": 157286400,
+        "phase": "render",
+        "seconds": 10.400027750059962
+      },
+      {
+        "peakFootprintBytes": 219841304,
+        "peakMetalBytes": 99467264,
+        "phase": "output",
+        "seconds": 0.07242158334702253
+      }
+    ],
+    "image": "results/baseline/sppm-6.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "sppm",
+    "config": {
+      "name": "sppm",
+      "scene": "sppm.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 6,
+    "wallSeconds": 5.761673249769956,
+    "cpuSeconds": 2.3514330000000006,
+    "phases": [
+      {
+        "peakFootprintBytes": 2458008,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.004986499901860952
+      },
+      {
+        "peakFootprintBytes": 32703064,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.06519812485203147
+      },
+      {
+        "peakFootprintBytes": 40616536,
+        "peakMetalBytes": 154894336,
+        "phase": "scene-build",
+        "seconds": 0.013920541852712631
+      },
+      {
+        "peakFootprintBytes": 173998776,
+        "peakMetalBytes": 154894336,
+        "phase": "render",
+        "seconds": 5.5781584167853
+      },
+      {
+        "peakFootprintBytes": 175276752,
+        "peakMetalBytes": 97189888,
+        "phase": "output",
+        "seconds": 0.08508899994194508
+      }
+    ],
+    "image": "results/candidate/sppm-6.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "bdpt",
+    "config": {
+      "name": "bdpt",
+      "scene": "bdpt.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 0,
+    "wallSeconds": 3.305564666632563,
+    "cpuSeconds": 0.3560510000000012,
+    "phases": [
+      {
+        "peakFootprintBytes": 2343320,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0010305000469088554
+      },
+      {
+        "peakFootprintBytes": 72172144,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.04612891701981425
+      },
+      {
+        "peakFootprintBytes": 84624032,
+        "peakMetalBytes": 254230528,
+        "phase": "scene-build",
+        "seconds": 0.013456791639328003
+      },
+      {
+        "peakFootprintBytes": 309723832,
+        "peakMetalBytes": 254230528,
+        "phase": "render",
+        "seconds": 3.1093612918630242
+      },
+      {
+        "peakFootprintBytes": 317588200,
+        "peakMetalBytes": 254230528,
+        "phase": "output",
+        "seconds": 0.12162587512284517
+      }
+    ],
+    "image": "results/baseline/bdpt-0.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "bdpt",
+    "config": {
+      "name": "bdpt",
+      "scene": "bdpt.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 0,
+    "wallSeconds": 3.239244124852121,
+    "cpuSeconds": 0.31295500000000276,
+    "phases": [
+      {
+        "peakFootprintBytes": 2490776,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0008355416357517242
+      },
+      {
+        "peakFootprintBytes": 30638704,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03645154181867838
+      },
+      {
+        "peakFootprintBytes": 43680392,
+        "peakMetalBytes": 253394944,
+        "phase": "scene-build",
+        "seconds": 0.013827499933540821
+      },
+      {
+        "peakFootprintBytes": 268714632,
+        "peakMetalBytes": 253394944,
+        "phase": "render",
+        "seconds": 3.0687760417349637
+      },
+      {
+        "peakFootprintBytes": 275579552,
+        "peakMetalBytes": 20611072,
+        "phase": "output",
+        "seconds": 0.10963399987667799
+      }
+    ],
+    "image": "results/candidate/bdpt-0.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "bdpt",
+    "config": {
+      "name": "bdpt",
+      "scene": "bdpt.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 1,
+    "wallSeconds": 3.215955290943384,
+    "cpuSeconds": 0.3153299999999981,
+    "phases": [
+      {
+        "peakFootprintBytes": 2490776,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0006918334402143955
+      },
+      {
+        "peakFootprintBytes": 30622296,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03430558321997523
+      },
+      {
+        "peakFootprintBytes": 43664008,
+        "peakMetalBytes": 253394944,
+        "phase": "scene-build",
+        "seconds": 0.01276249997317791
+      },
+      {
+        "peakFootprintBytes": 268714632,
+        "peakMetalBytes": 253394944,
+        "phase": "render",
+        "seconds": 3.0509019163437188
+      },
+      {
+        "peakFootprintBytes": 276464288,
+        "peakMetalBytes": 20611072,
+        "phase": "output",
+        "seconds": 0.10821966687217355
+      }
+    ],
+    "image": "results/candidate/bdpt-1.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "bdpt",
+    "config": {
+      "name": "bdpt",
+      "scene": "bdpt.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 1,
+    "wallSeconds": 3.3007157081738114,
+    "cpuSeconds": 0.3494600000000019,
+    "phases": [
+      {
+        "peakFootprintBytes": 2359704,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.000731125008314848
+      },
+      {
+        "peakFootprintBytes": 72155760,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.04322295868769288
+      },
+      {
+        "peakFootprintBytes": 84591264,
+        "peakMetalBytes": 254230528,
+        "phase": "scene-build",
+        "seconds": 0.012664875015616417
+      },
+      {
+        "peakFootprintBytes": 309609144,
+        "peakMetalBytes": 254230528,
+        "phase": "render",
+        "seconds": 3.1103212502785027
+      },
+      {
+        "peakFootprintBytes": 317407952,
+        "peakMetalBytes": 254230528,
+        "phase": "output",
+        "seconds": 0.12389687541872263
+      }
+    ],
+    "image": "results/baseline/bdpt-1.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "bdpt",
+    "config": {
+      "name": "bdpt",
+      "scene": "bdpt.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 2,
+    "wallSeconds": 3.3602697090245783,
+    "cpuSeconds": 0.3546919999999991,
+    "phases": [
+      {
+        "peakFootprintBytes": 2359704,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0008154581300914288
+      },
+      {
+        "peakFootprintBytes": 72172144,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.041023833211511374
+      },
+      {
+        "peakFootprintBytes": 84640416,
+        "peakMetalBytes": 254230528,
+        "phase": "scene-build",
+        "seconds": 0.012969874776899815
+      },
+      {
+        "peakFootprintBytes": 309658296,
+        "peakMetalBytes": 254230528,
+        "phase": "render",
+        "seconds": 3.1633063750341535
+      },
+      {
+        "peakFootprintBytes": 317522640,
+        "peakMetalBytes": 254230528,
+        "phase": "output",
+        "seconds": 0.12841079151257873
+      }
+    ],
+    "image": "results/baseline/bdpt-2.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "bdpt",
+    "config": {
+      "name": "bdpt",
+      "scene": "bdpt.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 2,
+    "wallSeconds": 3.2096967082470655,
+    "cpuSeconds": 0.31500799999999973,
+    "phases": [
+      {
+        "peakFootprintBytes": 2490776,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0008547496981918812
+      },
+      {
+        "peakFootprintBytes": 30671472,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03776750015094876
+      },
+      {
+        "peakFootprintBytes": 43713160,
+        "peakMetalBytes": 253394944,
+        "phase": "scene-build",
+        "seconds": 0.01364533370360732
+      },
+      {
+        "peakFootprintBytes": 268796552,
+        "peakMetalBytes": 253394944,
+        "phase": "render",
+        "seconds": 3.039182416629046
+      },
+      {
+        "peakFootprintBytes": 273908384,
+        "peakMetalBytes": 20611072,
+        "phase": "output",
+        "seconds": 0.10858925012871623
+      }
+    ],
+    "image": "results/candidate/bdpt-2.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "bdpt",
+    "config": {
+      "name": "bdpt",
+      "scene": "bdpt.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 3,
+    "wallSeconds": 3.177622083108872,
+    "cpuSeconds": 0.31026399999999477,
+    "phases": [
+      {
+        "peakFootprintBytes": 2490776,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.000721875112503767
+      },
+      {
+        "peakFootprintBytes": 30671472,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03624304151162505
+      },
+      {
+        "peakFootprintBytes": 43696776,
+        "peakMetalBytes": 253394944,
+        "phase": "scene-build",
+        "seconds": 0.012914999853819609
+      },
+      {
+        "peakFootprintBytes": 268731016,
+        "peakMetalBytes": 253394944,
+        "phase": "render",
+        "seconds": 3.004046875052154
+      },
+      {
+        "peakFootprintBytes": 276480672,
+        "peakMetalBytes": 20611072,
+        "phase": "output",
+        "seconds": 0.10839933343231678
+      }
+    ],
+    "image": "results/candidate/bdpt-3.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "bdpt",
+    "config": {
+      "name": "bdpt",
+      "scene": "bdpt.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 3,
+    "wallSeconds": 3.326354625169188,
+    "cpuSeconds": 0.346985000000001,
+    "phases": [
+      {
+        "peakFootprintBytes": 2343344,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0008779997006058693
+      },
+      {
+        "peakFootprintBytes": 72204936,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03925441671162844
+      },
+      {
+        "peakFootprintBytes": 84624056,
+        "peakMetalBytes": 254230528,
+        "phase": "scene-build",
+        "seconds": 0.01245220797136426
+      },
+      {
+        "peakFootprintBytes": 309641936,
+        "peakMetalBytes": 254230528,
+        "phase": "render",
+        "seconds": 3.1420728750526905
+      },
+      {
+        "peakFootprintBytes": 317489896,
+        "peakMetalBytes": 254230528,
+        "phase": "output",
+        "seconds": 0.12099054176360369
+      }
+    ],
+    "image": "results/baseline/bdpt-3.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "bdpt",
+    "config": {
+      "name": "bdpt",
+      "scene": "bdpt.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 4,
+    "wallSeconds": 3.3581709591671824,
+    "cpuSeconds": 0.35439200000000604,
+    "phases": [
+      {
+        "peakFootprintBytes": 2343344,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0007132496684789658
+      },
+      {
+        "peakFootprintBytes": 72188552,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.04161962494254112
+      },
+      {
+        "peakFootprintBytes": 84640440,
+        "peakMetalBytes": 254230528,
+        "phase": "scene-build",
+        "seconds": 0.013283375184983015
+      },
+      {
+        "peakFootprintBytes": 309658320,
+        "peakMetalBytes": 254230528,
+        "phase": "render",
+        "seconds": 3.1636021663434803
+      },
+      {
+        "peakFootprintBytes": 317473536,
+        "peakMetalBytes": 254230528,
+        "phase": "output",
+        "seconds": 0.12575274985283613
+      }
+    ],
+    "image": "results/baseline/bdpt-4.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "bdpt",
+    "config": {
+      "name": "bdpt",
+      "scene": "bdpt.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 4,
+    "wallSeconds": 3.2237945408560336,
+    "cpuSeconds": 0.3086620000000009,
+    "phases": [
+      {
+        "peakFootprintBytes": 2474416,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0008777915500104427
+      },
+      {
+        "peakFootprintBytes": 30638704,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03485516645014286
+      },
+      {
+        "peakFootprintBytes": 43680392,
+        "peakMetalBytes": 253394944,
+        "phase": "scene-build",
+        "seconds": 0.012715000193566084
+      },
+      {
+        "peakFootprintBytes": 268731016,
+        "peakMetalBytes": 253394944,
+        "phase": "render",
+        "seconds": 3.056950124911964
+      },
+      {
+        "peakFootprintBytes": 272171656,
+        "peakMetalBytes": 20611072,
+        "phase": "output",
+        "seconds": 0.10882558301091194
+      }
+    ],
+    "image": "results/candidate/bdpt-4.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "bdpt",
+    "config": {
+      "name": "bdpt",
+      "scene": "bdpt.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 5,
+    "wallSeconds": 3.24840687494725,
+    "cpuSeconds": 0.3135079999999988,
+    "phases": [
+      {
+        "peakFootprintBytes": 2523568,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0007038754411041737
+      },
+      {
+        "peakFootprintBytes": 30671496,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03866733331233263
+      },
+      {
+        "peakFootprintBytes": 43713184,
+        "peakMetalBytes": 253394944,
+        "phase": "scene-build",
+        "seconds": 0.013089208398014307
+      },
+      {
+        "peakFootprintBytes": 268747424,
+        "peakMetalBytes": 253394944,
+        "phase": "render",
+        "seconds": 3.0753749585710466
+      },
+      {
+        "peakFootprintBytes": 274318032,
+        "peakMetalBytes": 20611072,
+        "phase": "output",
+        "seconds": 0.10841174982488155
+      }
+    ],
+    "image": "results/candidate/bdpt-5.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "bdpt",
+    "config": {
+      "name": "bdpt",
+      "scene": "bdpt.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 5,
+    "wallSeconds": 3.2970797498710454,
+    "cpuSeconds": 0.34864499999999765,
+    "phases": [
+      {
+        "peakFootprintBytes": 2376088,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0008176667615771294
+      },
+      {
+        "peakFootprintBytes": 72188528,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.039861916564404964
+      },
+      {
+        "peakFootprintBytes": 84656800,
+        "peakMetalBytes": 254230528,
+        "phase": "scene-build",
+        "seconds": 0.013008166570216417
+      },
+      {
+        "peakFootprintBytes": 309691064,
+        "peakMetalBytes": 254230528,
+        "phase": "render",
+        "seconds": 3.110934458207339
+      },
+      {
+        "peakFootprintBytes": 317637328,
+        "peakMetalBytes": 254230528,
+        "phase": "output",
+        "seconds": 0.12189920851960778
+      }
+    ],
+    "image": "results/baseline/bdpt-5.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "bdpt",
+    "config": {
+      "name": "bdpt",
+      "scene": "bdpt.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 6,
+    "wallSeconds": 3.2952862503007054,
+    "cpuSeconds": 0.35576200000000124,
+    "phases": [
+      {
+        "peakFootprintBytes": 2343344,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0006926245987415314
+      },
+      {
+        "peakFootprintBytes": 72172144,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.04000562522560358
+      },
+      {
+        "peakFootprintBytes": 84607648,
+        "peakMetalBytes": 254230528,
+        "phase": "scene-build",
+        "seconds": 0.012628000229597092
+      },
+      {
+        "peakFootprintBytes": 309641912,
+        "peakMetalBytes": 254230528,
+        "phase": "render",
+        "seconds": 3.109442333690822
+      },
+      {
+        "peakFootprintBytes": 317424360,
+        "peakMetalBytes": 254230528,
+        "phase": "output",
+        "seconds": 0.12234016647562385
+      }
+    ],
+    "image": "results/baseline/bdpt-6.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "bdpt",
+    "config": {
+      "name": "bdpt",
+      "scene": "bdpt.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 6,
+    "wallSeconds": 3.198910709004849,
+    "cpuSeconds": 0.312278999999994,
+    "phases": [
+      {
+        "peakFootprintBytes": 2474416,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0008676247671246529
+      },
+      {
+        "peakFootprintBytes": 30671496,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.035465916618704796
+      },
+      {
+        "peakFootprintBytes": 43713184,
+        "peakMetalBytes": 253394944,
+        "phase": "scene-build",
+        "seconds": 0.013393125031143427
+      },
+      {
+        "peakFootprintBytes": 268747424,
+        "peakMetalBytes": 253394944,
+        "phase": "render",
+        "seconds": 3.027234874665737
+      },
+      {
+        "peakFootprintBytes": 273826488,
+        "peakMetalBytes": 20611072,
+        "phase": "output",
+        "seconds": 0.10936037544161081
+      }
+    ],
+    "image": "results/candidate/bdpt-6.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "gpubdpt",
+    "config": {
+      "name": "gpubdpt",
+      "scene": "gpubdpt.pbrt",
+      "mode": "render",
+      "samples": 32
+    },
+    "repeat": 0,
+    "wallSeconds": 4.575030125211924,
+    "cpuSeconds": 1.1861160000000028,
+    "phases": [
+      {
+        "peakFootprintBytes": 2326936,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0009285835549235344
+      },
+      {
+        "peakFootprintBytes": 82772640,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.04647249961271882
+      },
+      {
+        "peakFootprintBytes": 86360760,
+        "peakMetalBytes": 166707200,
+        "phase": "scene-build",
+        "seconds": 0.01754754176363349
+      },
+      {
+        "peakFootprintBytes": 229262056,
+        "peakMetalBytes": 166707200,
+        "phase": "render",
+        "seconds": 4.420670791529119
+      },
+      {
+        "peakFootprintBytes": 229966592,
+        "peakMetalBytes": 32358400,
+        "phase": "output",
+        "seconds": 0.07597387488931417
+      }
+    ],
+    "image": "results/baseline/gpubdpt-0.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "gpubdpt",
+    "config": {
+      "name": "gpubdpt",
+      "scene": "gpubdpt.pbrt",
+      "mode": "render",
+      "samples": 32
+    },
+    "repeat": 0,
+    "wallSeconds": 3.6741155833005905,
+    "cpuSeconds": 0.9549769999999986,
+    "phases": [
+      {
+        "peakFootprintBytes": 2474416,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0008733333088457584
+      },
+      {
+        "peakFootprintBytes": 33194608,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.060655958484858274
+      },
+      {
+        "peakFootprintBytes": 41140848,
+        "peakMetalBytes": 164872192,
+        "phase": "scene-build",
+        "seconds": 0.016859416384249926
+      },
+      {
+        "peakFootprintBytes": 183878280,
+        "peakMetalBytes": 164872192,
+        "phase": "render",
+        "seconds": 3.477644458413124
+      },
+      {
+        "peakFootprintBytes": 187531936,
+        "peakMetalBytes": 30654464,
+        "phase": "output",
+        "seconds": 0.10547429183498025
+      }
+    ],
+    "image": "results/candidate/gpubdpt-0.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "gpubdpt",
+    "config": {
+      "name": "gpubdpt",
+      "scene": "gpubdpt.pbrt",
+      "mode": "render",
+      "samples": 32
+    },
+    "repeat": 1,
+    "wallSeconds": 3.7422469588927925,
+    "cpuSeconds": 0.9731879999999986,
+    "phases": [
+      {
+        "peakFootprintBytes": 2490776,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.000716750044375658
+      },
+      {
+        "peakFootprintBytes": 33161816,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.036246041767299175
+      },
+      {
+        "peakFootprintBytes": 41108056,
+        "peakMetalBytes": 164872192,
+        "phase": "scene-build",
+        "seconds": 0.011427458375692368
+      },
+      {
+        "peakFootprintBytes": 183845488,
+        "peakMetalBytes": 164872192,
+        "phase": "render",
+        "seconds": 3.578308125026524
+      },
+      {
+        "peakFootprintBytes": 187482760,
+        "peakMetalBytes": 30654464,
+        "phase": "output",
+        "seconds": 0.10703383339568973
+      }
+    ],
+    "image": "results/candidate/gpubdpt-1.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "gpubdpt",
+    "config": {
+      "name": "gpubdpt",
+      "scene": "gpubdpt.pbrt",
+      "mode": "render",
+      "samples": 32
+    },
+    "repeat": 1,
+    "wallSeconds": 4.583782208152115,
+    "cpuSeconds": 1.1317029999999972,
+    "phases": [
+      {
+        "peakFootprintBytes": 2343344,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0031079999171197414
+      },
+      {
+        "peakFootprintBytes": 82789024,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.05617870856076479
+      },
+      {
+        "peakFootprintBytes": 86442680,
+        "peakMetalBytes": 166707200,
+        "phase": "scene-build",
+        "seconds": 0.01793312467634678
+      },
+      {
+        "peakFootprintBytes": 229360360,
+        "peakMetalBytes": 166707200,
+        "phase": "render",
+        "seconds": 4.421877750195563
+      },
+      {
+        "peakFootprintBytes": 229327592,
+        "peakMetalBytes": 32358400,
+        "phase": "output",
+        "seconds": 0.07341262465342879
+      }
+    ],
+    "image": "results/baseline/gpubdpt-1.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "gpubdpt",
+    "config": {
+      "name": "gpubdpt",
+      "scene": "gpubdpt.pbrt",
+      "mode": "render",
+      "samples": 32
+    },
+    "repeat": 2,
+    "wallSeconds": 4.385860125068575,
+    "cpuSeconds": 1.1530850000000026,
+    "phases": [
+      {
+        "peakFootprintBytes": 2359704,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0007410002872347832
+      },
+      {
+        "peakFootprintBytes": 82756232,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.05024229176342487
+      },
+      {
+        "peakFootprintBytes": 86393504,
+        "peakMetalBytes": 166707200,
+        "phase": "scene-build",
+        "seconds": 0.01691658329218626
+      },
+      {
+        "peakFootprintBytes": 229311184,
+        "peakMetalBytes": 166707200,
+        "phase": "render",
+        "seconds": 4.2333183330483735
+      },
+      {
+        "peakFootprintBytes": 229966568,
+        "peakMetalBytes": 32358400,
+        "phase": "output",
+        "seconds": 0.07284583337605
+      }
+    ],
+    "image": "results/baseline/gpubdpt-2.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "gpubdpt",
+    "config": {
+      "name": "gpubdpt",
+      "scene": "gpubdpt.pbrt",
+      "mode": "render",
+      "samples": 32
+    },
+    "repeat": 2,
+    "wallSeconds": 3.6458465000614524,
+    "cpuSeconds": 0.9740870000000044,
+    "phases": [
+      {
+        "peakFootprintBytes": 2458008,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.004984875209629536
+      },
+      {
+        "peakFootprintBytes": 33227352,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03642829181626439
+      },
+      {
+        "peakFootprintBytes": 41140824,
+        "peakMetalBytes": 164872192,
+        "phase": "scene-build",
+        "seconds": 0.01302987476810813
+      },
+      {
+        "peakFootprintBytes": 183878256,
+        "peakMetalBytes": 164872192,
+        "phase": "render",
+        "seconds": 3.472828833386302
+      },
+      {
+        "peakFootprintBytes": 185762440,
+        "peakMetalBytes": 30654464,
+        "phase": "output",
+        "seconds": 0.1065965830348432
+      }
+    ],
+    "image": "results/candidate/gpubdpt-2.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "gpubdpt",
+    "config": {
+      "name": "gpubdpt",
+      "scene": "gpubdpt.pbrt",
+      "mode": "render",
+      "samples": 32
+    },
+    "repeat": 3,
+    "wallSeconds": 3.5233383332379162,
+    "cpuSeconds": 1.021726000000001,
+    "phases": [
+      {
+        "peakFootprintBytes": 2490776,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0007364163175225258
+      },
+      {
+        "peakFootprintBytes": 33194584,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03405583370476961
+      },
+      {
+        "peakFootprintBytes": 41140824,
+        "peakMetalBytes": 164872192,
+        "phase": "scene-build",
+        "seconds": 0.011540708597749472
+      },
+      {
+        "peakFootprintBytes": 183911024,
+        "peakMetalBytes": 164872192,
+        "phase": "render",
+        "seconds": 3.3615622082725167
+      },
+      {
+        "peakFootprintBytes": 186008200,
+        "peakMetalBytes": 30654464,
+        "phase": "output",
+        "seconds": 0.10643195826560259
+      }
+    ],
+    "image": "results/candidate/gpubdpt-3.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "gpubdpt",
+    "config": {
+      "name": "gpubdpt",
+      "scene": "gpubdpt.pbrt",
+      "mode": "render",
+      "samples": 32
+    },
+    "repeat": 3,
+    "wallSeconds": 4.661041167099029,
+    "cpuSeconds": 1.1691859999999972,
+    "phases": [
+      {
+        "peakFootprintBytes": 2376112,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0008523748256266117
+      },
+      {
+        "peakFootprintBytes": 82789024,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.04421854158863425
+      },
+      {
+        "peakFootprintBytes": 86377144,
+        "peakMetalBytes": 166707200,
+        "phase": "scene-build",
+        "seconds": 0.0162948751822114
+      },
+      {
+        "peakFootprintBytes": 229294824,
+        "peakMetalBytes": 166707200,
+        "phase": "render",
+        "seconds": 4.506584666669369
+      },
+      {
+        "peakFootprintBytes": 230015744,
+        "peakMetalBytes": 32358400,
+        "phase": "output",
+        "seconds": 0.08189491648226976
+      }
+    ],
+    "image": "results/baseline/gpubdpt-3.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "gpubdpt",
+    "config": {
+      "name": "gpubdpt",
+      "scene": "gpubdpt.pbrt",
+      "mode": "render",
+      "samples": 32
+    },
+    "repeat": 4,
+    "wallSeconds": 4.6249934998340905,
+    "cpuSeconds": 1.182047999999992,
+    "phases": [
+      {
+        "peakFootprintBytes": 2359704,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0007544998079538345
+      },
+      {
+        "peakFootprintBytes": 82756256,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.046373541466891766
+      },
+      {
+        "peakFootprintBytes": 86360736,
+        "peakMetalBytes": 166707200,
+        "phase": "scene-build",
+        "seconds": 0.01696904143318534
+      },
+      {
+        "peakFootprintBytes": 229245648,
+        "peakMetalBytes": 166707200,
+        "phase": "render",
+        "seconds": 4.473555250093341
+      },
+      {
+        "peakFootprintBytes": 229245648,
+        "peakMetalBytes": 32358400,
+        "phase": "output",
+        "seconds": 0.07321616634726524
+      }
+    ],
+    "image": "results/baseline/gpubdpt-4.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "gpubdpt",
+    "config": {
+      "name": "gpubdpt",
+      "scene": "gpubdpt.pbrt",
+      "mode": "render",
+      "samples": 32
+    },
+    "repeat": 4,
+    "wallSeconds": 3.6394414589740336,
+    "cpuSeconds": 0.9720740000000019,
+    "phases": [
+      {
+        "peakFootprintBytes": 2458008,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0008617504499852657
+      },
+      {
+        "peakFootprintBytes": 33178200,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.050320583395659924
+      },
+      {
+        "peakFootprintBytes": 41108056,
+        "peakMetalBytes": 164872192,
+        "phase": "scene-build",
+        "seconds": 0.011351041495800018
+      },
+      {
+        "peakFootprintBytes": 183845488,
+        "peakMetalBytes": 164872192,
+        "phase": "render",
+        "seconds": 3.4423385416157544
+      },
+      {
+        "peakFootprintBytes": 187482760,
+        "peakMetalBytes": 30654464,
+        "phase": "output",
+        "seconds": 0.10419808328151703
+      }
+    ],
+    "image": "results/candidate/gpubdpt-4.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "gpubdpt",
+    "config": {
+      "name": "gpubdpt",
+      "scene": "gpubdpt.pbrt",
+      "mode": "render",
+      "samples": 32
+    },
+    "repeat": 5,
+    "wallSeconds": 3.4730380000546575,
+    "cpuSeconds": 1.0005320000000069,
+    "phases": [
+      {
+        "peakFootprintBytes": 2474416,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0006937915459275246
+      },
+      {
+        "peakFootprintBytes": 33178224,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03526929160580039
+      },
+      {
+        "peakFootprintBytes": 41108080,
+        "peakMetalBytes": 164872192,
+        "phase": "scene-build",
+        "seconds": 0.01190087478607893
+      },
+      {
+        "peakFootprintBytes": 183911048,
+        "peakMetalBytes": 164872192,
+        "phase": "render",
+        "seconds": 3.30870429193601
+      },
+      {
+        "peakFootprintBytes": 183878280,
+        "peakMetalBytes": 30654464,
+        "phase": "output",
+        "seconds": 0.10800958331674337
+      }
+    ],
+    "image": "results/candidate/gpubdpt-5.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "gpubdpt",
+    "config": {
+      "name": "gpubdpt",
+      "scene": "gpubdpt.pbrt",
+      "mode": "render",
+      "samples": 32
+    },
+    "repeat": 5,
+    "wallSeconds": 4.366078708786517,
+    "cpuSeconds": 1.1775160000000042,
+    "phases": [
+      {
+        "peakFootprintBytes": 2343344,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0009474167600274086
+      },
+      {
+        "peakFootprintBytes": 82789048,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.0452615418471396
+      },
+      {
+        "peakFootprintBytes": 86360760,
+        "peakMetalBytes": 166707200,
+        "phase": "scene-build",
+        "seconds": 0.01691433321684599
+      },
+      {
+        "peakFootprintBytes": 229294824,
+        "peakMetalBytes": 166707200,
+        "phase": "render",
+        "seconds": 4.218433333560824
+      },
+      {
+        "peakFootprintBytes": 229999360,
+        "peakMetalBytes": 32358400,
+        "phase": "output",
+        "seconds": 0.07322908332571387
+      }
+    ],
+    "image": "results/baseline/gpubdpt-5.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "gpubdpt",
+    "config": {
+      "name": "gpubdpt",
+      "scene": "gpubdpt.pbrt",
+      "mode": "render",
+      "samples": 32
+    },
+    "repeat": 6,
+    "wallSeconds": 4.312809041235596,
+    "cpuSeconds": 1.1377030000000081,
+    "phases": [
+      {
+        "peakFootprintBytes": 2343344,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0007097502239048481
+      },
+      {
+        "peakFootprintBytes": 82789048,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.05055833328515291
+      },
+      {
+        "peakFootprintBytes": 86377144,
+        "peakMetalBytes": 166707200,
+        "phase": "scene-build",
+        "seconds": 0.01697879144921899
+      },
+      {
+        "peakFootprintBytes": 229278440,
+        "peakMetalBytes": 166707200,
+        "phase": "render",
+        "seconds": 4.156360291875899
+      },
+      {
+        "peakFootprintBytes": 229982976,
+        "peakMetalBytes": 32358400,
+        "phase": "output",
+        "seconds": 0.07549495855346322
+      }
+    ],
+    "image": "results/baseline/gpubdpt-6.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "gpubdpt",
+    "config": {
+      "name": "gpubdpt",
+      "scene": "gpubdpt.pbrt",
+      "mode": "render",
+      "samples": 32
+    },
+    "repeat": 6,
+    "wallSeconds": 3.487317457795143,
+    "cpuSeconds": 0.989591999999992,
+    "phases": [
+      {
+        "peakFootprintBytes": 2458008,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.005113083403557539
+      },
+      {
+        "peakFootprintBytes": 33178200,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.040823125280439854
+      },
+      {
+        "peakFootprintBytes": 41140824,
+        "peakMetalBytes": 164872192,
+        "phase": "scene-build",
+        "seconds": 0.012797500006854534
+      },
+      {
+        "peakFootprintBytes": 183878256,
+        "peakMetalBytes": 164872192,
+        "phase": "render",
+        "seconds": 3.3048977917060256
+      },
+      {
+        "peakFootprintBytes": 187531912,
+        "peakMetalBytes": 30654464,
+        "phase": "output",
+        "seconds": 0.10912608355283737
+      }
+    ],
+    "image": "results/candidate/gpubdpt-6.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "textures",
+    "config": {
+      "name": "textures",
+      "scene": "textures.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 0,
+    "wallSeconds": 4.0394949172623456,
+    "cpuSeconds": 1.3000510000000052,
+    "phases": [
+      {
+        "peakFootprintBytes": 47465168,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.4672479582950473
+      },
+      {
+        "peakFootprintBytes": 80954328,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03926041629165411
+      },
+      {
+        "peakFootprintBytes": 546719016,
+        "peakMetalBytes": 706494464,
+        "phase": "scene-build",
+        "seconds": 0.4077692502178252
+      },
+      {
+        "peakFootprintBytes": 772506920,
+        "peakMetalBytes": 706494464,
+        "phase": "render",
+        "seconds": 2.97278704168275
+      },
+      {
+        "peakFootprintBytes": 779912560,
+        "peakMetalBytes": 706494464,
+        "phase": "output",
+        "seconds": 0.13883695797994733
+      }
+    ],
+    "image": "results/baseline/textures-0.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "textures",
+    "config": {
+      "name": "textures",
+      "scene": "textures.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 0,
+    "wallSeconds": 3.7696198751218617,
+    "cpuSeconds": 1.1863339999999925,
+    "phases": [
+      {
+        "peakFootprintBytes": 47563304,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.4369173748418689
+      },
+      {
+        "peakFootprintBytes": 48841664,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.0357398334890604
+      },
+      {
+        "peakFootprintBytes": 513082664,
+        "peakMetalBytes": 704937984,
+        "phase": "scene-build",
+        "seconds": 0.39325645845383406
+      },
+      {
+        "peakFootprintBytes": 739296552,
+        "peakMetalBytes": 704937984,
+        "phase": "render",
+        "seconds": 2.7819642913527787
+      },
+      {
+        "peakFootprintBytes": 747324760,
+        "peakMetalBytes": 472154112,
+        "phase": "output",
+        "seconds": 0.10979379154741764
+      }
+    ],
+    "image": "results/candidate/textures-0.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "textures",
+    "config": {
+      "name": "textures",
+      "scene": "textures.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 1,
+    "wallSeconds": 3.7110714158043265,
+    "cpuSeconds": 1.1657580000000083,
+    "phases": [
+      {
+        "peakFootprintBytes": 52314760,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.4348117085173726
+      },
+      {
+        "peakFootprintBytes": 48907224,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.031865541357547045
+      },
+      {
+        "peakFootprintBytes": 513131816,
+        "peakMetalBytes": 704937984,
+        "phase": "scene-build",
+        "seconds": 0.3928004167973995
+      },
+      {
+        "peakFootprintBytes": 739296552,
+        "peakMetalBytes": 704937984,
+        "phase": "render",
+        "seconds": 2.7324227918870747
+      },
+      {
+        "peakFootprintBytes": 747160896,
+        "peakMetalBytes": 472154112,
+        "phase": "output",
+        "seconds": 0.10855662496760488
+      }
+    ],
+    "image": "results/candidate/textures-1.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "textures",
+    "config": {
+      "name": "textures",
+      "scene": "textures.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 1,
+    "wallSeconds": 4.151211291085929,
+    "cpuSeconds": 1.505230999999993,
+    "phases": [
+      {
+        "peakFootprintBytes": 54936272,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.43828637478873134
+      },
+      {
+        "peakFootprintBytes": 80921536,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.042912416625767946
+      },
+      {
+        "peakFootprintBytes": 546866496,
+        "peakMetalBytes": 706494464,
+        "phase": "scene-build",
+        "seconds": 0.39952112501487136
+      },
+      {
+        "peakFootprintBytes": 772539712,
+        "peakMetalBytes": 706494464,
+        "phase": "render",
+        "seconds": 3.1052008331753314
+      },
+      {
+        "peakFootprintBytes": 779961712,
+        "peakMetalBytes": 706494464,
+        "phase": "output",
+        "seconds": 0.15086991665884852
+      }
+    ],
+    "image": "results/baseline/textures-1.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "textures",
+    "config": {
+      "name": "textures",
+      "scene": "textures.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 2,
+    "wallSeconds": 4.002463167067617,
+    "cpuSeconds": 1.2823140000000022,
+    "phases": [
+      {
+        "peakFootprintBytes": 45466176,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.4346971665509045
+      },
+      {
+        "peakFootprintBytes": 80954328,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03775504184886813
+      },
+      {
+        "peakFootprintBytes": 546833752,
+        "peakMetalBytes": 706494464,
+        "phase": "scene-build",
+        "seconds": 0.39421208342537284
+      },
+      {
+        "peakFootprintBytes": 772523352,
+        "peakMetalBytes": 706494464,
+        "phase": "render",
+        "seconds": 3.001326708588749
+      },
+      {
+        "peakFootprintBytes": 779978120,
+        "peakMetalBytes": 706494464,
+        "phase": "output",
+        "seconds": 0.12339524971321225
+      }
+    ],
+    "image": "results/baseline/textures-2.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "textures",
+    "config": {
+      "name": "textures",
+      "scene": "textures.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 2,
+    "wallSeconds": 3.802036250010133,
+    "cpuSeconds": 1.207915999999991,
+    "phases": [
+      {
+        "peakFootprintBytes": 52740864,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.44116741651669145
+      },
+      {
+        "peakFootprintBytes": 48890864,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.0343704167753458
+      },
+      {
+        "peakFootprintBytes": 513082664,
+        "peakMetalBytes": 704937984,
+        "phase": "scene-build",
+        "seconds": 0.39373754151165485
+      },
+      {
+        "peakFootprintBytes": 739263784,
+        "peakMetalBytes": 704937984,
+        "phase": "render",
+        "seconds": 2.7826583748683333
+      },
+      {
+        "peakFootprintBytes": 742409512,
+        "peakMetalBytes": 472154112,
+        "phase": "output",
+        "seconds": 0.13504229160025716
+      }
+    ],
+    "image": "results/candidate/textures-2.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "textures",
+    "config": {
+      "name": "textures",
+      "scene": "textures.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 3,
+    "wallSeconds": 3.7306969589553773,
+    "cpuSeconds": 1.1675360000000072,
+    "phases": [
+      {
+        "peakFootprintBytes": 49955440,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.4341161251068115
+      },
+      {
+        "peakFootprintBytes": 48841640,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.0319754583761096
+      },
+      {
+        "peakFootprintBytes": 513066280,
+        "peakMetalBytes": 704937984,
+        "phase": "scene-build",
+        "seconds": 0.3964875414967537
+      },
+      {
+        "peakFootprintBytes": 739214632,
+        "peakMetalBytes": 704937984,
+        "phase": "render",
+        "seconds": 2.7492226250469685
+      },
+      {
+        "peakFootprintBytes": 745227584,
+        "peakMetalBytes": 472154112,
+        "phase": "output",
+        "seconds": 0.10871099960058928
+      }
+    ],
+    "image": "results/candidate/textures-3.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "textures",
+    "config": {
+      "name": "textures",
+      "scene": "textures.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 3,
+    "wallSeconds": 3.9970185002312064,
+    "cpuSeconds": 1.2765379999999897,
+    "phases": [
+      {
+        "peakFootprintBytes": 53297728,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.43397458316758275
+      },
+      {
+        "peakFootprintBytes": 80921536,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.04139145836234093
+      },
+      {
+        "peakFootprintBytes": 546850112,
+        "peakMetalBytes": 706494464,
+        "phase": "scene-build",
+        "seconds": 0.40104970848187804
+      },
+      {
+        "peakFootprintBytes": 772490560,
+        "peakMetalBytes": 706494464,
+        "phase": "render",
+        "seconds": 2.9817008329555392
+      },
+      {
+        "peakFootprintBytes": 779781464,
+        "peakMetalBytes": 706494464,
+        "phase": "output",
+        "seconds": 0.12414962472394109
+      }
+    ],
+    "image": "results/baseline/textures-3.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "textures",
+    "config": {
+      "name": "textures",
+      "scene": "textures.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 4,
+    "wallSeconds": 4.005845624953508,
+    "cpuSeconds": 1.2951980000000027,
+    "phases": [
+      {
+        "peakFootprintBytes": 53428968,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.44812775030732155
+      },
+      {
+        "peakFootprintBytes": 80937944,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.04060783330351114
+      },
+      {
+        "peakFootprintBytes": 546833728,
+        "peakMetalBytes": 706494464,
+        "phase": "scene-build",
+        "seconds": 0.39638695819303393
+      },
+      {
+        "peakFootprintBytes": 772474176,
+        "peakMetalBytes": 706494464,
+        "phase": "render",
+        "seconds": 2.9841906665824354
+      },
+      {
+        "peakFootprintBytes": 779896176,
+        "peakMetalBytes": 706494464,
+        "phase": "output",
+        "seconds": 0.12337250029668212
+      }
+    ],
+    "image": "results/baseline/textures-4.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "textures",
+    "config": {
+      "name": "textures",
+      "scene": "textures.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 4,
+    "wallSeconds": 3.7599117918871343,
+    "cpuSeconds": 1.176786000000007,
+    "phases": [
+      {
+        "peakFootprintBytes": 52445736,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.43657595850527287
+      },
+      {
+        "peakFootprintBytes": 48858048,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03506687516346574
+      },
+      {
+        "peakFootprintBytes": 513148224,
+        "peakMetalBytes": 704937984,
+        "phase": "scene-build",
+        "seconds": 0.3906160416081548
+      },
+      {
+        "peakFootprintBytes": 739312960,
+        "peakMetalBytes": 704937984,
+        "phase": "render",
+        "seconds": 2.776176916901022
+      },
+      {
+        "peakFootprintBytes": 747291992,
+        "peakMetalBytes": 472154112,
+        "phase": "output",
+        "seconds": 0.10887799970805645
+      }
+    ],
+    "image": "results/candidate/textures-4.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "textures",
+    "config": {
+      "name": "textures",
+      "scene": "textures.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 5,
+    "wallSeconds": 3.7258477909490466,
+    "cpuSeconds": 1.1703229999999971,
+    "phases": [
+      {
+        "peakFootprintBytes": 52970000,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.43452395824715495
+      },
+      {
+        "peakFootprintBytes": 48874408,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03282779175788164
+      },
+      {
+        "peakFootprintBytes": 513131816,
+        "peakMetalBytes": 704937984,
+        "phase": "scene-build",
+        "seconds": 0.39556316658854485
+      },
+      {
+        "peakFootprintBytes": 739296552,
+        "peakMetalBytes": 704937984,
+        "phase": "render",
+        "seconds": 2.7425940413959324
+      },
+      {
+        "peakFootprintBytes": 747160896,
+        "peakMetalBytes": 472154112,
+        "phase": "output",
+        "seconds": 0.10982062481343746
+      }
+    ],
+    "image": "results/candidate/textures-5.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "textures",
+    "config": {
+      "name": "textures",
+      "scene": "textures.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 5,
+    "wallSeconds": 4.197089415974915,
+    "cpuSeconds": 1.5812420000000014,
+    "phases": [
+      {
+        "peakFootprintBytes": 46596912,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.43510308349505067
+      },
+      {
+        "peakFootprintBytes": 80970712,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.040388624649494886
+      },
+      {
+        "peakFootprintBytes": 546833752,
+        "peakMetalBytes": 706494464,
+        "phase": "scene-build",
+        "seconds": 0.4008441250771284
+      },
+      {
+        "peakFootprintBytes": 772523352,
+        "peakMetalBytes": 706494464,
+        "phase": "render",
+        "seconds": 3.1559291668236256
+      },
+      {
+        "peakFootprintBytes": 779797896,
+        "peakMetalBytes": 706494464,
+        "phase": "output",
+        "seconds": 0.1501803332939744
+      }
+    ],
+    "image": "results/baseline/textures-5.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "textures",
+    "config": {
+      "name": "textures",
+      "scene": "textures.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 6,
+    "wallSeconds": 3.9961651670746505,
+    "cpuSeconds": 1.2924789999999966,
+    "phases": [
+      {
+        "peakFootprintBytes": 52544280,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.43599508330225945
+      },
+      {
+        "peakFootprintBytes": 80905152,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03751275036484003
+      },
+      {
+        "peakFootprintBytes": 546833728,
+        "peakMetalBytes": 706494464,
+        "phase": "scene-build",
+        "seconds": 0.39684079168364406
+      },
+      {
+        "peakFootprintBytes": 772523328,
+        "peakMetalBytes": 706494464,
+        "phase": "render",
+        "seconds": 2.984141250140965
+      },
+      {
+        "peakFootprintBytes": 779830640,
+        "peakMetalBytes": 706494464,
+        "phase": "output",
+        "seconds": 0.12871083337813616
+      }
+    ],
+    "image": "results/baseline/textures-6.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "textures",
+    "config": {
+      "name": "textures",
+      "scene": "textures.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 6,
+    "wallSeconds": 3.77733741607517,
+    "cpuSeconds": 1.1951749999999883,
+    "phases": [
+      {
+        "peakFootprintBytes": 53215880,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.451817708555609
+      },
+      {
+        "peakFootprintBytes": 48890864,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.037477000150829554
+      },
+      {
+        "peakFootprintBytes": 513082664,
+        "peakMetalBytes": 704937984,
+        "phase": "scene-build",
+        "seconds": 0.40656533325091004
+      },
+      {
+        "peakFootprintBytes": 739296552,
+        "peakMetalBytes": 704937984,
+        "phase": "render",
+        "seconds": 2.7580517916940153
+      },
+      {
+        "peakFootprintBytes": 739263784,
+        "peakMetalBytes": 472154112,
+        "phase": "output",
+        "seconds": 0.1085013747215271
+      }
+    ],
+    "image": "results/candidate/textures-6.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "volume",
+    "config": {
+      "name": "volume",
+      "scene": "volume.pbrt",
+      "mode": "render",
+      "samples": 4
+    },
+    "repeat": 0,
+    "wallSeconds": 5.799910499714315,
+    "cpuSeconds": 1.4850860000000043,
+    "phases": [
+      {
+        "peakFootprintBytes": 570672136,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 1.308659041300416
+      },
+      {
+        "peakFootprintBytes": 612467792,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.042143833357840776
+      },
+      {
+        "peakFootprintBytes": 810353912,
+        "peakMetalBytes": 238977024,
+        "phase": "scene-build",
+        "seconds": 0.07712699985131621
+      },
+      {
+        "peakFootprintBytes": 867452152,
+        "peakMetalBytes": 238977024,
+        "phase": "render",
+        "seconds": 4.3031332502141595
+      },
+      {
+        "peakFootprintBytes": 868762872,
+        "peakMetalBytes": 238977024,
+        "phase": "output",
+        "seconds": 0.04912799969315529
+      }
+    ],
+    "image": "results/baseline/volume-0.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "volume",
+    "config": {
+      "name": "volume",
+      "scene": "volume.pbrt",
+      "mode": "render",
+      "samples": 4
+    },
+    "repeat": 0,
+    "wallSeconds": 4.738596790935844,
+    "cpuSeconds": 1.1953979999999955,
+    "phases": [
+      {
+        "peakFootprintBytes": 454280152,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.9214408751577139
+      },
+      {
+        "peakFootprintBytes": 475907128,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.039019541814923286
+      },
+      {
+        "peakFootprintBytes": 674415840,
+        "peakMetalBytes": 239190016,
+        "phase": "scene-build",
+        "seconds": 0.05525479186326265
+      },
+      {
+        "peakFootprintBytes": 732366048,
+        "peakMetalBytes": 239190016,
+        "phase": "render",
+        "seconds": 3.6802038750611246
+      },
+      {
+        "peakFootprintBytes": 732726496,
+        "peakMetalBytes": 180731904,
+        "phase": "output",
+        "seconds": 0.026957124937325716
+      }
+    ],
+    "image": "results/candidate/volume-0.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "volume",
+    "config": {
+      "name": "volume",
+      "scene": "volume.pbrt",
+      "mode": "render",
+      "samples": 4
+    },
+    "repeat": 1,
+    "wallSeconds": 4.741358166560531,
+    "cpuSeconds": 1.2099189999999993,
+    "phases": [
+      {
+        "peakFootprintBytes": 454689752,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.9282160829752684
+      },
+      {
+        "peakFootprintBytes": 476251168,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03686608327552676
+      },
+      {
+        "peakFootprintBytes": 674792648,
+        "peakMetalBytes": 239190016,
+        "phase": "scene-build",
+        "seconds": 0.05124629149213433
+      },
+      {
+        "peakFootprintBytes": 732742856,
+        "peakMetalBytes": 239190016,
+        "phase": "render",
+        "seconds": 3.6780463750474155
+      },
+      {
+        "peakFootprintBytes": 733775048,
+        "peakMetalBytes": 180731904,
+        "phase": "output",
+        "seconds": 0.02972029196098447
+      }
+    ],
+    "image": "results/candidate/volume-1.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "volume",
+    "config": {
+      "name": "volume",
+      "scene": "volume.pbrt",
+      "mode": "render",
+      "samples": 4
+    },
+    "repeat": 1,
+    "wallSeconds": 5.690874167252332,
+    "cpuSeconds": 1.4754599999999929,
+    "phases": [
+      {
+        "peakFootprintBytes": 570541112,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 1.1344936252571642
+      },
+      {
+        "peakFootprintBytes": 612353152,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.04224966699257493
+      },
+      {
+        "peakFootprintBytes": 810222888,
+        "peakMetalBytes": 238977024,
+        "phase": "scene-build",
+        "seconds": 0.058478125371038914
+      },
+      {
+        "peakFootprintBytes": 867337512,
+        "peakMetalBytes": 238977024,
+        "phase": "render",
+        "seconds": 4.36596891656518
+      },
+      {
+        "peakFootprintBytes": 868877608,
+        "peakMetalBytes": 238977024,
+        "phase": "output",
+        "seconds": 0.058190041687339544
+      }
+    ],
+    "image": "results/baseline/volume-1.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "volume",
+    "config": {
+      "name": "volume",
+      "scene": "volume.pbrt",
+      "mode": "render",
+      "samples": 4
+    },
+    "repeat": 2,
+    "wallSeconds": 5.755277708172798,
+    "cpuSeconds": 1.4851320000000126,
+    "phases": [
+      {
+        "peakFootprintBytes": 571016176,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 1.2660767082124949
+      },
+      {
+        "peakFootprintBytes": 612828240,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.04553529154509306
+      },
+      {
+        "peakFootprintBytes": 810681592,
+        "peakMetalBytes": 238977024,
+        "phase": "scene-build",
+        "seconds": 0.06134283309802413
+      },
+      {
+        "peakFootprintBytes": 867796216,
+        "peakMetalBytes": 238977024,
+        "phase": "render",
+        "seconds": 4.294686958193779
+      },
+      {
+        "peakFootprintBytes": 868910328,
+        "peakMetalBytes": 238977024,
+        "phase": "output",
+        "seconds": 0.060347875114530325
+      }
+    ],
+    "image": "results/baseline/volume-2.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "volume",
+    "config": {
+      "name": "volume",
+      "scene": "volume.pbrt",
+      "mode": "render",
+      "samples": 4
+    },
+    "repeat": 2,
+    "wallSeconds": 4.76876208325848,
+    "cpuSeconds": 1.1972840000000033,
+    "phases": [
+      {
+        "peakFootprintBytes": 454820848,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.9254741664044559
+      },
+      {
+        "peakFootprintBytes": 476415032,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.038431750144809484
+      },
+      {
+        "peakFootprintBytes": 674923744,
+        "peakMetalBytes": 239190016,
+        "phase": "scene-build",
+        "seconds": 0.05140375019982457
+      },
+      {
+        "peakFootprintBytes": 732873952,
+        "peakMetalBytes": 239190016,
+        "phase": "render",
+        "seconds": 3.706375291571021
+      },
+      {
+        "peakFootprintBytes": 733873376,
+        "peakMetalBytes": 180731904,
+        "phase": "output",
+        "seconds": 0.029138000216335058
+      }
+    ],
+    "image": "results/candidate/volume-2.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "volume",
+    "config": {
+      "name": "volume",
+      "scene": "volume.pbrt",
+      "mode": "render",
+      "samples": 4
+    },
+    "repeat": 3,
+    "wallSeconds": 4.781959499698132,
+    "cpuSeconds": 1.233350000000005,
+    "phases": [
+      {
+        "peakFootprintBytes": 456278976,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.9335694583132863
+      },
+      {
+        "peakFootprintBytes": 477889544,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03824941627681255
+      },
+      {
+        "peakFootprintBytes": 676398256,
+        "peakMetalBytes": 239190016,
+        "phase": "scene-build",
+        "seconds": 0.054944874718785286
+      },
+      {
+        "peakFootprintBytes": 734348464,
+        "peakMetalBytes": 239190016,
+        "phase": "render",
+        "seconds": 3.678107624873519
+      },
+      {
+        "peakFootprintBytes": 735380656,
+        "peakMetalBytes": 180731904,
+        "phase": "output",
+        "seconds": 0.060283500235527754
+      }
+    ],
+    "image": "results/candidate/volume-3.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "volume",
+    "config": {
+      "name": "volume",
+      "scene": "volume.pbrt",
+      "mode": "render",
+      "samples": 4
+    },
+    "repeat": 3,
+    "wallSeconds": 5.636307375039905,
+    "cpuSeconds": 1.4448210000000046,
+    "phases": [
+      {
+        "peakFootprintBytes": 570672136,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 1.13209025003016
+      },
+      {
+        "peakFootprintBytes": 612484176,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.04236416658386588
+      },
+      {
+        "peakFootprintBytes": 810321144,
+        "peakMetalBytes": 238977024,
+        "phase": "scene-build",
+        "seconds": 0.08121245820075274
+      },
+      {
+        "peakFootprintBytes": 867419384,
+        "peakMetalBytes": 238977024,
+        "phase": "render",
+        "seconds": 4.30723866680637
+      },
+      {
+        "peakFootprintBytes": 868762872,
+        "peakMetalBytes": 238977024,
+        "phase": "output",
+        "seconds": 0.04966479167342186
+      }
+    ],
+    "image": "results/baseline/volume-3.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "volume",
+    "config": {
+      "name": "volume",
+      "scene": "volume.pbrt",
+      "mode": "render",
+      "samples": 4
+    },
+    "repeat": 4,
+    "wallSeconds": 5.779114332981408,
+    "cpuSeconds": 1.509131999999985,
+    "phases": [
+      {
+        "peakFootprintBytes": 571327544,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 1.2259664996527135
+      },
+      {
+        "peakFootprintBytes": 613106816,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.044470916967839
+      },
+      {
+        "peakFootprintBytes": 810976552,
+        "peakMetalBytes": 238977024,
+        "phase": "scene-build",
+        "seconds": 0.11234662495553493
+      },
+      {
+        "peakFootprintBytes": 868074792,
+        "peakMetalBytes": 238977024,
+        "phase": "render",
+        "seconds": 4.314567791763693
+      },
+      {
+        "peakFootprintBytes": 869139752,
+        "peakMetalBytes": 238977024,
+        "phase": "output",
+        "seconds": 0.056181833148002625
+      }
+    ],
+    "image": "results/baseline/volume-4.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "volume",
+    "config": {
+      "name": "volume",
+      "scene": "volume.pbrt",
+      "mode": "render",
+      "samples": 4
+    },
+    "repeat": 4,
+    "wallSeconds": 4.926340374629945,
+    "cpuSeconds": 1.2611390000000071,
+    "phases": [
+      {
+        "peakFootprintBytes": 456295384,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 1.0308334585279226
+      },
+      {
+        "peakFootprintBytes": 477905976,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03841870836913586
+      },
+      {
+        "peakFootprintBytes": 676447456,
+        "peakMetalBytes": 239190016,
+        "phase": "scene-build",
+        "seconds": 0.06658345833420753
+      },
+      {
+        "peakFootprintBytes": 734397664,
+        "peakMetalBytes": 239190016,
+        "phase": "render",
+        "seconds": 3.7055572499521077
+      },
+      {
+        "peakFootprintBytes": 735380704,
+        "peakMetalBytes": 180731904,
+        "phase": "output",
+        "seconds": 0.06056483322754502
+      }
+    ],
+    "image": "results/candidate/volume-4.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "volume",
+    "config": {
+      "name": "volume",
+      "scene": "volume.pbrt",
+      "mode": "render",
+      "samples": 4
+    },
+    "repeat": 5,
+    "wallSeconds": 4.841712125111371,
+    "cpuSeconds": 1.2355399999999968,
+    "phases": [
+      {
+        "peakFootprintBytes": 454312920,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.9198795417323709
+      },
+      {
+        "peakFootprintBytes": 475874360,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03866045828908682
+      },
+      {
+        "peakFootprintBytes": 674366688,
+        "peakMetalBytes": 239190016,
+        "phase": "scene-build",
+        "seconds": 0.056589958257973194
+      },
+      {
+        "peakFootprintBytes": 732316896,
+        "peakMetalBytes": 239190016,
+        "phase": "render",
+        "seconds": 3.736471166368574
+      },
+      {
+        "peakFootprintBytes": 733349088,
+        "peakMetalBytes": 180731904,
+        "phase": "output",
+        "seconds": 0.06670254142954946
+      }
+    ],
+    "image": "results/candidate/volume-5.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "volume",
+    "config": {
+      "name": "volume",
+      "scene": "volume.pbrt",
+      "mode": "render",
+      "samples": 4
+    },
+    "repeat": 5,
+    "wallSeconds": 5.7910869577899575,
+    "cpuSeconds": 1.5125599999999935,
+    "phases": [
+      {
+        "peakFootprintBytes": 570065952,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 1.1581724165007472
+      },
+      {
+        "peakFootprintBytes": 611894400,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.04251854168251157
+      },
+      {
+        "peakFootprintBytes": 810550568,
+        "peakMetalBytes": 238977024,
+        "phase": "scene-build",
+        "seconds": 0.11355724977329373
+      },
+      {
+        "peakFootprintBytes": 867648808,
+        "peakMetalBytes": 238977024,
+        "phase": "render",
+        "seconds": 4.3901686668396
+      },
+      {
+        "peakFootprintBytes": 869287208,
+        "peakMetalBytes": 238977024,
+        "phase": "output",
+        "seconds": 0.06532358331605792
+      }
+    ],
+    "image": "results/baseline/volume-5.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "volume",
+    "config": {
+      "name": "volume",
+      "scene": "volume.pbrt",
+      "mode": "render",
+      "samples": 4
+    },
+    "repeat": 6,
+    "wallSeconds": 5.647838332690299,
+    "cpuSeconds": 1.4692719999999984,
+    "phases": [
+      {
+        "peakFootprintBytes": 570885152,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 1.1352580417878926
+      },
+      {
+        "peakFootprintBytes": 612697192,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.04579895827919245
+      },
+      {
+        "peakFootprintBytes": 810566928,
+        "peakMetalBytes": 238977024,
+        "phase": "scene-build",
+        "seconds": 0.06609141640365124
+      },
+      {
+        "peakFootprintBytes": 867681552,
+        "peakMetalBytes": 238977024,
+        "phase": "render",
+        "seconds": 4.311019166372716
+      },
+      {
+        "peakFootprintBytes": 869123344,
+        "peakMetalBytes": 238977024,
+        "phase": "output",
+        "seconds": 0.06463774992153049
+      }
+    ],
+    "image": "results/baseline/volume-6.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "volume",
+    "config": {
+      "name": "volume",
+      "scene": "volume.pbrt",
+      "mode": "render",
+      "samples": 4
+    },
+    "repeat": 6,
+    "wallSeconds": 4.771240207832307,
+    "cpuSeconds": 1.2069690000000008,
+    "phases": [
+      {
+        "peakFootprintBytes": 454771648,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.9231069586239755
+      },
+      {
+        "peakFootprintBytes": 476398600,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03945250017568469
+      },
+      {
+        "peakFootprintBytes": 674890928,
+        "peakMetalBytes": 239190016,
+        "phase": "scene-build",
+        "seconds": 0.05156712466850877
+      },
+      {
+        "peakFootprintBytes": 732841136,
+        "peakMetalBytes": 239190016,
+        "phase": "render",
+        "seconds": 3.704215958714485
+      },
+      {
+        "peakFootprintBytes": 733856944,
+        "peakMetalBytes": 180731904,
+        "phase": "output",
+        "seconds": 0.029432833660393953
+      }
+    ],
+    "image": "results/candidate/volume-6.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "geometry",
+    "config": {
+      "name": "geometry",
+      "scene": "geometry.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 0,
+    "wallSeconds": 14.099819584283978,
+    "cpuSeconds": 11.25719499999999,
+    "phases": [
+      {
+        "peakFootprintBytes": 204735184,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 10.847684333100915
+      },
+      {
+        "peakFootprintBytes": 267502480,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03767354181036353
+      },
+      {
+        "peakFootprintBytes": 2199717040,
+        "peakMetalBytes": 1700839424,
+        "phase": "scene-build",
+        "seconds": 1.1878854166716337
+      },
+      {
+        "peakFootprintBytes": 1508738272,
+        "peakMetalBytes": 1053130752,
+        "phase": "render",
+        "seconds": 1.972806875128299
+      },
+      {
+        "peakFootprintBytes": 1509786848,
+        "peakMetalBytes": 1053130752,
+        "phase": "output",
+        "seconds": 0.03107712510973215
+      }
+    ],
+    "image": "results/baseline/geometry-0.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "geometry",
+    "config": {
+      "name": "geometry",
+      "scene": "geometry.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 0,
+    "wallSeconds": 3.602442500181496,
+    "cpuSeconds": 1.2957739999999927,
+    "phases": [
+      {
+        "peakFootprintBytes": 205521664,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.7858806666918099
+      },
+      {
+        "peakFootprintBytes": 228475720,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.054220291785895824
+      },
+      {
+        "peakFootprintBytes": 2176107648,
+        "peakMetalBytes": 1696825344,
+        "phase": "scene-build",
+        "seconds": 0.8325449582189322
+      },
+      {
+        "peakFootprintBytes": 1486816456,
+        "peakMetalBytes": 1050509312,
+        "phase": "render",
+        "seconds": 1.873632916714996
+      },
+      {
+        "peakFootprintBytes": 1486783688,
+        "peakMetalBytes": 992051200,
+        "phase": "output",
+        "seconds": 0.02653262484818697
+      }
+    ],
+    "image": "results/candidate/geometry-0.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "geometry",
+    "config": {
+      "name": "geometry",
+      "scene": "geometry.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 1,
+    "wallSeconds": 3.4645748753100634,
+    "cpuSeconds": 1.2384900000000094,
+    "phases": [
+      {
+        "peakFootprintBytes": 205161288,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.7420557499863207
+      },
+      {
+        "peakFootprintBytes": 228082552,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03322920808568597
+      },
+      {
+        "peakFootprintBytes": 2176500960,
+        "peakMetalBytes": 1696825344,
+        "phase": "scene-build",
+        "seconds": 0.7680010418407619
+      },
+      {
+        "peakFootprintBytes": 1486537976,
+        "peakMetalBytes": 1050509312,
+        "phase": "render",
+        "seconds": 1.8795677083544433
+      },
+      {
+        "peakFootprintBytes": 1487455480,
+        "peakMetalBytes": 992051200,
+        "phase": "output",
+        "seconds": 0.0266052084043622
+      }
+    ],
+    "image": "results/candidate/geometry-1.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "geometry",
+    "config": {
+      "name": "geometry",
+      "scene": "geometry.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 1,
+    "wallSeconds": 13.296254999935627,
+    "cpuSeconds": 10.956931000000003,
+    "phases": [
+      {
+        "peakFootprintBytes": 205259424,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 10.359545624814928
+      },
+      {
+        "peakFootprintBytes": 268075920,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03910795832052827
+      },
+      {
+        "peakFootprintBytes": 2200257712,
+        "peakMetalBytes": 1700839424,
+        "phase": "scene-build",
+        "seconds": 0.8725454583764076
+      },
+      {
+        "peakFootprintBytes": 1509246176,
+        "peakMetalBytes": 1053130752,
+        "phase": "render",
+        "seconds": 1.9760404163971543
+      },
+      {
+        "peakFootprintBytes": 1510212832,
+        "peakMetalBytes": 1053130752,
+        "phase": "output",
+        "seconds": 0.031015333253890276
+      }
+    ],
+    "image": "results/baseline/geometry-1.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "geometry",
+    "config": {
+      "name": "geometry",
+      "scene": "geometry.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 2,
+    "wallSeconds": 13.461600167211145,
+    "cpuSeconds": 11.080134000000017,
+    "phases": [
+      {
+        "peakFootprintBytes": 205144736,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 10.27471433300525
+      },
+      {
+        "peakFootprintBytes": 267977616,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03684995835646987
+      },
+      {
+        "peakFootprintBytes": 2135786600,
+        "peakMetalBytes": 1700839424,
+        "phase": "scene-build",
+        "seconds": 1.0241302084177732
+      },
+      {
+        "peakFootprintBytes": 1509197024,
+        "peakMetalBytes": 1053130752,
+        "phase": "render",
+        "seconds": 2.053688666783273
+      },
+      {
+        "peakFootprintBytes": 1510442208,
+        "peakMetalBytes": 1053130752,
+        "phase": "output",
+        "seconds": 0.05243412498384714
+      }
+    ],
+    "image": "results/baseline/geometry-2.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "geometry",
+    "config": {
+      "name": "geometry",
+      "scene": "geometry.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 2,
+    "wallSeconds": 3.5513544999994338,
+    "cpuSeconds": 1.2855809999999916,
+    "phases": [
+      {
+        "peakFootprintBytes": 205243136,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.7584029166027904
+      },
+      {
+        "peakFootprintBytes": 228180784,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03803079156205058
+      },
+      {
+        "peakFootprintBytes": 1987642376,
+        "peakMetalBytes": 1696825344,
+        "phase": "scene-build",
+        "seconds": 0.8458029166795313
+      },
+      {
+        "peakFootprintBytes": 1486570696,
+        "peakMetalBytes": 1050509312,
+        "phase": "render",
+        "seconds": 1.8631307082250714
+      },
+      {
+        "peakFootprintBytes": 1487570120,
+        "peakMetalBytes": 992051200,
+        "phase": "output",
+        "seconds": 0.027419375255703926
+      }
+    ],
+    "image": "results/candidate/geometry-2.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "geometry",
+    "config": {
+      "name": "geometry",
+      "scene": "geometry.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 3,
+    "wallSeconds": 3.6254182923585176,
+    "cpuSeconds": 1.3290020000000062,
+    "phases": [
+      {
+        "peakFootprintBytes": 204636976,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.7573849582113326
+      },
+      {
+        "peakFootprintBytes": 227574648,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.032733000349253416
+      },
+      {
+        "peakFootprintBytes": 2175173784,
+        "peakMetalBytes": 1696825344,
+        "phase": "scene-build",
+        "seconds": 0.9282704167999327
+      },
+      {
+        "peakFootprintBytes": 1485997280,
+        "peakMetalBytes": 1050509312,
+        "phase": "render",
+        "seconds": 1.860011791344732
+      },
+      {
+        "peakFootprintBytes": 1487013088,
+        "peakMetalBytes": 992051200,
+        "phase": "output",
+        "seconds": 0.027987124864012003
+      }
+    ],
+    "image": "results/candidate/geometry-3.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "geometry",
+    "config": {
+      "name": "geometry",
+      "scene": "geometry.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 3,
+    "wallSeconds": 13.772991958074272,
+    "cpuSeconds": 11.24214700000003,
+    "phases": [
+      {
+        "peakFootprintBytes": 205324984,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 10.309560833498836
+      },
+      {
+        "peakFootprintBytes": 268141480,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03908545849844813
+      },
+      {
+        "peakFootprintBytes": 2064778320,
+        "peakMetalBytes": 1700839424,
+        "phase": "scene-build",
+        "seconds": 0.9861177084967494
+      },
+      {
+        "peakFootprintBytes": 1509344504,
+        "peakMetalBytes": 1053130752,
+        "phase": "render",
+        "seconds": 2.3843759167939425
+      },
+      {
+        "peakFootprintBytes": 1510360312,
+        "peakMetalBytes": 1053130752,
+        "phase": "output",
+        "seconds": 0.032474166713654995
+      }
+    ],
+    "image": "results/baseline/geometry-3.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "geometry",
+    "config": {
+      "name": "geometry",
+      "scene": "geometry.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 4,
+    "wallSeconds": 13.322332083247602,
+    "cpuSeconds": 10.87797099999998,
+    "phases": [
+      {
+        "peakFootprintBytes": 205161120,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 10.232365458272398
+      },
+      {
+        "peakFootprintBytes": 267994000,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.038436874747276306
+      },
+      {
+        "peakFootprintBytes": 2200241328,
+        "peakMetalBytes": 1700839424,
+        "phase": "scene-build",
+        "seconds": 1.0110730831511319
+      },
+      {
+        "peakFootprintBytes": 1509311712,
+        "peakMetalBytes": 1053130752,
+        "phase": "render",
+        "seconds": 1.9896492916159332
+      },
+      {
+        "peakFootprintBytes": 1510032608,
+        "peakMetalBytes": 1053130752,
+        "phase": "output",
+        "seconds": 0.030535083264112473
+      }
+    ],
+    "image": "results/baseline/geometry-4.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "geometry",
+    "config": {
+      "name": "geometry",
+      "scene": "geometry.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 4,
+    "wallSeconds": 3.633713375311345,
+    "cpuSeconds": 1.3079780000000092,
+    "phases": [
+      {
+        "peakFootprintBytes": 205275904,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.8578528752550483
+      },
+      {
+        "peakFootprintBytes": 228164400,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.035787083208560944
+      },
+      {
+        "peakFootprintBytes": 2175829120,
+        "peakMetalBytes": 1696825344,
+        "phase": "scene-build",
+        "seconds": 0.8430479164235294
+      },
+      {
+        "peakFootprintBytes": 1486701768,
+        "peakMetalBytes": 1050509312,
+        "phase": "render",
+        "seconds": 1.8519251667894423
+      },
+      {
+        "peakFootprintBytes": 1486669000,
+        "peakMetalBytes": 992051200,
+        "phase": "output",
+        "seconds": 0.026833416894078255
+      }
+    ],
+    "image": "results/candidate/geometry-4.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "geometry",
+    "config": {
+      "name": "geometry",
+      "scene": "geometry.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 5,
+    "wallSeconds": 3.6905691251158714,
+    "cpuSeconds": 1.31768700000001,
+    "phases": [
+      {
+        "peakFootprintBytes": 205292336,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.8334296667017043
+      },
+      {
+        "peakFootprintBytes": 228229984,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.04173308378085494
+      },
+      {
+        "peakFootprintBytes": 2175861912,
+        "peakMetalBytes": 1696825344,
+        "phase": "scene-build",
+        "seconds": 0.8972304165363312
+      },
+      {
+        "peakFootprintBytes": 1486652664,
+        "peakMetalBytes": 1050509312,
+        "phase": "render",
+        "seconds": 1.872887416742742
+      },
+      {
+        "peakFootprintBytes": 1487668472,
+        "peakMetalBytes": 992051200,
+        "phase": "output",
+        "seconds": 0.02690920839086175
+      }
+    ],
+    "image": "results/candidate/geometry-5.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "geometry",
+    "config": {
+      "name": "geometry",
+      "scene": "geometry.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 5,
+    "wallSeconds": 13.23423295840621,
+    "cpuSeconds": 10.894500999999993,
+    "phases": [
+      {
+        "peakFootprintBytes": 205308600,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 10.262345416937023
+      },
+      {
+        "peakFootprintBytes": 268157864,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03938162513077259
+      },
+      {
+        "peakFootprintBytes": 2200388808,
+        "peakMetalBytes": 1700839424,
+        "phase": "scene-build",
+        "seconds": 0.9409742499701679
+      },
+      {
+        "peakFootprintBytes": 1509377272,
+        "peakMetalBytes": 1053130752,
+        "phase": "render",
+        "seconds": 1.9356352500617504
+      },
+      {
+        "peakFootprintBytes": 1510425848,
+        "peakMetalBytes": 1053130752,
+        "phase": "output",
+        "seconds": 0.03530120803043246
+      }
+    ],
+    "image": "results/baseline/geometry-5.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "geometry",
+    "config": {
+      "name": "geometry",
+      "scene": "geometry.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 6,
+    "wallSeconds": 13.370132124982774,
+    "cpuSeconds": 10.946201,
+    "phases": [
+      {
+        "peakFootprintBytes": 205308600,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 10.301411541644484
+      },
+      {
+        "peakFootprintBytes": 268108688,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.04075112473219633
+      },
+      {
+        "peakFootprintBytes": 2200323248,
+        "peakMetalBytes": 1700839424,
+        "phase": "scene-build",
+        "seconds": 1.0036687916144729
+      },
+      {
+        "peakFootprintBytes": 1509360888,
+        "peakMetalBytes": 1053130752,
+        "phase": "render",
+        "seconds": 1.972130499780178
+      },
+      {
+        "peakFootprintBytes": 1510376696,
+        "peakMetalBytes": 1053130752,
+        "phase": "output",
+        "seconds": 0.03178099961951375
+      }
+    ],
+    "image": "results/baseline/geometry-6.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "geometry",
+    "config": {
+      "name": "geometry",
+      "scene": "geometry.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 6,
+    "wallSeconds": 3.56957154115662,
+    "cpuSeconds": 1.314250999999988,
+    "phases": [
+      {
+        "peakFootprintBytes": 205472560,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.791288583073765
+      },
+      {
+        "peakFootprintBytes": 228213600,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03543012496083975
+      },
+      {
+        "peakFootprintBytes": 2175894680,
+        "peakMetalBytes": 1696825344,
+        "phase": "scene-build",
+        "seconds": 0.8426461252383888
+      },
+      {
+        "peakFootprintBytes": 1486734560,
+        "peakMetalBytes": 1050509312,
+        "phase": "render",
+        "seconds": 1.8548165000975132
+      },
+      {
+        "peakFootprintBytes": 1487701216,
+        "peakMetalBytes": 992051200,
+        "phase": "output",
+        "seconds": 0.027101249899715185
+      }
+    ],
+    "image": "results/candidate/geometry-6.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "bdpt-caustic",
+    "config": {
+      "name": "bdpt-caustic",
+      "scene": "bdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 256
+    },
+    "repeat": 0,
+    "wallSeconds": 4.717545790597796,
+    "cpuSeconds": 0.47051800000000554,
+    "phases": [
+      {
+        "peakFootprintBytes": 2556336,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0035157916136085987
+      },
+      {
+        "peakFootprintBytes": 66716296,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.04761258326470852
+      },
+      {
+        "peakFootprintBytes": 78807736,
+        "peakMetalBytes": 85475328,
+        "phase": "scene-build",
+        "seconds": 0.02408204134553671
+      },
+      {
+        "peakFootprintBytes": 136020664,
+        "peakMetalBytes": 85475328,
+        "phase": "render",
+        "seconds": 4.596772875171155
+      },
+      {
+        "peakFootprintBytes": 138167016,
+        "peakMetalBytes": 85475328,
+        "phase": "output",
+        "seconds": 0.030445041600614786
+      }
+    ],
+    "image": "results/baseline/bdpt-caustic-0.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "bdpt-caustic",
+    "config": {
+      "name": "bdpt-caustic",
+      "scene": "bdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 256
+    },
+    "repeat": 0,
+    "wallSeconds": 4.539595500100404,
+    "cpuSeconds": 0.40686499999999626,
+    "phases": [
+      {
+        "peakFootprintBytes": 2638256,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0011140834540128708
+      },
+      {
+        "peakFootprintBytes": 26804896,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.033255625050514936
+      },
+      {
+        "peakFootprintBytes": 34669240,
+        "peakMetalBytes": 80379904,
+        "phase": "scene-build",
+        "seconds": 0.017274541780352592
+      },
+      {
+        "peakFootprintBytes": 92521144,
+        "peakMetalBytes": 80379904,
+        "phase": "render",
+        "seconds": 4.453304583206773
+      },
+      {
+        "peakFootprintBytes": 94405328,
+        "peakMetalBytes": 21659648,
+        "phase": "output",
+        "seconds": 0.025756082963198423
+      }
+    ],
+    "image": "results/candidate/bdpt-caustic-0.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "bdpt-caustic",
+    "config": {
+      "name": "bdpt-caustic",
+      "scene": "bdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 256
+    },
+    "repeat": 1,
+    "wallSeconds": 4.55173383327201,
+    "cpuSeconds": 0.40521000000000384,
+    "phases": [
+      {
+        "peakFootprintBytes": 2621848,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0009666667319834232
+      },
+      {
+        "peakFootprintBytes": 26722928,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03264954127371311
+      },
+      {
+        "peakFootprintBytes": 34603656,
+        "peakMetalBytes": 80379904,
+        "phase": "scene-build",
+        "seconds": 0.01712270872667432
+      },
+      {
+        "peakFootprintBytes": 92471944,
+        "peakMetalBytes": 80379904,
+        "phase": "render",
+        "seconds": 4.462257666513324
+      },
+      {
+        "peakFootprintBytes": 94372512,
+        "peakMetalBytes": 21659648,
+        "phase": "output",
+        "seconds": 0.03031466668471694
+      }
+    ],
+    "image": "results/candidate/bdpt-caustic-1.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "bdpt-caustic",
+    "config": {
+      "name": "bdpt-caustic",
+      "scene": "bdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 256
+    },
+    "repeat": 1,
+    "wallSeconds": 4.781216541770846,
+    "cpuSeconds": 0.4724709999999952,
+    "phases": [
+      {
+        "peakFootprintBytes": 2638280,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.001151958480477333
+      },
+      {
+        "peakFootprintBytes": 66749040,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.04460237501189113
+      },
+      {
+        "peakFootprintBytes": 78873272,
+        "peakMetalBytes": 85475328,
+        "phase": "scene-build",
+        "seconds": 0.023281666450202465
+      },
+      {
+        "peakFootprintBytes": 136118968,
+        "peakMetalBytes": 85475328,
+        "phase": "render",
+        "seconds": 4.672640750184655
+      },
+      {
+        "peakFootprintBytes": 138216144,
+        "peakMetalBytes": 85475328,
+        "phase": "output",
+        "seconds": 0.03018445847555995
+      }
+    ],
+    "image": "results/baseline/bdpt-caustic-1.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "bdpt-caustic",
+    "config": {
+      "name": "bdpt-caustic",
+      "scene": "bdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 256
+    },
+    "repeat": 2,
+    "wallSeconds": 4.803312208969146,
+    "cpuSeconds": 0.4708389999999838,
+    "phases": [
+      {
+        "peakFootprintBytes": 2589080,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0010210834443569183
+      },
+      {
+        "peakFootprintBytes": 66699888,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03981075016781688
+      },
+      {
+        "peakFootprintBytes": 78840504,
+        "peakMetalBytes": 85475328,
+        "phase": "scene-build",
+        "seconds": 0.022718208376318216
+      },
+      {
+        "peakFootprintBytes": 136053432,
+        "peakMetalBytes": 85475328,
+        "phase": "render",
+        "seconds": 4.700221541337669
+      },
+      {
+        "peakFootprintBytes": 138117840,
+        "peakMetalBytes": 85475328,
+        "phase": "output",
+        "seconds": 0.029584416653960943
+      }
+    ],
+    "image": "results/baseline/bdpt-caustic-2.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "bdpt-caustic",
+    "config": {
+      "name": "bdpt-caustic",
+      "scene": "bdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 256
+    },
+    "repeat": 2,
+    "wallSeconds": 4.590973624959588,
+    "cpuSeconds": 0.4306879999999964,
+    "phases": [
+      {
+        "peakFootprintBytes": 2621848,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0010002083145081997
+      },
+      {
+        "peakFootprintBytes": 26739312,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.035341291688382626
+      },
+      {
+        "peakFootprintBytes": 34620040,
+        "peakMetalBytes": 80379904,
+        "phase": "scene-build",
+        "seconds": 0.01704774983227253
+      },
+      {
+        "peakFootprintBytes": 92553864,
+        "peakMetalBytes": 80379904,
+        "phase": "render",
+        "seconds": 4.48622416658327
+      },
+      {
+        "peakFootprintBytes": 94503584,
+        "peakMetalBytes": 21659648,
+        "phase": "output",
+        "seconds": 0.04255954176187515
+      }
+    ],
+    "image": "results/candidate/bdpt-caustic-2.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "bdpt-caustic",
+    "config": {
+      "name": "bdpt-caustic",
+      "scene": "bdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 256
+    },
+    "repeat": 3,
+    "wallSeconds": 4.556549707893282,
+    "cpuSeconds": 0.4109789999999869,
+    "phases": [
+      {
+        "peakFootprintBytes": 2605488,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0010735834948718548
+      },
+      {
+        "peakFootprintBytes": 26788488,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03640208300203085
+      },
+      {
+        "peakFootprintBytes": 34620064,
+        "peakMetalBytes": 80379904,
+        "phase": "scene-build",
+        "seconds": 0.01748137501999736
+      },
+      {
+        "peakFootprintBytes": 92471968,
+        "peakMetalBytes": 80379904,
+        "phase": "render",
+        "seconds": 4.465599583461881
+      },
+      {
+        "peakFootprintBytes": 94421688,
+        "peakMetalBytes": 21659648,
+        "phase": "output",
+        "seconds": 0.026527333073318005
+      }
+    ],
+    "image": "results/candidate/bdpt-caustic-3.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "bdpt-caustic",
+    "config": {
+      "name": "bdpt-caustic",
+      "scene": "bdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 256
+    },
+    "repeat": 3,
+    "wallSeconds": 4.747003959026188,
+    "cpuSeconds": 0.4702180000000098,
+    "phases": [
+      {
+        "peakFootprintBytes": 2556312,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0009642913937568665
+      },
+      {
+        "peakFootprintBytes": 66716272,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03796954173594713
+      },
+      {
+        "peakFootprintBytes": 78774944,
+        "peakMetalBytes": 85475328,
+        "phase": "scene-build",
+        "seconds": 0.022770583163946867
+      },
+      {
+        "peakFootprintBytes": 136020664,
+        "peakMetalBytes": 85475328,
+        "phase": "render",
+        "seconds": 4.646539124660194
+      },
+      {
+        "peakFootprintBytes": 138101456,
+        "peakMetalBytes": 85475328,
+        "phase": "output",
+        "seconds": 0.02973012486472726
+      }
+    ],
+    "image": "results/baseline/bdpt-caustic-3.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "bdpt-caustic",
+    "config": {
+      "name": "bdpt-caustic",
+      "scene": "bdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 256
+    },
+    "repeat": 4,
+    "wallSeconds": 4.756959083955735,
+    "cpuSeconds": 0.4731839999999998,
+    "phases": [
+      {
+        "peakFootprintBytes": 2490776,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0009734164923429489
+      },
+      {
+        "peakFootprintBytes": 66683504,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.040087541565299034
+      },
+      {
+        "peakFootprintBytes": 78807736,
+        "peakMetalBytes": 85475328,
+        "phase": "scene-build",
+        "seconds": 0.022473625373095274
+      },
+      {
+        "peakFootprintBytes": 136053432,
+        "peakMetalBytes": 85475328,
+        "phase": "render",
+        "seconds": 4.654341249726713
+      },
+      {
+        "peakFootprintBytes": 138199760,
+        "peakMetalBytes": 85475328,
+        "phase": "output",
+        "seconds": 0.030184375122189522
+      }
+    ],
+    "image": "results/baseline/bdpt-caustic-4.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "bdpt-caustic",
+    "config": {
+      "name": "bdpt-caustic",
+      "scene": "bdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 256
+    },
+    "repeat": 4,
+    "wallSeconds": 4.579656457994133,
+    "cpuSeconds": 0.4090779999999974,
+    "phases": [
+      {
+        "peakFootprintBytes": 2605464,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0010055415332317352
+      },
+      {
+        "peakFootprintBytes": 26706520,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03267637500539422
+      },
+      {
+        "peakFootprintBytes": 34603656,
+        "peakMetalBytes": 80379904,
+        "phase": "scene-build",
+        "seconds": 0.017810958437621593
+      },
+      {
+        "peakFootprintBytes": 92504712,
+        "peakMetalBytes": 80379904,
+        "phase": "render",
+        "seconds": 4.492701374925673
+      },
+      {
+        "peakFootprintBytes": 94405280,
+        "peakMetalBytes": 21659648,
+        "phase": "output",
+        "seconds": 0.026693041436374187
+      }
+    ],
+    "image": "results/candidate/bdpt-caustic-4.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "bdpt-caustic",
+    "config": {
+      "name": "bdpt-caustic",
+      "scene": "bdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 256
+    },
+    "repeat": 5,
+    "wallSeconds": 4.603181374724954,
+    "cpuSeconds": 0.4244620000000161,
+    "phases": [
+      {
+        "peakFootprintBytes": 2589080,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0010215835645794868
+      },
+      {
+        "peakFootprintBytes": 26739312,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.033768500201404095
+      },
+      {
+        "peakFootprintBytes": 34603656,
+        "peakMetalBytes": 80379904,
+        "phase": "scene-build",
+        "seconds": 0.018631125334650278
+      },
+      {
+        "peakFootprintBytes": 92537480,
+        "peakMetalBytes": 80379904,
+        "phase": "render",
+        "seconds": 4.514808458276093
+      },
+      {
+        "peakFootprintBytes": 94438048,
+        "peakMetalBytes": 21659648,
+        "phase": "output",
+        "seconds": 0.02625687513500452
+      }
+    ],
+    "image": "results/candidate/bdpt-caustic-5.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "bdpt-caustic",
+    "config": {
+      "name": "bdpt-caustic",
+      "scene": "bdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 256
+    },
+    "repeat": 5,
+    "wallSeconds": 4.758366292342544,
+    "cpuSeconds": 0.4746680000000083,
+    "phases": [
+      {
+        "peakFootprintBytes": 2556312,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0010335417464375496
+      },
+      {
+        "peakFootprintBytes": 66683504,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03797795856371522
+      },
+      {
+        "peakFootprintBytes": 78758584,
+        "peakMetalBytes": 85475328,
+        "phase": "scene-build",
+        "seconds": 0.024399541784077883
+      },
+      {
+        "peakFootprintBytes": 136020664,
+        "peakMetalBytes": 85475328,
+        "phase": "render",
+        "seconds": 4.655501625034958
+      },
+      {
+        "peakFootprintBytes": 138183376,
+        "peakMetalBytes": 85475328,
+        "phase": "output",
+        "seconds": 0.030106958467513323
+      }
+    ],
+    "image": "results/baseline/bdpt-caustic-5.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "bdpt-caustic",
+    "config": {
+      "name": "bdpt-caustic",
+      "scene": "bdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 256
+    },
+    "repeat": 6,
+    "wallSeconds": 4.814263207837939,
+    "cpuSeconds": 0.4804959999999987,
+    "phases": [
+      {
+        "peakFootprintBytes": 2523544,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0011384584940969944
+      },
+      {
+        "peakFootprintBytes": 66699888,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03856045799329877
+      },
+      {
+        "peakFootprintBytes": 78840504,
+        "peakMetalBytes": 85475328,
+        "phase": "scene-build",
+        "seconds": 0.023689874913543463
+      },
+      {
+        "peakFootprintBytes": 136135352,
+        "peakMetalBytes": 85475328,
+        "phase": "render",
+        "seconds": 4.70886804163456
+      },
+      {
+        "peakFootprintBytes": 138199760,
+        "peakMetalBytes": 85475328,
+        "phase": "output",
+        "seconds": 0.03001762507483363
+      }
+    ],
+    "image": "results/baseline/bdpt-caustic-6.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "bdpt-caustic",
+    "config": {
+      "name": "bdpt-caustic",
+      "scene": "bdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 256
+    },
+    "repeat": 6,
+    "wallSeconds": 4.653271457646042,
+    "cpuSeconds": 0.46536900000001324,
+    "phases": [
+      {
+        "peakFootprintBytes": 2621848,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0010048337280750275
+      },
+      {
+        "peakFootprintBytes": 26755696,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.0335527085699141
+      },
+      {
+        "peakFootprintBytes": 34570888,
+        "peakMetalBytes": 80379904,
+        "phase": "scene-build",
+        "seconds": 0.01765875006094575
+      },
+      {
+        "peakFootprintBytes": 92504712,
+        "peakMetalBytes": 80379904,
+        "phase": "render",
+        "seconds": 4.5637049581855536
+      },
+      {
+        "peakFootprintBytes": 94372512,
+        "peakMetalBytes": 21659648,
+        "phase": "output",
+        "seconds": 0.02811500011011958
+      }
+    ],
+    "image": "results/candidate/bdpt-caustic-6.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "gzip",
+    "config": {
+      "name": "gzip",
+      "scene": "gzip.pbrt",
+      "mode": "import",
+      "samples": 8
+    },
+    "repeat": 0,
+    "wallSeconds": 10.340636999811977,
+    "cpuSeconds": 10.320470000000007,
+    "phases": [
+      {
+        "peakFootprintBytes": 204833440,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 10.328883458394557
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "candidate",
+    "case": "gzip",
+    "config": {
+      "name": "gzip",
+      "scene": "gzip.pbrt",
+      "mode": "import",
+      "samples": 8
+    },
+    "repeat": 0,
+    "wallSeconds": 0.8066311660222709,
+    "cpuSeconds": 0.7426070000000067,
+    "phases": [
+      {
+        "peakFootprintBytes": 205243136,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.7964114998467267
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "candidate",
+    "case": "gzip",
+    "config": {
+      "name": "gzip",
+      "scene": "gzip.pbrt",
+      "mode": "import",
+      "samples": 8
+    },
+    "repeat": 1,
+    "wallSeconds": 0.8030036669224501,
+    "cpuSeconds": 0.7438380000000038,
+    "phases": [
+      {
+        "peakFootprintBytes": 205144880,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.792630875017494
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "baseline",
+    "case": "gzip",
+    "config": {
+      "name": "gzip",
+      "scene": "gzip.pbrt",
+      "mode": "import",
+      "samples": 8
+    },
+    "repeat": 1,
+    "wallSeconds": 10.245358082931489,
+    "cpuSeconds": 10.223218000000017,
+    "phases": [
+      {
+        "peakFootprintBytes": 205325008,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 10.234881583135575
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "baseline",
+    "case": "gzip",
+    "config": {
+      "name": "gzip",
+      "scene": "gzip.pbrt",
+      "mode": "import",
+      "samples": 8
+    },
+    "repeat": 2,
+    "wallSeconds": 10.538833792321384,
+    "cpuSeconds": 10.459744000000008,
+    "phases": [
+      {
+        "peakFootprintBytes": 205111968,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 10.52830524975434
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "candidate",
+    "case": "gzip",
+    "config": {
+      "name": "gzip",
+      "scene": "gzip.pbrt",
+      "mode": "import",
+      "samples": 8
+    },
+    "repeat": 2,
+    "wallSeconds": 0.7439353330992162,
+    "cpuSeconds": 0.7276059999999909,
+    "phases": [
+      {
+        "peakFootprintBytes": 205095680,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.7342851664870977
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "candidate",
+    "case": "gzip",
+    "config": {
+      "name": "gzip",
+      "scene": "gzip.pbrt",
+      "mode": "import",
+      "samples": 8
+    },
+    "repeat": 3,
+    "wallSeconds": 0.7952903332188725,
+    "cpuSeconds": 0.7375120000000059,
+    "phases": [
+      {
+        "peakFootprintBytes": 205161240,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.785679541528225
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "baseline",
+    "case": "gzip",
+    "config": {
+      "name": "gzip",
+      "scene": "gzip.pbrt",
+      "mode": "import",
+      "samples": 8
+    },
+    "repeat": 3,
+    "wallSeconds": 10.502259416040033,
+    "cpuSeconds": 10.413718000000003,
+    "phases": [
+      {
+        "peakFootprintBytes": 205259424,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 10.491303625050932
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "baseline",
+    "case": "gzip",
+    "config": {
+      "name": "gzip",
+      "scene": "gzip.pbrt",
+      "mode": "import",
+      "samples": 8
+    },
+    "repeat": 4,
+    "wallSeconds": 10.089254790917039,
+    "cpuSeconds": 10.078630000000004,
+    "phases": [
+      {
+        "peakFootprintBytes": 204997328,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 10.078135249670595
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "candidate",
+    "case": "gzip",
+    "config": {
+      "name": "gzip",
+      "scene": "gzip.pbrt",
+      "mode": "import",
+      "samples": 8
+    },
+    "repeat": 4,
+    "wallSeconds": 0.7926055416464806,
+    "cpuSeconds": 0.7471190000000192,
+    "phases": [
+      {
+        "peakFootprintBytes": 205554432,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.7781799999065697
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "candidate",
+    "case": "gzip",
+    "config": {
+      "name": "gzip",
+      "scene": "gzip.pbrt",
+      "mode": "import",
+      "samples": 8
+    },
+    "repeat": 5,
+    "wallSeconds": 0.79308941680938,
+    "cpuSeconds": 0.7362059999999921,
+    "phases": [
+      {
+        "peakFootprintBytes": 205439792,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.7831104584038258
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "baseline",
+    "case": "gzip",
+    "config": {
+      "name": "gzip",
+      "scene": "gzip.pbrt",
+      "mode": "import",
+      "samples": 8
+    },
+    "repeat": 5,
+    "wallSeconds": 10.607414666097611,
+    "cpuSeconds": 10.52568999999998,
+    "phases": [
+      {
+        "peakFootprintBytes": 205341464,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 10.595630541443825
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "baseline",
+    "case": "gzip",
+    "config": {
+      "name": "gzip",
+      "scene": "gzip.pbrt",
+      "mode": "import",
+      "samples": 8
+    },
+    "repeat": 6,
+    "wallSeconds": 10.263465582858771,
+    "cpuSeconds": 10.249201000000006,
+    "phases": [
+      {
+        "peakFootprintBytes": 205144736,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 10.252637625206262
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "candidate",
+    "case": "gzip",
+    "config": {
+      "name": "gzip",
+      "scene": "gzip.pbrt",
+      "mode": "import",
+      "samples": 8
+    },
+    "repeat": 6,
+    "wallSeconds": 0.7546894582919776,
+    "cpuSeconds": 0.731961000000009,
+    "phases": [
+      {
+        "peakFootprintBytes": 204899072,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.7442101663909853
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "baseline",
+    "case": "instances",
+    "config": {
+      "name": "instances",
+      "scene": "instances.gltf",
+      "mode": "build",
+      "samples": 1
+    },
+    "repeat": 0,
+    "wallSeconds": 0.1223664996214211,
+    "cpuSeconds": 0.053666000000045955,
+    "phases": [
+      {
+        "peakFootprintBytes": 9798088,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.011788833420723677
+      },
+      {
+        "peakFootprintBytes": 73990768,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.060723166447132826
+      },
+      {
+        "peakFootprintBytes": 105366152,
+        "peakMetalBytes": 48988160,
+        "phase": "scene-build",
+        "seconds": 0.04084924980998039
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "candidate",
+    "case": "instances",
+    "config": {
+      "name": "instances",
+      "scene": "instances.gltf",
+      "mode": "build",
+      "samples": 1
+    },
+    "repeat": 0,
+    "wallSeconds": 0.07368625001981854,
+    "cpuSeconds": 0.038837000000008004,
+    "phases": [
+      {
+        "peakFootprintBytes": 8405448,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0058341664262115955
+      },
+      {
+        "peakFootprintBytes": 31638104,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03399991663172841
+      },
+      {
+        "peakFootprintBytes": 66159216,
+        "peakMetalBytes": 48152576,
+        "phase": "scene-build",
+        "seconds": 0.022881291806697845
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "candidate",
+    "case": "instances",
+    "config": {
+      "name": "instances",
+      "scene": "instances.gltf",
+      "mode": "build",
+      "samples": 1
+    },
+    "repeat": 1,
+    "wallSeconds": 0.06965554086491466,
+    "cpuSeconds": 0.037031999999975085,
+    "phases": [
+      {
+        "peakFootprintBytes": 8438216,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.004332583397626877
+      },
+      {
+        "peakFootprintBytes": 31654512,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03374458337202668
+      },
+      {
+        "peakFootprintBytes": 50266736,
+        "peakMetalBytes": 48152576,
+        "phase": "scene-build",
+        "seconds": 0.023206541780382395
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "baseline",
+    "case": "instances",
+    "config": {
+      "name": "instances",
+      "scene": "instances.gltf",
+      "mode": "build",
+      "samples": 1
+    },
+    "repeat": 1,
+    "wallSeconds": 0.08419516729190946,
+    "cpuSeconds": 0.04873299999998437,
+    "phases": [
+      {
+        "peakFootprintBytes": 9748960,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.00802612490952015
+      },
+      {
+        "peakFootprintBytes": 74023560,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.037442166823893785
+      },
+      {
+        "peakFootprintBytes": 105382560,
+        "peakMetalBytes": 48988160,
+        "phase": "scene-build",
+        "seconds": 0.03030358301475644
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "baseline",
+    "case": "instances",
+    "config": {
+      "name": "instances",
+      "scene": "instances.gltf",
+      "mode": "build",
+      "samples": 1
+    },
+    "repeat": 2,
+    "wallSeconds": 0.08714862493798137,
+    "cpuSeconds": 0.048457000000027506,
+    "phases": [
+      {
+        "peakFootprintBytes": 9798112,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.007871333509683609
+      },
+      {
+        "peakFootprintBytes": 74023560,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.037413041573017836
+      },
+      {
+        "peakFootprintBytes": 105382560,
+        "peakMetalBytes": 48988160,
+        "phase": "scene-build",
+        "seconds": 0.03337125014513731
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "candidate",
+    "case": "instances",
+    "config": {
+      "name": "instances",
+      "scene": "instances.gltf",
+      "mode": "build",
+      "samples": 1
+    },
+    "repeat": 2,
+    "wallSeconds": 0.06691583292558789,
+    "cpuSeconds": 0.0366470000000092,
+    "phases": [
+      {
+        "peakFootprintBytes": 8438216,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.004389249719679356
+      },
+      {
+        "peakFootprintBytes": 31605336,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.032932833302766085
+      },
+      {
+        "peakFootprintBytes": 50233944,
+        "peakMetalBytes": 48152576,
+        "phase": "scene-build",
+        "seconds": 0.021427541505545378
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "candidate",
+    "case": "instances",
+    "config": {
+      "name": "instances",
+      "scene": "instances.gltf",
+      "mode": "build",
+      "samples": 1
+    },
+    "repeat": 3,
+    "wallSeconds": 0.07204837491735816,
+    "cpuSeconds": 0.03733999999997195,
+    "phases": [
+      {
+        "peakFootprintBytes": 8454624,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.004369999747723341
+      },
+      {
+        "peakFootprintBytes": 31687328,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03555216686800122
+      },
+      {
+        "peakFootprintBytes": 63373984,
+        "peakMetalBytes": 48152576,
+        "phase": "scene-build",
+        "seconds": 0.023983916733413935
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "baseline",
+    "case": "instances",
+    "config": {
+      "name": "instances",
+      "scene": "instances.gltf",
+      "mode": "build",
+      "samples": 1
+    },
+    "repeat": 3,
+    "wallSeconds": 0.0870335828512907,
+    "cpuSeconds": 0.04827399999998505,
+    "phases": [
+      {
+        "peakFootprintBytes": 9814496,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.007963249925523996
+      },
+      {
+        "peakFootprintBytes": 74023560,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.037206916604191065
+      },
+      {
+        "peakFootprintBytes": 105382560,
+        "peakMetalBytes": 48988160,
+        "phase": "scene-build",
+        "seconds": 0.03330141678452492
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "baseline",
+    "case": "instances",
+    "config": {
+      "name": "instances",
+      "scene": "instances.gltf",
+      "mode": "build",
+      "samples": 1
+    },
+    "repeat": 4,
+    "wallSeconds": 0.08570845797657967,
+    "cpuSeconds": 0.048991000000008,
+    "phases": [
+      {
+        "peakFootprintBytes": 9798088,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.00818766700103879
+      },
+      {
+        "peakFootprintBytes": 74007152,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03965279133990407
+      },
+      {
+        "peakFootprintBytes": 105349768,
+        "peakMetalBytes": 48988160,
+        "phase": "scene-build",
+        "seconds": 0.028437250293791294
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "candidate",
+    "case": "instances",
+    "config": {
+      "name": "instances",
+      "scene": "instances.gltf",
+      "mode": "build",
+      "samples": 1
+    },
+    "repeat": 4,
+    "wallSeconds": 0.0681223338469863,
+    "cpuSeconds": 0.0366429999999518,
+    "phases": [
+      {
+        "peakFootprintBytes": 8487392,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.004311166703701019
+      },
+      {
+        "peakFootprintBytes": 31670920,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03281633323058486
+      },
+      {
+        "peakFootprintBytes": 63324832,
+        "peakMetalBytes": 48152576,
+        "phase": "scene-build",
+        "seconds": 0.02268974995240569
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "candidate",
+    "case": "instances",
+    "config": {
+      "name": "instances",
+      "scene": "instances.gltf",
+      "mode": "build",
+      "samples": 1
+    },
+    "repeat": 5,
+    "wallSeconds": 0.07302391715347767,
+    "cpuSeconds": 0.03700599999999099,
+    "phases": [
+      {
+        "peakFootprintBytes": 8421856,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.004369041882455349
+      },
+      {
+        "peakFootprintBytes": 31654512,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.033025916665792465
+      },
+      {
+        "peakFootprintBytes": 63357552,
+        "peakMetalBytes": 48152576,
+        "phase": "scene-build",
+        "seconds": 0.027213457971811295
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "baseline",
+    "case": "instances",
+    "config": {
+      "name": "instances",
+      "scene": "instances.gltf",
+      "mode": "build",
+      "samples": 1
+    },
+    "repeat": 5,
+    "wallSeconds": 0.07877216720953584,
+    "cpuSeconds": 0.0481299999999969,
+    "phases": [
+      {
+        "peakFootprintBytes": 9765344,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.008127666544169188
+      },
+      {
+        "peakFootprintBytes": 74007176,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03736495831981301
+      },
+      {
+        "peakFootprintBytes": 105349792,
+        "peakMetalBytes": 48988160,
+        "phase": "scene-build",
+        "seconds": 0.024821625091135502
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "baseline",
+    "case": "instances",
+    "config": {
+      "name": "instances",
+      "scene": "instances.gltf",
+      "mode": "build",
+      "samples": 1
+    },
+    "repeat": 6,
+    "wallSeconds": 0.08715545805171132,
+    "cpuSeconds": 0.04801800000002743,
+    "phases": [
+      {
+        "peakFootprintBytes": 9765344,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.007985041942447424
+      },
+      {
+        "peakFootprintBytes": 74023560,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03783058328554034
+      },
+      {
+        "peakFootprintBytes": 105349792,
+        "peakMetalBytes": 48988160,
+        "phase": "scene-build",
+        "seconds": 0.03300904156640172
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "candidate",
+    "case": "instances",
+    "config": {
+      "name": "instances",
+      "scene": "instances.gltf",
+      "mode": "build",
+      "samples": 1
+    },
+    "repeat": 6,
+    "wallSeconds": 0.06706987461075187,
+    "cpuSeconds": 0.037148000000026826,
+    "phases": [
+      {
+        "peakFootprintBytes": 8421832,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.004469791427254677
+      },
+      {
+        "peakFootprintBytes": 31621720,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03265637485310435
+      },
+      {
+        "peakFootprintBytes": 63324784,
+        "peakMetalBytes": 48152576,
+        "phase": "scene-build",
+        "seconds": 0.021606916561722755
+      }
+    ],
+    "image": null
+  }
+]

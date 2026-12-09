@@ -40,7 +40,7 @@ inline float light_context_importance(float3 p,
     float boundsRadius = 0.0f;
     float boundsDistanceClamp = 0.0f;
 
-    bool triangleBackedAreaLight = (light.type == 6 && light.texIndex >= 0 && emissiveTriangleCount > 0u);
+    bool triangleBackedAreaLight = (light.type == 6 && light.texIndex >= 0);
     if (triangleBackedAreaLight) {
         pc = light.direction; // centroid proxy
         boundsRadius = sqrt(max(0.0f, light.coneAngles.x) * M_1_PI_F);
@@ -556,7 +556,14 @@ inline float4 sample_medium_Le_spectral(GPU_Medium medium,
             leScale *= max(0.0f, sample_medium_texture(medium, medium.leTexIndex, uvw, mediumTextures).r);
         }
         if (medium.temperatureTexIndex >= 0) {
-            float temp = sample_medium_texture(medium, medium.temperatureTexIndex, uvw, mediumTextures).r;
+            constexpr sampler temperatureSampler(coord::normalized, filter::linear, address::clamp_to_zero);
+            float3 temperatureUVW = (medium.temperatureTexChannel == 2.0f)
+                ? (medium.mediumToTemperature * float4(uvw, 1.0f)).xyz
+                : uvw + medium.textureCoordOffset;
+            float4 tempSample = medium.temperatureTexIndex < 8
+                ? mediumTextures[medium.temperatureTexIndex].sample(temperatureSampler, temperatureUVW)
+                : float4(0.0f);
+            float temp = (medium.temperatureTexChannel == 1.0f) ? tempSample.g : tempSample.r;
             temp = (temp - medium.temperatureOffset) * medium.temperatureScale;
             return sample_blackbody_spectrum_runtime(temp, lambda) * max(0.0f, leScale);
         }
@@ -732,9 +739,14 @@ inline float portal_direction_pdf(float3 hitP, float3 dir, GPU_Light light) {
     return dist2 / (cosTheta * light.portalArea);
 }
 
-inline void sample_infinite_light(thread RNG* rng, float3 n, GPU_Light light, texture2d<float> envMap, device float *envMapMarginalCDF, device float *envMapConditionalCDF, float3 hitP, thread float3& L, thread float3& Li, thread float& dist, thread float& p_light) {
+inline void sample_infinite_light(device const GPU_Light *lights, thread RNG* rng, float3 n, GPU_Light light, texture2d<float> envMap, device float *envMapMarginalCDF, device float *envMapConditionalCDF, float3 hitP, thread float3& L, thread float3& Li, thread float& dist, thread float& p_light) {
     
-    if (light.envMapSizeIntegral.z > 0.0f && envMapMarginalCDF && envMapConditionalCDF) {
+    if (environmentMode >= 2u && light.envMapSizeIntegral.z > 0.0f && envMapMarginalCDF && envMapConditionalCDF) {
+        if (environmentMode == 3u && light.environmentMapIndex > 1u) {
+            device const auto &image = environment_image(lights, light.environmentMapIndex);
+            envMapMarginalCDF += image.marginalCDFOffset;
+            envMapConditionalCDF += image.conditionalCDFOffset;
+        }
         int nx = (int)light.envMapSizeIntegral.x;
         int ny = (int)light.envMapSizeIntegral.y;
         if (light.hasPortal && light.portalArea > 0.0f) {
@@ -749,7 +761,7 @@ inline void sample_infinite_light(thread RNG* rng, float3 n, GPU_Light light, te
                 // Env map lookup
                 float3 wl = normalize((light.worldToLight * float4(dir, 0.0f)).xyz);
                 float2 uv = equal_area_sphere_to_square(wl);
-                Li = sample_environment_map_nearest(envMap, uv) * light.color;
+                Li = sample_environment_map_nearest(envMap, lights, light, uv) * light.color;
 
                 // Portal solid-angle PDF
                 float portalPdf = portal_direction_pdf(hitP, dir, light);
@@ -773,7 +785,7 @@ inline void sample_infinite_light(thread RNG* rng, float3 n, GPU_Light light, te
                 float2 uv = sample2D.value;
                 float3 wLight = equal_area_square_to_sphere(uv);
                 L = normalize(light_to_world_dir(light, wLight));
-                Li = sample_environment_map_nearest(envMap, uv) * light.color;
+                Li = sample_environment_map_nearest(envMap, lights, light, uv) * light.color;
 
                 float envPdf = sample2D.pdf / (4.0f * M_PI_F);
                 float portalPdf = portal_direction_pdf(hitP, L, light);
@@ -798,7 +810,7 @@ inline void sample_infinite_light(thread RNG* rng, float3 n, GPU_Light light, te
                 return;
             }
 
-            Li = sample_environment_map_nearest(envMap, uv) * light.color;
+            Li = sample_environment_map_nearest(envMap, lights, light, uv) * light.color;
         }
     } else {
         // Fallback uniform sphere sampling for infinite lights.
@@ -815,13 +827,13 @@ inline void sample_infinite_light(thread RNG* rng, float3 n, GPU_Light light, te
         if (!is_null_texture(envMap)) {
             float3 d = (light.worldToLight * float4(L, 0.0f)).xyz;
             float2 uv = equal_area_sphere_to_square(d);
-            Li = sample_environment_map_nearest(envMap, uv) * light.color;
+            Li = sample_environment_map_nearest(envMap, lights, light, uv) * light.color;
         }
     }
     dist = infinite_light_shadow_distance(light);
 }
 
-inline void sample_infinite_light_with_samples(float2 selectAndX,
+inline void sample_infinite_light_with_samples(device const GPU_Light *lights, float2 selectAndX,
                                                float2 yAndFallback,
                                                float3 n,
                                                GPU_Light light,
@@ -837,7 +849,12 @@ inline void sample_infinite_light_with_samples(float2 selectAndX,
     float selectU = clamp(selectAndX.x, 0.0f, 0.99999994f);
     float2 sampleU = clamp(float2(selectAndX.y, yAndFallback.x), float2(0.0f), float2(0.99999994f));
 
-    if (light.envMapSizeIntegral.z > 0.0f && envMapMarginalCDF && envMapConditionalCDF) {
+    if (environmentMode >= 2u && light.envMapSizeIntegral.z > 0.0f && envMapMarginalCDF && envMapConditionalCDF) {
+        if (environmentMode == 3u && light.environmentMapIndex > 1u) {
+            device const auto &image = environment_image(lights, light.environmentMapIndex);
+            envMapMarginalCDF += image.marginalCDFOffset;
+            envMapConditionalCDF += image.conditionalCDFOffset;
+        }
         int nx = (int)light.envMapSizeIntegral.x;
         int ny = (int)light.envMapSizeIntegral.y;
         if (light.hasPortal && light.portalArea > 0.0f) {
@@ -848,7 +865,7 @@ inline void sample_infinite_light_with_samples(float2 selectAndX,
 
                 float3 wl = normalize((light.worldToLight * float4(dir, 0.0f)).xyz);
                 float2 uv = equal_area_sphere_to_square(wl);
-                Li = sample_environment_map_nearest(envMap, uv) * light.color;
+                Li = sample_environment_map_nearest(envMap, lights, light, uv) * light.color;
 
                 float portalPdf = portal_direction_pdf(hitP, dir, light);
                 int iy = min(max((int)floor(uv.y * ny), 0), ny - 1);
@@ -867,7 +884,7 @@ inline void sample_infinite_light_with_samples(float2 selectAndX,
                 float2 uv = sample2D.value;
                 float3 wLight = equal_area_square_to_sphere(uv);
                 L = normalize(light_to_world_dir(light, wLight));
-                Li = sample_environment_map_nearest(envMap, uv) * light.color;
+                Li = sample_environment_map_nearest(envMap, lights, light, uv) * light.color;
                 float envPdf = sample2D.pdf / (4.0f * M_PI_F);
                 float portalPdf = portal_direction_pdf(hitP, L, light);
                 p_light = 0.5f * portalPdf + 0.5f * envPdf;
@@ -878,7 +895,7 @@ inline void sample_infinite_light_with_samples(float2 selectAndX,
             float3 wLight = equal_area_square_to_sphere(uv);
             L = normalize(light_to_world_dir(light, wLight));
             p_light = sample2D.pdf / (4.0f * M_PI_F);
-            Li = sample_environment_map_nearest(envMap, uv) * light.color;
+            Li = sample_environment_map_nearest(envMap, lights, light, uv) * light.color;
         }
 
         if (p_light <= 0.0f || isinf(p_light) || isnan(p_light)) {
@@ -896,13 +913,13 @@ inline void sample_infinite_light_with_samples(float2 selectAndX,
         if (!is_null_texture(envMap)) {
             float3 d = (light.worldToLight * float4(L, 0.0f)).xyz;
             float2 uv = equal_area_sphere_to_square(d);
-            Li = sample_environment_map_nearest(envMap, uv) * light.color;
+            Li = sample_environment_map_nearest(envMap, lights, light, uv) * light.color;
         }
     }
     dist = infinite_light_shadow_distance(light);
 }
 
-inline bool sample_infinite_light_emit(thread RNG* rng,
+inline bool sample_infinite_light_emit(device const GPU_Light *lights, thread RNG* rng,
                                        GPU_Light light,
                                        texture2d<float> envMap,
                                        device float *envMapMarginalCDF,
@@ -917,7 +934,12 @@ inline bool sample_infinite_light_emit(thread RNG* rng,
                                        thread float& emitPdf) {
     float3 toEnv;
     float dirPdf = 1.0f / (4.0f * M_PI_F);
-    if (light.envMapSizeIntegral.z > 0.0f && envMapMarginalCDF && envMapConditionalCDF && !is_null_texture(envMap)) {
+    if (environmentMode >= 2u && light.envMapSizeIntegral.z > 0.0f && envMapMarginalCDF && envMapConditionalCDF && !is_null_texture(envMap)) {
+        if (environmentMode == 3u && light.environmentMapIndex > 1u) {
+            device const auto &image = environment_image(lights, light.environmentMapIndex);
+            envMapMarginalCDF += image.marginalCDFOffset;
+            envMapConditionalCDF += image.conditionalCDFOffset;
+        }
         int nx = (int)light.envMapSizeIntegral.x;
         int ny = (int)light.envMapSizeIntegral.y;
         float2 u = clamp(dirSample, float2(0.0f), float2(0.99999994f));
@@ -926,7 +948,7 @@ inline bool sample_infinite_light_emit(thread RNG* rng,
         float3 wLight = equal_area_square_to_sphere(uv);
         toEnv = normalize(light_to_world_dir(light, wLight));
         dirPdf = max(sample2D.pdf / (4.0f * M_PI_F), 1e-8f);
-        power = sample_environment_map_nearest(envMap, uv) * light.color;
+        power = sample_environment_map_nearest(envMap, lights, light, uv) * light.color;
     } else {
         float u1 = clamp(dirSample.x, 0.0f, 0.99999994f);
         float u2 = clamp(dirSample.y, 0.0f, 0.99999994f);
@@ -938,7 +960,7 @@ inline bool sample_infinite_light_emit(thread RNG* rng,
         if (!is_null_texture(envMap)) {
             float3 localD = normalize((light.worldToLight * float4(toEnv, 0.0f)).xyz);
             float2 uv = equal_area_sphere_to_square(localD);
-            power = sample_environment_map_nearest(envMap, uv) * light.color;
+            power = sample_environment_map_nearest(envMap, lights, light, uv) * light.color;
         }
     }
 
@@ -952,7 +974,7 @@ inline bool sample_infinite_light_emit(thread RNG* rng,
     return !any(isnan(power)) && !any(isinf(power)) && any(power > float3(0.0f));
 }
 
-inline bool sample_infinite_light_emit_uniform(thread RNG* rng,
+inline bool sample_infinite_light_emit_uniform(device const GPU_Light *lights, thread RNG* rng,
                                                GPU_Light light,
                                                texture2d<float> envMap,
                                                float3 sceneCenter,
@@ -972,7 +994,7 @@ inline bool sample_infinite_light_emit_uniform(thread RNG* rng,
     if (!is_null_texture(envMap)) {
         float3 localD = normalize((light.worldToLight * float4(toEnv, 0.0f)).xyz);
         float2 uv = equal_area_sphere_to_square(localD);
-        power = sample_environment_map_nearest(envMap, uv) * light.color;
+        power = sample_environment_map_nearest(envMap, lights, light, uv) * light.color;
     }
 
     dir = normalize(-toEnv);
@@ -1393,30 +1415,20 @@ inline bool sample_emissive_triangle_index_for_light_area(device GPU_EmissiveTri
                                                           thread uint& selected,
                                                           thread float& conditionalPMF,
                                                           thread float& totalArea) {
-    if (emissiveTriangleCount == 0u) return false;
-    if (start >= end || end > emissiveTriangleCount) {
-        start = 0u;
-        end = emissiveTriangleCount;
-    }
+    if (start >= end || end > emissiveTriangleCount) return false;
+    totalArea = emissiveTriangles[end - 1u].cumulativeArea;
+    if (!(totalArea > 0.0f)) return false;
 
-    totalArea = 0.0f;
-    for (uint i = start; i < end; ++i) {
-        totalArea += max(0.0f, emissiveTriangles[i].area);
+    float target = clamp(uPick, 0.0f, 0.99999994f) * totalArea;
+    uint lo = start, hi = end - 1u;
+    while (lo < hi) {
+        uint mid = lo + (hi - lo) / 2u;
+        if (emissiveTriangles[mid].cumulativeArea < target)
+            lo = mid + 1u;
+        else
+            hi = mid;
     }
-    if (!(totalArea > 1e-8f)) return false;
-
-    uPick = clamp(uPick, 0.0f, 0.99999994f);
-    float target = uPick * totalArea;
-    float accum = 0.0f;
-    selected = end - 1u;
-    for (uint i = start; i < end; ++i) {
-        accum += max(0.0f, emissiveTriangles[i].area);
-        if (target <= accum) {
-            selected = i;
-            break;
-        }
-    }
-
+    selected = lo;
     float area = max(0.0f, emissiveTriangles[selected].area);
     if (!(area > 1e-8f)) return false;
     conditionalPMF = max(1e-8f, area / totalArea);
@@ -1435,19 +1447,8 @@ inline float3 pbrt_gram_schmidt(float3 v, float3 w) {
 }
 
 inline float pbrt_spherical_triangle_area(float3 a, float3 b, float3 c) {
-    float3 nAB = cross(a, b);
-    float3 nBC = cross(b, c);
-    float3 nCA = cross(c, a);
-    if (dot(nAB, nAB) <= 1e-20f || dot(nBC, nBC) <= 1e-20f || dot(nCA, nCA) <= 1e-20f) {
-        return 0.0f;
-    }
-    nAB = normalize(nAB);
-    nBC = normalize(nBC);
-    nCA = normalize(nCA);
-    float alpha = pbrt_angle_between(nAB, -nCA);
-    float beta = pbrt_angle_between(nBC, -nAB);
-    float gamma = pbrt_angle_between(nCA, -nBC);
-    return max(0.0f, alpha + beta + gamma - M_PI_F);
+    // PBRT's solid-angle formula stays accurate for distant, tiny triangles.
+    return abs(2.0f * atan2(dot(a, cross(b, c)), 1.0f + dot(a, b) + dot(a, c) + dot(b, c)));
 }
 
 inline float pbrt_sample_linear(float u, float a, float b) {
@@ -1934,6 +1935,25 @@ inline bool apply_russian_roulette(thread RNG* rng,
     return true;
 }
 
+inline bool apply_russian_roulette_sample(float rrSample,
+                                          uint pathDepth,
+                                          device GPU_SampledSpectrum* throughput,
+                                          float4 r_u,
+                                          float etaScale) {
+    if (pathDepth < 1u) return true;
+    float invRU = 1.0f / max(spectrum_average(max(r_u, float4(0.0f))), 1e-8f);
+    float4 rrBeta = throughput->values * etaScale * invRU;
+    float maxBeta = spectrum_max_component(rrBeta);
+    if (maxBeta < 1.0f) {
+        float q = max(0.0f, 1.0f - maxBeta);
+        if (rrSample < q) {
+            return false;
+        }
+        throughput->values /= max(1.0f - q, 1e-8f);
+    }
+    return true;
+}
+
 inline float power_heuristic(float pA, float pB) {
     float a2 = pA * pA;
     float b2 = pB * pB;
@@ -1979,6 +1999,19 @@ inline float bdpt_mis_weight_from_ratios(float cameraVertexPdfRev,
         sumRi += remappedLightRev / max(remappedLightFwd, 1e-8f);
     }
     return 1.0f / (1.0f + max(0.0f, sumRi));
+}
+
+inline float bdpt_environment_direct_weight(float reverseAreaPdf, float forwardAreaPdf,
+                                            float cameraPrefix, float scatterPdf,
+                                            float lightOriginPdf, bool terminal) {
+    if (lightOriginPdf <= 0.0f) return 1.0f;
+    float escapeRatio = scatterPdf / lightOriginPdf;
+    float lightPathRatio = reverseAreaPdf > 0.0f && forwardAreaPdf > 0.0f
+        ? (reverseAreaPdf / forwardAreaPdf) * (1.0f + cameraPrefix) : 0.0f;
+    // At the last scattering vertex there is no BSDF/phase ray to escape.
+    // The light sample estimates both camera strategies, preserving the
+    // complementary weight of paths traced from the environment.
+    return (terminal ? 1.0f + escapeRatio : 1.0f) / (1.0f + escapeRatio + lightPathRatio);
 }
 
 inline float bdpt_mis_weight_from_ratios_with_light_prefix(float cameraVertexPdfRev,
@@ -2102,16 +2135,21 @@ inline float bdpt_s0_light_hit_camera_prefix(device GPU_SPPMVisiblePoint *visibl
     return bdpt_camera_prefix_from_ri(previousRi, previous, splatScale);
 }
 
-inline float infinite_light_direction_pdf(float3 wWorld,
+inline float infinite_light_direction_pdf(device const GPU_Light *lights, float3 wWorld,
                                           GPU_Light light,
                                           texture2d<float> envMap,
                                           device float *envMapMarginalCDF,
                                           device float *envMapConditionalCDF,
                                           float3 hitP) {
     if (light.type != 2) return 0.0f;
-    if (is_null_texture(envMap)) return 1.0f / (4.0f * M_PI_F);
+    if (environmentMode < 2u || is_null_texture(envMap) || light.envMapSizeIntegral.x == 0.0f) return 1.0f / (4.0f * M_PI_F);
     if (!envMapMarginalCDF || !envMapConditionalCDF) return 0.0f;
     if (light.envMapSizeIntegral.z <= 0.0f) return 0.0f;
+    if (environmentMode == 3u && light.environmentMapIndex > 1u) {
+        device const auto &image = environment_image(lights, light.environmentMapIndex);
+        envMapMarginalCDF += image.marginalCDFOffset;
+        envMapConditionalCDF += image.conditionalCDFOffset;
+    }
 
     int nx = (int)light.envMapSizeIntegral.x;
     int ny = (int)light.envMapSizeIntegral.y;
@@ -2151,13 +2189,14 @@ inline float bdpt_infinite_light_origin_pdf(float3 wWorld,
                                             device float *envMapMarginalCDF,
                                             device float *envMapConditionalCDF,
                                             float3 hitP) {
+    if (environmentMode == 0u) return 0.0f;
     float pdf = 0.0f;
     for (uint i = 0; i < lightCount; ++i) {
         GPU_Light light = lights[i];
         if (light.type != 2) continue;
         float pChoice = light_pmf_at(lightPMF, lightCount, i);
         if (pChoice <= 0.0f) continue;
-        pdf += pChoice * infinite_light_direction_pdf(wWorld, light, envMap,
+        pdf += pChoice * infinite_light_direction_pdf(lights, wWorld, light, envMap,
                                                       envMapMarginalCDF,
                                                       envMapConditionalCDF,
                                                       hitP);
@@ -2653,6 +2692,23 @@ inline bool sppm_shadow_unoccluded_alpha_glass(
         uint instId = q.get_committed_user_instance_id();
         GPU_InstanceData inst = instanceData[instId];
         if (inst.materialIndex < 0) {
+            float hitDist = q.get_committed_distance();
+            float step = min(max(hitDist + 1e-4f, 1e-4f), shadowMaxDist);
+            shadowOrig = shadowOrig + shadowDir * step;
+            shadowMaxDist = max(0.0f, shadowMaxDist - step);
+            if (shadowMaxDist <= 1e-5f) {
+                return true;
+            }
+            continue;
+        }
+
+        GPU_Material shadowMat = materials[inst.materialIndex];
+        if (shadowMat.type == 2 || shadowMat.type == 5) {
+            // The GPU BDPT/SPPM path does not yet enumerate all PBRT v4 specular
+            // connection strategies through dielectric boundaries. Treat smooth
+            // glass/thin-dielectric intersections as transparent for these
+            // shadow probes so direct and light-subpath estimates can still
+            // illuminate nested glass/water/ice scenes instead of blacking out.
             float hitDist = q.get_committed_distance();
             float step = min(max(hitDist + 1e-4f, 1e-4f), shadowMaxDist);
             shadowOrig = shadowOrig + shadowDir * step;

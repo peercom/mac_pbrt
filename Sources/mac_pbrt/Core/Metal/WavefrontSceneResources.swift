@@ -27,10 +27,10 @@ extension WavefrontIntegrator {
     }
 
     func uploadCollectedSceneBuffers(
-        allVertices: [Point3f],
-        allNormals: [Normal3f],
-        allIndices: [UInt32],
-        allUVs: [simd_float2],
+        allVertices: inout [Point3f],
+        allNormals: inout [Normal3f],
+        allIndices: inout [UInt32],
+        allUVs: inout [simd_float2],
         gpuMaterials: inout [GPU_Material],
         gatheredInstances: [PrimitiveInstanceEntry]
     ) -> Bool {
@@ -62,6 +62,7 @@ extension WavefrontIntegrator {
             MemoryTracker.shared.track("MTLBuffer.vertices", bytes: vbSize)
         }
 
+        allVertices = []
         if allNormals.isEmpty {
             var dummyN = Normal3f(0, 1, 0)
             normalBuffer = context.device.makeBuffer(bytes: &dummyN, length: MemoryLayout<Normal3f>.stride, options: .storageModeShared)
@@ -71,6 +72,7 @@ extension WavefrontIntegrator {
             MemoryTracker.shared.track("MTLBuffer.normals", bytes: nbSize)
         }
 
+        allNormals = []
         if allIndices.isEmpty {
             var dummyIdx: UInt32 = 0
             indexBuffer = context.device.makeBuffer(bytes: &dummyIdx, length: MemoryLayout<UInt32>.stride, options: .storageModeShared)
@@ -80,6 +82,7 @@ extension WavefrontIntegrator {
             MemoryTracker.shared.track("MTLBuffer.indices", bytes: ibSize)
         }
 
+        allIndices = []
         if allUVs.isEmpty {
             var dummyUV = simd_float2(0, 0)
             uvBuffer = context.device.makeBuffer(bytes: &dummyUV, length: MemoryLayout<simd_float2>.stride, options: .storageModeShared)
@@ -89,10 +92,15 @@ extension WavefrontIntegrator {
             MemoryTracker.shared.track("MTLBuffer.uvs", bytes: uvSize)
         }
 
+        allUVs = []
         if gpuMaterials.isEmpty {
             gpuMaterials.append(GPU_Material(albedo: simd_float3(0.5, 0.5, 0.5), type: 0))
         }
         let matSize = gpuMaterials.count * MemoryLayout<GPU_Material>.stride
+        // The upload includes mix children as well as top-level materials.
+        materialQueueKinds = Set(gpuMaterials.map { Self.materialQueueKind(type: $0.type) })
+        // Coated conductor stores roughness in its emission field.
+        hasSurfaceEmission = gpuMaterials.contains { $0.type != 8 && $0.emission != .zero }
         materialBuffer = context.device.makeBuffer(bytes: gpuMaterials, length: matSize, options: .storageModeShared)
         MemoryTracker.shared.track("MTLBuffer.materials", bytes: matSize)
 
@@ -104,6 +112,7 @@ extension WavefrontIntegrator {
 
         packMeasuredBRDFBuffer()
 
+        hasNullBoundaries = gatheredInstances.contains { $0.materialIndex < 0 }
         let gpuInstanceData = gatheredInstances.map { inst -> GPU_InstanceData in
             let objectToWorld = inst.transform.m.toSIMD4x4().toSIMD4x3()
             let worldToObject = inst.transform.inverse().m.toSIMD4x4().toSIMD4x3()
@@ -223,12 +232,12 @@ extension WavefrontIntegrator {
         }
 
         guard let buildResult = asBuilder.buildBoundingBoxAccelerationStructure(bounds: bounds) else {
+            recordRenderSetupFailure(.geometryBuild)
             batch.removeAll(keepingCapacity: true)
             key = nil
             return
         }
 
-        primitiveGeometryBuffers.append((vBuf: buildResult.boundsBuf, iBuf: buildResult.boundsBuf))
 
         var matIdx: Int32 = -1
         if let mat = batch.first?.material {
@@ -273,6 +282,7 @@ extension WavefrontIntegrator {
                                    instances: inout [PrimitiveInstanceEntry],
                                    instanceTransform: Transform = Transform(),
                                    prototypeCache: inout [ObjectIdentifier: [PrototypeInstanceEntry]]) {
+        guard lastRenderSetupFailure == nil else { return }
 
         if let aggregate = primitive as? SimpleAggregate {
             var curveBatch: [GeometricPrimitive] = []
@@ -326,25 +336,13 @@ extension WavefrontIntegrator {
             flushCurveBatch(&curveBatch, key: &curveBatchKey, allVertices: &allVertices, allNormals: &allNormals, allIndices: &allIndices, allUVs: &allUVs, gpuMaterials: &gpuMaterials, materialMap: &materialMap, mediumNameToSlot: mediumNameToSlot, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader, instances: &instances, instanceTransform: instanceTransform)
         } else if let instance = primitive as? InstancePrimitive {
             let composedTransform = instanceTransform * instance.instanceToWorld
-            let protoId = ObjectIdentifier(instance.prototype as AnyObject)
-
-            // Geometry budget: ~40M vertices ≈ ~2GB for verts+normals+UVs+indices
-            // Configurable via PBRT_MAX_VERTICES env var
-            let maxVertices: Int = {
-                if let envVal = ProcessInfo.processInfo.environment["PBRT_MAX_VERTICES"],
-                   let val = Int(envVal), val > 0 { return val }
-                return 40_000_000
-            }()
+            let protoId = ObjectIdentifier(instance.definition)
 
             if let cachedEntries = prototypeCache[protoId] {
                 // Reuse previously processed prototype — just add new instances with this transform
                 for entry in cachedEntries {
                     instances.append((accel: entry.accel, transform: composedTransform * entry.transform, vertexOffset: entry.vertexOffset, indexOffset: entry.indexOffset, indexCount: entry.indexCount, materialIndex: entry.materialIndex, insideMediumIndex: entry.insideMediumIndex, outsideMediumIndex: entry.outsideMediumIndex, areaLightTwoSided: entry.areaLightTwoSided, areaLightShapeType: entry.areaLightShapeType, areaLightImage: entry.areaLightImage, areaLightBlackbodyTemperature: entry.areaLightBlackbodyTemperature, areaLightBlackbodyScale: entry.areaLightBlackbodyScale))
                 }
-            } else if allVertices.count > maxVertices {
-                // Budget exceeded — skip this prototype to prevent OOM
-                diagnostics.log("[Instance] SKIPPING prototype \(protoId) — vertex budget exceeded (\(allVertices.count)/\(maxVertices))")
-                prototypeCache[protoId] = []  // Cache empty so future refs are also skipped
             } else {
                 // First time seeing this prototype — process it in local prototype space and cache the resulting entries
                 let vertsBefore = allVertices.count
@@ -367,52 +365,66 @@ extension WavefrontIntegrator {
         } else if let meshPrim = primitive as? MeshPrimitive {
             let mesh = meshPrim.mesh
             
-            // Build PAS for this mesh directly
-            guard let buildResult = asBuilder.buildPrimitiveAccelerationStructure(mesh: mesh) else { return }
-            
-            primitiveGeometryBuffers.append((vBuf: buildResult.vBuf, iBuf: buildResult.iBuf))
-            
-            let vOffset = UInt32(allVertices.count)
-            let iOffset = UInt32(allIndices.count)
-            
-            allVertices.append(contentsOf: mesh.p)
-            if let meshNormals = mesh.n {
-                allNormals.append(contentsOf: meshNormals)
+            let geometry: (accel: MTLAccelerationStructure, vertexOffset: UInt32, indexOffset: UInt32)
+            let meshID = ObjectIdentifier(mesh)
+            // Emissive hit MIS currently indexes lights by the global triangle
+            // offset. Distinct emitters therefore still need distinct ranges.
+            let canShareGeometry = meshPrim.areaLightEmission?.isBlack() ?? true
+            if canShareGeometry, let cached = meshGeometryCache[meshID] {
+                geometry = cached
             } else {
-                // Compute per-vertex normals from face geometry (area-weighted average)
-                var nx = [Float](repeating: 0, count: mesh.p.count)
-                var ny = [Float](repeating: 0, count: mesh.p.count)
-                var nz = [Float](repeating: 0, count: mesh.p.count)
-                let indices = mesh.vertexIndices
-                for f in stride(from: 0, to: indices.count, by: 3) {
-                    let i0 = indices[f], i1 = indices[f+1], i2 = indices[f+2]
-                    let p0 = mesh.p[i0], p1 = mesh.p[i1], p2 = mesh.p[i2]
-                    let ex = p1.x-p0.x, ey = p1.y-p0.y, ez = p1.z-p0.z
-                    let fx = p2.x-p0.x, fy = p2.y-p0.y, fz = p2.z-p0.z
-                    let cx = ey*fz - ez*fy, cy = ez*fx - ex*fz, cz = ex*fy - ey*fx
-                    for idx in [i0, i1, i2] {
-                        nx[idx] += cx; ny[idx] += cy; nz[idx] += cz
-                    }
+                guard mesh.p.count <= vertexBudget - allVertices.count else {
+                    recordRenderSetupFailure(.geometryBudget(vertexBudget))
+                    return
                 }
-                var computedNormals = [Normal3f]()
-                computedNormals.reserveCapacity(mesh.p.count)
-                for i in 0..<mesh.p.count {
-                    let len = sqrt(nx[i]*nx[i] + ny[i]*ny[i] + nz[i]*nz[i])
-                    if len > 0 {
-                        computedNormals.append(Normal3f(nx[i]/len, ny[i]/len, nz[i]/len))
-                    } else {
-                        computedNormals.append(Normal3f(0, 1, 0))
-                    }
+                guard let built = asBuilder.buildPrimitiveAccelerationStructure(mesh: mesh) else {
+                    recordRenderSetupFailure(.geometryBuild)
+                    return
                 }
-                allNormals.append(contentsOf: computedNormals)
-            }
-            allIndices.append(contentsOf: mesh.vertexIndices.map { UInt32($0) })
+                geometry = (built.accel, UInt32(allVertices.count), UInt32(allIndices.count))
+                allVertices.append(contentsOf: mesh.p)
+                if let meshNormals = mesh.n {
+                    allNormals.append(contentsOf: meshNormals)
+                } else {
+                    // Compute per-vertex normals from face geometry (area-weighted average)
+                    var nx = [Float](repeating: 0, count: mesh.p.count)
+                    var ny = [Float](repeating: 0, count: mesh.p.count)
+                    var nz = [Float](repeating: 0, count: mesh.p.count)
+                    let indices = mesh.vertexIndices
+                    for f in stride(from: 0, to: indices.count, by: 3) {
+                        let i0 = indices[f], i1 = indices[f+1], i2 = indices[f+2]
+                        let p0 = mesh.p[i0], p1 = mesh.p[i1], p2 = mesh.p[i2]
+                        let ex = p1.x-p0.x, ey = p1.y-p0.y, ez = p1.z-p0.z
+                        let fx = p2.x-p0.x, fy = p2.y-p0.y, fz = p2.z-p0.z
+                        let cx = ey*fz - ez*fy, cy = ez*fx - ex*fz, cz = ex*fy - ey*fx
+                        for idx in [i0, i1, i2] {
+                            nx[idx] += cx; ny[idx] += cy; nz[idx] += cz
+                        }
+                    }
+                    var computedNormals = [Normal3f]()
+                    computedNormals.reserveCapacity(mesh.p.count)
+                    for i in 0..<mesh.p.count {
+                        let len = sqrt(nx[i]*nx[i] + ny[i]*ny[i] + nz[i]*nz[i])
+                        if len > 0 {
+                            computedNormals.append(Normal3f(nx[i]/len, ny[i]/len, nz[i]/len))
+                        } else {
+                            computedNormals.append(Normal3f(0, 1, 0))
+                        }
+                    }
+                    allNormals.append(contentsOf: computedNormals)
+                }
+                allIndices.append(contentsOf: mesh.vertexIndices.map { UInt32($0) })
             
-            if let meshUVs = mesh.uv {
-                allUVs.append(contentsOf: meshUVs.map { simd_float2($0.u, $0.v) })
-            } else {
-                allUVs.append(contentsOf: [simd_float2](repeating: .zero, count: mesh.p.count))
+                if let meshUVs = mesh.uv {
+                    allUVs.append(contentsOf: meshUVs.map { simd_float2($0.u, $0.v) })
+                } else {
+                    allUVs.append(contentsOf: [simd_float2](repeating: .zero, count: mesh.p.count))
+                }
+
+                if canShareGeometry { meshGeometryCache[meshID] = geometry }
             }
+            let vOffset = geometry.vertexOffset
+            let iOffset = geometry.indexOffset
             
             var matIdx: Int32 = -1
             if let mat = meshPrim.material {
@@ -429,7 +441,7 @@ extension WavefrontIntegrator {
             let areaLightImage = meshPrim.areaLightEmissionImage.flatMap { image in
                 meshPrim.areaLightImageScale.map { AreaLightImagePayload(image: image, imageScale: $0) }
             }
-            instances.append((accel: buildResult.accel, transform: finalTransform, vertexOffset: vOffset, indexOffset: iOffset, indexCount: UInt32(mesh.vertexIndices.count), materialIndex: matIdx, insideMediumIndex: insideMediumIndex, outsideMediumIndex: outsideMediumIndex, areaLightTwoSided: meshPrim.areaLightTwoSided, areaLightShapeType: 0, areaLightImage: areaLightImage, areaLightBlackbodyTemperature: meshPrim.areaLightBlackbodyTemperature, areaLightBlackbodyScale: meshPrim.areaLightBlackbodyScale))
+            instances.append((accel: geometry.accel, transform: finalTransform, vertexOffset: vOffset, indexOffset: iOffset, indexCount: UInt32(mesh.vertexIndices.count), materialIndex: matIdx, insideMediumIndex: insideMediumIndex, outsideMediumIndex: outsideMediumIndex, areaLightTwoSided: meshPrim.areaLightTwoSided, areaLightShapeType: 0, areaLightImage: areaLightImage, areaLightBlackbodyTemperature: meshPrim.areaLightBlackbodyTemperature, areaLightBlackbodyScale: meshPrim.areaLightBlackbodyScale))
         } else if let geo = primitive as? GeometricPrimitive {
             var matIdx: Int32 = -1
             if let mat = geo.material {
@@ -452,8 +464,11 @@ extension WavefrontIntegrator {
 
             if useAnalytic {
                 // Intercept Analytic Shapes - use Hardware Bounding Box Intersections
-                guard let buildResult = asBuilder.buildAnalyticAccelerationStructure(bounds: geo.shape.bounds()) else { return }
-                primitiveGeometryBuffers.append((vBuf: buildResult.boundsBuf, iBuf: buildResult.boundsBuf))
+                guard let buildResult = asBuilder.buildAnalyticAccelerationStructure(bounds: geo.shape.bounds()) else {
+                    recordRenderSetupFailure(.geometryBuild)
+                    return
+                }
+
                 
                 var analyticType: Int32 = 0
                 var shapeRadius: Float = 0
@@ -512,9 +527,15 @@ extension WavefrontIntegrator {
                 // Tessellate shape to TriangleMesh (analytic shapes when configured, plus Hyperboloid/Cone/etc.)
                 let mesh = geo.shape.tesselate()
                 
-                guard let buildResult = asBuilder.buildPrimitiveAccelerationStructure(mesh: mesh) else { return }
+                guard mesh.p.count <= vertexBudget - allVertices.count else {
+                    recordRenderSetupFailure(.geometryBudget(vertexBudget))
+                    return
+                }
+                guard let buildResult = asBuilder.buildPrimitiveAccelerationStructure(mesh: mesh) else {
+                    recordRenderSetupFailure(.geometryBuild)
+                    return
+                }
                 
-                primitiveGeometryBuffers.append((vBuf: buildResult.vBuf, iBuf: buildResult.iBuf))
                 
                 let vOffset = UInt32(allVertices.count)
                 let iOffset = UInt32(allIndices.count)

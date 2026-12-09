@@ -1,0 +1,1649 @@
+[
+  {
+    "case": "cloud_medium_attenuation",
+    "baseline": {
+      "wallSeconds": 0.20912679098546505,
+      "startupSeconds": 0.17148308362811804,
+      "renderSeconds": 0.02669516671448946,
+      "peakFootprintMiB": 70.95378875732422,
+      "peakMetalMiB": 23.046875,
+      "phases": {
+        "setup": {
+          "seconds": 0.0384547917637974,
+          "peakFootprintMiB": 63.17247009277344,
+          "peakMetalMiB": 0.0
+        },
+        "scene-build": {
+          "seconds": 0.016880541807040572,
+          "peakFootprintMiB": 69.81314086914062,
+          "peakMetalMiB": 23.046875
+        },
+        "parse": {
+          "seconds": 0.11614775005728006,
+          "peakFootprintMiB": 3.7504119873046875,
+          "peakMetalMiB": 0.0
+        },
+        "output": {
+          "seconds": 0.0018391667399555445,
+          "peakFootprintMiB": 70.95378875732422,
+          "peakMetalMiB": 23.046875
+        },
+        "render": {
+          "seconds": 0.02669516671448946,
+          "peakFootprintMiB": 70.61001586914062,
+          "peakMetalMiB": 23.046875
+        }
+      }
+    },
+    "candidate": {
+      "wallSeconds": 0.2112548330333084,
+      "startupSeconds": 0.17294662492349744,
+      "renderSeconds": 0.026876541785895824,
+      "peakFootprintMiB": 70.96941375732422,
+      "peakMetalMiB": 23.046875,
+      "phases": {
+        "setup": {
+          "seconds": 0.038265208480879664,
+          "peakFootprintMiB": 63.07872009277344,
+          "peakMetalMiB": 0.0
+        },
+        "scene-build": {
+          "seconds": 0.017899291589856148,
+          "peakFootprintMiB": 69.90689086914062,
+          "peakMetalMiB": 23.046875
+        },
+        "parse": {
+          "seconds": 0.11678212485276163,
+          "peakFootprintMiB": 3.6410369873046875,
+          "peakMetalMiB": 0.0
+        },
+        "output": {
+          "seconds": 0.0018157083541154861,
+          "peakFootprintMiB": 70.96941375732422,
+          "peakMetalMiB": 23.046875
+        },
+        "render": {
+          "seconds": 0.026876541785895824,
+          "peakFootprintMiB": 70.68814086914062,
+          "peakMetalMiB": 23.046875
+        }
+      }
+    },
+    "pairedRunCount": 1,
+    "pairedSlowdownPercent": {
+      "startup": {
+        "median": 0.8534610320824809,
+        "runs": [
+          0.8534610320824809
+        ],
+        "underThreePercent": true
+      },
+      "render": {
+        "median": 0.6794303753417497,
+        "runs": [
+          0.6794303753417497
+        ],
+        "underThreePercent": true
+      }
+    },
+    "image": {
+      "exact": true,
+      "maxAbs": 0.0,
+      "relativeRMSE": 0.0,
+      "meanRelativeDifference": 0.0,
+      "baselineRepeatRelativeRMSE": 0.0,
+      "comparedPairs": 1
+    }
+  },
+  {
+    "case": "direct_red_sphere",
+    "baseline": {
+      "wallSeconds": 0.016516875009983778,
+      "startupSeconds": 0.007126999786123633,
+      "renderSeconds": 0,
+      "peakFootprintMiB": 3.6567535400390625,
+      "peakMetalMiB": 0.0,
+      "phases": {
+        "output": {
+          "seconds": 0.0029269999358803034,
+          "peakFootprintMiB": 3.6567535400390625,
+          "peakMetalMiB": 0.0
+        },
+        "parse": {
+          "seconds": 0.0005697081796824932,
+          "peakFootprintMiB": 2.2972869873046875,
+          "peakMetalMiB": 0.0
+        },
+        "setup": {
+          "seconds": 0.00655729160644114,
+          "peakFootprintMiB": 2.4379348754882812,
+          "peakMetalMiB": 0.0
+        }
+      }
+    },
+    "candidate": {
+      "wallSeconds": 0.01689345808699727,
+      "startupSeconds": 0.007127833319827914,
+      "renderSeconds": 0,
+      "peakFootprintMiB": 3.6098785400390625,
+      "peakMetalMiB": 0.0,
+      "phases": {
+        "output": {
+          "seconds": 0.003214083146303892,
+          "peakFootprintMiB": 3.6098785400390625,
+          "peakMetalMiB": 0.0
+        },
+        "parse": {
+          "seconds": 0.000572750112041831,
+          "peakFootprintMiB": 2.2035369873046875,
+          "peakMetalMiB": 0.0
+        },
+        "setup": {
+          "seconds": 0.006555083207786083,
+          "peakFootprintMiB": 2.3285598754882812,
+          "peakMetalMiB": 0.0
+        }
+      }
+    },
+    "pairedRunCount": 1,
+    "pairedSlowdownPercent": {
+      "startup": {
+        "median": 0.011695436078218435,
+        "runs": [
+          0.011695436078218435
+        ],
+        "underThreePercent": true
+      }
+    },
+    "image": {
+      "exact": true,
+      "maxAbs": 0.0,
+      "relativeRMSE": 0.0,
+      "meanRelativeDifference": 0.0,
+      "baselineRepeatRelativeRMSE": 0.0,
+      "comparedPairs": 1
+    }
+  },
+  {
+    "case": "emissive_triangle",
+    "baseline": {
+      "wallSeconds": 0.08750395919196308,
+      "startupSeconds": 0.05771516659297049,
+      "renderSeconds": 0.018515000119805336,
+      "peakFootprintMiB": 68.20378875732422,
+      "peakMetalMiB": 21.65625,
+      "phases": {
+        "setup": {
+          "seconds": 0.03929333342239261,
+          "peakFootprintMiB": 61.76622009277344,
+          "peakMetalMiB": 0.0
+        },
+        "scene-build": {
+          "seconds": 0.017763416515663266,
+          "peakFootprintMiB": 67.11001586914062,
+          "peakMetalMiB": 21.65625
+        },
+        "parse": {
+          "seconds": 0.0006584166549146175,
+          "peakFootprintMiB": 2.2972640991210938,
+          "peakMetalMiB": 0.0
+        },
+        "output": {
+          "seconds": 0.0018050833605229855,
+          "peakFootprintMiB": 68.20378875732422,
+          "peakMetalMiB": 21.65625
+        },
+        "render": {
+          "seconds": 0.018515000119805336,
+          "peakFootprintMiB": 67.89126586914062,
+          "peakMetalMiB": 21.65625
+        }
+      }
+    },
+    "candidate": {
+      "wallSeconds": 0.08125970792025328,
+      "startupSeconds": 0.05275020864792168,
+      "renderSeconds": 0.01822391664609313,
+      "peakFootprintMiB": 68.17253875732422,
+      "peakMetalMiB": 21.65625,
+      "phases": {
+        "setup": {
+          "seconds": 0.036910375114530325,
+          "peakFootprintMiB": 61.70372009277344,
+          "peakMetalMiB": 0.0
+        },
+        "scene-build": {
+          "seconds": 0.015206624986603856,
+          "peakFootprintMiB": 67.06314086914062,
+          "peakMetalMiB": 21.65625
+        },
+        "parse": {
+          "seconds": 0.0006332085467875004,
+          "peakFootprintMiB": 2.2035140991210938,
+          "peakMetalMiB": 0.0
+        },
+        "output": {
+          "seconds": 0.0017154582310467958,
+          "peakFootprintMiB": 68.17253875732422,
+          "peakMetalMiB": 21.65625
+        },
+        "render": {
+          "seconds": 0.01822391664609313,
+          "peakFootprintMiB": 67.86001586914062,
+          "peakMetalMiB": 21.65625
+        }
+      }
+    },
+    "pairedRunCount": 1,
+    "pairedSlowdownPercent": {
+      "startup": {
+        "median": -8.602518606701071,
+        "runs": [
+          -8.602518606701071
+        ],
+        "underThreePercent": true
+      },
+      "render": {
+        "median": -1.5721494562715987,
+        "runs": [
+          -1.5721494562715987
+        ],
+        "underThreePercent": true
+      }
+    },
+    "image": {
+      "exact": true,
+      "maxAbs": 0.0,
+      "relativeRMSE": 0.0,
+      "meanRelativeDifference": 0.0,
+      "baselineRepeatRelativeRMSE": 0.0,
+      "comparedPairs": 1
+    }
+  },
+  {
+    "case": "finite-clamp",
+    "baseline": {
+      "wallSeconds": 0.0958024999126792,
+      "startupSeconds": 0.049607541877776384,
+      "renderSeconds": 0.035646166652441025,
+      "peakFootprintMiB": 66.79751586914062,
+      "peakMetalMiB": 20.65625,
+      "phases": {
+        "setup": {
+          "seconds": 0.03676804178394377,
+          "peakFootprintMiB": 61.76622009277344,
+          "peakMetalMiB": 0.0
+        },
+        "scene-build": {
+          "seconds": 0.0122253333684057,
+          "peakFootprintMiB": 65.60999298095703,
+          "peakMetalMiB": 20.65625
+        },
+        "parse": {
+          "seconds": 0.0006141667254269123,
+          "peakFootprintMiB": 2.2972640991210938,
+          "peakMetalMiB": 0.0
+        },
+        "output": {
+          "seconds": 0.0018187083769589663,
+          "peakFootprintMiB": 66.79751586914062,
+          "peakMetalMiB": 20.65625
+        },
+        "render": {
+          "seconds": 0.035646166652441025,
+          "peakFootprintMiB": 66.39124298095703,
+          "peakMetalMiB": 20.65625
+        }
+      }
+    },
+    "candidate": {
+      "wallSeconds": 0.09600150003097951,
+      "startupSeconds": 0.05021291691809893,
+      "renderSeconds": 0.0353236251976341,
+      "peakFootprintMiB": 66.71941375732422,
+      "peakMetalMiB": 20.65625,
+      "phases": {
+        "setup": {
+          "seconds": 0.0370514583773911,
+          "peakFootprintMiB": 61.67247009277344,
+          "peakMetalMiB": 0.0
+        },
+        "scene-build": {
+          "seconds": 0.012535333400592208,
+          "peakFootprintMiB": 65.64126586914062,
+          "peakMetalMiB": 20.65625
+        },
+        "parse": {
+          "seconds": 0.0006261251401156187,
+          "peakFootprintMiB": 2.2035369873046875,
+          "peakMetalMiB": 0.0
+        },
+        "output": {
+          "seconds": 0.0017564166337251663,
+          "peakFootprintMiB": 66.71941375732422,
+          "peakMetalMiB": 20.65625
+        },
+        "render": {
+          "seconds": 0.0353236251976341,
+          "peakFootprintMiB": 66.45376586914062,
+          "peakMetalMiB": 20.65625
+        }
+      }
+    },
+    "pairedRunCount": 1,
+    "pairedSlowdownPercent": {
+      "startup": {
+        "median": 1.2203286383632328,
+        "runs": [
+          1.2203286383632328
+        ],
+        "underThreePercent": true
+      },
+      "render": {
+        "median": -0.904841908954146,
+        "runs": [
+          -0.904841908954146
+        ],
+        "underThreePercent": true
+      }
+    },
+    "image": {
+      "exact": true,
+      "maxAbs": 0.0,
+      "relativeRMSE": 0.0,
+      "meanRelativeDifference": 0.0,
+      "baselineRepeatRelativeRMSE": 0.0,
+      "comparedPairs": 1
+    }
+  },
+  {
+    "case": "glass_sphere",
+    "baseline": {
+      "wallSeconds": 0.11554970918223262,
+      "startupSeconds": 0.062471291748806834,
+      "renderSeconds": 0.03501941682770848,
+      "peakFootprintMiB": 66.79751586914062,
+      "peakMetalMiB": 20.65625,
+      "phases": {
+        "setup": {
+          "seconds": 0.03842933336272836,
+          "peakFootprintMiB": 61.750572204589844,
+          "peakMetalMiB": 0.0
+        },
+        "scene-build": {
+          "seconds": 0.023423500126227736,
+          "peakFootprintMiB": 65.64124298095703,
+          "peakMetalMiB": 20.65625
+        },
+        "parse": {
+          "seconds": 0.0006184582598507404,
+          "peakFootprintMiB": 2.2972640991210938,
+          "peakMetalMiB": 0.0
+        },
+        "output": {
+          "seconds": 0.003013499779626727,
+          "peakFootprintMiB": 66.79751586914062,
+          "peakMetalMiB": 20.65625
+        },
+        "render": {
+          "seconds": 0.03501941682770848,
+          "peakFootprintMiB": 66.42249298095703,
+          "peakMetalMiB": 20.65625
+        }
+      }
+    },
+    "candidate": {
+      "wallSeconds": 0.10190295800566673,
+      "startupSeconds": 0.05582487490028143,
+      "renderSeconds": 0.0348797501064837,
+      "peakFootprintMiB": 66.76628875732422,
+      "peakMetalMiB": 20.65625,
+      "phases": {
+        "setup": {
+          "seconds": 0.041632500011473894,
+          "peakFootprintMiB": 61.71936798095703,
+          "peakMetalMiB": 0.0
+        },
+        "scene-build": {
+          "seconds": 0.013558541657403111,
+          "peakFootprintMiB": 65.68814086914062,
+          "peakMetalMiB": 20.65625
+        },
+        "parse": {
+          "seconds": 0.0006338332314044237,
+          "peakFootprintMiB": 2.2035369873046875,
+          "peakMetalMiB": 0.0
+        },
+        "output": {
+          "seconds": 0.00180554180406034,
+          "peakFootprintMiB": 66.76628875732422,
+          "peakMetalMiB": 20.65625
+        },
+        "render": {
+          "seconds": 0.0348797501064837,
+          "peakFootprintMiB": 66.50064086914062,
+          "peakMetalMiB": 20.65625
+        }
+      }
+    },
+    "pairedRunCount": 1,
+    "pairedSlowdownPercent": {
+      "startup": {
+        "median": -10.63915386166534,
+        "runs": [
+          -10.63915386166534
+        ],
+        "underThreePercent": true
+      },
+      "render": {
+        "median": -0.39882651933333957,
+        "runs": [
+          -0.39882651933333957
+        ],
+        "underThreePercent": true
+      }
+    },
+    "image": {
+      "exact": true,
+      "maxAbs": 0.0,
+      "relativeRMSE": 0.0,
+      "meanRelativeDifference": 0.0,
+      "baselineRepeatRelativeRMSE": 0.0,
+      "comparedPairs": 1
+    }
+  },
+  {
+    "case": "gpu_curve_direct",
+    "baseline": {
+      "wallSeconds": 0.07102433289401233,
+      "startupSeconds": 0.04983937507495284,
+      "renderSeconds": 0.011067208368331194,
+      "peakFootprintMiB": 66.92253875732422,
+      "peakMetalMiB": 20.65625,
+      "phases": {
+        "setup": {
+          "seconds": 0.03637149999849498,
+          "peakFootprintMiB": 61.79747009277344,
+          "peakMetalMiB": 0.0
+        },
+        "scene-build": {
+          "seconds": 0.012855458306148648,
+          "peakFootprintMiB": 65.78189086914062,
+          "peakMetalMiB": 20.65625
+        },
+        "parse": {
+          "seconds": 0.0006124167703092098,
+          "peakFootprintMiB": 2.2816390991210938,
+          "peakMetalMiB": 0.0
+        },
+        "output": {
+          "seconds": 0.0017235416453331709,
+          "peakFootprintMiB": 66.92253875732422,
+          "peakMetalMiB": 20.65625
+        },
+        "render": {
+          "seconds": 0.011067208368331194,
+          "peakFootprintMiB": 66.56314086914062,
+          "peakMetalMiB": 20.65625
+        }
+      }
+    },
+    "candidate": {
+      "wallSeconds": 0.07195283309556544,
+      "startupSeconds": 0.050495583564043045,
+      "renderSeconds": 0.01117395842447877,
+      "peakFootprintMiB": 66.76628875732422,
+      "peakMetalMiB": 20.65625,
+      "phases": {
+        "setup": {
+          "seconds": 0.03708445839583874,
+          "peakFootprintMiB": 61.65686798095703,
+          "peakMetalMiB": 0.0
+        },
+        "scene-build": {
+          "seconds": 0.012789208441972733,
+          "peakFootprintMiB": 65.68814086914062,
+          "peakMetalMiB": 20.65625
+        },
+        "parse": {
+          "seconds": 0.000621916726231575,
+          "peakFootprintMiB": 2.2191619873046875,
+          "peakMetalMiB": 0.0
+        },
+        "output": {
+          "seconds": 0.0017130416817963123,
+          "peakFootprintMiB": 66.76628875732422,
+          "peakMetalMiB": 20.65625
+        },
+        "render": {
+          "seconds": 0.01117395842447877,
+          "peakFootprintMiB": 66.48501586914062,
+          "peakMetalMiB": 20.65625
+        }
+      }
+    },
+    "pairedRunCount": 1,
+    "pairedSlowdownPercent": {
+      "startup": {
+        "median": 1.3166467037424523,
+        "runs": [
+          1.3166467037424523
+        ],
+        "underThreePercent": true
+      },
+      "render": {
+        "median": 0.9645617268130735,
+        "runs": [
+          0.9645617268130735
+        ],
+        "underThreePercent": true
+      }
+    },
+    "image": {
+      "exact": true,
+      "maxAbs": 0.0,
+      "relativeRMSE": 0.0,
+      "meanRelativeDifference": 0.0,
+      "baselineRepeatRelativeRMSE": 0.0,
+      "comparedPairs": 1
+    }
+  },
+  {
+    "case": "gpu_curve_emissive",
+    "baseline": {
+      "wallSeconds": 0.07962545799091458,
+      "startupSeconds": 0.05451837508007884,
+      "renderSeconds": 0.014174791751429439,
+      "peakFootprintMiB": 68.26628875732422,
+      "peakMetalMiB": 21.65625,
+      "phases": {
+        "setup": {
+          "seconds": 0.03739354177378118,
+          "peakFootprintMiB": 61.82874298095703,
+          "peakMetalMiB": 0.0
+        },
+        "scene-build": {
+          "seconds": 0.01646950002759695,
+          "peakFootprintMiB": 67.12564086914062,
+          "peakMetalMiB": 21.65625
+        },
+        "parse": {
+          "seconds": 0.0006553332787007093,
+          "peakFootprintMiB": 2.3597869873046875,
+          "peakMetalMiB": 0.0
+        },
+        "output": {
+          "seconds": 0.0018070833757519722,
+          "peakFootprintMiB": 68.26628875732422,
+          "peakMetalMiB": 21.65625
+        },
+        "render": {
+          "seconds": 0.014174791751429439,
+          "peakFootprintMiB": 67.92251586914062,
+          "peakMetalMiB": 21.65625
+        }
+      }
+    },
+    "candidate": {
+      "wallSeconds": 0.07580108288675547,
+      "startupSeconds": 0.05395779199898243,
+      "renderSeconds": 0.0110363750718534,
+      "peakFootprintMiB": 68.26628875732422,
+      "peakMetalMiB": 21.65625,
+      "phases": {
+        "setup": {
+          "seconds": 0.03666800004430115,
+          "peakFootprintMiB": 61.67247009277344,
+          "peakMetalMiB": 0.0
+        },
+        "scene-build": {
+          "seconds": 0.016624625073745847,
+          "peakFootprintMiB": 67.17251586914062,
+          "peakMetalMiB": 21.65625
+        },
+        "parse": {
+          "seconds": 0.0006651668809354305,
+          "peakFootprintMiB": 2.2660140991210938,
+          "peakMetalMiB": 0.0
+        },
+        "output": {
+          "seconds": 0.0018290416337549686,
+          "peakFootprintMiB": 68.26628875732422,
+          "peakMetalMiB": 21.65625
+        },
+        "render": {
+          "seconds": 0.0110363750718534,
+          "peakFootprintMiB": 67.96939086914062,
+          "peakMetalMiB": 21.65625
+        }
+      }
+    },
+    "pairedRunCount": 1,
+    "pairedSlowdownPercent": {
+      "startup": {
+        "median": -1.0282461285264,
+        "runs": [
+          -1.0282461285264
+        ],
+        "underThreePercent": true
+      },
+      "render": {
+        "median": -22.140830952663205,
+        "runs": [
+          -22.140830952663205
+        ],
+        "underThreePercent": true
+      }
+    },
+    "image": {
+      "exact": true,
+      "maxAbs": 0.0,
+      "relativeRMSE": 0.0,
+      "meanRelativeDifference": 0.0,
+      "baselineRepeatRelativeRMSE": 0.0,
+      "comparedPairs": 1
+    }
+  },
+  {
+    "case": "homogeneous_medium_attenuation",
+    "baseline": {
+      "wallSeconds": 0.08767070900648832,
+      "startupSeconds": 0.056936249835416675,
+      "renderSeconds": 0.01875337492674589,
+      "peakFootprintMiB": 68.21941375732422,
+      "peakMetalMiB": 21.65625,
+      "phases": {
+        "setup": {
+          "seconds": 0.03985045826993883,
+          "peakFootprintMiB": 61.76622009277344,
+          "peakMetalMiB": 0.0
+        },
+        "scene-build": {
+          "seconds": 0.01628033327870071,
+          "peakFootprintMiB": 67.06311798095703,
+          "peakMetalMiB": 21.65625
+        },
+        "parse": {
+          "seconds": 0.0008054582867771387,
+          "peakFootprintMiB": 2.3128890991210938,
+          "peakMetalMiB": 0.0
+        },
+        "output": {
+          "seconds": 0.001825875137001276,
+          "peakFootprintMiB": 68.21941375732422,
+          "peakMetalMiB": 21.65625
+        },
+        "render": {
+          "seconds": 0.01875337492674589,
+          "peakFootprintMiB": 67.87564086914062,
+          "peakMetalMiB": 21.65625
+        }
+      }
+    },
+    "candidate": {
+      "wallSeconds": 0.13120241696015,
+      "startupSeconds": 0.07296441658399999,
+      "renderSeconds": 0.0458299582824111,
+      "peakFootprintMiB": 68.15689086914062,
+      "peakMetalMiB": 21.65625,
+      "phases": {
+        "setup": {
+          "seconds": 0.03849229170009494,
+          "peakFootprintMiB": 61.71934509277344,
+          "peakMetalMiB": 0.0
+        },
+        "scene-build": {
+          "seconds": 0.033694416750222445,
+          "peakFootprintMiB": 67.07874298095703,
+          "peakMetalMiB": 21.65625
+        },
+        "parse": {
+          "seconds": 0.0007777081336826086,
+          "peakFootprintMiB": 2.2035140991210938,
+          "peakMetalMiB": 0.0
+        },
+        "output": {
+          "seconds": 0.002161041833460331,
+          "peakFootprintMiB": 68.15689086914062,
+          "peakMetalMiB": 21.65625
+        },
+        "render": {
+          "seconds": 0.0458299582824111,
+          "peakFootprintMiB": 67.85999298095703,
+          "peakMetalMiB": 21.65625
+        }
+      }
+    },
+    "pairedRunCount": 1,
+    "pairedSlowdownPercent": {
+      "startup": {
+        "median": 28.151075623904443,
+        "runs": [
+          28.151075623904443
+        ],
+        "underThreePercent": false
+      },
+      "render": {
+        "median": 144.38245628550214,
+        "runs": [
+          144.38245628550214
+        ],
+        "underThreePercent": false
+      }
+    },
+    "image": {
+      "exact": true,
+      "maxAbs": 0.0,
+      "relativeRMSE": 0.0,
+      "meanRelativeDifference": 0.0,
+      "baselineRepeatRelativeRMSE": 0.0,
+      "comparedPairs": 1
+    }
+  },
+  {
+    "case": "homogeneous_medium_emission",
+    "baseline": {
+      "wallSeconds": 0.0865577501244843,
+      "startupSeconds": 0.05686329142190516,
+      "renderSeconds": 0.01859808317385614,
+      "peakFootprintMiB": 68.23503875732422,
+      "peakMetalMiB": 21.65625,
+      "phases": {
+        "setup": {
+          "seconds": 0.03818241669796407,
+          "peakFootprintMiB": 61.75059509277344,
+          "peakMetalMiB": 0.0
+        },
+        "scene-build": {
+          "seconds": 0.017989874817430973,
+          "peakFootprintMiB": 67.07876586914062,
+          "peakMetalMiB": 21.65625
+        },
+        "parse": {
+          "seconds": 0.0006909999065101147,
+          "peakFootprintMiB": 2.3285369873046875,
+          "peakMetalMiB": 0.0
+        },
+        "output": {
+          "seconds": 0.0019459165632724762,
+          "peakFootprintMiB": 68.23503875732422,
+          "peakMetalMiB": 21.65625
+        },
+        "render": {
+          "seconds": 0.01859808317385614,
+          "peakFootprintMiB": 67.86001586914062,
+          "peakMetalMiB": 21.65625
+        }
+      }
+    },
+    "candidate": {
+      "wallSeconds": 0.08721320796757936,
+      "startupSeconds": 0.05764304148033261,
+      "renderSeconds": 0.018360916757956147,
+      "peakFootprintMiB": 68.15691375732422,
+      "peakMetalMiB": 21.65625,
+      "phases": {
+        "setup": {
+          "seconds": 0.0378670000936836,
+          "peakFootprintMiB": 61.70372009277344,
+          "peakMetalMiB": 0.0
+        },
+        "scene-build": {
+          "seconds": 0.019068624824285507,
+          "peakFootprintMiB": 67.07876586914062,
+          "peakMetalMiB": 21.65625
+        },
+        "parse": {
+          "seconds": 0.0007074165623635054,
+          "peakFootprintMiB": 2.2035140991210938,
+          "peakMetalMiB": 0.0
+        },
+        "output": {
+          "seconds": 0.0019041248597204685,
+          "peakFootprintMiB": 68.15691375732422,
+          "peakMetalMiB": 21.65625
+        },
+        "render": {
+          "seconds": 0.018360916757956147,
+          "peakFootprintMiB": 67.87564086914062,
+          "peakMetalMiB": 21.65625
+        }
+      }
+    },
+    "pairedRunCount": 1,
+    "pairedSlowdownPercent": {
+      "startup": {
+        "median": 1.3712714106575152,
+        "runs": [
+          1.3712714106575152
+        ],
+        "underThreePercent": true
+      },
+      "render": {
+        "median": -1.2752196755060452,
+        "runs": [
+          -1.2752196755060452
+        ],
+        "underThreePercent": true
+      }
+    },
+    "image": {
+      "exact": true,
+      "maxAbs": 0.0,
+      "relativeRMSE": 0.0,
+      "meanRelativeDifference": 0.0,
+      "baselineRepeatRelativeRMSE": 0.0,
+      "comparedPairs": 1
+    }
+  },
+  {
+    "case": "image_env_sphere",
+    "baseline": {
+      "wallSeconds": 0.07979437499307096,
+      "startupSeconds": 0.051348958164453506,
+      "renderSeconds": 0.01796383340843022,
+      "peakFootprintMiB": 67.07878875732422,
+      "peakMetalMiB": 20.78125,
+      "phases": {
+        "setup": {
+          "seconds": 0.03496020822785795,
+          "peakFootprintMiB": 61.89124298095703,
+          "peakMetalMiB": 0.0
+        },
+        "scene-build": {
+          "seconds": 0.01274995831772685,
+          "peakFootprintMiB": 65.79751586914062,
+          "peakMetalMiB": 20.78125
+        },
+        "parse": {
+          "seconds": 0.0036387916188687086,
+          "peakFootprintMiB": 3.0941848754882812,
+          "peakMetalMiB": 0.0
+        },
+        "output": {
+          "seconds": 0.0015764166601002216,
+          "peakFootprintMiB": 67.07878875732422,
+          "peakMetalMiB": 20.78125
+        },
+        "render": {
+          "seconds": 0.01796383340843022,
+          "peakFootprintMiB": 66.71939086914062,
+          "peakMetalMiB": 20.78125
+        }
+      }
+    },
+    "candidate": {
+      "wallSeconds": 0.07897395803593099,
+      "startupSeconds": 0.05075525026768446,
+      "renderSeconds": 0.01778704160824418,
+      "peakFootprintMiB": 66.87564086914062,
+      "peakMetalMiB": 20.78125,
+      "phases": {
+        "setup": {
+          "seconds": 0.034578708466142416,
+          "peakFootprintMiB": 61.79749298095703,
+          "peakMetalMiB": 0.0
+        },
+        "scene-build": {
+          "seconds": 0.012655416736379266,
+          "peakFootprintMiB": 65.73499298095703,
+          "peakMetalMiB": 20.78125
+        },
+        "parse": {
+          "seconds": 0.003521125065162778,
+          "peakFootprintMiB": 3.1098098754882812,
+          "peakMetalMiB": 0.0
+        },
+        "output": {
+          "seconds": 0.0018877082038670778,
+          "peakFootprintMiB": 66.87564086914062,
+          "peakMetalMiB": 20.78125
+        },
+        "render": {
+          "seconds": 0.01778704160824418,
+          "peakFootprintMiB": 66.64124298095703,
+          "peakMetalMiB": 20.78125
+        }
+      }
+    },
+    "pairedRunCount": 1,
+    "pairedSlowdownPercent": {
+      "startup": {
+        "median": -1.1562218942546054,
+        "runs": [
+          -1.1562218942546054
+        ],
+        "underThreePercent": true
+      },
+      "render": {
+        "median": -0.9841540843006924,
+        "runs": [
+          -0.9841540843006924
+        ],
+        "underThreePercent": true
+      }
+    },
+    "image": {
+      "exact": true,
+      "maxAbs": 0.0,
+      "relativeRMSE": 0.0,
+      "meanRelativeDifference": 0.0,
+      "baselineRepeatRelativeRMSE": 0.0,
+      "comparedPairs": 1
+    }
+  },
+  {
+    "case": "infinite_light_sphere",
+    "baseline": {
+      "wallSeconds": 0.08708466682583094,
+      "startupSeconds": 0.05674337479285896,
+      "renderSeconds": 0.018126500071957707,
+      "peakFootprintMiB": 66.75064086914062,
+      "peakMetalMiB": 20.65625,
+      "phases": {
+        "setup": {
+          "seconds": 0.03991304151713848,
+          "peakFootprintMiB": 61.75059509277344,
+          "peakMetalMiB": 0.0
+        },
+        "scene-build": {
+          "seconds": 0.016211624955758452,
+          "peakFootprintMiB": 65.62561798095703,
+          "peakMetalMiB": 20.65625
+        },
+        "parse": {
+          "seconds": 0.0006187083199620247,
+          "peakFootprintMiB": 2.2972640991210938,
+          "peakMetalMiB": 0.0
+        },
+        "output": {
+          "seconds": 0.0019642082042992115,
+          "peakFootprintMiB": 66.75064086914062,
+          "peakMetalMiB": 20.65625
+        },
+        "render": {
+          "seconds": 0.018126500071957707,
+          "peakFootprintMiB": 66.40686798095703,
+          "peakMetalMiB": 20.65625
+        }
+      }
+    },
+    "candidate": {
+      "wallSeconds": 0.08288191608153284,
+      "startupSeconds": 0.0545604582875967,
+      "renderSeconds": 0.01727141672745347,
+      "peakFootprintMiB": 66.76626586914062,
+      "peakMetalMiB": 20.65625,
+      "phases": {
+        "setup": {
+          "seconds": 0.03954187501221895,
+          "peakFootprintMiB": 61.70372009277344,
+          "peakMetalMiB": 0.0
+        },
+        "scene-build": {
+          "seconds": 0.01436841650865972,
+          "peakFootprintMiB": 65.70374298095703,
+          "peakMetalMiB": 20.65625
+        },
+        "parse": {
+          "seconds": 0.00065016676671803,
+          "peakFootprintMiB": 2.1878890991210938,
+          "peakMetalMiB": 0.0
+        },
+        "output": {
+          "seconds": 0.001787291606888175,
+          "peakFootprintMiB": 66.76626586914062,
+          "peakMetalMiB": 20.65625
+        },
+        "render": {
+          "seconds": 0.01727141672745347,
+          "peakFootprintMiB": 66.48499298095703,
+          "peakMetalMiB": 20.65625
+        }
+      }
+    },
+    "pairedRunCount": 1,
+    "pairedSlowdownPercent": {
+      "startup": {
+        "median": -3.8469980208807986,
+        "runs": [
+          -3.8469980208807986
+        ],
+        "underThreePercent": true
+      },
+      "render": {
+        "median": -4.717310794195062,
+        "runs": [
+          -4.717310794195062
+        ],
+        "underThreePercent": true
+      }
+    },
+    "image": {
+      "exact": true,
+      "maxAbs": 0.0,
+      "relativeRMSE": 0.0,
+      "meanRelativeDifference": 0.0,
+      "baselineRepeatRelativeRMSE": 0.0,
+      "comparedPairs": 1
+    }
+  },
+  {
+    "case": "native_curve_cpu",
+    "baseline": {
+      "wallSeconds": 0.5060686250217259,
+      "startupSeconds": 0.4943034164607525,
+      "renderSeconds": 0,
+      "peakFootprintMiB": 3.7504806518554688,
+      "peakMetalMiB": 0.0,
+      "phases": {
+        "output": {
+          "seconds": 0.0036105001345276833,
+          "peakFootprintMiB": 3.7504806518554688,
+          "peakMetalMiB": 0.0
+        },
+        "parse": {
+          "seconds": 0.0007633331697434187,
+          "peakFootprintMiB": 2.2972640991210938,
+          "peakMetalMiB": 0.0
+        },
+        "setup": {
+          "seconds": 0.49354008329100907,
+          "peakFootprintMiB": 2.5785369873046875,
+          "peakMetalMiB": 0.0
+        }
+      }
+    },
+    "candidate": {
+      "wallSeconds": 0.49816670804284513,
+      "startupSeconds": 0.48758533340878785,
+      "renderSeconds": 0,
+      "peakFootprintMiB": 3.7973785400390625,
+      "peakMetalMiB": 0.0,
+      "phases": {
+        "output": {
+          "seconds": 0.003518125042319298,
+          "peakFootprintMiB": 3.7973785400390625,
+          "peakMetalMiB": 0.0
+        },
+        "parse": {
+          "seconds": 0.0006117501761764288,
+          "peakFootprintMiB": 2.2035369873046875,
+          "peakMetalMiB": 0.0
+        },
+        "setup": {
+          "seconds": 0.4869735832326114,
+          "peakFootprintMiB": 2.5160598754882812,
+          "peakMetalMiB": 0.0
+        }
+      }
+    },
+    "pairedRunCount": 1,
+    "pairedSlowdownPercent": {
+      "startup": {
+        "median": -1.3591010760286903,
+        "runs": [
+          -1.3591010760286903
+        ],
+        "underThreePercent": true
+      }
+    },
+    "image": {
+      "exact": true,
+      "maxAbs": 0.0,
+      "relativeRMSE": 0.0,
+      "meanRelativeDifference": 0.0,
+      "baselineRepeatRelativeRMSE": 0.0,
+      "comparedPairs": 1
+    }
+  },
+  {
+    "case": "rgbgrid_medium_attenuation",
+    "baseline": {
+      "wallSeconds": 0.08844766719266772,
+      "startupSeconds": 0.05579416663385928,
+      "renderSeconds": 0.02221883344464004,
+      "peakFootprintMiB": 68.28191375732422,
+      "peakMetalMiB": 21.65625,
+      "phases": {
+        "setup": {
+          "seconds": 0.03787112492136657,
+          "peakFootprintMiB": 61.75059509277344,
+          "peakMetalMiB": 0.0
+        },
+        "scene-build": {
+          "seconds": 0.01725616678595543,
+          "peakFootprintMiB": 67.15689086914062,
+          "peakMetalMiB": 21.65625
+        },
+        "parse": {
+          "seconds": 0.0006668749265372753,
+          "peakFootprintMiB": 2.3128890991210938,
+          "peakMetalMiB": 0.0
+        },
+        "output": {
+          "seconds": 0.0017604166641831398,
+          "peakFootprintMiB": 68.28191375732422,
+          "peakMetalMiB": 21.65625
+        },
+        "render": {
+          "seconds": 0.02221883344464004,
+          "peakFootprintMiB": 67.93814086914062,
+          "peakMetalMiB": 21.65625
+        }
+      }
+    },
+    "candidate": {
+      "wallSeconds": 0.08632304100319743,
+      "startupSeconds": 0.053791791666299105,
+      "renderSeconds": 0.02215420827269554,
+      "peakFootprintMiB": 68.06314086914062,
+      "peakMetalMiB": 21.65625,
+      "phases": {
+        "setup": {
+          "seconds": 0.03733554156497121,
+          "peakFootprintMiB": 61.64122009277344,
+          "peakMetalMiB": 0.0
+        },
+        "scene-build": {
+          "seconds": 0.01578683336265385,
+          "peakFootprintMiB": 67.00061798095703,
+          "peakMetalMiB": 21.65625
+        },
+        "parse": {
+          "seconds": 0.0006694167386740446,
+          "peakFootprintMiB": 2.1878890991210938,
+          "peakMetalMiB": 0.0
+        },
+        "output": {
+          "seconds": 0.0017478333320468664,
+          "peakFootprintMiB": 68.06314086914062,
+          "peakMetalMiB": 21.65625
+        },
+        "render": {
+          "seconds": 0.02215420827269554,
+          "peakFootprintMiB": 67.78186798095703,
+          "peakMetalMiB": 21.65625
+        }
+      }
+    },
+    "pairedRunCount": 1,
+    "pairedSlowdownPercent": {
+      "startup": {
+        "median": -3.588860786648995,
+        "runs": [
+          -3.588860786648995
+        ],
+        "underThreePercent": true
+      },
+      "render": {
+        "median": -0.2908576280816755,
+        "runs": [
+          -0.2908576280816755
+        ],
+        "underThreePercent": true
+      }
+    },
+    "image": {
+      "exact": true,
+      "maxAbs": 0.0,
+      "relativeRMSE": 0.0,
+      "meanRelativeDifference": 0.0,
+      "baselineRepeatRelativeRMSE": 0.0,
+      "comparedPairs": 1
+    }
+  },
+  {
+    "case": "rgbgrid_medium_emission",
+    "baseline": {
+      "wallSeconds": 0.08521549985744059,
+      "startupSeconds": 0.05366862518712878,
+      "renderSeconds": 0.02088970853947103,
+      "peakFootprintMiB": 68.21941375732422,
+      "peakMetalMiB": 21.65625,
+      "phases": {
+        "setup": {
+          "seconds": 0.03695429163053632,
+          "peakFootprintMiB": 61.76624298095703,
+          "peakMetalMiB": 0.0
+        },
+        "scene-build": {
+          "seconds": 0.016043125186115503,
+          "peakFootprintMiB": 67.07876586914062,
+          "peakMetalMiB": 21.65625
+        },
+        "parse": {
+          "seconds": 0.0006712083704769611,
+          "peakFootprintMiB": 2.3285369873046875,
+          "peakMetalMiB": 0.0
+        },
+        "output": {
+          "seconds": 0.001812125090509653,
+          "peakFootprintMiB": 68.21941375732422,
+          "peakMetalMiB": 21.65625
+        },
+        "render": {
+          "seconds": 0.02088970853947103,
+          "peakFootprintMiB": 67.87564086914062,
+          "peakMetalMiB": 21.65625
+        }
+      }
+    },
+    "candidate": {
+      "wallSeconds": 0.08426591707393527,
+      "startupSeconds": 0.05308912508189678,
+      "renderSeconds": 0.02078274986706674,
+      "peakFootprintMiB": 68.20378875732422,
+      "peakMetalMiB": 21.65625,
+      "phases": {
+        "setup": {
+          "seconds": 0.036957249976694584,
+          "peakFootprintMiB": 61.64122009277344,
+          "peakMetalMiB": 0.0
+        },
+        "scene-build": {
+          "seconds": 0.015474749961867929,
+          "peakFootprintMiB": 67.11001586914062,
+          "peakMetalMiB": 21.65625
+        },
+        "parse": {
+          "seconds": 0.0006571251433342695,
+          "peakFootprintMiB": 2.1878890991210938,
+          "peakMetalMiB": 0.0
+        },
+        "output": {
+          "seconds": 0.0017405000980943441,
+          "peakFootprintMiB": 68.20378875732422,
+          "peakMetalMiB": 21.65625
+        },
+        "render": {
+          "seconds": 0.02078274986706674,
+          "peakFootprintMiB": 67.90689086914062,
+          "peakMetalMiB": 21.65625
+        }
+      }
+    },
+    "pairedRunCount": 1,
+    "pairedSlowdownPercent": {
+      "startup": {
+        "median": -1.0797744552081046,
+        "runs": [
+          -1.0797744552081046
+        ],
+        "underThreePercent": true
+      },
+      "render": {
+        "median": -0.512016106889146,
+        "runs": [
+          -0.512016106889146
+        ],
+        "underThreePercent": true
+      }
+    },
+    "image": {
+      "exact": true,
+      "maxAbs": 0.0,
+      "relativeRMSE": 0.0,
+      "meanRelativeDifference": 0.0,
+      "baselineRepeatRelativeRMSE": 0.0,
+      "comparedPairs": 1
+    }
+  },
+  {
+    "case": "smoke_ao",
+    "baseline": {
+      "wallSeconds": 0.016980375163257122,
+      "startupSeconds": 0.005522541701793671,
+      "renderSeconds": 0,
+      "peakFootprintMiB": 3.6255035400390625,
+      "peakMetalMiB": 0.0,
+      "phases": {
+        "output": {
+          "seconds": 0.004010249860584736,
+          "peakFootprintMiB": 3.6255035400390625,
+          "peakMetalMiB": 0.0
+        },
+        "parse": {
+          "seconds": 0.0005847916472703218,
+          "peakFootprintMiB": 2.2972869873046875,
+          "peakMetalMiB": 0.0
+        },
+        "setup": {
+          "seconds": 0.004937750054523349,
+          "peakFootprintMiB": 2.4066848754882812,
+          "peakMetalMiB": 0.0
+        }
+      }
+    },
+    "candidate": {
+      "wallSeconds": 0.016169333131983876,
+      "startupSeconds": 0.00551770837046206,
+      "renderSeconds": 0,
+      "peakFootprintMiB": 3.6254806518554688,
+      "peakMetalMiB": 0.0,
+      "phases": {
+        "output": {
+          "seconds": 0.003475041827186942,
+          "peakFootprintMiB": 3.6254806518554688,
+          "peakMetalMiB": 0.0
+        },
+        "parse": {
+          "seconds": 0.0005730832926928997,
+          "peakFootprintMiB": 2.1878890991210938,
+          "peakMetalMiB": 0.0
+        },
+        "setup": {
+          "seconds": 0.00494462507776916,
+          "peakFootprintMiB": 2.3129119873046875,
+          "peakMetalMiB": 0.0
+        }
+      }
+    },
+    "pairedRunCount": 1,
+    "pairedSlowdownPercent": {
+      "startup": {
+        "median": -0.08752005132058871,
+        "runs": [
+          -0.08752005132058871
+        ],
+        "underThreePercent": true
+      }
+    },
+    "image": {
+      "exact": true,
+      "maxAbs": 0.0,
+      "relativeRMSE": 0.0,
+      "meanRelativeDifference": 0.0,
+      "baselineRepeatRelativeRMSE": 0.0,
+      "comparedPairs": 1
+    }
+  },
+  {
+    "case": "uniformgrid_medium_attenuation",
+    "baseline": {
+      "wallSeconds": 0.09185600001364946,
+      "startupSeconds": 0.05914633325301111,
+      "renderSeconds": 0.021041375119239092,
+      "peakFootprintMiB": 68.18816375732422,
+      "peakMetalMiB": 21.65625,
+      "phases": {
+        "setup": {
+          "seconds": 0.04039454157464206,
+          "peakFootprintMiB": 61.79747009277344,
+          "peakMetalMiB": 0.0
+        },
+        "scene-build": {
+          "seconds": 0.01808620849624276,
+          "peakFootprintMiB": 67.04749298095703,
+          "peakMetalMiB": 21.65625
+        },
+        "parse": {
+          "seconds": 0.0006655831821262836,
+          "peakFootprintMiB": 2.3441619873046875,
+          "peakMetalMiB": 0.0
+        },
+        "output": {
+          "seconds": 0.0018764166161417961,
+          "peakFootprintMiB": 68.18816375732422,
+          "peakMetalMiB": 21.65625
+        },
+        "render": {
+          "seconds": 0.021041375119239092,
+          "peakFootprintMiB": 67.84439086914062,
+          "peakMetalMiB": 21.65625
+        }
+      }
+    },
+    "candidate": {
+      "wallSeconds": 0.08730695792473853,
+      "startupSeconds": 0.05473350011743605,
+      "renderSeconds": 0.020576041657477617,
+      "peakFootprintMiB": 68.12564086914062,
+      "peakMetalMiB": 21.65625,
+      "phases": {
+        "setup": {
+          "seconds": 0.03786295838654041,
+          "peakFootprintMiB": 61.67247009277344,
+          "peakMetalMiB": 0.0
+        },
+        "scene-build": {
+          "seconds": 0.016183625208213925,
+          "peakFootprintMiB": 67.07874298095703,
+          "peakMetalMiB": 21.65625
+        },
+        "parse": {
+          "seconds": 0.0006869165226817131,
+          "peakFootprintMiB": 2.2035140991210938,
+          "peakMetalMiB": 0.0
+        },
+        "output": {
+          "seconds": 0.0018355417996644974,
+          "peakFootprintMiB": 68.12564086914062,
+          "peakMetalMiB": 21.65625
+        },
+        "render": {
+          "seconds": 0.020576041657477617,
+          "peakFootprintMiB": 67.85999298095703,
+          "peakMetalMiB": 21.65625
+        }
+      }
+    },
+    "pairedRunCount": 1,
+    "pairedSlowdownPercent": {
+      "startup": {
+        "median": -7.460873553561164,
+        "runs": [
+          -7.460873553561164
+        ],
+        "underThreePercent": true
+      },
+      "render": {
+        "median": -2.2115164010169663,
+        "runs": [
+          -2.2115164010169663
+        ],
+        "underThreePercent": true
+      }
+    },
+    "image": {
+      "exact": true,
+      "maxAbs": 0.0,
+      "relativeRMSE": 0.0,
+      "meanRelativeDifference": 0.0,
+      "baselineRepeatRelativeRMSE": 0.0,
+      "comparedPairs": 1
+    }
+  },
+  {
+    "case": "uniformgrid_medium_emission",
+    "baseline": {
+      "wallSeconds": 0.08413758291862905,
+      "startupSeconds": 0.05332408309914172,
+      "renderSeconds": 0.019896249985322356,
+      "peakFootprintMiB": 68.23503875732422,
+      "peakMetalMiB": 21.65625,
+      "phases": {
+        "setup": {
+          "seconds": 0.03677087486721575,
+          "peakFootprintMiB": 61.75061798095703,
+          "peakMetalMiB": 0.0
+        },
+        "scene-build": {
+          "seconds": 0.0159233333542943,
+          "peakFootprintMiB": 67.07876586914062,
+          "peakMetalMiB": 21.65625
+        },
+        "parse": {
+          "seconds": 0.0006298748776316643,
+          "peakFootprintMiB": 2.3441619873046875,
+          "peakMetalMiB": 0.0
+        },
+        "output": {
+          "seconds": 0.001992208417505026,
+          "peakFootprintMiB": 68.23503875732422,
+          "peakMetalMiB": 21.65625
+        },
+        "render": {
+          "seconds": 0.019896249985322356,
+          "peakFootprintMiB": 67.87564086914062,
+          "peakMetalMiB": 21.65625
+        }
+      }
+    },
+    "candidate": {
+      "wallSeconds": 0.0841998748946935,
+      "startupSeconds": 0.05414100014604628,
+      "renderSeconds": 0.01975354179739952,
+      "peakFootprintMiB": 68.09439086914062,
+      "peakMetalMiB": 21.65625,
+      "phases": {
+        "setup": {
+          "seconds": 0.037005083402618766,
+          "peakFootprintMiB": 61.67247009277344,
+          "peakMetalMiB": 0.0
+        },
+        "scene-build": {
+          "seconds": 0.01649449998512864,
+          "peakFootprintMiB": 67.03186798095703,
+          "peakMetalMiB": 21.65625
+        },
+        "parse": {
+          "seconds": 0.0006414167582988739,
+          "peakFootprintMiB": 2.2191390991210938,
+          "peakMetalMiB": 0.0
+        },
+        "output": {
+          "seconds": 0.0017948749009519815,
+          "peakFootprintMiB": 68.09439086914062,
+          "peakMetalMiB": 21.65625
+        },
+        "render": {
+          "seconds": 0.01975354179739952,
+          "peakFootprintMiB": 67.82874298095703,
+          "peakMetalMiB": 21.65625
+        }
+      }
+    },
+    "pairedRunCount": 1,
+    "pairedSlowdownPercent": {
+      "startup": {
+        "median": 1.5319851733516465,
+        "runs": [
+          1.5319851733516465
+        ],
+        "underThreePercent": true
+      },
+      "render": {
+        "median": -0.7172617353929156,
+        "runs": [
+          -0.7172617353929156
+        ],
+        "underThreePercent": true
+      }
+    },
+    "image": {
+      "exact": true,
+      "maxAbs": 0.0,
+      "relativeRMSE": 0.0,
+      "meanRelativeDifference": 0.0,
+      "baselineRepeatRelativeRMSE": 0.0,
+      "comparedPairs": 1
+    }
+  },
+  {
+    "case": "white_hair_mesh",
+    "baseline": {
+      "wallSeconds": 0.08168891607783735,
+      "startupSeconds": 0.051426666555926204,
+      "renderSeconds": 0.020001291763037443,
+      "peakFootprintMiB": 66.46939086914062,
+      "peakMetalMiB": 20.640625,
+      "phases": {
+        "setup": {
+          "seconds": 0.0370166664943099,
+          "peakFootprintMiB": 61.75059509277344,
+          "peakMetalMiB": 0.0
+        },
+        "scene-build": {
+          "seconds": 0.01376270828768611,
+          "peakFootprintMiB": 65.17249298095703,
+          "peakMetalMiB": 20.640625
+        },
+        "parse": {
+          "seconds": 0.000647291773930192,
+          "peakFootprintMiB": 2.3128890991210938,
+          "peakMetalMiB": 0.0
+        },
+        "output": {
+          "seconds": 0.0017683750484138727,
+          "peakFootprintMiB": 66.46939086914062,
+          "peakMetalMiB": 20.640625
+        },
+        "render": {
+          "seconds": 0.020001291763037443,
+          "peakFootprintMiB": 65.96936798095703,
+          "peakMetalMiB": 20.640625
+        }
+      }
+    },
+    "candidate": {
+      "wallSeconds": 0.08221183414570987,
+      "startupSeconds": 0.05180687480606139,
+      "renderSeconds": 0.01983912498690188,
+      "peakFootprintMiB": 66.48501586914062,
+      "peakMetalMiB": 20.640625,
+      "phases": {
+        "setup": {
+          "seconds": 0.03744024992920458,
+          "peakFootprintMiB": 61.64122009277344,
+          "peakMetalMiB": 0.0
+        },
+        "scene-build": {
+          "seconds": 0.013736291555687785,
+          "peakFootprintMiB": 65.17249298095703,
+          "peakMetalMiB": 20.640625
+        },
+        "parse": {
+          "seconds": 0.0006303333211690187,
+          "peakFootprintMiB": 2.1878890991210938,
+          "peakMetalMiB": 0.0
+        },
+        "output": {
+          "seconds": 0.001972250174731016,
+          "peakFootprintMiB": 66.48501586914062,
+          "peakMetalMiB": 20.640625
+        },
+        "render": {
+          "seconds": 0.01983912498690188,
+          "peakFootprintMiB": 65.96936798095703,
+          "peakMetalMiB": 20.640625
+        }
+      }
+    },
+    "pairedRunCount": 1,
+    "pairedSlowdownPercent": {
+      "startup": {
+        "median": 0.739321203566079,
+        "runs": [
+          0.739321203566079
+        ],
+        "underThreePercent": true
+      },
+      "render": {
+        "median": -0.8107815137982755,
+        "runs": [
+          -0.8107815137982755
+        ],
+        "underThreePercent": true
+      }
+    },
+    "image": {
+      "exact": true,
+      "maxAbs": 0.0,
+      "relativeRMSE": 0.0,
+      "meanRelativeDifference": 0.0,
+      "baselineRepeatRelativeRMSE": 0.0,
+      "comparedPairs": 1
+    }
+  }
+]

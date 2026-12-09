@@ -1,0 +1,4162 @@
+[
+  {
+    "label": "baseline",
+    "case": "wavefront",
+    "config": {
+      "name": "wavefront",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/wavefront.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 0,
+    "wallSeconds": 11.518999082967639,
+    "cpuSeconds": 1.842514,
+    "phases": [
+      {
+        "peakFootprintBytes": 2539928,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0012292084284126759
+      },
+      {
+        "peakFootprintBytes": 29295216,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.04209679178893566
+      },
+      {
+        "peakFootprintBytes": 67142304,
+        "peakMetalBytes": 641368064,
+        "phase": "scene-build",
+        "seconds": 0.032394958194345236
+      },
+      {
+        "peakFootprintBytes": 655180472,
+        "peakMetalBytes": 641368064,
+        "phase": "render",
+        "seconds": 10.947791833430529
+      },
+      {
+        "peakFootprintBytes": 656523984,
+        "peakMetalBytes": 20611072,
+        "phase": "output",
+        "seconds": 0.46787608368322253
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/baseline/wavefront-0.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "wavefront",
+    "config": {
+      "name": "wavefront",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/wavefront.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 0,
+    "wallSeconds": 11.971558792050928,
+    "cpuSeconds": 1.6934909999999999,
+    "phases": [
+      {
+        "peakFootprintBytes": 2605464,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0050367084331810474
+      },
+      {
+        "peakFootprintBytes": 29196912,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.12417658371850848
+      },
+      {
+        "peakFootprintBytes": 67076792,
+        "peakMetalBytes": 641368064,
+        "phase": "scene-build",
+        "seconds": 0.02251920849084854
+      },
+      {
+        "peakFootprintBytes": 655082192,
+        "peakMetalBytes": 641368064,
+        "phase": "render",
+        "seconds": 11.333646916784346
+      },
+      {
+        "peakFootprintBytes": 664519376,
+        "peakMetalBytes": 20611072,
+        "phase": "output",
+        "seconds": 0.4538367916829884
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/candidate/wavefront-0.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "wavefront",
+    "config": {
+      "name": "wavefront",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/wavefront.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 1,
+    "wallSeconds": 12.289878624957055,
+    "cpuSeconds": 1.573591,
+    "phases": [
+      {
+        "peakFootprintBytes": 2605464,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0010625412687659264
+      },
+      {
+        "peakFootprintBytes": 29213272,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.04731649998575449
+      },
+      {
+        "peakFootprintBytes": 67093176,
+        "peakMetalBytes": 641368064,
+        "phase": "scene-build",
+        "seconds": 0.01580833364278078
+      },
+      {
+        "peakFootprintBytes": 655114960,
+        "peakMetalBytes": 641368064,
+        "phase": "render",
+        "seconds": 11.596671416889876
+      },
+      {
+        "peakFootprintBytes": 658621136,
+        "peakMetalBytes": 20611072,
+        "phase": "output",
+        "seconds": 0.6116520832292736
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/candidate/wavefront-1.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "wavefront",
+    "config": {
+      "name": "wavefront",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/wavefront.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 1,
+    "wallSeconds": 12.288650332950056,
+    "cpuSeconds": 1.7128060000000005,
+    "phases": [
+      {
+        "peakFootprintBytes": 2556336,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0051605417393147945
+      },
+      {
+        "peakFootprintBytes": 29360800,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.06276429211720824
+      },
+      {
+        "peakFootprintBytes": 67207888,
+        "peakMetalBytes": 641368064,
+        "phase": "scene-build",
+        "seconds": 0.021999749820679426
+      },
+      {
+        "peakFootprintBytes": 655229696,
+        "peakMetalBytes": 641368064,
+        "phase": "render",
+        "seconds": 11.71409233333543
+      },
+      {
+        "peakFootprintBytes": 669598464,
+        "peakMetalBytes": 20611072,
+        "phase": "output",
+        "seconds": 0.45656062522903085
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/baseline/wavefront-1.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "wavefront",
+    "config": {
+      "name": "wavefront",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/wavefront.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 2,
+    "wallSeconds": 12.544555167201906,
+    "cpuSeconds": 1.7232319999999999,
+    "phases": [
+      {
+        "peakFootprintBytes": 2621896,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0009530000388622284
+      },
+      {
+        "peakFootprintBytes": 29344416,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.04995904164388776
+      },
+      {
+        "peakFootprintBytes": 67224272,
+        "peakMetalBytes": 641368064,
+        "phase": "scene-build",
+        "seconds": 0.015094958245754242
+      },
+      {
+        "peakFootprintBytes": 655246080,
+        "peakMetalBytes": 641368064,
+        "phase": "render",
+        "seconds": 11.990219125058502
+      },
+      {
+        "peakFootprintBytes": 673219352,
+        "peakMetalBytes": 20611072,
+        "phase": "output",
+        "seconds": 0.471714333165437
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/baseline/wavefront-2.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "wavefront",
+    "config": {
+      "name": "wavefront",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/wavefront.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 2,
+    "wallSeconds": 13.118391792289913,
+    "cpuSeconds": 1.7532799999999997,
+    "phases": [
+      {
+        "peakFootprintBytes": 2589104,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.005120124667882919
+      },
+      {
+        "peakFootprintBytes": 29229728,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.061874708626419306
+      },
+      {
+        "peakFootprintBytes": 67125992,
+        "peakMetalBytes": 641368064,
+        "phase": "scene-build",
+        "seconds": 0.020715541671961546
+      },
+      {
+        "peakFootprintBytes": 655131392,
+        "peakMetalBytes": 641368064,
+        "phase": "render",
+        "seconds": 12.528623041696846
+      },
+      {
+        "peakFootprintBytes": 668910336,
+        "peakMetalBytes": 20611072,
+        "phase": "output",
+        "seconds": 0.4753725831396878
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/candidate/wavefront-2.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "wavefront",
+    "config": {
+      "name": "wavefront",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/wavefront.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 3,
+    "wallSeconds": 13.250410542357713,
+    "cpuSeconds": 1.784507000000002,
+    "phases": [
+      {
+        "peakFootprintBytes": 2589104,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0010307920165359974
+      },
+      {
+        "peakFootprintBytes": 29229728,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.05589374992996454
+      },
+      {
+        "peakFootprintBytes": 67093200,
+        "peakMetalBytes": 641368064,
+        "phase": "scene-build",
+        "seconds": 0.024352083448320627
+      },
+      {
+        "peakFootprintBytes": 655213288,
+        "peakMetalBytes": 641368064,
+        "phase": "render",
+        "seconds": 12.642742041498423
+      },
+      {
+        "peakFootprintBytes": 655114984,
+        "peakMetalBytes": 20611072,
+        "phase": "output",
+        "seconds": 0.4948195833712816
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/candidate/wavefront-3.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "wavefront",
+    "config": {
+      "name": "wavefront",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/wavefront.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 3,
+    "wallSeconds": 12.97229295829311,
+    "cpuSeconds": 1.958208999999999,
+    "phases": [
+      {
+        "peakFootprintBytes": 2589080,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.006952333264052868
+      },
+      {
+        "peakFootprintBytes": 29295240,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.11435670871287584
+      },
+      {
+        "peakFootprintBytes": 67142328,
+        "peakMetalBytes": 641368064,
+        "phase": "scene-build",
+        "seconds": 0.021480500232428312
+      },
+      {
+        "peakFootprintBytes": 655164136,
+        "peakMetalBytes": 641368064,
+        "phase": "render",
+        "seconds": 12.135486791841686
+      },
+      {
+        "peakFootprintBytes": 661488360,
+        "peakMetalBytes": 20611072,
+        "phase": "output",
+        "seconds": 0.4668751251883805
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/baseline/wavefront-3.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "wavefront",
+    "config": {
+      "name": "wavefront",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/wavefront.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 4,
+    "wallSeconds": 12.445914666634053,
+    "cpuSeconds": 1.583754000000001,
+    "phases": [
+      {
+        "peakFootprintBytes": 2621896,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0010483749210834503
+      },
+      {
+        "peakFootprintBytes": 29328032,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.06524062482640147
+      },
+      {
+        "peakFootprintBytes": 67175120,
+        "peakMetalBytes": 641368064,
+        "phase": "scene-build",
+        "seconds": 0.016515500377863646
+      },
+      {
+        "peakFootprintBytes": 655295208,
+        "peakMetalBytes": 641368064,
+        "phase": "render",
+        "seconds": 11.797637916635722
+      },
+      {
+        "peakFootprintBytes": 673121048,
+        "peakMetalBytes": 20611072,
+        "phase": "output",
+        "seconds": 0.45733604207634926
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/baseline/wavefront-4.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "wavefront",
+    "config": {
+      "name": "wavefront",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/wavefront.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 4,
+    "wallSeconds": 13.396515375003219,
+    "cpuSeconds": 2.1323089999999993,
+    "phases": [
+      {
+        "peakFootprintBytes": 2572696,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.00505283335223794
+      },
+      {
+        "peakFootprintBytes": 29262496,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.05057833297178149
+      },
+      {
+        "peakFootprintBytes": 67158736,
+        "peakMetalBytes": 641368064,
+        "phase": "scene-build",
+        "seconds": 0.018066208343952894
+      },
+      {
+        "peakFootprintBytes": 655246056,
+        "peakMetalBytes": 641368064,
+        "phase": "render",
+        "seconds": 12.371073958463967
+      },
+      {
+        "peakFootprintBytes": 659079912,
+        "peakMetalBytes": 20611072,
+        "phase": "output",
+        "seconds": 0.9155458337627351
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/candidate/wavefront-4.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "wavefront",
+    "config": {
+      "name": "wavefront",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/wavefront.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 5,
+    "wallSeconds": 14.968767042271793,
+    "cpuSeconds": 2.7051089999999998,
+    "phases": [
+      {
+        "peakFootprintBytes": 2638280,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.00657283328473568
+      },
+      {
+        "peakFootprintBytes": 29262496,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.1459182915277779
+      },
+      {
+        "peakFootprintBytes": 67158736,
+        "peakMetalBytes": 641368064,
+        "phase": "scene-build",
+        "seconds": 0.042367166839540005
+      },
+      {
+        "peakFootprintBytes": 655147752,
+        "peakMetalBytes": 641368064,
+        "phase": "render",
+        "seconds": 13.665100291371346
+      },
+      {
+        "peakFootprintBytes": 657867496,
+        "peakMetalBytes": 20611072,
+        "phase": "output",
+        "seconds": 1.0184202915988863
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/candidate/wavefront-5.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "wavefront",
+    "config": {
+      "name": "wavefront",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/wavefront.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 5,
+    "wallSeconds": 9.767034917138517,
+    "cpuSeconds": 1.5640250000000004,
+    "phases": [
+      {
+        "peakFootprintBytes": 2589104,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.006594291888177395
+      },
+      {
+        "peakFootprintBytes": 29278880,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.12246279185637832
+      },
+      {
+        "peakFootprintBytes": 67125968,
+        "peakMetalBytes": 641368064,
+        "phase": "scene-build",
+        "seconds": 0.038924749940633774
+      },
+      {
+        "peakFootprintBytes": 655147752,
+        "peakMetalBytes": 641368064,
+        "phase": "render",
+        "seconds": 9.032568375114352
+      },
+      {
+        "peakFootprintBytes": 657375976,
+        "peakMetalBytes": 20611072,
+        "phase": "output",
+        "seconds": 0.479545125272125
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/baseline/wavefront-5.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "wavefront",
+    "config": {
+      "name": "wavefront",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/wavefront.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 6,
+    "wallSeconds": 10.52391937514767,
+    "cpuSeconds": 2.1193189999999986,
+    "phases": [
+      {
+        "peakFootprintBytes": 2589104,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0008434583432972431
+      },
+      {
+        "peakFootprintBytes": 29328032,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.0499908747151494
+      },
+      {
+        "peakFootprintBytes": 67207888,
+        "peakMetalBytes": 641368064,
+        "phase": "scene-build",
+        "seconds": 0.015860249754041433
+      },
+      {
+        "peakFootprintBytes": 655131368,
+        "peakMetalBytes": 641368064,
+        "phase": "render",
+        "seconds": 9.282192749902606
+      },
+      {
+        "peakFootprintBytes": 655082216,
+        "peakMetalBytes": 20611072,
+        "phase": "output",
+        "seconds": 1.1554613751359284
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/baseline/wavefront-6.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "wavefront",
+    "config": {
+      "name": "wavefront",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/wavefront.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 6,
+    "wallSeconds": 9.576564540620893,
+    "cpuSeconds": 1.5548900000000025,
+    "phases": [
+      {
+        "peakFootprintBytes": 2589104,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.006694457959383726
+      },
+      {
+        "peakFootprintBytes": 29196960,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.0894054165109992
+      },
+      {
+        "peakFootprintBytes": 67076816,
+        "peakMetalBytes": 641368064,
+        "phase": "scene-build",
+        "seconds": 0.029293250292539597
+      },
+      {
+        "peakFootprintBytes": 655016680,
+        "peakMetalBytes": 641368064,
+        "phase": "render",
+        "seconds": 8.967009624931961
+      },
+      {
+        "peakFootprintBytes": 661881576,
+        "peakMetalBytes": 20611072,
+        "phase": "output",
+        "seconds": 0.4500840832479298
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/candidate/wavefront-6.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "wavefront",
+    "config": {
+      "name": "wavefront",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/wavefront.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 7,
+    "wallSeconds": 9.343059041071683,
+    "cpuSeconds": 1.2527419999999987,
+    "phases": [
+      {
+        "peakFootprintBytes": 2605464,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.001206833403557539
+      },
+      {
+        "peakFootprintBytes": 29213320,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.04717287514358759
+      },
+      {
+        "peakFootprintBytes": 67093176,
+        "peakMetalBytes": 641368064,
+        "phase": "scene-build",
+        "seconds": 0.014928124845027924
+      },
+      {
+        "peakFootprintBytes": 655114960,
+        "peakMetalBytes": 641368064,
+        "phase": "render",
+        "seconds": 8.816711249761283
+      },
+      {
+        "peakFootprintBytes": 659112656,
+        "peakMetalBytes": 20611072,
+        "phase": "output",
+        "seconds": 0.4476644163951278
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/candidate/wavefront-7.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "wavefront",
+    "config": {
+      "name": "wavefront",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/wavefront.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 7,
+    "wallSeconds": 9.157699083909392,
+    "cpuSeconds": 1.239110000000001,
+    "phases": [
+      {
+        "peakFootprintBytes": 2539928,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.004962458275258541
+      },
+      {
+        "peakFootprintBytes": 29278832,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.04398420825600624
+      },
+      {
+        "peakFootprintBytes": 67142304,
+        "peakMetalBytes": 641368064,
+        "phase": "scene-build",
+        "seconds": 0.015584374777972698
+      },
+      {
+        "peakFootprintBytes": 655065784,
+        "peakMetalBytes": 641368064,
+        "phase": "render",
+        "seconds": 8.630700374953449
+      },
+      {
+        "peakFootprintBytes": 671138488,
+        "peakMetalBytes": 20611072,
+        "phase": "output",
+        "seconds": 0.4408185416832566
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/baseline/wavefront-7.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "wavefront",
+    "config": {
+      "name": "wavefront",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/wavefront.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 8,
+    "wallSeconds": 8.958092167042196,
+    "cpuSeconds": 1.2169520000000005,
+    "phases": [
+      {
+        "peakFootprintBytes": 2572720,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0007278332486748695
+      },
+      {
+        "peakFootprintBytes": 29295240,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.040649333503097296
+      },
+      {
+        "peakFootprintBytes": 67175096,
+        "peakMetalBytes": 641368064,
+        "phase": "scene-build",
+        "seconds": 0.01478875009343028
+      },
+      {
+        "peakFootprintBytes": 655098576,
+        "peakMetalBytes": 641368064,
+        "phase": "render",
+        "seconds": 8.453214041888714
+      },
+      {
+        "peakFootprintBytes": 656442064,
+        "peakMetalBytes": 20611072,
+        "phase": "output",
+        "seconds": 0.43444570852443576
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/baseline/wavefront-8.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "wavefront",
+    "config": {
+      "name": "wavefront",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/wavefront.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 8,
+    "wallSeconds": 8.918499332852662,
+    "cpuSeconds": 1.2137670000000016,
+    "phases": [
+      {
+        "peakFootprintBytes": 2589104,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0048089586198329926
+      },
+      {
+        "peakFootprintBytes": 29196960,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03992729168385267
+      },
+      {
+        "peakFootprintBytes": 67060432,
+        "peakMetalBytes": 641368064,
+        "phase": "scene-build",
+        "seconds": 0.014792624861001968
+      },
+      {
+        "peakFootprintBytes": 655033064,
+        "peakMetalBytes": 641368064,
+        "phase": "render",
+        "seconds": 8.397967583499849
+      },
+      {
+        "peakFootprintBytes": 669598440,
+        "peakMetalBytes": 20611072,
+        "phase": "output",
+        "seconds": 0.4379831664264202
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/candidate/wavefront-8.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "wavefront",
+    "config": {
+      "name": "wavefront",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/wavefront.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 9,
+    "wallSeconds": 9.035632249899209,
+    "cpuSeconds": 1.2193150000000013,
+    "phases": [
+      {
+        "peakFootprintBytes": 2621872,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0007307496853172779
+      },
+      {
+        "peakFootprintBytes": 29229728,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03921400010585785
+      },
+      {
+        "peakFootprintBytes": 67109584,
+        "peakMetalBytes": 641368064,
+        "phase": "scene-build",
+        "seconds": 0.014151624869555235
+      },
+      {
+        "peakFootprintBytes": 655049448,
+        "peakMetalBytes": 641368064,
+        "phase": "render",
+        "seconds": 8.529148958157748
+      },
+      {
+        "peakFootprintBytes": 670499560,
+        "peakMetalBytes": 20611072,
+        "phase": "output",
+        "seconds": 0.43759487476199865
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/candidate/wavefront-9.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "wavefront",
+    "config": {
+      "name": "wavefront",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/wavefront.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 9,
+    "wallSeconds": 9.085509582888335,
+    "cpuSeconds": 1.2337569999999984,
+    "phases": [
+      {
+        "peakFootprintBytes": 2556312,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.004881583154201508
+      },
+      {
+        "peakFootprintBytes": 29262448,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.042352958116680384
+      },
+      {
+        "peakFootprintBytes": 67158712,
+        "peakMetalBytes": 641368064,
+        "phase": "scene-build",
+        "seconds": 0.014926624950021505
+      },
+      {
+        "peakFootprintBytes": 655082192,
+        "peakMetalBytes": 641368064,
+        "phase": "render",
+        "seconds": 8.552514125127345
+      },
+      {
+        "peakFootprintBytes": 667501264,
+        "peakMetalBytes": 20611072,
+        "phase": "output",
+        "seconds": 0.4479854581877589
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/baseline/wavefront-9.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "wavefront",
+    "config": {
+      "name": "wavefront",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/wavefront.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 10,
+    "wallSeconds": 9.224890291225165,
+    "cpuSeconds": 1.2835329999999985,
+    "phases": [
+      {
+        "peakFootprintBytes": 2589104,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.000890874769538641
+      },
+      {
+        "peakFootprintBytes": 29328008,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.04403187520802021
+      },
+      {
+        "peakFootprintBytes": 67224272,
+        "peakMetalBytes": 641368064,
+        "phase": "scene-build",
+        "seconds": 0.014697874896228313
+      },
+      {
+        "peakFootprintBytes": 655147752,
+        "peakMetalBytes": 641368064,
+        "phase": "render",
+        "seconds": 8.65965670812875
+      },
+      {
+        "peakFootprintBytes": 655786728,
+        "peakMetalBytes": 20611072,
+        "phase": "output",
+        "seconds": 0.48992829164490104
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/baseline/wavefront-10.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "wavefront",
+    "config": {
+      "name": "wavefront",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/wavefront.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 10,
+    "wallSeconds": 9.312989042140543,
+    "cpuSeconds": 1.271311999999999,
+    "phases": [
+      {
+        "peakFootprintBytes": 2589104,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.004982207901775837
+      },
+      {
+        "peakFootprintBytes": 29147784,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.05065870797261596
+      },
+      {
+        "peakFootprintBytes": 67027664,
+        "peakMetalBytes": 641368064,
+        "phase": "scene-build",
+        "seconds": 0.01616558339446783
+      },
+      {
+        "peakFootprintBytes": 654983912,
+        "peakMetalBytes": 641368064,
+        "phase": "render",
+        "seconds": 8.770350083243102
+      },
+      {
+        "peakFootprintBytes": 659325672,
+        "peakMetalBytes": 20611072,
+        "phase": "output",
+        "seconds": 0.4473864999599755
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/candidate/wavefront-10.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "wavefront",
+    "config": {
+      "name": "wavefront",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/wavefront.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 11,
+    "wallSeconds": 9.037488000001758,
+    "cpuSeconds": 1.2289559999999957,
+    "phases": [
+      {
+        "peakFootprintBytes": 2605464,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0007304581813514233
+      },
+      {
+        "peakFootprintBytes": 29213296,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03886362491175532
+      },
+      {
+        "peakFootprintBytes": 67125944,
+        "peakMetalBytes": 641368064,
+        "phase": "scene-build",
+        "seconds": 0.014785666950047016
+      },
+      {
+        "peakFootprintBytes": 655065808,
+        "peakMetalBytes": 641368064,
+        "phase": "render",
+        "seconds": 8.510101249907166
+      },
+      {
+        "peakFootprintBytes": 660980432,
+        "peakMetalBytes": 20611072,
+        "phase": "output",
+        "seconds": 0.46047070855274796
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/candidate/wavefront-11.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "wavefront",
+    "config": {
+      "name": "wavefront",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/wavefront.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 11,
+    "wallSeconds": 8.942263250239193,
+    "cpuSeconds": 1.2099769999999994,
+    "phases": [
+      {
+        "peakFootprintBytes": 2539928,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.004832000005990267
+      },
+      {
+        "peakFootprintBytes": 29262448,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03966799983754754
+      },
+      {
+        "peakFootprintBytes": 67125920,
+        "peakMetalBytes": 641368064,
+        "phase": "scene-build",
+        "seconds": 0.014251625165343285
+      },
+      {
+        "peakFootprintBytes": 655049400,
+        "peakMetalBytes": 641368064,
+        "phase": "render",
+        "seconds": 8.420355041511357
+      },
+      {
+        "peakFootprintBytes": 671384248,
+        "peakMetalBytes": 20611072,
+        "phase": "output",
+        "seconds": 0.4417166248895228
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/baseline/wavefront-11.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "wavefront",
+    "config": {
+      "name": "wavefront",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/wavefront.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 12,
+    "wallSeconds": 8.949142332654446,
+    "cpuSeconds": 1.2450389999999976,
+    "phases": [
+      {
+        "peakFootprintBytes": 2539928,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0007286663167178631
+      },
+      {
+        "peakFootprintBytes": 29295216,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03918800037354231
+      },
+      {
+        "peakFootprintBytes": 67158688,
+        "peakMetalBytes": 641368064,
+        "phase": "scene-build",
+        "seconds": 0.014091250021010637
+      },
+      {
+        "peakFootprintBytes": 655082168,
+        "peakMetalBytes": 641368064,
+        "phase": "render",
+        "seconds": 8.406895583029836
+      },
+      {
+        "peakFootprintBytes": 658686648,
+        "peakMetalBytes": 20611072,
+        "phase": "output",
+        "seconds": 0.4743477916345
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/baseline/wavefront-12.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "wavefront",
+    "config": {
+      "name": "wavefront",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/wavefront.pbrt",
+      "mode": "render",
+      "samples": 128
+    },
+    "repeat": 12,
+    "wallSeconds": 9.145602874923497,
+    "cpuSeconds": 1.2961070000000046,
+    "phases": [
+      {
+        "peakFootprintBytes": 2589104,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.004852999933063984
+      },
+      {
+        "peakFootprintBytes": 29196960,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.04412504192441702
+      },
+      {
+        "peakFootprintBytes": 67076816,
+        "peakMetalBytes": 641368064,
+        "phase": "scene-build",
+        "seconds": 0.015143374912440777
+      },
+      {
+        "peakFootprintBytes": 655164136,
+        "peakMetalBytes": 641368064,
+        "phase": "render",
+        "seconds": 8.605996208265424
+      },
+      {
+        "peakFootprintBytes": 671630056,
+        "peakMetalBytes": 20611072,
+        "phase": "output",
+        "seconds": 0.448637958150357
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/candidate/wavefront-12.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "sppm-caustic",
+    "config": {
+      "name": "sppm-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/sppm-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 0,
+    "wallSeconds": 1.0397227918729186,
+    "cpuSeconds": 0.1701769999999989,
+    "phases": [
+      {
+        "peakFootprintBytes": 2720152,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.005270624998956919
+      },
+      {
+        "peakFootprintBytes": 7078440,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.04077700013294816
+      },
+      {
+        "peakFootprintBytes": 16368264,
+        "peakMetalBytes": 55050240,
+        "phase": "scene-build",
+        "seconds": 0.027566208504140377
+      },
+      {
+        "peakFootprintBytes": 49808032,
+        "peakMetalBytes": 55050240,
+        "phase": "render",
+        "seconds": 0.9174692500382662
+      },
+      {
+        "peakFootprintBytes": 51020472,
+        "peakMetalBytes": 40615936,
+        "phase": "output",
+        "seconds": 0.026185375172644854
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/baseline/sppm-caustic-0.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "sppm-caustic",
+    "config": {
+      "name": "sppm-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/sppm-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 0,
+    "wallSeconds": 1.024784583132714,
+    "cpuSeconds": 0.16958500000000232,
+    "phases": [
+      {
+        "peakFootprintBytes": 2769328,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0011452916078269482
+      },
+      {
+        "peakFootprintBytes": 7094848,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03293133294209838
+      },
+      {
+        "peakFootprintBytes": 16384672,
+        "peakMetalBytes": 55050240,
+        "phase": "scene-build",
+        "seconds": 0.021511750295758247
+      },
+      {
+        "peakFootprintBytes": 49840824,
+        "peakMetalBytes": 55050240,
+        "phase": "render",
+        "seconds": 0.932803291361779
+      },
+      {
+        "peakFootprintBytes": 51118800,
+        "peakMetalBytes": 40615936,
+        "phase": "output",
+        "seconds": 0.025866791605949402
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/candidate/sppm-caustic-0.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "sppm-caustic",
+    "config": {
+      "name": "sppm-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/sppm-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 1,
+    "wallSeconds": 1.0094346669502556,
+    "cpuSeconds": 0.16081299999999832,
+    "phases": [
+      {
+        "peakFootprintBytes": 2720176,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0009692083112895489
+      },
+      {
+        "peakFootprintBytes": 7078464,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03406791668385267
+      },
+      {
+        "peakFootprintBytes": 16384696,
+        "peakMetalBytes": 55050240,
+        "phase": "scene-build",
+        "seconds": 0.019044499844312668
+      },
+      {
+        "peakFootprintBytes": 49857256,
+        "peakMetalBytes": 55050240,
+        "phase": "render",
+        "seconds": 0.920202000066638
+      },
+      {
+        "peakFootprintBytes": 51168000,
+        "peakMetalBytes": 40615936,
+        "phase": "output",
+        "seconds": 0.02567887492477894
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/candidate/sppm-caustic-1.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "sppm-caustic",
+    "config": {
+      "name": "sppm-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/sppm-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 1,
+    "wallSeconds": 0.9901668331585824,
+    "cpuSeconds": 0.15950800000000598,
+    "phases": [
+      {
+        "peakFootprintBytes": 2802096,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0009908750653266907
+      },
+      {
+        "peakFootprintBytes": 7062056,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.0334966666996479
+      },
+      {
+        "peakFootprintBytes": 16417440,
+        "peakMetalBytes": 55050240,
+        "phase": "scene-build",
+        "seconds": 0.019441541749984026
+      },
+      {
+        "peakFootprintBytes": 49857208,
+        "peakMetalBytes": 55050240,
+        "phase": "render",
+        "seconds": 0.8998242500238121
+      },
+      {
+        "peakFootprintBytes": 51118800,
+        "peakMetalBytes": 40615936,
+        "phase": "output",
+        "seconds": 0.026763124857097864
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/baseline/sppm-caustic-1.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "sppm-caustic",
+    "config": {
+      "name": "sppm-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/sppm-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 2,
+    "wallSeconds": 0.9980959589593112,
+    "cpuSeconds": 0.16048100000000076,
+    "phases": [
+      {
+        "peakFootprintBytes": 2769304,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0009868335910141468
+      },
+      {
+        "peakFootprintBytes": 7045648,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03258712496608496
+      },
+      {
+        "peakFootprintBytes": 16433800,
+        "peakMetalBytes": 55050240,
+        "phase": "scene-build",
+        "seconds": 0.020118333399295807
+      },
+      {
+        "peakFootprintBytes": 49889952,
+        "peakMetalBytes": 55050240,
+        "phase": "render",
+        "seconds": 0.9084503753110766
+      },
+      {
+        "peakFootprintBytes": 51167928,
+        "peakMetalBytes": 40615936,
+        "phase": "output",
+        "seconds": 0.026195708196610212
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/baseline/sppm-caustic-2.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "sppm-caustic",
+    "config": {
+      "name": "sppm-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/sppm-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 2,
+    "wallSeconds": 0.990184957627207,
+    "cpuSeconds": 0.15997599999999768,
+    "phases": [
+      {
+        "peakFootprintBytes": 2736560,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0009524584747850895
+      },
+      {
+        "peakFootprintBytes": 7078464,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.0327671249397099
+      },
+      {
+        "peakFootprintBytes": 16335520,
+        "peakMetalBytes": 55050240,
+        "phase": "scene-build",
+        "seconds": 0.01911199977621436
+      },
+      {
+        "peakFootprintBytes": 49791672,
+        "peakMetalBytes": 55050240,
+        "phase": "render",
+        "seconds": 0.9008992915041745
+      },
+      {
+        "peakFootprintBytes": 51086032,
+        "peakMetalBytes": 40615936,
+        "phase": "output",
+        "seconds": 0.027057333383709192
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/candidate/sppm-caustic-2.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "sppm-caustic",
+    "config": {
+      "name": "sppm-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/sppm-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 3,
+    "wallSeconds": 1.0225283335894346,
+    "cpuSeconds": 0.162265000000005,
+    "phases": [
+      {
+        "peakFootprintBytes": 2703792,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0009765001013875008
+      },
+      {
+        "peakFootprintBytes": 7062056,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.032555208541452885
+      },
+      {
+        "peakFootprintBytes": 16319136,
+        "peakMetalBytes": 55050240,
+        "phase": "scene-build",
+        "seconds": 0.020833749789744616
+      },
+      {
+        "peakFootprintBytes": 49775288,
+        "peakMetalBytes": 55050240,
+        "phase": "render",
+        "seconds": 0.9316163333132863
+      },
+      {
+        "peakFootprintBytes": 51118800,
+        "peakMetalBytes": 40615936,
+        "phase": "output",
+        "seconds": 0.02597704203799367
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/candidate/sppm-caustic-3.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "sppm-caustic",
+    "config": {
+      "name": "sppm-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/sppm-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 3,
+    "wallSeconds": 1.028439833316952,
+    "cpuSeconds": 0.16341999999999768,
+    "phases": [
+      {
+        "peakFootprintBytes": 2752944,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0010091247968375683
+      },
+      {
+        "peakFootprintBytes": 7078440,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.033935791812837124
+      },
+      {
+        "peakFootprintBytes": 16433824,
+        "peakMetalBytes": 55050240,
+        "phase": "scene-build",
+        "seconds": 0.019258500076830387
+      },
+      {
+        "peakFootprintBytes": 49873592,
+        "peakMetalBytes": 55050240,
+        "phase": "render",
+        "seconds": 0.9349605832248926
+      },
+      {
+        "peakFootprintBytes": 51151568,
+        "peakMetalBytes": 40615936,
+        "phase": "output",
+        "seconds": 0.025801208335906267
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/baseline/sppm-caustic-3.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "sppm-caustic",
+    "config": {
+      "name": "sppm-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/sppm-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 4,
+    "wallSeconds": 2.284139124676585,
+    "cpuSeconds": 0.21458399999999234,
+    "phases": [
+      {
+        "peakFootprintBytes": 2769328,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0009492915123701096
+      },
+      {
+        "peakFootprintBytes": 7094848,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.0339221665635705
+      },
+      {
+        "peakFootprintBytes": 16368288,
+        "peakMetalBytes": 55050240,
+        "phase": "scene-build",
+        "seconds": 0.020894833374768496
+      },
+      {
+        "peakFootprintBytes": 49808056,
+        "peakMetalBytes": 55050240,
+        "phase": "render",
+        "seconds": 1.0225758333690464
+      },
+      {
+        "peakFootprintBytes": 51315408,
+        "peakMetalBytes": 40615936,
+        "phase": "output",
+        "seconds": 0.16049679182469845
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/baseline/sppm-caustic-4.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "sppm-caustic",
+    "config": {
+      "name": "sppm-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/sppm-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 4,
+    "wallSeconds": 3.21587829105556,
+    "cpuSeconds": 0.6712299999999995,
+    "phases": [
+      {
+        "peakFootprintBytes": 2785712,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.03588279150426388
+      },
+      {
+        "peakFootprintBytes": 7275072,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.5574912498705089
+      },
+      {
+        "peakFootprintBytes": 17351328,
+        "peakMetalBytes": 55050240,
+        "phase": "scene-build",
+        "seconds": 0.3453242499381304
+      },
+      {
+        "peakFootprintBytes": 50905784,
+        "peakMetalBytes": 55050240,
+        "phase": "render",
+        "seconds": 1.956053250003606
+      },
+      {
+        "peakFootprintBytes": 51937976,
+        "peakMetalBytes": 40615936,
+        "phase": "output",
+        "seconds": 0.09111879207193851
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/candidate/sppm-caustic-4.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "sppm-caustic",
+    "config": {
+      "name": "sppm-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/sppm-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 5,
+    "wallSeconds": 1.9932762496173382,
+    "cpuSeconds": 0.4374520000000057,
+    "phases": [
+      {
+        "peakFootprintBytes": 2720152,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.008055000100284815
+      },
+      {
+        "peakFootprintBytes": 7143976,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.13763104192912579
+      },
+      {
+        "peakFootprintBytes": 16401032,
+        "peakMetalBytes": 55050240,
+        "phase": "scene-build",
+        "seconds": 0.04441924998536706
+      },
+      {
+        "peakFootprintBytes": 49955512,
+        "peakMetalBytes": 55050240,
+        "phase": "render",
+        "seconds": 1.5222811247222126
+      },
+      {
+        "peakFootprintBytes": 50053816,
+        "peakMetalBytes": 40615936,
+        "phase": "output",
+        "seconds": 0.1444347915239632
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/candidate/sppm-caustic-5.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "sppm-caustic",
+    "config": {
+      "name": "sppm-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/sppm-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 5,
+    "wallSeconds": 1.6790553331375122,
+    "cpuSeconds": 0.3706710000000024,
+    "phases": [
+      {
+        "peakFootprintBytes": 2736560,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.008528249803930521
+      },
+      {
+        "peakFootprintBytes": 7144000,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.08815983356907964
+      },
+      {
+        "peakFootprintBytes": 16466592,
+        "peakMetalBytes": 55050240,
+        "phase": "scene-build",
+        "seconds": 0.04575070831924677
+      },
+      {
+        "peakFootprintBytes": 49971896,
+        "peakMetalBytes": 55050240,
+        "phase": "render",
+        "seconds": 1.4465457084588706
+      },
+      {
+        "peakFootprintBytes": 51806928,
+        "peakMetalBytes": 40615936,
+        "phase": "output",
+        "seconds": 0.05687087494879961
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/baseline/sppm-caustic-5.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "sppm-caustic",
+    "config": {
+      "name": "sppm-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/sppm-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 6,
+    "wallSeconds": 1.5919577907770872,
+    "cpuSeconds": 0.32658799999999655,
+    "phases": [
+      {
+        "peakFootprintBytes": 2752920,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.003051083069294691
+      },
+      {
+        "peakFootprintBytes": 7062032,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.08642124990001321
+      },
+      {
+        "peakFootprintBytes": 16466568,
+        "peakMetalBytes": 55050240,
+        "phase": "scene-build",
+        "seconds": 0.04088399978354573
+      },
+      {
+        "peakFootprintBytes": 49906336,
+        "peakMetalBytes": 55050240,
+        "phase": "render",
+        "seconds": 1.3863519164733589
+      },
+      {
+        "peakFootprintBytes": 51200696,
+        "peakMetalBytes": 40615936,
+        "phase": "output",
+        "seconds": 0.05052599962800741
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/baseline/sppm-caustic-6.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "sppm-caustic",
+    "config": {
+      "name": "sppm-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/sppm-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 6,
+    "wallSeconds": 1.6527145421132445,
+    "cpuSeconds": 0.2944140000000042,
+    "phases": [
+      {
+        "peakFootprintBytes": 2736560,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.005947583355009556
+      },
+      {
+        "peakFootprintBytes": 7111208,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.06944600027054548
+      },
+      {
+        "peakFootprintBytes": 16417440,
+        "peakMetalBytes": 55050240,
+        "phase": "scene-build",
+        "seconds": 0.037346791476011276
+      },
+      {
+        "peakFootprintBytes": 49873592,
+        "peakMetalBytes": 55050240,
+        "phase": "render",
+        "seconds": 1.4726715832948685
+      },
+      {
+        "peakFootprintBytes": 50938552,
+        "peakMetalBytes": 40615936,
+        "phase": "output",
+        "seconds": 0.039698374923318624
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/candidate/sppm-caustic-6.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "sppm-caustic",
+    "config": {
+      "name": "sppm-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/sppm-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 7,
+    "wallSeconds": 1.6325141661800444,
+    "cpuSeconds": 0.2735919999999954,
+    "phases": [
+      {
+        "peakFootprintBytes": 2720152,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0013523749075829983
+      },
+      {
+        "peakFootprintBytes": 7062032,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.0538521665148437
+      },
+      {
+        "peakFootprintBytes": 16335496,
+        "peakMetalBytes": 55050240,
+        "phase": "scene-build",
+        "seconds": 0.02843437483534217
+      },
+      {
+        "peakFootprintBytes": 49808032,
+        "peakMetalBytes": 55050240,
+        "phase": "render",
+        "seconds": 1.4948348333127797
+      },
+      {
+        "peakFootprintBytes": 51184312,
+        "peakMetalBytes": 40615936,
+        "phase": "output",
+        "seconds": 0.039456458296626806
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/candidate/sppm-caustic-7.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "sppm-caustic",
+    "config": {
+      "name": "sppm-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/sppm-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 7,
+    "wallSeconds": 1.64684220822528,
+    "cpuSeconds": 0.22709699999999877,
+    "phases": [
+      {
+        "peakFootprintBytes": 2752920,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.001443750225007534
+      },
+      {
+        "peakFootprintBytes": 7062032,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.053634208627045155
+      },
+      {
+        "peakFootprintBytes": 16237192,
+        "peakMetalBytes": 55050240,
+        "phase": "scene-build",
+        "seconds": 0.026053416542708874
+      },
+      {
+        "peakFootprintBytes": 49660576,
+        "peakMetalBytes": 55050240,
+        "phase": "render",
+        "seconds": 1.519154583569616
+      },
+      {
+        "peakFootprintBytes": 51135160,
+        "peakMetalBytes": 40615936,
+        "phase": "output",
+        "seconds": 0.030290833208709955
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/baseline/sppm-caustic-7.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "sppm-caustic",
+    "config": {
+      "name": "sppm-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/sppm-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 8,
+    "wallSeconds": 1.549539249856025,
+    "cpuSeconds": 0.24404200000000653,
+    "phases": [
+      {
+        "peakFootprintBytes": 2736536,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0011422079987823963
+      },
+      {
+        "peakFootprintBytes": 7094824,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.040968458633869886
+      },
+      {
+        "peakFootprintBytes": 16401008,
+        "peakMetalBytes": 55050240,
+        "phase": "scene-build",
+        "seconds": 0.023298791609704494
+      },
+      {
+        "peakFootprintBytes": 49873568,
+        "peakMetalBytes": 55050240,
+        "phase": "render",
+        "seconds": 1.445261875167489
+      },
+      {
+        "peakFootprintBytes": 51135160,
+        "peakMetalBytes": 40615936,
+        "phase": "output",
+        "seconds": 0.027152833063155413
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/baseline/sppm-caustic-8.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "sppm-caustic",
+    "config": {
+      "name": "sppm-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/sppm-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 8,
+    "wallSeconds": 1.5326099167577922,
+    "cpuSeconds": 0.2692079999999999,
+    "phases": [
+      {
+        "peakFootprintBytes": 2802144,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0010694582015275955
+      },
+      {
+        "peakFootprintBytes": 7127616,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.0370833333581686
+      },
+      {
+        "peakFootprintBytes": 16433824,
+        "peakMetalBytes": 55050240,
+        "phase": "scene-build",
+        "seconds": 0.021905750036239624
+      },
+      {
+        "peakFootprintBytes": 49857208,
+        "peakMetalBytes": 55050240,
+        "phase": "render",
+        "seconds": 1.4349110834300518
+      },
+      {
+        "peakFootprintBytes": 51135184,
+        "peakMetalBytes": 40615936,
+        "phase": "output",
+        "seconds": 0.02677150024101138
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/candidate/sppm-caustic-8.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "sppm-caustic",
+    "config": {
+      "name": "sppm-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/sppm-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 9,
+    "wallSeconds": 1.4259908748790622,
+    "cpuSeconds": 0.17457499999999815,
+    "phases": [
+      {
+        "peakFootprintBytes": 2703768,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0010922914370894432
+      },
+      {
+        "peakFootprintBytes": 7111232,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.04057741677388549
+      },
+      {
+        "peakFootprintBytes": 16401056,
+        "peakMetalBytes": 55050240,
+        "phase": "scene-build",
+        "seconds": 0.02039200020954013
+      },
+      {
+        "peakFootprintBytes": 49873616,
+        "peakMetalBytes": 55050240,
+        "phase": "render",
+        "seconds": 1.3253818335942924
+      },
+      {
+        "peakFootprintBytes": 51233536,
+        "peakMetalBytes": 40615936,
+        "phase": "output",
+        "seconds": 0.02761154156178236
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/candidate/sppm-caustic-9.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "sppm-caustic",
+    "config": {
+      "name": "sppm-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/sppm-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 9,
+    "wallSeconds": 1.6194054577499628,
+    "cpuSeconds": 0.3220360000000051,
+    "phases": [
+      {
+        "peakFootprintBytes": 2785712,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0010822913609445095
+      },
+      {
+        "peakFootprintBytes": 7078464,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.05215104203671217
+      },
+      {
+        "peakFootprintBytes": 16450208,
+        "peakMetalBytes": 55050240,
+        "phase": "scene-build",
+        "seconds": 0.0217674165032804
+      },
+      {
+        "peakFootprintBytes": 49873592,
+        "peakMetalBytes": 55050240,
+        "phase": "render",
+        "seconds": 1.4889694168232381
+      },
+      {
+        "peakFootprintBytes": 51102416,
+        "peakMetalBytes": 40615936,
+        "phase": "output",
+        "seconds": 0.04038525000214577
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/baseline/sppm-caustic-9.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "sppm-caustic",
+    "config": {
+      "name": "sppm-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/sppm-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 10,
+    "wallSeconds": 1.4196512498892844,
+    "cpuSeconds": 0.17876599999999954,
+    "phases": [
+      {
+        "peakFootprintBytes": 2752944,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.001278792042285204
+      },
+      {
+        "peakFootprintBytes": 7078440,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.043662958312779665
+      },
+      {
+        "peakFootprintBytes": 16450208,
+        "peakMetalBytes": 55050240,
+        "phase": "scene-build",
+        "seconds": 0.02339629177004099
+      },
+      {
+        "peakFootprintBytes": 49889976,
+        "peakMetalBytes": 55050240,
+        "phase": "render",
+        "seconds": 1.311010125093162
+      },
+      {
+        "peakFootprintBytes": 50021048,
+        "peakMetalBytes": 40615936,
+        "phase": "output",
+        "seconds": 0.02804833324626088
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/baseline/sppm-caustic-10.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "sppm-caustic",
+    "config": {
+      "name": "sppm-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/sppm-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 10,
+    "wallSeconds": 1.5830952092073858,
+    "cpuSeconds": 0.2971910000000024,
+    "phases": [
+      {
+        "peakFootprintBytes": 2720176,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.00111045828089118
+      },
+      {
+        "peakFootprintBytes": 7062056,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.034602958243340254
+      },
+      {
+        "peakFootprintBytes": 16368288,
+        "peakMetalBytes": 55050240,
+        "phase": "scene-build",
+        "seconds": 0.021850083488970995
+      },
+      {
+        "peakFootprintBytes": 49808056,
+        "peakMetalBytes": 55050240,
+        "phase": "render",
+        "seconds": 1.4708573333919048
+      },
+      {
+        "peakFootprintBytes": 51151568,
+        "peakMetalBytes": 40615936,
+        "phase": "output",
+        "seconds": 0.04274129122495651
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/candidate/sppm-caustic-10.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "sppm-caustic",
+    "config": {
+      "name": "sppm-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/sppm-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 11,
+    "wallSeconds": 1.4179681660607457,
+    "cpuSeconds": 0.180650999999993,
+    "phases": [
+      {
+        "peakFootprintBytes": 2671000,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0010678749531507492
+      },
+      {
+        "peakFootprintBytes": 7062056,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03732937527820468
+      },
+      {
+        "peakFootprintBytes": 16319112,
+        "peakMetalBytes": 55050240,
+        "phase": "scene-build",
+        "seconds": 0.022116624750196934
+      },
+      {
+        "peakFootprintBytes": 49775264,
+        "peakMetalBytes": 55050240,
+        "phase": "render",
+        "seconds": 1.3179745832458138
+      },
+      {
+        "peakFootprintBytes": 49808032,
+        "peakMetalBytes": 40615936,
+        "phase": "output",
+        "seconds": 0.027518124785274267
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/candidate/sppm-caustic-11.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "sppm-caustic",
+    "config": {
+      "name": "sppm-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/sppm-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 11,
+    "wallSeconds": 1.5692762909457088,
+    "cpuSeconds": 0.26981600000000405,
+    "phases": [
+      {
+        "peakFootprintBytes": 2752944,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0010272087529301643
+      },
+      {
+        "peakFootprintBytes": 7062056,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.047975458204746246
+      },
+      {
+        "peakFootprintBytes": 16450208,
+        "peakMetalBytes": 55050240,
+        "phase": "scene-build",
+        "seconds": 0.02502641687169671
+      },
+      {
+        "peakFootprintBytes": 49955512,
+        "peakMetalBytes": 55050240,
+        "phase": "render",
+        "seconds": 1.4541914169676602
+      },
+      {
+        "peakFootprintBytes": 51233488,
+        "peakMetalBytes": 40615936,
+        "phase": "output",
+        "seconds": 0.0265775416046381
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/baseline/sppm-caustic-11.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "sppm-caustic",
+    "config": {
+      "name": "sppm-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/sppm-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 12,
+    "wallSeconds": 1.5028218342922628,
+    "cpuSeconds": 0.1714790000000006,
+    "phases": [
+      {
+        "peakFootprintBytes": 2736560,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0009781667031347752
+      },
+      {
+        "peakFootprintBytes": 7078464,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.036917916499078274
+      },
+      {
+        "peakFootprintBytes": 16433824,
+        "peakMetalBytes": 55050240,
+        "phase": "scene-build",
+        "seconds": 0.02199074998497963
+      },
+      {
+        "peakFootprintBytes": 49873616,
+        "peakMetalBytes": 55050240,
+        "phase": "render",
+        "seconds": 1.4056856245733798
+      },
+      {
+        "peakFootprintBytes": 51135208,
+        "peakMetalBytes": 40615936,
+        "phase": "output",
+        "seconds": 0.026635624933987856
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/baseline/sppm-caustic-12.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "sppm-caustic",
+    "config": {
+      "name": "sppm-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/sppm-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 12,
+    "wallSeconds": 1.5042297919280827,
+    "cpuSeconds": 0.1861600000000001,
+    "phases": [
+      {
+        "peakFootprintBytes": 2703768,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0010942085646092892
+      },
+      {
+        "peakFootprintBytes": 7062032,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.045987166464328766
+      },
+      {
+        "peakFootprintBytes": 16368264,
+        "peakMetalBytes": 55050240,
+        "phase": "scene-build",
+        "seconds": 0.020513124763965607
+      },
+      {
+        "peakFootprintBytes": 49857184,
+        "peakMetalBytes": 55050240,
+        "phase": "render",
+        "seconds": 1.398150666616857
+      },
+      {
+        "peakFootprintBytes": 51167928,
+        "peakMetalBytes": 40615936,
+        "phase": "output",
+        "seconds": 0.02740945853292942
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/candidate/sppm-caustic-12.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "gpubdpt-caustic",
+    "config": {
+      "name": "gpubdpt-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gpubdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 0,
+    "wallSeconds": 4.585866624955088,
+    "cpuSeconds": 0.22157099999999996,
+    "phases": [
+      {
+        "peakFootprintBytes": 2736536,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0011285832151770592
+      },
+      {
+        "peakFootprintBytes": 7111208,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.038818958681076765
+      },
+      {
+        "peakFootprintBytes": 16827016,
+        "peakMetalBytes": 125124608,
+        "phase": "scene-build",
+        "seconds": 0.027582125272601843
+      },
+      {
+        "peakFootprintBytes": 119702176,
+        "peakMetalBytes": 125124608,
+        "phase": "render",
+        "seconds": 4.477902583312243
+      },
+      {
+        "peakFootprintBytes": 121389752,
+        "peakMetalBytes": 24461312,
+        "phase": "output",
+        "seconds": 0.028971999883651733
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/baseline/gpubdpt-caustic-0.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "gpubdpt-caustic",
+    "config": {
+      "name": "gpubdpt-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gpubdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 0,
+    "wallSeconds": 4.719774333760142,
+    "cpuSeconds": 0.4499120000000021,
+    "phases": [
+      {
+        "peakFootprintBytes": 2703768,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0010594581253826618
+      },
+      {
+        "peakFootprintBytes": 7111208,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.036675041541457176
+      },
+      {
+        "peakFootprintBytes": 16777864,
+        "peakMetalBytes": 125124608,
+        "phase": "scene-build",
+        "seconds": 0.028496500104665756
+      },
+      {
+        "peakFootprintBytes": 119653024,
+        "peakMetalBytes": 125124608,
+        "phase": "render",
+        "seconds": 4.598224124871194
+      },
+      {
+        "peakFootprintBytes": 121094840,
+        "peakMetalBytes": 24461312,
+        "phase": "output",
+        "seconds": 0.04279054142534733
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/candidate/gpubdpt-caustic-0.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "gpubdpt-caustic",
+    "config": {
+      "name": "gpubdpt-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gpubdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 1,
+    "wallSeconds": 4.320363250095397,
+    "cpuSeconds": 0.35253400000000035,
+    "phases": [
+      {
+        "peakFootprintBytes": 2752944,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.001092333346605301
+      },
+      {
+        "peakFootprintBytes": 7094824,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.035207458306103945
+      },
+      {
+        "peakFootprintBytes": 16810680,
+        "peakMetalBytes": 125124608,
+        "phase": "scene-build",
+        "seconds": 0.020581291522830725
+      },
+      {
+        "peakFootprintBytes": 119685840,
+        "peakMetalBytes": 125124608,
+        "phase": "render",
+        "seconds": 4.2082024165429175
+      },
+      {
+        "peakFootprintBytes": 121160424,
+        "peakMetalBytes": 24461312,
+        "phase": "output",
+        "seconds": 0.04283054172992706
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/candidate/gpubdpt-caustic-1.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "gpubdpt-caustic",
+    "config": {
+      "name": "gpubdpt-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gpubdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 1,
+    "wallSeconds": 4.530310666188598,
+    "cpuSeconds": 0.4008489999999947,
+    "phases": [
+      {
+        "peakFootprintBytes": 2785688,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0013994998298585415
+      },
+      {
+        "peakFootprintBytes": 7111184,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.05114245833829045
+      },
+      {
+        "peakFootprintBytes": 16843400,
+        "peakMetalBytes": 125124608,
+        "phase": "scene-build",
+        "seconds": 0.022692749742418528
+      },
+      {
+        "peakFootprintBytes": 119718560,
+        "peakMetalBytes": 125124608,
+        "phase": "render",
+        "seconds": 4.387055666651577
+      },
+      {
+        "peakFootprintBytes": 121143992,
+        "peakMetalBytes": 24461312,
+        "phase": "output",
+        "seconds": 0.05252891639247537
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/baseline/gpubdpt-caustic-1.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "gpubdpt-caustic",
+    "config": {
+      "name": "gpubdpt-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gpubdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 2,
+    "wallSeconds": 4.583669291809201,
+    "cpuSeconds": 0.26545299999999905,
+    "phases": [
+      {
+        "peakFootprintBytes": 2736536,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0011310833506286144
+      },
+      {
+        "peakFootprintBytes": 7062056,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.042703583370894194
+      },
+      {
+        "peakFootprintBytes": 16794224,
+        "peakMetalBytes": 125124608,
+        "phase": "scene-build",
+        "seconds": 0.02030358323827386
+      },
+      {
+        "peakFootprintBytes": 119669384,
+        "peakMetalBytes": 125124608,
+        "phase": "render",
+        "seconds": 4.464790833182633
+      },
+      {
+        "peakFootprintBytes": 121127584,
+        "peakMetalBytes": 24461312,
+        "phase": "output",
+        "seconds": 0.041781166568398476
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/baseline/gpubdpt-caustic-2.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "gpubdpt-caustic",
+    "config": {
+      "name": "gpubdpt-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gpubdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 2,
+    "wallSeconds": 5.03676554095,
+    "cpuSeconds": 0.43375399999999775,
+    "phases": [
+      {
+        "peakFootprintBytes": 2720176,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0011611664667725563
+      },
+      {
+        "peakFootprintBytes": 7094848,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.05706924991682172
+      },
+      {
+        "peakFootprintBytes": 16777864,
+        "peakMetalBytes": 125124608,
+        "phase": "scene-build",
+        "seconds": 0.02389858290553093
+      },
+      {
+        "peakFootprintBytes": 119653024,
+        "peakMetalBytes": 125124608,
+        "phase": "render",
+        "seconds": 4.895301291719079
+      },
+      {
+        "peakFootprintBytes": 121144016,
+        "peakMetalBytes": 24461312,
+        "phase": "output",
+        "seconds": 0.04305858304724097
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/candidate/gpubdpt-caustic-2.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "gpubdpt-caustic",
+    "config": {
+      "name": "gpubdpt-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gpubdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 3,
+    "wallSeconds": 4.44359895773232,
+    "cpuSeconds": 0.4077970000000022,
+    "phases": [
+      {
+        "peakFootprintBytes": 2703768,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0010993750765919685
+      },
+      {
+        "peakFootprintBytes": 7094800,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03639825014397502
+      },
+      {
+        "peakFootprintBytes": 16810656,
+        "peakMetalBytes": 125124608,
+        "phase": "scene-build",
+        "seconds": 0.021485500037670135
+      },
+      {
+        "peakFootprintBytes": 119685816,
+        "peakMetalBytes": 125124608,
+        "phase": "render",
+        "seconds": 4.330485958140343
+      },
+      {
+        "peakFootprintBytes": 121193168,
+        "peakMetalBytes": 24461312,
+        "phase": "output",
+        "seconds": 0.041861374862492085
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/candidate/gpubdpt-caustic-3.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "gpubdpt-caustic",
+    "config": {
+      "name": "gpubdpt-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gpubdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 3,
+    "wallSeconds": 4.313144833315164,
+    "cpuSeconds": 0.3925500000000044,
+    "phases": [
+      {
+        "peakFootprintBytes": 2752944,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0011574584059417248
+      },
+      {
+        "peakFootprintBytes": 7127616,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03857995802536607
+      },
+      {
+        "peakFootprintBytes": 16794248,
+        "peakMetalBytes": 125124608,
+        "phase": "scene-build",
+        "seconds": 0.025747916661202908
+      },
+      {
+        "peakFootprintBytes": 119669408,
+        "peakMetalBytes": 125124608,
+        "phase": "render",
+        "seconds": 4.186649666633457
+      },
+      {
+        "peakFootprintBytes": 121127632,
+        "peakMetalBytes": 24461312,
+        "phase": "output",
+        "seconds": 0.0440592085942626
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/baseline/gpubdpt-caustic-3.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "gpubdpt-caustic",
+    "config": {
+      "name": "gpubdpt-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gpubdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 4,
+    "wallSeconds": 4.38546899985522,
+    "cpuSeconds": 0.3728639999999963,
+    "phases": [
+      {
+        "peakFootprintBytes": 2769304,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0010951249860227108
+      },
+      {
+        "peakFootprintBytes": 7078440,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.04354737512767315
+      },
+      {
+        "peakFootprintBytes": 16843424,
+        "peakMetalBytes": 125124608,
+        "phase": "scene-build",
+        "seconds": 0.021148291416466236
+      },
+      {
+        "peakFootprintBytes": 119718584,
+        "peakMetalBytes": 125124608,
+        "phase": "render",
+        "seconds": 4.264865249861032
+      },
+      {
+        "peakFootprintBytes": 121176784,
+        "peakMetalBytes": 24461312,
+        "phase": "output",
+        "seconds": 0.0428855000063777
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/baseline/gpubdpt-caustic-4.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "gpubdpt-caustic",
+    "config": {
+      "name": "gpubdpt-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gpubdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 4,
+    "wallSeconds": 4.394439124967903,
+    "cpuSeconds": 0.45068700000000206,
+    "phases": [
+      {
+        "peakFootprintBytes": 2671000,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0011530835181474686
+      },
+      {
+        "peakFootprintBytes": 7062056,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.040231041610240936
+      },
+      {
+        "peakFootprintBytes": 16745120,
+        "peakMetalBytes": 125124608,
+        "phase": "scene-build",
+        "seconds": 0.020248124841600657
+      },
+      {
+        "peakFootprintBytes": 119620280,
+        "peakMetalBytes": 125124608,
+        "phase": "render",
+        "seconds": 4.274220666382462
+      },
+      {
+        "peakFootprintBytes": 121094864,
+        "peakMetalBytes": 24461312,
+        "phase": "output",
+        "seconds": 0.04294558335095644
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/candidate/gpubdpt-caustic-4.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "gpubdpt-caustic",
+    "config": {
+      "name": "gpubdpt-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gpubdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 5,
+    "wallSeconds": 4.218821125105023,
+    "cpuSeconds": 0.45321900000000337,
+    "phases": [
+      {
+        "peakFootprintBytes": 2703768,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0010842499323189259
+      },
+      {
+        "peakFootprintBytes": 7062056,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.04283841699361801
+      },
+      {
+        "peakFootprintBytes": 16728712,
+        "peakMetalBytes": 125124608,
+        "phase": "scene-build",
+        "seconds": 0.02257862500846386
+      },
+      {
+        "peakFootprintBytes": 119603872,
+        "peakMetalBytes": 125124608,
+        "phase": "render",
+        "seconds": 4.097782541997731
+      },
+      {
+        "peakFootprintBytes": 121111224,
+        "peakMetalBytes": 24461312,
+        "phase": "output",
+        "seconds": 0.043160791508853436
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/candidate/gpubdpt-caustic-5.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "gpubdpt-caustic",
+    "config": {
+      "name": "gpubdpt-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gpubdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 5,
+    "wallSeconds": 4.253668582998216,
+    "cpuSeconds": 0.3956609999999996,
+    "phases": [
+      {
+        "peakFootprintBytes": 2802096,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0011376249603927135
+      },
+      {
+        "peakFootprintBytes": 7094824,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.037494916934520006
+      },
+      {
+        "peakFootprintBytes": 16810656,
+        "peakMetalBytes": 125124608,
+        "phase": "scene-build",
+        "seconds": 0.025943666696548462
+      },
+      {
+        "peakFootprintBytes": 119685816,
+        "peakMetalBytes": 125124608,
+        "phase": "render",
+        "seconds": 4.128550041466951
+      },
+      {
+        "peakFootprintBytes": 121160400,
+        "peakMetalBytes": 24461312,
+        "phase": "output",
+        "seconds": 0.045295583084225655
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/baseline/gpubdpt-caustic-5.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "gpubdpt-caustic",
+    "config": {
+      "name": "gpubdpt-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gpubdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 6,
+    "wallSeconds": 4.438255582936108,
+    "cpuSeconds": 0.4108629999999982,
+    "phases": [
+      {
+        "peakFootprintBytes": 2736536,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.001098458655178547
+      },
+      {
+        "peakFootprintBytes": 7062056,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.048934833612293005
+      },
+      {
+        "peakFootprintBytes": 16745096,
+        "peakMetalBytes": 125124608,
+        "phase": "scene-build",
+        "seconds": 0.023242208175361156
+      },
+      {
+        "peakFootprintBytes": 119620256,
+        "peakMetalBytes": 125124608,
+        "phase": "render",
+        "seconds": 4.306227500084788
+      },
+      {
+        "peakFootprintBytes": 121094840,
+        "peakMetalBytes": 24461312,
+        "phase": "output",
+        "seconds": 0.04521316662430763
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/baseline/gpubdpt-caustic-6.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "gpubdpt-caustic",
+    "config": {
+      "name": "gpubdpt-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gpubdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 6,
+    "wallSeconds": 5.10001083323732,
+    "cpuSeconds": 0.408018999999995,
+    "phases": [
+      {
+        "peakFootprintBytes": 2752944,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0016347086057066917
+      },
+      {
+        "peakFootprintBytes": 7127592,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.05935254180803895
+      },
+      {
+        "peakFootprintBytes": 16777864,
+        "peakMetalBytes": 125124608,
+        "phase": "scene-build",
+        "seconds": 0.0282837082631886
+      },
+      {
+        "peakFootprintBytes": 119653024,
+        "peakMetalBytes": 125124608,
+        "phase": "render",
+        "seconds": 4.945409374777228
+      },
+      {
+        "peakFootprintBytes": 121144016,
+        "peakMetalBytes": 24461312,
+        "phase": "output",
+        "seconds": 0.04696499975398183
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/candidate/gpubdpt-caustic-6.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "gpubdpt-caustic",
+    "config": {
+      "name": "gpubdpt-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gpubdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 7,
+    "wallSeconds": 4.815676750149578,
+    "cpuSeconds": 0.4348459999999994,
+    "phases": [
+      {
+        "peakFootprintBytes": 2703768,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.001636291854083538
+      },
+      {
+        "peakFootprintBytes": 7062032,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.06143120862543583
+      },
+      {
+        "peakFootprintBytes": 16745096,
+        "peakMetalBytes": 125124608,
+        "phase": "scene-build",
+        "seconds": 0.03945454163476825
+      },
+      {
+        "peakFootprintBytes": 119636640,
+        "peakMetalBytes": 125124608,
+        "phase": "render",
+        "seconds": 4.6440709587186575
+      },
+      {
+        "peakFootprintBytes": 121111224,
+        "peakMetalBytes": 24461312,
+        "phase": "output",
+        "seconds": 0.042005375027656555
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/candidate/gpubdpt-caustic-7.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "gpubdpt-caustic",
+    "config": {
+      "name": "gpubdpt-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gpubdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 7,
+    "wallSeconds": 4.270694833248854,
+    "cpuSeconds": 0.378467000000005,
+    "phases": [
+      {
+        "peakFootprintBytes": 2769328,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.00527429161593318
+      },
+      {
+        "peakFootprintBytes": 7111208,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.04464862495660782
+      },
+      {
+        "peakFootprintBytes": 16843400,
+        "peakMetalBytes": 125124608,
+        "phase": "scene-build",
+        "seconds": 0.02833237498998642
+      },
+      {
+        "peakFootprintBytes": 119718560,
+        "peakMetalBytes": 125124608,
+        "phase": "render",
+        "seconds": 4.129269041586667
+      },
+      {
+        "peakFootprintBytes": 121127608,
+        "peakMetalBytes": 24461312,
+        "phase": "output",
+        "seconds": 0.041585749946534634
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/baseline/gpubdpt-caustic-7.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "gpubdpt-caustic",
+    "config": {
+      "name": "gpubdpt-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gpubdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 8,
+    "wallSeconds": 4.430182499811053,
+    "cpuSeconds": 0.3500649999999954,
+    "phases": [
+      {
+        "peakFootprintBytes": 2785712,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0011912500485777855
+      },
+      {
+        "peakFootprintBytes": 7127592,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.049710416700690985
+      },
+      {
+        "peakFootprintBytes": 16810632,
+        "peakMetalBytes": 125124608,
+        "phase": "scene-build",
+        "seconds": 0.022330666426569223
+      },
+      {
+        "peakFootprintBytes": 119685792,
+        "peakMetalBytes": 125124608,
+        "phase": "render",
+        "seconds": 4.296441208105534
+      },
+      {
+        "peakFootprintBytes": 121815736,
+        "peakMetalBytes": 24461312,
+        "phase": "output",
+        "seconds": 0.04746712511405349
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/baseline/gpubdpt-caustic-8.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "gpubdpt-caustic",
+    "config": {
+      "name": "gpubdpt-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gpubdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 8,
+    "wallSeconds": 5.000725499819964,
+    "cpuSeconds": 0.4415299999999984,
+    "phases": [
+      {
+        "peakFootprintBytes": 2671000,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.005634583067148924
+      },
+      {
+        "peakFootprintBytes": 7111184,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.05360762495547533
+      },
+      {
+        "peakFootprintBytes": 16777864,
+        "peakMetalBytes": 125124608,
+        "phase": "scene-build",
+        "seconds": 0.027533166576176882
+      },
+      {
+        "peakFootprintBytes": 119653024,
+        "peakMetalBytes": 125124608,
+        "phase": "render",
+        "seconds": 4.844351999927312
+      },
+      {
+        "peakFootprintBytes": 121160376,
+        "peakMetalBytes": 24461312,
+        "phase": "output",
+        "seconds": 0.043211749754846096
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/candidate/gpubdpt-caustic-8.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "gpubdpt-caustic",
+    "config": {
+      "name": "gpubdpt-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gpubdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 9,
+    "wallSeconds": 4.500181083101779,
+    "cpuSeconds": 0.403246000000002,
+    "phases": [
+      {
+        "peakFootprintBytes": 2687408,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0011920835822820663
+      },
+      {
+        "peakFootprintBytes": 7094824,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.05160029185935855
+      },
+      {
+        "peakFootprintBytes": 16745096,
+        "peakMetalBytes": 125124608,
+        "phase": "scene-build",
+        "seconds": 0.026201625354588032
+      },
+      {
+        "peakFootprintBytes": 119636640,
+        "peakMetalBytes": 125124608,
+        "phase": "render",
+        "seconds": 4.372012958396226
+      },
+      {
+        "peakFootprintBytes": 121111224,
+        "peakMetalBytes": 24461312,
+        "phase": "output",
+        "seconds": 0.036549458745867014
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/candidate/gpubdpt-caustic-9.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "gpubdpt-caustic",
+    "config": {
+      "name": "gpubdpt-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gpubdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 9,
+    "wallSeconds": 4.17256029183045,
+    "cpuSeconds": 0.321943000000001,
+    "phases": [
+      {
+        "peakFootprintBytes": 2769304,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0011182916350662708
+      },
+      {
+        "peakFootprintBytes": 7094800,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03616204159334302
+      },
+      {
+        "peakFootprintBytes": 16794248,
+        "peakMetalBytes": 125124608,
+        "phase": "scene-build",
+        "seconds": 0.02007149998098612
+      },
+      {
+        "peakFootprintBytes": 119669408,
+        "peakMetalBytes": 125124608,
+        "phase": "render",
+        "seconds": 4.063384541776031
+      },
+      {
+        "peakFootprintBytes": 121160376,
+        "peakMetalBytes": 24461312,
+        "phase": "output",
+        "seconds": 0.03843754157423973
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/baseline/gpubdpt-caustic-9.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "gpubdpt-caustic",
+    "config": {
+      "name": "gpubdpt-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gpubdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 10,
+    "wallSeconds": 4.7128954590298235,
+    "cpuSeconds": 0.3729230000000019,
+    "phases": [
+      {
+        "peakFootprintBytes": 2769328,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0012738332152366638
+      },
+      {
+        "peakFootprintBytes": 7078440,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.04499383317306638
+      },
+      {
+        "peakFootprintBytes": 16777888,
+        "peakMetalBytes": 125124608,
+        "phase": "scene-build",
+        "seconds": 0.025277874898165464
+      },
+      {
+        "peakFootprintBytes": 119669432,
+        "peakMetalBytes": 125124608,
+        "phase": "render",
+        "seconds": 4.585269499570131
+      },
+      {
+        "peakFootprintBytes": 121078480,
+        "peakMetalBytes": 24461312,
+        "phase": "output",
+        "seconds": 0.04317825008183718
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/baseline/gpubdpt-caustic-10.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "gpubdpt-caustic",
+    "config": {
+      "name": "gpubdpt-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gpubdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 10,
+    "wallSeconds": 4.668028582818806,
+    "cpuSeconds": 0.41701400000000266,
+    "phases": [
+      {
+        "peakFootprintBytes": 2720176,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0016652499325573444
+      },
+      {
+        "peakFootprintBytes": 7062056,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.048487457912415266
+      },
+      {
+        "peakFootprintBytes": 16777864,
+        "peakMetalBytes": 125124608,
+        "phase": "scene-build",
+        "seconds": 0.022051666397601366
+      },
+      {
+        "peakFootprintBytes": 119653024,
+        "peakMetalBytes": 125124608,
+        "phase": "render",
+        "seconds": 4.537120916880667
+      },
+      {
+        "peakFootprintBytes": 121127632,
+        "peakMetalBytes": 24461312,
+        "phase": "output",
+        "seconds": 0.04340016655623913
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/candidate/gpubdpt-caustic-10.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "gpubdpt-caustic",
+    "config": {
+      "name": "gpubdpt-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gpubdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 11,
+    "wallSeconds": 4.253008957952261,
+    "cpuSeconds": 0.37000999999999085,
+    "phases": [
+      {
+        "peakFootprintBytes": 2720176,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0010744165629148483
+      },
+      {
+        "peakFootprintBytes": 7111232,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.038978416472673416
+      },
+      {
+        "peakFootprintBytes": 16810656,
+        "peakMetalBytes": 125124608,
+        "phase": "scene-build",
+        "seconds": 0.02157145831733942
+      },
+      {
+        "peakFootprintBytes": 119685816,
+        "peakMetalBytes": 125124608,
+        "phase": "render",
+        "seconds": 4.142917999997735
+      },
+      {
+        "peakFootprintBytes": 121357008,
+        "peakMetalBytes": 24461312,
+        "phase": "output",
+        "seconds": 0.033615208230912685
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/candidate/gpubdpt-caustic-11.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "gpubdpt-caustic",
+    "config": {
+      "name": "gpubdpt-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gpubdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 11,
+    "wallSeconds": 4.190988708753139,
+    "cpuSeconds": 0.3911260000000043,
+    "phases": [
+      {
+        "peakFootprintBytes": 2785712,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0010426663793623447
+      },
+      {
+        "peakFootprintBytes": 7078440,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.03504550037905574
+      },
+      {
+        "peakFootprintBytes": 16827040,
+        "peakMetalBytes": 125124608,
+        "phase": "scene-build",
+        "seconds": 0.019765291828662157
+      },
+      {
+        "peakFootprintBytes": 119702200,
+        "peakMetalBytes": 125124608,
+        "phase": "render",
+        "seconds": 4.081473500002176
+      },
+      {
+        "peakFootprintBytes": 121160400,
+        "peakMetalBytes": 24461312,
+        "phase": "output",
+        "seconds": 0.0419861669652164
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/baseline/gpubdpt-caustic-11.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "gpubdpt-caustic",
+    "config": {
+      "name": "gpubdpt-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gpubdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 12,
+    "wallSeconds": 4.369855291210115,
+    "cpuSeconds": 0.357416999999999,
+    "phases": [
+      {
+        "peakFootprintBytes": 2769304,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.0010870001278817654
+      },
+      {
+        "peakFootprintBytes": 7062032,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.04769208328798413
+      },
+      {
+        "peakFootprintBytes": 16794248,
+        "peakMetalBytes": 125124608,
+        "phase": "scene-build",
+        "seconds": 0.021370541770011187
+      },
+      {
+        "peakFootprintBytes": 119767736,
+        "peakMetalBytes": 125124608,
+        "phase": "render",
+        "seconds": 4.242743832990527
+      },
+      {
+        "peakFootprintBytes": 121242320,
+        "peakMetalBytes": 24461312,
+        "phase": "output",
+        "seconds": 0.04333720821887255
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/baseline/gpubdpt-caustic-12.exr"
+  },
+  {
+    "label": "candidate",
+    "case": "gpubdpt-caustic",
+    "config": {
+      "name": "gpubdpt-caustic",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gpubdpt-caustic.pbrt",
+      "mode": "render",
+      "samples": 16
+    },
+    "repeat": 12,
+    "wallSeconds": 4.422810249961913,
+    "cpuSeconds": 0.41972599999999893,
+    "phases": [
+      {
+        "peakFootprintBytes": 2687408,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.005144583526998758
+      },
+      {
+        "peakFootprintBytes": 7029288,
+        "peakMetalBytes": 0,
+        "phase": "setup",
+        "seconds": 0.04795999964699149
+      },
+      {
+        "peakFootprintBytes": 16761504,
+        "peakMetalBytes": 125124608,
+        "phase": "scene-build",
+        "seconds": 0.021245291456580162
+      },
+      {
+        "peakFootprintBytes": 119653048,
+        "peakMetalBytes": 125124608,
+        "phase": "render",
+        "seconds": 4.273548416793346
+      },
+      {
+        "peakFootprintBytes": 121160400,
+        "peakMetalBytes": 24461312,
+        "phase": "output",
+        "seconds": 0.051922124810516834
+      }
+    ],
+    "image": "/private/tmp/rayloom-bdpt.IUMd2Z/native-expanded/results/candidate/gpubdpt-caustic-12.exr"
+  },
+  {
+    "label": "baseline",
+    "case": "gzip",
+    "config": {
+      "name": "gzip",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gzip.pbrt",
+      "mode": "import",
+      "samples": 8
+    },
+    "repeat": 0,
+    "wallSeconds": 1.2193518336862326,
+    "cpuSeconds": 1.0900000000000016,
+    "phases": [
+      {
+        "peakFootprintBytes": 205718344,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 1.2025093748234212
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "candidate",
+    "case": "gzip",
+    "config": {
+      "name": "gzip",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gzip.pbrt",
+      "mode": "import",
+      "samples": 8
+    },
+    "repeat": 0,
+    "wallSeconds": 1.4029431673698127,
+    "cpuSeconds": 1.289742000000003,
+    "phases": [
+      {
+        "peakFootprintBytes": 205783880,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 1.3865643749013543
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "candidate",
+    "case": "gzip",
+    "config": {
+      "name": "gzip",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gzip.pbrt",
+      "mode": "import",
+      "samples": 8
+    },
+    "repeat": 1,
+    "wallSeconds": 1.2355318749323487,
+    "cpuSeconds": 1.2032449999999981,
+    "phases": [
+      {
+        "peakFootprintBytes": 205472536,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 1.2182229585014284
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "baseline",
+    "case": "gzip",
+    "config": {
+      "name": "gzip",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gzip.pbrt",
+      "mode": "import",
+      "samples": 8
+    },
+    "repeat": 1,
+    "wallSeconds": 1.249116875231266,
+    "cpuSeconds": 1.1572189999999978,
+    "phases": [
+      {
+        "peakFootprintBytes": 205456152,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 1.2324815415777266
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "baseline",
+    "case": "gzip",
+    "config": {
+      "name": "gzip",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gzip.pbrt",
+      "mode": "import",
+      "samples": 8
+    },
+    "repeat": 2,
+    "wallSeconds": 1.1782639999873936,
+    "cpuSeconds": 1.0567350000000015,
+    "phases": [
+      {
+        "peakFootprintBytes": 205800264,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 1.1601130831986666
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "candidate",
+    "case": "gzip",
+    "config": {
+      "name": "gzip",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gzip.pbrt",
+      "mode": "import",
+      "samples": 8
+    },
+    "repeat": 2,
+    "wallSeconds": 1.067187916021794,
+    "cpuSeconds": 1.0441789999999997,
+    "phases": [
+      {
+        "peakFootprintBytes": 205734680,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 1.052940500434488
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "candidate",
+    "case": "gzip",
+    "config": {
+      "name": "gzip",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gzip.pbrt",
+      "mode": "import",
+      "samples": 8
+    },
+    "repeat": 3,
+    "wallSeconds": 1.110566500108689,
+    "cpuSeconds": 1.045256000000002,
+    "phases": [
+      {
+        "peakFootprintBytes": 205718296,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 1.0909188333898783
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "baseline",
+    "case": "gzip",
+    "config": {
+      "name": "gzip",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gzip.pbrt",
+      "mode": "import",
+      "samples": 8
+    },
+    "repeat": 3,
+    "wallSeconds": 1.060853709001094,
+    "cpuSeconds": 1.020818000000009,
+    "phases": [
+      {
+        "peakFootprintBytes": 205800264,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 1.0448494995944202
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "baseline",
+    "case": "gzip",
+    "config": {
+      "name": "gzip",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gzip.pbrt",
+      "mode": "import",
+      "samples": 8
+    },
+    "repeat": 4,
+    "wallSeconds": 1.1186654171906412,
+    "cpuSeconds": 1.0500019999999992,
+    "phases": [
+      {
+        "peakFootprintBytes": 205488944,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 1.100032708607614
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "candidate",
+    "case": "gzip",
+    "config": {
+      "name": "gzip",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gzip.pbrt",
+      "mode": "import",
+      "samples": 8
+    },
+    "repeat": 4,
+    "wallSeconds": 1.1632678341120481,
+    "cpuSeconds": 1.0727310000000045,
+    "phases": [
+      {
+        "peakFootprintBytes": 205423432,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 1.1461847499012947
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "candidate",
+    "case": "gzip",
+    "config": {
+      "name": "gzip",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gzip.pbrt",
+      "mode": "import",
+      "samples": 8
+    },
+    "repeat": 5,
+    "wallSeconds": 1.0356553341262043,
+    "cpuSeconds": 1.017952999999995,
+    "phases": [
+      {
+        "peakFootprintBytes": 205718296,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 1.0185883748345077
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "baseline",
+    "case": "gzip",
+    "config": {
+      "name": "gzip",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gzip.pbrt",
+      "mode": "import",
+      "samples": 8
+    },
+    "repeat": 5,
+    "wallSeconds": 1.151985791977495,
+    "cpuSeconds": 1.0086390000000005,
+    "phases": [
+      {
+        "peakFootprintBytes": 205505352,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 1.137668791692704
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "baseline",
+    "case": "gzip",
+    "config": {
+      "name": "gzip",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gzip.pbrt",
+      "mode": "import",
+      "samples": 8
+    },
+    "repeat": 6,
+    "wallSeconds": 1.1251988750882447,
+    "cpuSeconds": 0.9916299999999953,
+    "phases": [
+      {
+        "peakFootprintBytes": 205619992,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 1.1097240415401757
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "candidate",
+    "case": "gzip",
+    "config": {
+      "name": "gzip",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gzip.pbrt",
+      "mode": "import",
+      "samples": 8
+    },
+    "repeat": 6,
+    "wallSeconds": 1.0709545840509236,
+    "cpuSeconds": 0.9796180000000003,
+    "phases": [
+      {
+        "peakFootprintBytes": 205751112,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 1.0563699998892844
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "candidate",
+    "case": "gzip",
+    "config": {
+      "name": "gzip",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gzip.pbrt",
+      "mode": "import",
+      "samples": 8
+    },
+    "repeat": 7,
+    "wallSeconds": 1.0484893750399351,
+    "cpuSeconds": 0.9992580000000011,
+    "phases": [
+      {
+        "peakFootprintBytes": 205390616,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 1.0329568749293685
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "baseline",
+    "case": "gzip",
+    "config": {
+      "name": "gzip",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gzip.pbrt",
+      "mode": "import",
+      "samples": 8
+    },
+    "repeat": 7,
+    "wallSeconds": 1.0271725840866566,
+    "cpuSeconds": 0.9844870000000032,
+    "phases": [
+      {
+        "peakFootprintBytes": 205767472,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 1.0121285836212337
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "baseline",
+    "case": "gzip",
+    "config": {
+      "name": "gzip",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gzip.pbrt",
+      "mode": "import",
+      "samples": 8
+    },
+    "repeat": 8,
+    "wallSeconds": 1.03296949993819,
+    "cpuSeconds": 0.9750140000000069,
+    "phases": [
+      {
+        "peakFootprintBytes": 205374280,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 1.0179927917197347
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "candidate",
+    "case": "gzip",
+    "config": {
+      "name": "gzip",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gzip.pbrt",
+      "mode": "import",
+      "samples": 8
+    },
+    "repeat": 8,
+    "wallSeconds": 1.021071707829833,
+    "cpuSeconds": 0.976653999999991,
+    "phases": [
+      {
+        "peakFootprintBytes": 205570840,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 1.0063667916692793
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "candidate",
+    "case": "gzip",
+    "config": {
+      "name": "gzip",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gzip.pbrt",
+      "mode": "import",
+      "samples": 8
+    },
+    "repeat": 9,
+    "wallSeconds": 0.9899127082899213,
+    "cpuSeconds": 0.9684469999999976,
+    "phases": [
+      {
+        "peakFootprintBytes": 205538072,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.9754387498833239
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "baseline",
+    "case": "gzip",
+    "config": {
+      "name": "gzip",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gzip.pbrt",
+      "mode": "import",
+      "samples": 8
+    },
+    "repeat": 9,
+    "wallSeconds": 1.0134256249293685,
+    "cpuSeconds": 0.9663820000000047,
+    "phases": [
+      {
+        "peakFootprintBytes": 205619992,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.9990816665813327
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "baseline",
+    "case": "gzip",
+    "config": {
+      "name": "gzip",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gzip.pbrt",
+      "mode": "import",
+      "samples": 8
+    },
+    "repeat": 10,
+    "wallSeconds": 1.0825478327460587,
+    "cpuSeconds": 0.9823069999999916,
+    "phases": [
+      {
+        "peakFootprintBytes": 205603608,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 1.067886583507061
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "candidate",
+    "case": "gzip",
+    "config": {
+      "name": "gzip",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gzip.pbrt",
+      "mode": "import",
+      "samples": 8
+    },
+    "repeat": 10,
+    "wallSeconds": 1.0255588330328465,
+    "cpuSeconds": 0.9446669999999902,
+    "phases": [
+      {
+        "peakFootprintBytes": 205734680,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 1.008815750014037
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "candidate",
+    "case": "gzip",
+    "config": {
+      "name": "gzip",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gzip.pbrt",
+      "mode": "import",
+      "samples": 8
+    },
+    "repeat": 11,
+    "wallSeconds": 1.0130102089606225,
+    "cpuSeconds": 0.9523070000000011,
+    "phases": [
+      {
+        "peakFootprintBytes": 205243208,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.999768958427012
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "baseline",
+    "case": "gzip",
+    "config": {
+      "name": "gzip",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gzip.pbrt",
+      "mode": "import",
+      "samples": 8
+    },
+    "repeat": 11,
+    "wallSeconds": 0.9933162499219179,
+    "cpuSeconds": 0.948812000000002,
+    "phases": [
+      {
+        "peakFootprintBytes": 205128496,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.9787595001980662
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "baseline",
+    "case": "gzip",
+    "config": {
+      "name": "gzip",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gzip.pbrt",
+      "mode": "import",
+      "samples": 8
+    },
+    "repeat": 12,
+    "wallSeconds": 0.9796603326685727,
+    "cpuSeconds": 0.9333819999999982,
+    "phases": [
+      {
+        "peakFootprintBytes": 205505376,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 0.9664991251192987
+      }
+    ],
+    "image": null
+  },
+  {
+    "label": "candidate",
+    "case": "gzip",
+    "config": {
+      "name": "gzip",
+      "scene": "/private/tmp/rayloom-bdpt.IUMd2Z/native-matrix/scenes/gzip.pbrt",
+      "mode": "import",
+      "samples": 8
+    },
+    "repeat": 12,
+    "wallSeconds": 1.0158084579743445,
+    "cpuSeconds": 0.9360680000000006,
+    "phases": [
+      {
+        "peakFootprintBytes": 205505352,
+        "peakMetalBytes": 0,
+        "phase": "parse",
+        "seconds": 1.003711957950145
+      }
+    ],
+    "image": null
+  }
+]

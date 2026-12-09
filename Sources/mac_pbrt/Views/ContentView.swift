@@ -87,8 +87,8 @@ struct ContentView: View {
     @State var activeResolution: (x: Int, y: Int) = (400, 300)
     @State var activeSamples: Int = 16
     @State var activeMaxDepth: Int = 5
-    @State var activeIntegratorName: String = "Path"
-    @State var appResidentMemoryBytes: UInt64 = 0
+    @State var renderIntegratorDisplayName: String?
+    @State var appFootprintBytes: UInt64 = 0
     @State var estimatedRendererMemoryBytes: UInt64 = 0
     @State var isGPUCompatible: Bool = true
     @State var gpuCompatibilityMessage: String?
@@ -118,6 +118,7 @@ struct ContentView: View {
     @State var maxDepthOverrideActive = false
 
     // Persisted settings
+    @AppStorage("integratorOverride") var integratorOverride = "scene"
     @AppStorage("pixelSamples") var samples: Int = 16
     @AppStorage("renderWidth") var width: Int = 400
     @AppStorage("renderHeight") var height: Int = 300
@@ -129,6 +130,11 @@ struct ContentView: View {
     @AppStorage("maxDepth") var maxBounceDepth: Int = 5
 
     // MARK: - Computed
+
+    var selectedIntegratorDisplayName: String {
+        RenderConfigurationResolver.resolveIntegratorName(sceneName: cachedParse?.scene.integratorName ?? "",
+                                                           overrideName: integratorOverride).displayName
+    }
 
     var renderState: RenderState {
         if isLoadingScene { return .loading }
@@ -222,6 +228,7 @@ struct ContentView: View {
     // MARK: - Body
 
     var body: some View {
+        let activeIntegratorName = renderIntegratorDisplayName ?? selectedIntegratorDisplayName
         VStack(spacing: 0) {
             // Top toolbar
             RayLoomToolbar(
@@ -329,7 +336,7 @@ struct ContentView: View {
                 renderStartTime: renderSession.startTime,
                 resolution: activeResolution,
                 warnings: renderSession.warnings,
-                memoryBytes: appResidentMemoryBytes
+                memoryBytes: appFootprintBytes
             )
         }
         .preferredColorScheme(.dark)
@@ -381,7 +388,7 @@ struct ContentView: View {
                 latestImportReport: latestImportReport,
                 latestImportSummary: latestImportSummary,
                 estimatedRendererMemoryBytes: estimatedRendererMemoryBytes,
-                appResidentMemoryBytes: appResidentMemoryBytes
+                appFootprintBytes: appFootprintBytes
             )
         }
         .overlay {

@@ -65,8 +65,9 @@ public class MetalAccelerationStructureBuilder {
                              scratchBufferOffset: 0)
         commandEncoder.endEncoding()
         commandBuffer.commit()
-        commandBuffer.waitUntilCompleted()
-        
+        guard commandBuffer.executionFailureAfterWaiting() == nil else { return nil }
+        // Metal embeds triangle data in the AS. Callers need not retain these
+        // build inputs after completion (WWDC20, Discover ray tracing with Metal).
         return (accelerationStructure, vertexBuffer, indexBuffer)
     }
 
@@ -118,7 +119,7 @@ public class MetalAccelerationStructureBuilder {
                              scratchBufferOffset: 0)
         commandEncoder.endEncoding()
         commandBuffer.commit()
-        commandBuffer.waitUntilCompleted()
+        guard commandBuffer.executionFailureAfterWaiting() == nil else { return nil }
         
         return (accelerationStructure, boundsBuffer)
     }
@@ -180,7 +181,7 @@ public class MetalAccelerationStructureBuilder {
                              scratchBufferOffset: 0)
         commandEncoder.endEncoding()
         commandBuffer.commit()
-        commandBuffer.waitUntilCompleted()
+        guard commandBuffer.executionFailureAfterWaiting() == nil else { return nil }
         
         return (accelerationStructure, instanceBuffer)
     }

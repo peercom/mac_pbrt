@@ -1,0 +1,31 @@
+{
+  "baseCommit": "92775e52a25a18b191465500a8ee55a248be8643",
+  "macOS": "",
+  "hardware": "Apple M2",
+  "binaries": {
+    "baseline": {
+      "executableSHA256": "45bd190fb0a3e8b21481b7600e6e05500f208fb21d1a5f3dd5520ca59664e805",
+      "metallibSHA256": "699ae4e25b4946f7b1b21aa883b77b7d07c2f5b8877f4fefc83a0db60cd01811"
+    },
+    "beforeFollowup": {
+      "executableSHA256": "296389029eb941b67d6ee79432df7b74f89849ac52c115aa8da8cb5f04fb4b59",
+      "metallibSHA256": "5c9fc99d63dc5ea4d82faebb5bb94f8eef65ed49840d7b8849f4135407694a72"
+    },
+    "semanticControl": {
+      "executableSHA256": "bbdd6747ade8bae0901c4273f8366d9a2b4ea9e12fcb49d21cd07b61fdd3b27c",
+      "metallibSHA256": "170c4d6ff5def4f4aaa4228f509f12e58bbaf52bbea6913bcf1e41375eacbb45"
+    },
+    "production": {
+      "executableSHA256": "5ec00d95e9e6fae02a7e8f7dab80f0a4118f7cfddc4a7c75a9c14f95b60c21de",
+      "metallibSHA256": "aaef5a1c49b52fe2c1274e5d70097bb8397a983bb338172eb868dec7a8d301dd"
+    },
+    "releaseApp": {
+      "executableSHA256": "4bc8d6d83b21fc3722fbff49758f5e3e508c71d9a6e5d898071bcf8179da0a0d",
+      "metallibSHA256": "395209031cefd91ce0658efeaf0893ee942e68bcdc0c8556337ef0d846f6e7b6"
+    },
+    "previouslyShippedApp": {
+      "executableSHA256": "0ca907044cc7bd4c0092ab3ff362aa8e5af9ff96095b6a6b3c7635f56adeea1c",
+      "metallibSHA256": "1ed5a38b3e92cee6e154ded94e9675cff5e2e3c98e4dbe705b6ec2ba30f99c56"
+    }
+  }
+}

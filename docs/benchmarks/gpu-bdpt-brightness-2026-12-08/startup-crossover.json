@@ -1,0 +1,1514 @@
+[
+  {
+    "case": "gpubdpt-caustic",
+    "repeat": 0,
+    "host": "old",
+    "shader": "old",
+    "phases": {
+      "parse": 8.875833358615637,
+      "setup": 48.936833161860704,
+      "scene-build": 80.0504582002759,
+      "render": 308.60816687345505,
+      "output": 37.713166791945696
+    },
+    "startup": 137.86312472075224
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repeat": 0,
+    "host": "new",
+    "shader": "new",
+    "phases": {
+      "parse": 5.97237516194582,
+      "setup": 44.68508344143629,
+      "scene-build": 29.248374979943037,
+      "render": 258.54166643694043,
+      "output": 41.84399964287877
+    },
+    "startup": 79.90583358332515
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repeat": 0,
+    "host": "old",
+    "shader": "new",
+    "phases": {
+      "parse": 1.4220420271158218,
+      "setup": 45.883874874562025,
+      "scene-build": 21.75399987027049,
+      "render": 246.6821251437068,
+      "output": 43.33712486550212
+    },
+    "startup": 69.05991677194834
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repeat": 0,
+    "host": "new",
+    "shader": "old",
+    "phases": {
+      "parse": 1.0990416631102562,
+      "setup": 31.97408327832818,
+      "scene-build": 23.146333172917366,
+      "render": 237.1084582991898,
+      "output": 43.06312510743737
+    },
+    "startup": 56.2194581143558
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repeat": 1,
+    "host": "new",
+    "shader": "new",
+    "phases": {
+      "parse": 1.2349579483270645,
+      "setup": 40.62454169616103,
+      "scene-build": 23.137416690587997,
+      "render": 242.0539166778326,
+      "output": 43.48070826381445
+    },
+    "startup": 64.9969163350761
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repeat": 1,
+    "host": "old",
+    "shader": "new",
+    "phases": {
+      "parse": 1.28279160708189,
+      "setup": 46.87070846557617,
+      "scene-build": 20.17758321017027,
+      "render": 232.86075005307794,
+      "output": 35.8319585211575
+    },
+    "startup": 68.33108328282833
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repeat": 1,
+    "host": "new",
+    "shader": "old",
+    "phases": {
+      "parse": 0.967666506767273,
+      "setup": 30.364375095814466,
+      "scene-build": 22.70595822483301,
+      "render": 234.42258359864354,
+      "output": 45.2674999833107
+    },
+    "startup": 54.03799982741475
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repeat": 1,
+    "host": "old",
+    "shader": "old",
+    "phases": {
+      "parse": 1.26662477850914,
+      "setup": 46.31775012239814,
+      "scene-build": 19.72445845603943,
+      "render": 241.7884999886155,
+      "output": 39.027041755616665
+    },
+    "startup": 67.3088333569467
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repeat": 2,
+    "host": "old",
+    "shader": "new",
+    "phases": {
+      "parse": 1.1951252818107605,
+      "setup": 32.41795813664794,
+      "scene-build": 21.415625233203173,
+      "render": 238.5085835121572,
+      "output": 27.58554182946682
+    },
+    "startup": 55.02870865166187
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repeat": 2,
+    "host": "new",
+    "shader": "old",
+    "phases": {
+      "parse": 0.9821667335927486,
+      "setup": 31.97408327832818,
+      "scene-build": 23.12858309596777,
+      "render": 242.0444586314261,
+      "output": 37.47216705232859
+    },
+    "startup": 56.0848331078887
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repeat": 2,
+    "host": "old",
+    "shader": "old",
+    "phases": {
+      "parse": 1.1905417777597904,
+      "setup": 32.15925022959709,
+      "scene-build": 21.74987504258752,
+      "render": 250.5247499793768,
+      "output": 40.6554164364934
+    },
+    "startup": 55.0996670499444
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repeat": 2,
+    "host": "new",
+    "shader": "new",
+    "phases": {
+      "parse": 1.1220830492675304,
+      "setup": 52.82483343034983,
+      "scene-build": 22.166541777551174,
+      "render": 261.4458752796054,
+      "output": 35.894458182156086
+    },
+    "startup": 76.11345825716853
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repeat": 3,
+    "host": "new",
+    "shader": "old",
+    "phases": {
+      "parse": 1.0572085157036781,
+      "setup": 38.32212509587407,
+      "scene-build": 23.630000185221434,
+      "render": 246.97212502360344,
+      "output": 45.03270843997598
+    },
+    "startup": 63.00933379679918
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repeat": 3,
+    "host": "old",
+    "shader": "old",
+    "phases": {
+      "parse": 1.35508319362998,
+      "setup": 43.21475001052022,
+      "scene-build": 21.447249688208103,
+      "render": 256.31879176944494,
+      "output": 36.543166264891624
+    },
+    "startup": 66.0170828923583
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repeat": 3,
+    "host": "new",
+    "shader": "new",
+    "phases": {
+      "parse": 1.1290418915450573,
+      "setup": 36.02441679686308,
+      "scene-build": 25.044749956578016,
+      "render": 259.3377917073667,
+      "output": 39.60866667330265
+    },
+    "startup": 62.19820864498615
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repeat": 3,
+    "host": "old",
+    "shader": "new",
+    "phases": {
+      "parse": 1.1516669765114784,
+      "setup": 35.64941696822643,
+      "scene-build": 24.88704165443778,
+      "render": 258.37349984794855,
+      "output": 43.84241672232747
+    },
+    "startup": 61.68812559917569
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repeat": 4,
+    "host": "new",
+    "shader": "old",
+    "phases": {
+      "parse": 1.161833293735981,
+      "setup": 36.61379171535373,
+      "scene-build": 26.993333362042904,
+      "render": 250.43170806020498,
+      "output": 34.22883292660117
+    },
+    "startup": 64.76895837113261
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repeat": 4,
+    "host": "old",
+    "shader": "new",
+    "phases": {
+      "parse": 1.2199580669403076,
+      "setup": 38.036542013287544,
+      "scene-build": 25.758416391909122,
+      "render": 275.80062532797456,
+      "output": 42.25845821201801
+    },
+    "startup": 65.01491647213697
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repeat": 4,
+    "host": "new",
+    "shader": "new",
+    "phases": {
+      "parse": 1.235208474099636,
+      "setup": 50.85712485015392,
+      "scene-build": 27.550791390240192,
+      "render": 281.32570814341307,
+      "output": 41.075583547353745
+    },
+    "startup": 79.64312471449375
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repeat": 4,
+    "host": "old",
+    "shader": "old",
+    "phases": {
+      "parse": 1.4779586344957352,
+      "setup": 42.071166448295116,
+      "scene-build": 28.527624905109406,
+      "render": 285.76208325102925,
+      "output": 42.273583356291056
+    },
+    "startup": 72.07674998790026
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repeat": 5,
+    "host": "old",
+    "shader": "old",
+    "phases": {
+      "parse": 1.822624821215868,
+      "setup": 49.417666625231504,
+      "scene-build": 33.78920815885067,
+      "render": 299.3269581347704,
+      "output": 46.45299958065152
+    },
+    "startup": 85.02949960529804
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repeat": 5,
+    "host": "new",
+    "shader": "old",
+    "phases": {
+      "parse": 1.8368749879300594,
+      "setup": 57.05620814114809,
+      "scene-build": 31.60583321005106,
+      "render": 311.3214997574687,
+      "output": 44.77962478995323
+    },
+    "startup": 90.49891633912921
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repeat": 5,
+    "host": "old",
+    "shader": "new",
+    "phases": {
+      "parse": 1.7042080871760845,
+      "setup": 52.79050022363663,
+      "scene-build": 30.13954171910882,
+      "render": 312.9099584184587,
+      "output": 46.18516657501459
+    },
+    "startup": 84.63425002992153
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repeat": 5,
+    "host": "new",
+    "shader": "new",
+    "phases": {
+      "parse": 1.6752495430409908,
+      "setup": 47.6299999281764,
+      "scene-build": 29.809792060405016,
+      "render": 303.00425039604306,
+      "output": 46.13175010308623
+    },
+    "startup": 79.11504153162241
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repeat": 6,
+    "host": "new",
+    "shader": "new",
+    "phases": {
+      "parse": 1.7331666313111782,
+      "setup": 52.39170836284757,
+      "scene-build": 30.13075003400445,
+      "render": 326.76320848986506,
+      "output": 48.75170858576894
+    },
+    "startup": 84.2556250281632
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repeat": 6,
+    "host": "old",
+    "shader": "old",
+    "phases": {
+      "parse": 1.6469582915306091,
+      "setup": 49.98779157176614,
+      "scene-build": 33.04187534376979,
+      "render": 314.51983330771327,
+      "output": 50.290416460484266
+    },
+    "startup": 84.67662520706654
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repeat": 6,
+    "host": "new",
+    "shader": "old",
+    "phases": {
+      "parse": 1.8914579413831234,
+      "setup": 66.60149991512299,
+      "scene-build": 36.12604131922126,
+      "render": 326.4054167084396,
+      "output": 47.06316674128175
+    },
+    "startup": 104.61899917572737
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repeat": 6,
+    "host": "old",
+    "shader": "new",
+    "phases": {
+      "parse": 1.5564169734716415,
+      "setup": 47.42208309471607,
+      "scene-build": 33.025916665792465,
+      "render": 319.40083345398307,
+      "output": 47.8109996765852
+    },
+    "startup": 82.00441673398018
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repeat": 7,
+    "host": "old",
+    "shader": "new",
+    "phases": {
+      "parse": 1.5569166280329227,
+      "setup": 48.372166231274605,
+      "scene-build": 30.109458602964878,
+      "render": 327.54637487232685,
+      "output": 44.94324978441
+    },
+    "startup": 80.0385414622724
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repeat": 7,
+    "host": "new",
+    "shader": "new",
+    "phases": {
+      "parse": 1.4534583315253258,
+      "setup": 44.190583284944296,
+      "scene-build": 26.653749868273735,
+      "render": 317.3304167576134,
+      "output": 43.55341661721468
+    },
+    "startup": 72.29779148474336
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repeat": 7,
+    "host": "old",
+    "shader": "old",
+    "phases": {
+      "parse": 1.2965835630893707,
+      "setup": 39.81929179280996,
+      "scene-build": 25.335833430290222,
+      "render": 306.40341667458415,
+      "output": 42.47291665524244
+    },
+    "startup": 66.45170878618956
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repeat": 7,
+    "host": "new",
+    "shader": "old",
+    "phases": {
+      "parse": 1.3191248290240765,
+      "setup": 41.36579157784581,
+      "scene-build": 25.489083491265774,
+      "render": 309.112333226949,
+      "output": 35.44941684231162
+    },
+    "startup": 68.17399989813566
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repeat": 8,
+    "host": "old",
+    "shader": "old",
+    "phases": {
+      "parse": 1.69795798137784,
+      "setup": 43.66229148581624,
+      "scene-build": 28.03950011730194,
+      "render": 304.2999585159123,
+      "output": 34.75520806387067
+    },
+    "startup": 73.39974958449602
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repeat": 8,
+    "host": "new",
+    "shader": "new",
+    "phases": {
+      "parse": 1.2690834701061249,
+      "setup": 44.16962526738644,
+      "scene-build": 25.1525416970253,
+      "render": 297.3764166235924,
+      "output": 39.86662486568093
+    },
+    "startup": 70.59125043451786
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repeat": 8,
+    "host": "old",
+    "shader": "new",
+    "phases": {
+      "parse": 1.2543750926852226,
+      "setup": 37.09770832210779,
+      "scene-build": 25.22900002077222,
+      "render": 279.6972915530205,
+      "output": 34.53900013118982
+    },
+    "startup": 63.58108343556523
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repeat": 8,
+    "host": "new",
+    "shader": "old",
+    "phases": {
+      "parse": 1.451999880373478,
+      "setup": 40.66641675308347,
+      "scene-build": 26.244208216667175,
+      "render": 292.21133328974247,
+      "output": 42.54995798692107
+    },
+    "startup": 68.36262485012412
+  },
+  {
+    "case": "wavefront",
+    "repeat": 0,
+    "host": "old",
+    "shader": "old",
+    "phases": {
+      "parse": 1.2422497384250164,
+      "setup": 49.99216692522168,
+      "scene-build": 20.350500009953976,
+      "render": 216.45595831796527,
+      "output": 933.2485413178802
+    },
+    "startup": 71.58491667360067
+  },
+  {
+    "case": "wavefront",
+    "repeat": 0,
+    "host": "new",
+    "shader": "new",
+    "phases": {
+      "parse": 1.7358753830194473,
+      "setup": 79.5594584196806,
+      "scene-build": 26.611499954015017,
+      "render": 314.86150017008185,
+      "output": 968.3097079396248
+    },
+    "startup": 107.90683375671506
+  },
+  {
+    "case": "wavefront",
+    "repeat": 0,
+    "host": "old",
+    "shader": "new",
+    "phases": {
+      "parse": 1.513791736215353,
+      "setup": 68.18683352321386,
+      "scene-build": 28.138416819274426,
+      "render": 293.5577919706702,
+      "output": 957.5255000963807
+    },
+    "startup": 97.83904207870364
+  },
+  {
+    "case": "wavefront",
+    "repeat": 0,
+    "host": "new",
+    "shader": "old",
+    "phases": {
+      "parse": 6.155124865472317,
+      "setup": 75.4716251976788,
+      "scene-build": 28.779708314687014,
+      "render": 269.79054184630513,
+      "output": 829.5395001769066
+    },
+    "startup": 110.40645837783813
+  },
+  {
+    "case": "wavefront",
+    "repeat": 1,
+    "host": "new",
+    "shader": "new",
+    "phases": {
+      "parse": 1.2758332304656506,
+      "setup": 58.16683312878013,
+      "scene-build": 20.11995855718851,
+      "render": 183.15687542781234,
+      "output": 719.9295833706856
+    },
+    "startup": 79.56262491643429
+  },
+  {
+    "case": "wavefront",
+    "repeat": 1,
+    "host": "old",
+    "shader": "new",
+    "phases": {
+      "parse": 1.2757498770952225,
+      "setup": 51.42983328551054,
+      "scene-build": 18.236083444207907,
+      "render": 152.79312478378415,
+      "output": 1478.917833417654
+    },
+    "startup": 70.94166660681367
+  },
+  {
+    "case": "wavefront",
+    "repeat": 1,
+    "host": "new",
+    "shader": "old",
+    "phases": {
+      "parse": 1.5418333932757378,
+      "setup": 85.50516655668616,
+      "scene-build": 47.97725006937981,
+      "render": 252.32300022616982,
+      "output": 969.6194585412741
+    },
+    "startup": 135.0242500193417
+  },
+  {
+    "case": "wavefront",
+    "repeat": 1,
+    "host": "old",
+    "shader": "old",
+    "phases": {
+      "parse": 1.2869583442807198,
+      "setup": 51.33354151621461,
+      "scene-build": 21.232583560049534,
+      "render": 211.58737502992153,
+      "output": 886.6451666690409
+    },
+    "startup": 73.85308342054486
+  },
+  {
+    "case": "wavefront",
+    "repeat": 2,
+    "host": "old",
+    "shader": "new",
+    "phases": {
+      "parse": 1.1984584853053093,
+      "setup": 63.4635416790843,
+      "scene-build": 22.61191653087735,
+      "render": 276.4765415340662,
+      "output": 692.1765417791903
+    },
+    "startup": 87.27391669526696
+  },
+  {
+    "case": "wavefront",
+    "repeat": 2,
+    "host": "new",
+    "shader": "old",
+    "phases": {
+      "parse": 5.21258357912302,
+      "setup": 56.71433312818408,
+      "scene-build": 17.74812489748001,
+      "render": 139.9043332785368,
+      "output": 658.2280001603067
+    },
+    "startup": 79.67504160478711
+  },
+  {
+    "case": "wavefront",
+    "repeat": 2,
+    "host": "old",
+    "shader": "old",
+    "phases": {
+      "parse": 1.0496247559785843,
+      "setup": 48.617083579301834,
+      "scene-build": 16.720916610211134,
+      "render": 120.23758329451084,
+      "output": 631.403083447367
+    },
+    "startup": 66.38762494549155
+  },
+  {
+    "case": "wavefront",
+    "repeat": 2,
+    "host": "new",
+    "shader": "new",
+    "phases": {
+      "parse": 0.9375833906233311,
+      "setup": 51.30983330309391,
+      "scene-build": 16.409458126872778,
+      "render": 116.56800005584955,
+      "output": 620.9285003133118
+    },
+    "startup": 68.65687482059002
+  },
+  {
+    "case": "wavefront",
+    "repeat": 3,
+    "host": "new",
+    "shader": "old",
+    "phases": {
+      "parse": 0.8776253089308739,
+      "setup": 48.353500198572874,
+      "scene-build": 15.670124907046556,
+      "render": 104.6248753555119,
+      "output": 624.3789582513273
+    },
+    "startup": 64.9012504145503
+  },
+  {
+    "case": "wavefront",
+    "repeat": 3,
+    "host": "old",
+    "shader": "old",
+    "phases": {
+      "parse": 0.844291877001524,
+      "setup": 44.83341658487916,
+      "scene-build": 14.822708442807198,
+      "render": 104.9505416303873,
+      "output": 613.6312079615891
+    },
+    "startup": 60.50041690468788
+  },
+  {
+    "case": "wavefront",
+    "repeat": 3,
+    "host": "new",
+    "shader": "new",
+    "phases": {
+      "parse": 1.238708384335041,
+      "setup": 49.2184585891664,
+      "scene-build": 15.666124876588583,
+      "render": 117.42920847609639,
+      "output": 954.1371250525117
+    },
+    "startup": 66.12329185009003
+  },
+  {
+    "case": "wavefront",
+    "repeat": 3,
+    "host": "old",
+    "shader": "new",
+    "phases": {
+      "parse": 1.4029587619006634,
+      "setup": 68.9283749088645,
+      "scene-build": 20.403708331286907,
+      "render": 225.26233363896608,
+      "output": 733.0447919666767
+    },
+    "startup": 90.73504200205207
+  },
+  {
+    "case": "wavefront",
+    "repeat": 4,
+    "host": "new",
+    "shader": "old",
+    "phases": {
+      "parse": 1.1280416510999203,
+      "setup": 58.561124838888645,
+      "scene-build": 20.196166820824146,
+      "render": 118.43412509188056,
+      "output": 627.1875412203372
+    },
+    "startup": 79.88533331081271
+  },
+  {
+    "case": "wavefront",
+    "repeat": 4,
+    "host": "old",
+    "shader": "new",
+    "phases": {
+      "parse": 0.922124832868576,
+      "setup": 50.29641650617123,
+      "scene-build": 16.027625184506178,
+      "render": 124.69916651025414,
+      "output": 625.5021248944104
+    },
+    "startup": 67.24616652354598
+  },
+  {
+    "case": "wavefront",
+    "repeat": 4,
+    "host": "new",
+    "shader": "new",
+    "phases": {
+      "parse": 0.9667915292084217,
+      "setup": 43.41100016608834,
+      "scene-build": 17.638749908655882,
+      "render": 127.62908358126879,
+      "output": 613.5632498189807
+    },
+    "startup": 62.016541603952646
+  },
+  {
+    "case": "wavefront",
+    "repeat": 4,
+    "host": "old",
+    "shader": "old",
+    "phases": {
+      "parse": 0.9211250580847263,
+      "setup": 49.21958316117525,
+      "scene-build": 16.452624928206205,
+      "render": 115.84849981591105,
+      "output": 584.9518333561718
+    },
+    "startup": 66.59333314746618
+  },
+  {
+    "case": "wavefront",
+    "repeat": 5,
+    "host": "old",
+    "shader": "old",
+    "phases": {
+      "parse": 0.8057914674282074,
+      "setup": 41.11937480047345,
+      "scene-build": 15.53691690787673,
+      "render": 111.36229196563363,
+      "output": 589.8374170064926
+    },
+    "startup": 57.46208317577839
+  },
+  {
+    "case": "wavefront",
+    "repeat": 5,
+    "host": "new",
+    "shader": "old",
+    "phases": {
+      "parse": 0.893124844878912,
+      "setup": 40.839416440576315,
+      "scene-build": 18.445291556417942,
+      "render": 118.0422087199986,
+      "output": 588.0478750914335
+    },
+    "startup": 60.17783284187317
+  },
+  {
+    "case": "wavefront",
+    "repeat": 5,
+    "host": "old",
+    "shader": "new",
+    "phases": {
+      "parse": 0.9549586102366447,
+      "setup": 40.594750083982944,
+      "scene-build": 16.575749963521957,
+      "render": 101.58870834857225,
+      "output": 610.838791821152
+    },
+    "startup": 58.12545865774155
+  },
+  {
+    "case": "wavefront",
+    "repeat": 5,
+    "host": "new",
+    "shader": "new",
+    "phases": {
+      "parse": 1.1309999972581863,
+      "setup": 56.217874865978956,
+      "scene-build": 17.00791623443365,
+      "render": 125.73587475344539,
+      "output": 622.0200834795833
+    },
+    "startup": 74.3567910976708
+  },
+  {
+    "case": "wavefront",
+    "repeat": 6,
+    "host": "new",
+    "shader": "new",
+    "phases": {
+      "parse": 0.9283749386668205,
+      "setup": 48.909333534538746,
+      "scene-build": 19.79954168200493,
+      "render": 131.91812485456467,
+      "output": 622.171291615814
+    },
+    "startup": 69.6372501552105
+  },
+  {
+    "case": "wavefront",
+    "repeat": 6,
+    "host": "old",
+    "shader": "old",
+    "phases": {
+      "parse": 1.0952497832477093,
+      "setup": 45.55487493053079,
+      "scene-build": 19.85641662031412,
+      "render": 118.56479197740555,
+      "output": 585.6320420280099
+    },
+    "startup": 66.50654133409262
+  },
+  {
+    "case": "wavefront",
+    "repeat": 6,
+    "host": "new",
+    "shader": "old",
+    "phases": {
+      "parse": 0.9883749298751354,
+      "setup": 39.74949987605214,
+      "scene-build": 14.774749986827374,
+      "render": 109.98733341693878,
+      "output": 617.5766251981258
+    },
+    "startup": 55.51262479275465
+  },
+  {
+    "case": "wavefront",
+    "repeat": 6,
+    "host": "old",
+    "shader": "new",
+    "phases": {
+      "parse": 0.9338753297924995,
+      "setup": 44.03004143387079,
+      "scene-build": 15.991666819900274,
+      "render": 110.21670838817954,
+      "output": 588.5290834121406
+    },
+    "startup": 60.955583583563566
+  },
+  {
+    "case": "wavefront",
+    "repeat": 7,
+    "host": "old",
+    "shader": "new",
+    "phases": {
+      "parse": 0.8299998007714748,
+      "setup": 40.48295831307769,
+      "scene-build": 14.787374995648861,
+      "render": 104.57241628319025,
+      "output": 590.3452918864787
+    },
+    "startup": 56.100333109498024
+  },
+  {
+    "case": "wavefront",
+    "repeat": 7,
+    "host": "new",
+    "shader": "new",
+    "phases": {
+      "parse": 0.8298750035464764,
+      "setup": 40.51887523382902,
+      "scene-build": 15.589333139359951,
+      "render": 115.34391669556499,
+      "output": 592.768999747932
+    },
+    "startup": 56.93808337673545
+  },
+  {
+    "case": "wavefront",
+    "repeat": 7,
+    "host": "old",
+    "shader": "old",
+    "phases": {
+      "parse": 0.9413333609700203,
+      "setup": 45.96208315342665,
+      "scene-build": 14.492124784737825,
+      "render": 105.42199993506074,
+      "output": 580.633208155632
+    },
+    "startup": 61.39554129913449
+  },
+  {
+    "case": "wavefront",
+    "repeat": 7,
+    "host": "new",
+    "shader": "old",
+    "phases": {
+      "parse": 0.8172499947249889,
+      "setup": 39.578333497047424,
+      "scene-build": 15.034792013466358,
+      "render": 105.94720859080553,
+      "output": 574.4974999688566
+    },
+    "startup": 55.43037550523877
+  },
+  {
+    "case": "wavefront",
+    "repeat": 8,
+    "host": "old",
+    "shader": "old",
+    "phases": {
+      "parse": 0.8284165523946285,
+      "setup": 42.82358335331082,
+      "scene-build": 17.782708164304495,
+      "render": 115.42279133573174,
+      "output": 589.1649997793138
+    },
+    "startup": 61.43470807000995
+  },
+  {
+    "case": "wavefront",
+    "repeat": 8,
+    "host": "new",
+    "shader": "new",
+    "phases": {
+      "parse": 0.9197499603033066,
+      "setup": 44.937375001609325,
+      "scene-build": 14.827916864305735,
+      "render": 109.59808342158794,
+      "output": 583.1754999235272
+    },
+    "startup": 60.68504182621837
+  },
+  {
+    "case": "wavefront",
+    "repeat": 8,
+    "host": "old",
+    "shader": "new",
+    "phases": {
+      "parse": 0.9977081790566444,
+      "setup": 41.145124938338995,
+      "scene-build": 15.38875000551343,
+      "render": 110.64449977129698,
+      "output": 567.1891667880118
+    },
+    "startup": 57.53158312290907
+  },
+  {
+    "case": "wavefront",
+    "repeat": 8,
+    "host": "new",
+    "shader": "old",
+    "phases": {
+      "parse": 1.0302918963134289,
+      "setup": 45.51416635513306,
+      "scene-build": 14.304624870419502,
+      "render": 107.5816247612238,
+      "output": 565.5719581991434
+    },
+    "startup": 60.84908312186599
+  },
+  {
+    "case": "sppm-caustic",
+    "repeat": 0,
+    "host": "old",
+    "shader": "old",
+    "phases": {
+      "parse": 2.622291911393404,
+      "setup": 36.61866672337055,
+      "scene-build": 34.99075025320053,
+      "render": 152.72395825013518,
+      "output": 41.29966674372554
+    },
+    "startup": 74.23170888796449
+  },
+  {
+    "case": "sppm-caustic",
+    "repeat": 0,
+    "host": "new",
+    "shader": "new",
+    "phases": {
+      "parse": 1.4764582738280296,
+      "setup": 49.58912497386336,
+      "scene-build": 26.26341674476862,
+      "render": 141.36520819738507,
+      "output": 40.68674985319376
+    },
+    "startup": 77.32899999246001
+  },
+  {
+    "case": "sppm-caustic",
+    "repeat": 0,
+    "host": "old",
+    "shader": "new",
+    "phases": {
+      "parse": 1.0248334147036076,
+      "setup": 40.57129146531224,
+      "scene-build": 22.14170852676034,
+      "render": 136.0484166070819,
+      "output": 40.833291597664356
+    },
+    "startup": 63.73783340677619
+  },
+  {
+    "case": "sppm-caustic",
+    "repeat": 0,
+    "host": "new",
+    "shader": "old",
+    "phases": {
+      "parse": 1.0232501663267612,
+      "setup": 32.26987458765507,
+      "scene-build": 19.651541486382484,
+      "render": 131.58900011330843,
+      "output": 39.51524989679456
+    },
+    "startup": 52.94466624036431
+  },
+  {
+    "case": "sppm-caustic",
+    "repeat": 1,
+    "host": "new",
+    "shader": "new",
+    "phases": {
+      "parse": 1.0008751414716244,
+      "setup": 45.80254154279828,
+      "scene-build": 19.01012472808361,
+      "render": 137.73091649636626,
+      "output": 39.856499992311
+    },
+    "startup": 65.81354141235352
+  },
+  {
+    "case": "sppm-caustic",
+    "repeat": 1,
+    "host": "old",
+    "shader": "new",
+    "phases": {
+      "parse": 1.078958623111248,
+      "setup": 35.961166489869356,
+      "scene-build": 18.76558316871524,
+      "render": 133.29837517812848,
+      "output": 38.522500079125166
+    },
+    "startup": 55.80570828169584
+  },
+  {
+    "case": "sppm-caustic",
+    "repeat": 1,
+    "host": "new",
+    "shader": "old",
+    "phases": {
+      "parse": 1.1038752272725105,
+      "setup": 47.29345813393593,
+      "scene-build": 21.109374705702066,
+      "render": 177.37716669216752,
+      "output": 38.24095847085118
+    },
+    "startup": 69.5067080669105
+  },
+  {
+    "case": "sppm-caustic",
+    "repeat": 1,
+    "host": "old",
+    "shader": "old",
+    "phases": {
+      "parse": 1.0388749651610851,
+      "setup": 40.127708576619625,
+      "scene-build": 26.291041634976864,
+      "render": 136.21229166164994,
+      "output": 37.327833473682404
+    },
+    "startup": 67.45762517675757
+  },
+  {
+    "case": "sppm-caustic",
+    "repeat": 2,
+    "host": "old",
+    "shader": "new",
+    "phases": {
+      "parse": 1.0277917608618736,
+      "setup": 32.42554189637303,
+      "scene-build": 21.596374921500683,
+      "render": 132.86958308890462,
+      "output": 38.15433336421847
+    },
+    "startup": 55.04970857873559
+  },
+  {
+    "case": "sppm-caustic",
+    "repeat": 2,
+    "host": "new",
+    "shader": "old",
+    "phases": {
+      "parse": 1.058750320225954,
+      "setup": 34.77812511846423,
+      "scene-build": 20.73666686192155,
+      "render": 133.98929126560688,
+      "output": 35.778499674052
+    },
+    "startup": 56.573542300611734
+  },
+  {
+    "case": "sppm-caustic",
+    "repeat": 2,
+    "host": "old",
+    "shader": "old",
+    "phases": {
+      "parse": 1.1119996197521687,
+      "setup": 33.166833221912384,
+      "scene-build": 21.04204148054123,
+      "render": 145.70016646757722,
+      "output": 40.539124980568886
+    },
+    "startup": 55.32087432220578
+  },
+  {
+    "case": "sppm-caustic",
+    "repeat": 2,
+    "host": "new",
+    "shader": "new",
+    "phases": {
+      "parse": 1.1278335005044937,
+      "setup": 33.362333197146654,
+      "scene-build": 20.874541252851486,
+      "render": 138.48687475547194,
+      "output": 36.0860419459641
+    },
+    "startup": 55.364707950502634
+  },
+  {
+    "case": "sppm-caustic",
+    "repeat": 3,
+    "host": "new",
+    "shader": "old",
+    "phases": {
+      "parse": 1.0830829851329327,
+      "setup": 39.379666559398174,
+      "scene-build": 23.28737499192357,
+      "render": 138.34554189816117,
+      "output": 41.035708505660295
+    },
+    "startup": 63.75012453645468
+  },
+  {
+    "case": "sppm-caustic",
+    "repeat": 3,
+    "host": "old",
+    "shader": "old",
+    "phases": {
+      "parse": 1.1160001158714294,
+      "setup": 50.515583250671625,
+      "scene-build": 21.474291570484638,
+      "render": 140.04404190927744,
+      "output": 37.09912486374378
+    },
+    "startup": 73.10587493702769
+  },
+  {
+    "case": "sppm-caustic",
+    "repeat": 3,
+    "host": "new",
+    "shader": "new",
+    "phases": {
+      "parse": 1.22029148042202,
+      "setup": 39.981916546821594,
+      "scene-build": 21.481791511178017,
+      "render": 136.33916666731238,
+      "output": 37.64191688969731
+    },
+    "startup": 62.68399953842163
+  },
+  {
+    "case": "sppm-caustic",
+    "repeat": 3,
+    "host": "old",
+    "shader": "new",
+    "phases": {
+      "parse": 1.2715831398963928,
+      "setup": 55.5820413865149,
+      "scene-build": 21.119583398103714,
+      "render": 131.46349973976612,
+      "output": 36.83200012892485
+    },
+    "startup": 77.97320792451501
+  },
+  {
+    "case": "sppm-caustic",
+    "repeat": 4,
+    "host": "new",
+    "shader": "old",
+    "phases": {
+      "parse": 1.0487083345651627,
+      "setup": 33.92754169180989,
+      "scene-build": 21.375874988734722,
+      "render": 132.6860417611897,
+      "output": 40.923166554421186
+    },
+    "startup": 56.35212501510978
+  },
+  {
+    "case": "sppm-caustic",
+    "repeat": 4,
+    "host": "old",
+    "shader": "new",
+    "phases": {
+      "parse": 1.2095416896045208,
+      "setup": 45.16554158180952,
+      "scene-build": 23.14845845103264,
+      "render": 134.34508349746466,
+      "output": 40.571208111941814
+    },
+    "startup": 69.52354172244668
+  },
+  {
+    "case": "sppm-caustic",
+    "repeat": 4,
+    "host": "new",
+    "shader": "new",
+    "phases": {
+      "parse": 1.2397081591188908,
+      "setup": 42.747166473418474,
+      "scene-build": 24.49474995955825,
+      "render": 137.10595853626728,
+      "output": 40.979208424687386
+    },
+    "startup": 68.48162459209561
+  },
+  {
+    "case": "sppm-caustic",
+    "repeat": 4,
+    "host": "old",
+    "shader": "old",
+    "phases": {
+      "parse": 1.0777502320706844,
+      "setup": 35.8410831540823,
+      "scene-build": 21.48479176685214,
+      "render": 146.44308341667056,
+      "output": 38.96200004965067
+    },
+    "startup": 58.40362515300512
+  },
+  {
+    "case": "sppm-caustic",
+    "repeat": 5,
+    "host": "old",
+    "shader": "old",
+    "phases": {
+      "parse": 1.3887081295251846,
+      "setup": 45.97895825281739,
+      "scene-build": 23.47220852971077,
+      "render": 132.49866664409637,
+      "output": 39.29137485101819
+    },
+    "startup": 70.83987491205335
+  },
+  {
+    "case": "sppm-caustic",
+    "repeat": 5,
+    "host": "new",
+    "shader": "old",
+    "phases": {
+      "parse": 1.1652498506009579,
+      "setup": 38.10124984011054,
+      "scene-build": 25.291291531175375,
+      "render": 129.44704154506326,
+      "output": 41.19354207068682
+    },
+    "startup": 64.55779122188687
+  },
+  {
+    "case": "sppm-caustic",
+    "repeat": 5,
+    "host": "old",
+    "shader": "new",
+    "phases": {
+      "parse": 1.1367080733180046,
+      "setup": 35.878666676580906,
+      "scene-build": 23.267749696969986,
+      "render": 132.5468746945262,
+      "output": 40.86287505924702
+    },
+    "startup": 60.2831244468689
+  },
+  {
+    "case": "sppm-caustic",
+    "repeat": 5,
+    "host": "new",
+    "shader": "new",
+    "phases": {
+      "parse": 1.1697500012814999,
+      "setup": 42.426041793078184,
+      "scene-build": 24.29687511175871,
+      "render": 139.6355419419706,
+      "output": 39.75383331999183
+    },
+    "startup": 67.8926669061184
+  },
+  {
+    "case": "sppm-caustic",
+    "repeat": 6,
+    "host": "new",
+    "shader": "new",
+    "phases": {
+      "parse": 1.246416475623846,
+      "setup": 46.53162509202957,
+      "scene-build": 25.089708156883717,
+      "render": 137.1639585122466,
+      "output": 38.84445829316974
+    },
+    "startup": 72.86774972453713
+  },
+  {
+    "case": "sppm-caustic",
+    "repeat": 6,
+    "host": "old",
+    "shader": "old",
+    "phases": {
+      "parse": 1.1551249772310257,
+      "setup": 37.49758331105113,
+      "scene-build": 24.216624908149242,
+      "render": 136.6222919896245,
+      "output": 38.03837485611439
+    },
+    "startup": 62.8693331964314
+  },
+  {
+    "case": "sppm-caustic",
+    "repeat": 6,
+    "host": "new",
+    "shader": "old",
+    "phases": {
+      "parse": 1.1569582857191563,
+      "setup": 36.71691659837961,
+      "scene-build": 21.81966695934534,
+      "render": 144.06350022181869,
+      "output": 41.55999980866909
+    },
+    "startup": 59.69354184344411
+  },
+  {
+    "case": "sppm-caustic",
+    "repeat": 6,
+    "host": "old",
+    "shader": "new",
+    "phases": {
+      "parse": 1.158958300948143,
+      "setup": 36.58995823934674,
+      "scene-build": 23.579083383083344,
+      "render": 133.63549998030066,
+      "output": 38.57095865532756
+    },
+    "startup": 61.32799992337823
+  },
+  {
+    "case": "sppm-caustic",
+    "repeat": 7,
+    "host": "old",
+    "shader": "new",
+    "phases": {
+      "parse": 1.1572916992008686,
+      "setup": 35.85883369669318,
+      "scene-build": 22.583500016480684,
+      "render": 140.2877913787961,
+      "output": 40.1524999178946
+    },
+    "startup": 59.599625412374735
+  },
+  {
+    "case": "sppm-caustic",
+    "repeat": 7,
+    "host": "new",
+    "shader": "new",
+    "phases": {
+      "parse": 1.1701248586177826,
+      "setup": 37.52670856192708,
+      "scene-build": 24.794541765004396,
+      "render": 136.83299999684095,
+      "output": 41.0394580103457
+    },
+    "startup": 63.49137518554926
+  },
+  {
+    "case": "sppm-caustic",
+    "repeat": 7,
+    "host": "old",
+    "shader": "old",
+    "phases": {
+      "parse": 1.1846250854432583,
+      "setup": 38.20537496358156,
+      "scene-build": 25.1417919062078,
+      "render": 134.4106667675078,
+      "output": 41.92674998193979
+    },
+    "startup": 64.53179195523262
+  },
+  {
+    "case": "sppm-caustic",
+    "repeat": 7,
+    "host": "new",
+    "shader": "old",
+    "phases": {
+      "parse": 1.1625420302152634,
+      "setup": 44.03695836663246,
+      "scene-build": 27.341749984771013,
+      "render": 138.78858322277665,
+      "output": 39.659458212554455
+    },
+    "startup": 72.54125038161874
+  },
+  {
+    "case": "sppm-caustic",
+    "repeat": 8,
+    "host": "old",
+    "shader": "old",
+    "phases": {
+      "parse": 1.137124840170145,
+      "setup": 42.64666652306914,
+      "scene-build": 22.83654175698757,
+      "render": 133.68537509813905,
+      "output": 40.95024988055229
+    },
+    "startup": 66.62033312022686
+  },
+  {
+    "case": "sppm-caustic",
+    "repeat": 8,
+    "host": "new",
+    "shader": "new",
+    "phases": {
+      "parse": 1.1481251567602158,
+      "setup": 35.31012497842312,
+      "scene-build": 22.996374871581793,
+      "render": 137.05891650170088,
+      "output": 39.107291493564844
+    },
+    "startup": 59.45462500676513
+  },
+  {
+    "case": "sppm-caustic",
+    "repeat": 8,
+    "host": "old",
+    "shader": "new",
+    "phases": {
+      "parse": 1.0889582335948944,
+      "setup": 38.185750134289265,
+      "scene-build": 24.319416843354702,
+      "render": 134.0237082913518,
+      "output": 38.574041333049536
+    },
+    "startup": 63.59412521123886
+  },
+  {
+    "case": "sppm-caustic",
+    "repeat": 8,
+    "host": "new",
+    "shader": "old",
+    "phases": {
+      "parse": 1.1524995788931847,
+      "setup": 34.99470837414265,
+      "scene-build": 22.76483364403248,
+      "render": 132.07312487065792,
+      "output": 36.7938750423491
+    },
+    "startup": 58.91204159706831
+  }
+]

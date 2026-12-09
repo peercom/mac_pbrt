@@ -10,6 +10,19 @@ extension WavefrontIntegrator {
                                 filmPixelAccum: inout [simd_float3]) {
         let pixelPtr = pixelBuffer.contents().assumingMemoryBound(to: GPU_FilmPixel.self)
         let totalSamplesFloat = Float(currentSamples)
+        if rawPixelAccum.isEmpty && !diagnostics.allows(.trace) {
+            // The common unclamped path needs neither history nor per-pixel
+            // diagnostic statistics. Keep that decision outside the pixel loop.
+            for y in 0..<res.y {
+                for x in 0..<res.x {
+                    let color = pixelPtr[y * res.x + x].color
+                    film.setPixel(x: x, y: y,
+                                  L: Spectrumf(values: [color.x, color.y, color.z, 1]),
+                                  weight: totalSamplesFloat)
+                }
+            }
+            return
+        }
         let invW = totalSamplesFloat > 0.0 ? (1.0 / totalSamplesFloat) : 1.0
         let clampParameters = filmClampParameters()
         
@@ -24,20 +37,27 @@ extension WavefrontIntegrator {
                 let idx = y * res.x + x
                 let gpuPixel = pixelPtr[idx]
                 let rawAccum = simd_float3(gpuPixel.color.x, gpuPixel.color.y, gpuPixel.color.z)
-                let sampleContribution = rawAccum - rawPixelAccum[idx]
-                rawPixelAccum[idx] = rawAccum
-                filmPixelAccum[idx] += clampMaxComponent(sampleContribution, clampParameters: clampParameters)
+                let filmAccum: simd_float3
+                if rawPixelAccum.isEmpty {
+                    // No clamping/denoising: the GPU already holds the exact sum.
+                    filmAccum = rawAccum
+                } else {
+                    let sampleContribution = rawAccum - rawPixelAccum[idx]
+                    rawPixelAccum[idx] = rawAccum
+                    filmPixelAccum[idx] += clampMaxComponent(sampleContribution, clampParameters: clampParameters)
+                    filmAccum = filmPixelAccum[idx]
+                }
                 
                 let sumColor = Spectrumf(values: [
-                    filmPixelAccum[idx].x,
-                    filmPixelAccum[idx].y,
-                    filmPixelAccum[idx].z,
+                    filmAccum.x,
+                    filmAccum.y,
+                    filmAccum.z,
                     1.0
                 ])
                 let avgColor = Spectrumf(values: [
-                    filmPixelAccum[idx].x * invW,
-                    filmPixelAccum[idx].y * invW,
-                    filmPixelAccum[idx].z * invW,
+                    filmAccum.x * invW,
+                    filmAccum.y * invW,
+                    filmAccum.z * invW,
                     1.0
                 ])
                 
@@ -63,7 +83,7 @@ extension WavefrontIntegrator {
             let cx = res.x / 2, cy = res.y / 2
             let centerIdx = cy * res.x + cx
             let cpx = pixelPtr[centerIdx]
-            let centerFilm = filmPixelAccum[centerIdx]
+            let centerFilm = filmPixelAccum.isEmpty ? simd_float3(cpx.color.x, cpx.color.y, cpx.color.z) : filmPixelAccum[centerIdx]
             diagnostics.log(.trace, "[DIAG] Sample \(currentSamples): center[\(cx),\(cy)] raw=(\(cpx.color.x), \(cpx.color.y), \(cpx.color.z), w=\(cpx.color.w)) filmAccum=(\(centerFilm.x), \(centerFilm.y), \(centerFilm.z)) avg=(\(centerFilm.x/Float(currentSamples)), \(centerFilm.y/Float(currentSamples)), \(centerFilm.z/Float(currentSamples)))")
             diagnostics.log(.trace, "GLOBAL INSTRUMENTATION [Sample \(currentSamples)]: Average Screen Brightness = \(finalAvg) | PEAK BRIGHTNESS = \(maxBrightness) | Pixels(Hot/Mid/Dark) = \(hotPixels)/\(midPixels)/\(darkPixels)")
         }

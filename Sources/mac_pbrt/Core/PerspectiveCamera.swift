@@ -1,6 +1,9 @@
 import Foundation
 
 public struct PerspectiveCamera: ProjectiveCamera {
+    let screenWindow: Bounds3f
+    let usesFilmAspect: Bool
+    let fov: Float
     public let cameraToWorld: Transform
     public let mediumName: String
     public let cameraToScreen: Transform
@@ -16,10 +19,13 @@ public struct PerspectiveCamera: ProjectiveCamera {
     public let dx, dy: Vector3f
     public let fullResolution: (x: Int, y: Int)
 
-    public init(cameraToWorld: Transform, screenWindow: Bounds3f,
+    public init(cameraToWorld: Transform, screenWindow: Bounds3f, usesFilmAspect: Bool = false,
                 shutterOpen: Float, shutterClose: Float,
                 lensRadius: Float, focalDistance: Float,
                 fov: Float, fullResolution: (x: Int, y: Int), mediumName: String = "") {
+        self.screenWindow = screenWindow
+        self.usesFilmAspect = usesFilmAspect
+        self.fov = fov
         self.cameraToWorld = cameraToWorld
         self.mediumName = mediumName
         self.shutterOpen = shutterOpen

@@ -1,0 +1,36 @@
+{
+  "selectedTriangleCount": 1,
+  "unselectedTriangleCount": 524288,
+  "inputBufferBytes": 9449520,
+  "method": "Identical binary buffer in both variants. Control has no mesh in its second scene. Both variants select scene 0. Release import-only, reversed order on second pair.",
+  "runs": [
+    {
+      "scene": "control",
+      "peakMiB": 11.531661987304688,
+      "wallSeconds": 0.06,
+      "userSeconds": 0.0,
+      "systemSeconds": 0.02
+    },
+    {
+      "scene": "inactive",
+      "peakMiB": 33.781707763671875,
+      "wallSeconds": 0.03,
+      "userSeconds": 0.02,
+      "systemSeconds": 0.0
+    },
+    {
+      "scene": "inactive",
+      "peakMiB": 33.82860565185547,
+      "wallSeconds": 0.03,
+      "userSeconds": 0.02,
+      "systemSeconds": 0.0
+    },
+    {
+      "scene": "control",
+      "peakMiB": 11.594184875488281,
+      "wallSeconds": 0.01,
+      "userSeconds": 0.0,
+      "systemSeconds": 0.0
+    }
+  ]
+}

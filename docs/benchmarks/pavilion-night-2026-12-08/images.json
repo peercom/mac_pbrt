@@ -1,0 +1,99 @@
+{
+  "bdpt": {
+    "pairs": 6,
+    "maxBeforeAfterRelativeRMSE": 0.0,
+    "medianBeforeAfterRelativeRMSE": 0.0,
+    "maxBaselineRepeatRelativeRMSE": 0.0,
+    "medianBeforeAfterMeanRGBChangePercent": 0.0
+  },
+  "bdpt-caustic": {
+    "pairs": 6,
+    "maxBeforeAfterRelativeRMSE": 0.00019962724738183473,
+    "medianBeforeAfterRelativeRMSE": 0.00019962724738183473,
+    "maxBaselineRepeatRelativeRMSE": 0.0,
+    "medianBeforeAfterMeanRGBChangePercent": -0.019436287262608598,
+    "medianRelativeRMSEvsPBRTv4BaselineAndCandidate": [
+      2.400020545400515,
+      2.400020695702156
+    ]
+  },
+  "geometry": {
+    "pairs": 6,
+    "maxBeforeAfterRelativeRMSE": 0.003421846689757288,
+    "medianBeforeAfterRelativeRMSE": 0.0034218381417129963,
+    "maxBaselineRepeatRelativeRMSE": 1.026534845287711e-06,
+    "medianBeforeAfterMeanRGBChangePercent": 0.0022880789172230465,
+    "medianRelativeRMSEvsPBRTv4BaselineAndCandidate": [
+      0.019715415916890643,
+      0.019607154397750064
+    ]
+  },
+  "gpubdpt": {
+    "pairs": 6,
+    "maxBeforeAfterRelativeRMSE": 0.0,
+    "medianBeforeAfterRelativeRMSE": 0.0,
+    "maxBaselineRepeatRelativeRMSE": 0.0,
+    "medianBeforeAfterMeanRGBChangePercent": 0.0
+  },
+  "gpubdpt-caustic": {
+    "pairs": 6,
+    "maxBeforeAfterRelativeRMSE": 0.012406880518310027,
+    "medianBeforeAfterRelativeRMSE": 0.012406880246304364,
+    "maxBaselineRepeatRelativeRMSE": 9.920325404168708e-08,
+    "medianBeforeAfterMeanRGBChangePercent": -0.020932748358926112,
+    "medianRelativeRMSEvsPBRTv4BaselineAndCandidate": [
+      0.9879332620739363,
+      0.9879329648242678
+    ]
+  },
+  "pavilion-night": {
+    "pairs": 6,
+    "maxBeforeAfterRelativeRMSE": 2.4826252191241016,
+    "medianBeforeAfterRelativeRMSE": 2.482625218994716,
+    "maxBaselineRepeatRelativeRMSE": 2.1901393633468657e-06,
+    "medianBeforeAfterMeanRGBChangePercent": 75.62847183503575
+  },
+  "sppm": {
+    "pairs": 6,
+    "maxBeforeAfterRelativeRMSE": 0.0,
+    "medianBeforeAfterRelativeRMSE": 0.0,
+    "maxBaselineRepeatRelativeRMSE": 0.0,
+    "medianBeforeAfterMeanRGBChangePercent": 0.0
+  },
+  "sppm-caustic": {
+    "pairs": 6,
+    "maxBeforeAfterRelativeRMSE": 0.0010471504984069522,
+    "medianBeforeAfterRelativeRMSE": 0.0010471504966473406,
+    "maxBaselineRepeatRelativeRMSE": 3.270541213920671e-08,
+    "medianBeforeAfterMeanRGBChangePercent": -0.0010383285006743126,
+    "medianRelativeRMSEvsPBRTv4BaselineAndCandidate": [
+      0.9994744832114473,
+      0.9994744468552564
+    ]
+  },
+  "textures": {
+    "pairs": 6,
+    "maxBeforeAfterRelativeRMSE": 0.0,
+    "medianBeforeAfterRelativeRMSE": 0.0,
+    "maxBaselineRepeatRelativeRMSE": 0.0,
+    "medianBeforeAfterMeanRGBChangePercent": 0.0
+  },
+  "volume": {
+    "pairs": 6,
+    "maxBeforeAfterRelativeRMSE": 0.19782907500558952,
+    "medianBeforeAfterRelativeRMSE": 0.19782907500558952,
+    "maxBaselineRepeatRelativeRMSE": 0.0,
+    "medianBeforeAfterMeanRGBChangePercent": 18.688015152475714,
+    "medianRelativeRMSEvsPBRTv4BaselineAndCandidate": [
+      0.5356024650063481,
+      0.5118975762697685
+    ]
+  },
+  "wavefront": {
+    "pairs": 6,
+    "maxBeforeAfterRelativeRMSE": 0.0,
+    "medianBeforeAfterRelativeRMSE": 0.0,
+    "maxBaselineRepeatRelativeRMSE": 0.0,
+    "medianBeforeAfterMeanRGBChangePercent": 0.0
+  }
+}

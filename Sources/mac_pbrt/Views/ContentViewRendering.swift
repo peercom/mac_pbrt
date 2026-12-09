@@ -15,6 +15,8 @@ extension ContentView {
         }
 
         let cancellationToken = beginRenderSession()
+        let integratorOverride = self.integratorOverride
+        renderIntegratorDisplayName = selectedIntegratorDisplayName
 
         let currentResolution = effectiveResolution
         let currentWidth = currentResolution.x
@@ -77,7 +79,6 @@ extension ContentView {
             }
             let sceneMaxDepth = scene.maxDepth
             let resolvedRes = res
-            let activeIntegratorName = scene.integratorName.isEmpty ? "Path" : scene.integratorName
             let diagnosticsLogger = DiagnosticsLogger()
             diagnosticsLogger.log("[Render] scene=\(customSceneURL?.path ?? "built-in") meshes=\(stats.meshCount) triangles=\(stats.triangleCount) lights=\(stats.lightCount) resolution=\(resolvedRes.x)x\(resolvedRes.y) samples=\(samplesPerPixel)")
             await MainActor.run {
@@ -85,15 +86,13 @@ extension ContentView {
                 self.activeSceneName = stats.sceneName
                 self.activeResolution = resolvedRes
                 self.activeSamples = samplesPerPixel
-                self.activeIntegratorName = activeIntegratorName
                 self.activeMaxDepth = shouldOverrideMaxDepth ? max(maxDepthSetting, 1) : sceneMaxDepth
                 self.estimatedRendererMemoryBytes = estimateRendererMemoryBytes(resolution: resolvedRes)
-                self.appResidentMemoryBytes = currentResidentMemoryBytes()
+                self.appFootprintBytes = currentProcessFootprintBytes()
                 self.currentStep = "Building acceleration structures..."
             }
 
             let samplerOverride = UserDefaults.standard.string(forKey: "samplerOverride") ?? "scene"
-            let integratorOverride = UserDefaults.standard.string(forKey: "integratorOverride") ?? "scene"
             let preparedIntegrator: PreparedRenderIntegrator
             do {
                 preparedIntegrator = try RenderIntegratorSetup.prepare(
@@ -120,10 +119,13 @@ extension ContentView {
             let film = preparedIntegrator.film
             let integrator = preparedIntegrator.integrator
             let effectiveIntegratorName = preparedIntegrator.effectiveIntegratorName
+            let integratorDisplayName = resolvedSetup.integratorConfiguration.displayName
 
-            await MainActor.run { self.currentFilm = film }
-
-            await MainActor.run { self.currentStep = "Tracing rays..." }
+            await MainActor.run {
+                self.currentFilm = film
+                self.renderIntegratorDisplayName = integratorDisplayName
+                self.currentStep = "Tracing rays..."
+            }
 
             let resX = res.x
             let resY = res.y
@@ -199,7 +201,7 @@ extension ContentView {
         releasePreviewResourcesForRender()
         renderedImage = nil
         currentFilm = nil
-        appResidentMemoryBytes = currentResidentMemoryBytes()
+        appFootprintBytes = currentProcessFootprintBytes()
         return cancellationToken
     }
 
@@ -208,7 +210,7 @@ extension ContentView {
                                       previewImage: CGImage?,
                                       resolution: (x: Int, y: Int)) {
         renderSession.updateProgress(newProgress)
-        appResidentMemoryBytes = currentResidentMemoryBytes()
+        appFootprintBytes = currentProcessFootprintBytes()
         if let cgImage = previewImage {
             renderedImage = NSImage(cgImage: cgImage,
                                     size: NSSize(width: resolution.x, height: resolution.y))
@@ -221,7 +223,7 @@ extension ContentView {
                               progress finalProgress: Double? = nil) {
         renderSession.finish(warnings: warnings, progress: finalProgress)
         currentStep = status
-        appResidentMemoryBytes = currentResidentMemoryBytes()
+        appFootprintBytes = currentProcessFootprintBytes()
     }
 
     @MainActor

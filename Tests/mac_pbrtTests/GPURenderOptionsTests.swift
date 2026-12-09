@@ -36,6 +36,22 @@ final class GPURenderOptionsTests: XCTestCase {
 
         XCTAssertEqual("8u + depth * 8u",
                        try ShaderSourceTestSupport.inlineUIntFunctionReturnExpression(named: "gpu_compact_path_light_sample_base_dim", in: source))
+        XCTAssertEqual("gpu_compact_path_light_sample_base_dim(depth)",
+                       try ShaderSourceTestSupport.inlineUIntFunctionReturnExpression(named: "gpu_compact_path_surface_direct_light_select_dim", in: source))
+        XCTAssertEqual("gpu_compact_path_light_sample_base_dim(depth) + 1u",
+                       try ShaderSourceTestSupport.inlineUIntFunctionReturnExpression(named: "gpu_compact_path_surface_direct_light_sample_dim_x", in: source))
+        XCTAssertEqual("gpu_compact_path_light_sample_base_dim(depth) + 2u",
+                       try ShaderSourceTestSupport.inlineUIntFunctionReturnExpression(named: "gpu_compact_path_surface_direct_light_sample_dim_y", in: source))
+        XCTAssertEqual("gpu_compact_path_light_sample_base_dim(depth) + 7u",
+                       try ShaderSourceTestSupport.inlineUIntFunctionReturnExpression(named: "gpu_compact_path_surface_direct_infinite_select_dim", in: source))
+        XCTAssertEqual("gpu_compact_path_light_sample_base_dim(depth) + 3u",
+                       try ShaderSourceTestSupport.inlineUIntFunctionReturnExpression(named: "gpu_compact_path_surface_indirect_bsdf_select_dim", in: source))
+        XCTAssertEqual("gpu_compact_path_light_sample_base_dim(depth) + 4u",
+                       try ShaderSourceTestSupport.inlineUIntFunctionReturnExpression(named: "gpu_compact_path_surface_indirect_bsdf_sample_dim_x", in: source))
+        XCTAssertEqual("gpu_compact_path_light_sample_base_dim(depth) + 5u",
+                       try ShaderSourceTestSupport.inlineUIntFunctionReturnExpression(named: "gpu_compact_path_surface_indirect_bsdf_sample_dim_y", in: source))
+        XCTAssertEqual("gpu_compact_path_light_sample_base_dim(depth) + 6u",
+                       try ShaderSourceTestSupport.inlineUIntFunctionReturnExpression(named: "gpu_compact_path_surface_indirect_rr_dim", in: source))
         XCTAssertEqual("8u + depth * 8u",
                        try ShaderSourceTestSupport.inlineUIntFunctionReturnExpression(named: "gpu_sppm_camera_surface_light_sample_base_dim", in: source))
         XCTAssertEqual("16u + depth * 8u",
@@ -62,6 +78,11 @@ final class GPURenderOptionsTests: XCTestCase {
         XCTAssertTrue(source.contains("gpu_sppm_light_medium_phase_sample_dim_y(depth)"))
         XCTAssertTrue(source.contains("gpu_sppm_light_medium_camera_lens_sample_dim_x(depth)"))
         XCTAssertTrue(source.contains("gpu_sppm_light_surface_camera_lens_sample_dim_x(depth)"))
+        XCTAssertTrue(source.contains("gpu_compact_path_surface_direct_light_select_dim(pathDepth)"))
+        XCTAssertTrue(source.contains("gpu_compact_path_surface_direct_infinite_select_dim(pathDepth)"))
+        XCTAssertTrue(source.contains("gpu_compact_path_surface_indirect_bsdf_sample_dim_x(pathDepth)"))
+        XCTAssertTrue(source.contains("gpu_compact_path_surface_indirect_bsdf_select_dim(pathDepth)"))
+        XCTAssertTrue(source.contains("gpu_compact_path_surface_indirect_rr_dim(pathDepth)"))
         XCTAssertFalse(source.contains("8u + pathDepth * 8u"))
         XCTAssertFalse(source.contains("16u + depth * 8u"))
         XCTAssertFalse(source.contains("24u + depth * 8u"))
@@ -101,6 +122,71 @@ final class GPURenderOptionsTests: XCTestCase {
         XCTAssertTrue(cameraBlock.contains("GPU_CAMERA_LENS_SAMPLE_DIM_X"))
         XCTAssertTrue(cameraBlock.contains("GPU_CAMERA_LENS_SAMPLE_DIM_Y"))
         XCTAssertFalse(cameraBlock.contains("rand_float(&rng)"))
+    }
+
+    func testWavefrontRayPayloadCarriesSamplerSeedIntoSurfaceShading() throws {
+        let source = try ShaderSourceTestSupport.shaderSource(relativePath: "Sources/mac_pbrt/Shaders/Kernels.metal")
+        let generateRays = try ShaderSourceTestSupport.kernelBody(named: WavefrontKernelNames.generateRays, in: source)
+        let matte = try ShaderSourceTestSupport.kernelBody(named: WavefrontKernelNames.shadeSurfaceMatte, in: source)
+        let glass = try ShaderSourceTestSupport.kernelBody(named: WavefrontKernelNames.shadeSurfaceGlass, in: source)
+        let metal = try ShaderSourceTestSupport.kernelBody(named: WavefrontKernelNames.shadeSurfaceMetal, in: source)
+        let hair = try ShaderSourceTestSupport.kernelBody(named: WavefrontKernelNames.shadeSurfaceHair, in: source)
+        let plasticMarker = try XCTUnwrap(source.range(of: "CoatedDiffuse/CoatedConductor payload:"))
+        let plasticStart = try XCTUnwrap(source.range(of: "// Direct Lighting", range: plasticMarker.lowerBound..<source.endIndex))
+        let plasticEnd = try XCTUnwrap(source.range(of: "kernel void \(WavefrontKernelNames.shadeSurfaceHair)(", range: plasticStart.lowerBound..<source.endIndex))
+        let plasticCoated = String(source[plasticStart.lowerBound..<plasticEnd.lowerBound])
+
+        XCTAssertTrue(generateRays.contains("rays[index].rngSeed = camera.rngSeed"))
+        XCTAssertTrue(source.contains("static_assert(sizeof(GPU_Ray) == 192"))
+        XCTAssertTrue(matte.contains("ray.rngSeed"))
+        XCTAssertTrue(matte.contains("apply_russian_roulette_sample"))
+        XCTAssertTrue(matte.contains("sample_infinite_light_with_samples(lights, float2(directInfiniteSelect, directLightSampleX)"))
+        XCTAssertTrue(glass.contains("ray.rngSeed"))
+        XCTAssertTrue(glass.contains("gpu_compact_path_surface_indirect_bsdf_select_dim(pathDepth)"))
+        XCTAssertTrue(glass.contains("gpu_compact_path_surface_indirect_bsdf_sample_dim_x(pathDepth)"))
+        XCTAssertTrue(glass.contains("gpu_compact_path_surface_direct_light_select_dim(pathDepth)"))
+        XCTAssertTrue(glass.contains("sample_infinite_light_with_samples(lights, float2(directInfiniteSelect, directLightSampleX)"))
+        XCTAssertTrue(glass.contains("apply_russian_roulette_sample"))
+        XCTAssertTrue(metal.contains("ray.rngSeed"))
+        XCTAssertTrue(metal.contains("gpu_compact_path_surface_direct_light_select_dim(pathDepth)"))
+        XCTAssertTrue(metal.contains("gpu_compact_path_surface_direct_light_sample_dim_x(pathDepth)"))
+        XCTAssertTrue(metal.contains("sample_infinite_light_with_samples(lights, float2(directInfiniteSelect, directLightSampleX)"))
+        XCTAssertTrue(metal.contains("gpu_compact_path_surface_indirect_bsdf_select_dim(pathDepth)"))
+        XCTAssertTrue(metal.contains("gpu_compact_path_surface_indirect_bsdf_sample_dim_x(pathDepth)"))
+        XCTAssertTrue(metal.contains("gpu_compact_path_surface_indirect_rr_dim(pathDepth)"))
+        XCTAssertTrue(metal.contains("apply_russian_roulette_sample"))
+        XCTAssertFalse(metal.contains("sample_infinite_light(lights, &rng_dl"))
+        XCTAssertFalse(metal.contains("sample_area_light(&rng_dl"))
+        XCTAssertFalse(metal.contains("apply_russian_roulette(&"))
+        for shaderBody in [plasticCoated, hair] {
+            XCTAssertTrue(shaderBody.contains("gpu_compact_path_surface_direct_light_select_dim(pathDepth)"))
+            XCTAssertTrue(shaderBody.contains("gpu_compact_path_surface_direct_light_sample_dim_x(pathDepth)"))
+            XCTAssertTrue(shaderBody.contains("sample_infinite_light_with_samples(lights, float2(directInfiniteSelect, directLightSampleX)"))
+            XCTAssertFalse(shaderBody.contains("sample_infinite_light(lights, &rng_dl"))
+            XCTAssertFalse(shaderBody.contains("sample_area_light(&rng_dl"))
+        }
+        XCTAssertTrue(plasticCoated.contains("gpu_compact_path_surface_indirect_bsdf_select_dim(pathDepth)"))
+        XCTAssertTrue(plasticCoated.contains("gpu_compact_path_surface_indirect_bsdf_sample_dim_x(pathDepth)"))
+        XCTAssertTrue(plasticCoated.contains("layered_bxdf_sample_f_conductor(wo_l, &wi_l, &pdf"))
+        XCTAssertTrue(plasticCoated.contains("alphax, alphay, rnd0, float2(rnd1, rnd2), &rng)"))
+        XCTAssertTrue(plasticCoated.contains("layered_bxdf_sample_f_spectral(wo_l, &wi_l, &pdf"))
+        XCTAssertFalse(plasticCoated.contains("float rnd0 = rand_float(&rng)"))
+        XCTAssertTrue(hair.contains("float indirectSelectSample = bdpt_sampler_1d"))
+        XCTAssertTrue(hair.contains("float uTheta = indirectSampleX"))
+        XCTAssertTrue(hair.contains("SampleTrimmedLogistic(remappedP"))
+        XCTAssertFalse(hair.contains("float rnd1 = rand_float(&rng)"))
+        XCTAssertFalse(hair.contains("float uTheta = rand_float(&rng)"))
+        XCTAssertFalse(source.contains("apply_russian_roulette(&"))
+    }
+
+    func testQueuedShadowTracerCommitsIntersectionsBeforeVisibilityDecision() throws {
+        let source = try ShaderSourceTestSupport.shaderSource(relativePath: "Sources/mac_pbrt/Shaders/Kernels.metal")
+        let body = try ShaderSourceTestSupport.kernelBody(named: WavefrontKernelNames.traceShadowRaysQueued, in: source)
+
+        XCTAssertTrue(body.contains("q.commit_triangle_intersection()"))
+        XCTAssertTrue(body.contains("q.commit_bounding_box_intersection(tHit)"))
+        XCTAssertTrue(body.contains("q.get_committed_intersection_type() != raytracing::intersection_type::none"))
+        XCTAssertFalse(body.contains("blocked = true;"))
     }
 
     func testPackRenderOptions() {

@@ -1,9 +1,11 @@
+import CryptoKit
 import Foundation
 import simd
 
 public enum GltfImporterError: LocalizedError {
     case unsupportedFileExtension(String)
     case invalidJSON
+    case unavailableTexture(String)
     case noScenes
     case invalidNodeIndex(Int)
     case invalidMeshIndex(Int)
@@ -11,6 +13,7 @@ public enum GltfImporterError: LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .unsupportedFileExtension(let ext): return "Unsupported glTF file extension: \(ext)"
+        case .unavailableTexture(let name): return "Unavailable glTF base-color image: \(name)"
         case .invalidJSON: return "Failed to decode glTF JSON"
         case .noScenes: return "glTF document has no scenes"
         case .invalidNodeIndex(let i): return "Invalid node index \(i)"
@@ -82,7 +85,7 @@ public final class GltfImporter {
         try resolver.loadAllBuffers(report: &report, sourceURL: url)
 
         let rlScene = try buildRayLoomScene(document: document, resolver: resolver)
-        let (pbrtScene, camera) = buildPBRTScene(from: rlScene)
+        let (pbrtScene, camera) = try buildPBRTScene(from: rlScene)
         let summary = buildImportSummary(document: document, fileFormat: ext.uppercased())
 
         if rlScene.nodes.isEmpty {
@@ -148,11 +151,8 @@ public final class GltfImporter {
         let sceneDef = scenes[selectedSceneIndex]
         let rootNodeIndices = sceneDef.nodes ?? []
 
-        let textures = try buildTextures(document: document, resolver: resolver)
-        let materials = buildMaterials(document: document, textures: textures)
         let lights = buildLightsFromDocument(document: document)
         let cameras = buildCameras(document: document)
-        let meshes = try buildMeshes(document: document, resolver: resolver, materials: materials)
 
         let nodeDefs = document.nodes ?? []
         var nodes: [RayLoomNode] = []
@@ -186,12 +186,29 @@ public final class GltfImporter {
                 report.error("Node \(idx) references invalid child node index \(child)", fileURL: url)
                 throw GltfImporterError.invalidNodeIndex(child)
             }
-            if let meshIndex = node.meshIndex, (meshIndex < 0 || meshIndex >= meshes.count) {
+            if let meshIndex = node.meshIndex, (meshIndex < 0 || meshIndex >= (document.meshes?.count ?? 0)) {
                 report.error("Node \(idx) references invalid mesh index \(meshIndex)", fileURL: url)
                 throw GltfImporterError.invalidMeshIndex(meshIndex)
             }
         }
 
+        let activeNodes = computeWorldMatrices(nodes: nodes, roots: rootNodeIndices).keys
+        let activeMeshes = Set(activeNodes.compactMap { nodes[$0].meshIndex })
+        let materials = buildMaterials(document: document)
+        var usedTextures = Set<Int>()
+        let meshDefs = document.meshes ?? []
+        for meshIndex in activeMeshes {
+            for primitive in meshDefs[meshIndex].primitives {
+                guard let index = primitive.material, materials.indices.contains(index) else { continue }
+                let material = materials[index]
+                for texture in [material.baseColorTexture, material.metallicRoughnessTexture,
+                                material.normalTexture, material.occlusionTexture, material.emissiveTexture] {
+                    if let texture { usedTextures.insert(texture) }
+                }
+            }
+        }
+        let textures = try buildTextures(document: document, resolver: resolver, usedTextures: usedTextures)
+        let meshes = try buildMeshes(document: document, resolver: resolver, materials: materials, activeMeshes: activeMeshes)
         return RayLoomScene(
             name: sceneDef.name ?? url.deletingPathExtension().lastPathComponent,
             rootNodeIndices: rootNodeIndices,
@@ -204,11 +221,12 @@ public final class GltfImporter {
         )
     }
 
-    private func buildTextures(document: GltfDocument, resolver: GltfBufferResolver) throws -> [RayLoomTextureBinding] {
+    private func buildTextures(document: GltfDocument, resolver: GltfBufferResolver, usedTextures: Set<Int>) throws -> [RayLoomTextureBinding] {
         let images = document.images ?? []
         let textures = document.textures ?? []
         let samplers = document.samplers ?? []
 
+        var imageDataBySource: [Int: Data] = [:]
         var output: [RayLoomTextureBinding] = []
         output.reserveCapacity(textures.count)
 
@@ -226,9 +244,11 @@ public final class GltfImporter {
                 if sourceIndex >= 0 && sourceIndex < images.count {
                     let image = images[sourceIndex]
                     mimeType = image.mimeType
-                    if let uri = image.uri {
+                    if usedTextures.contains(index), let cached = imageDataBySource[sourceIndex] {
+                        embeddedImageData = cached
+                    } else if let uri = image.uri {
                         if uri.hasPrefix("data:") {
-                            embeddedImageData = try decodeDataURI(uri)
+                            if usedTextures.contains(index) { embeddedImageData = try decodeDataURI(uri) }
                         } else {
                             if let resolvedURL = resolver.resolveExternalResourceURL(uri: uri) {
                                 imagePath = resolvedURL.path
@@ -237,10 +257,11 @@ public final class GltfImporter {
                             }
                         }
                     } else if let viewIndex = image.bufferView {
-                        embeddedImageData = try resolver.bufferViewData(at: viewIndex)
+                        if usedTextures.contains(index) { embeddedImageData = try resolver.bufferViewData(at: viewIndex) }
                     } else {
                         report.warning("Image \(sourceIndex) has no URI and no bufferView.")
                     }
+                    if let embeddedImageData { imageDataBySource[sourceIndex] = embeddedImageData }
                 } else {
                     report.warning("Texture \(index) references invalid image source \(sourceIndex).")
                 }
@@ -263,7 +284,7 @@ public final class GltfImporter {
         return output
     }
 
-    private func buildMaterials(document: GltfDocument, textures: [RayLoomTextureBinding]) -> [RayLoomMaterial] {
+    private func buildMaterials(document: GltfDocument) -> [RayLoomMaterial] {
         let materials = document.materials ?? []
         var output: [RayLoomMaterial] = []
         output.reserveCapacity(max(1, materials.count))
@@ -309,10 +330,9 @@ public final class GltfImporter {
 
             if let info = pbr?.baseColorTexture {
                 let transform = textureTransform(from: info.extensions)
-                if transform.rotation != 0 {
-                    report.warning("KHR_texture_transform rotation is parsed but renderer-side UV rotation is not fully supported yet.")
-                }
-                if info.index >= 0 && info.index < textures.count {
+                rl.baseColorTexCoord = transform.texCoord ?? info.texCoord ?? 0
+                rl.baseColorUVTransform = RayLoomUVTransform(offset: transform.offset, scale: transform.scale, rotation: transform.rotation)
+                if info.index >= 0 && info.index < (document.textures?.count ?? 0) {
                     rl.baseColorTexture = info.index
                 }
             }
@@ -418,12 +438,17 @@ public final class GltfImporter {
 
     private func buildMeshes(document: GltfDocument,
                              resolver: GltfBufferResolver,
-                             materials: [RayLoomMaterial]) throws -> [RayLoomMesh] {
+                             materials: [RayLoomMaterial], activeMeshes: Set<Int>) throws -> [RayLoomMesh] {
         let meshDefs = document.meshes ?? []
         var output: [RayLoomMesh] = []
         output.reserveCapacity(meshDefs.count)
 
         for (meshIndex, meshDef) in meshDefs.enumerated() {
+            guard activeMeshes.contains(meshIndex) else {
+                // Node references retain their original glTF mesh indices.
+                output.append(RayLoomMesh(name: meshDef.name ?? "Mesh_\(meshIndex)", primitives: []))
+                continue
+            }
             var primitives: [RayLoomPrimitive] = []
 
             for (primitiveIndex, primitiveDef) in meshDef.primitives.enumerated() {
@@ -502,15 +527,17 @@ public final class GltfImporter {
         return output
     }
 
-    private func buildPBRTScene(from rlScene: RayLoomScene) -> (PBRTScene, Camera) {
+    private func buildPBRTScene(from rlScene: RayLoomScene) throws -> (PBRTScene, Camera) {
         // Convert DAG/hierarchy into per-node world matrices once, then consume for mesh/camera/light conversion.
         let worldMatrices = computeWorldMatrices(nodes: rlScene.nodes, roots: rlScene.rootNodeIndices)
 
         var primitives: [Primitive] = []
         var lights: [Light] = []
+        var materialCache: [Int: Material] = [:]
+        var meshCache: [Int: [Int: TriangleMesh]] = [:]
 
         for (nodeIndex, node) in rlScene.nodes.enumerated() {
-            let worldMatrix = worldMatrices[nodeIndex] ?? matrix_identity_float4x4
+            guard let worldMatrix = worldMatrices[nodeIndex] else { continue }
             let objectToWorld = simdToTransform(worldMatrix)
             let worldToObject = objectToWorld.inverse()
 
@@ -519,25 +546,48 @@ public final class GltfImporter {
                meshIndex < rlScene.meshes.count {
                 let mesh = rlScene.meshes[meshIndex]
 
-                for primitive in mesh.primitives {
+                for (primitiveIndex, primitive) in mesh.primitives.enumerated() {
                     guard !primitive.positions.isEmpty, !primitive.indices.isEmpty else { continue }
 
-                    let points = primitive.positions.map { Point3f($0.x, $0.y, $0.z) }
-                    let indices = primitive.indices.map { Int($0) }
-                    let normals = primitive.normals?.map { Normal3f($0.x, $0.y, $0.z) }
-                    let uv = primitive.uv0?.map { (u: $0.x, v: $0.y) }
+                    let triangleMesh: TriangleMesh
+                    if let cached = meshCache[meshIndex]?[primitiveIndex] {
+                        triangleMesh = cached
+                    } else {
+                        let points = primitive.positions.map { Point3f($0.x, $0.y, $0.z) }
+                        let indices = primitive.indices.map { Int($0) }
+                        let normals = primitive.normals?.map { Normal3f($0.x, $0.y, $0.z) }
+                        let binding = primitive.materialIndex.flatMap { rlScene.materials.indices.contains($0) ? rlScene.materials[$0] : nil }
+                        let transform = binding?.baseColorUVTransform ?? RayLoomUVTransform()
+                        let coordinateSet = binding?.baseColorTexCoord ?? 0
+                        let coordinates = coordinateSet == 1 ? primitive.uv1 : primitive.uv0
+                        let cosR = cos(transform.rotation), sinR = sin(transform.rotation)
+                        let uv = coordinates?.map { point in
+                            let scaled = point * transform.scale
+                            let u = transform.offset.x + cosR * scaled.x - sinR * scaled.y
+                            let v = transform.offset.y + sinR * scaled.x + cosR * scaled.y
+                            return (u: u, v: 1 - v)
+                        }
 
-                    let triangleMesh = TriangleMesh(
-                        nTriangles: indices.count / 3,
-                        nVertices: points.count,
-                        vertexIndices: indices,
-                        p: points,
-                        n: normals,
-                        uv: uv,
-                        reverseOrientation: false
-                    )
+                        triangleMesh = TriangleMesh(
+                            nTriangles: indices.count / 3,
+                            nVertices: points.count,
+                            vertexIndices: indices,
+                            p: points,
+                            n: normals,
+                            uv: uv,
+                            reverseOrientation: false
+                        )
+                        meshCache[meshIndex, default: [:]][primitiveIndex] = triangleMesh
+                    }
 
-                    let material = materialForPrimitive(primitive, in: rlScene)
+                    let materialKey = primitive.materialIndex ?? -1
+                    let material: Material
+                    if let cached = materialCache[materialKey] {
+                        material = cached
+                    } else {
+                        material = try materialForPrimitive(primitive, in: rlScene)
+                        materialCache[materialKey] = material
+                    }
 
                     primitives.append(MeshPrimitive(
                         mesh: triangleMesh,
@@ -606,7 +656,7 @@ public final class GltfImporter {
 
     private func cameraForScene(rlScene: RayLoomScene, worldMatrices: [Int: simd_float4x4]) -> Camera {
         if let nodeIndex = rlScene.nodes.indices.first(where: { idx in
-            guard let cameraIndex = rlScene.nodes[idx].cameraIndex else {
+            guard worldMatrices[idx] != nil, let cameraIndex = rlScene.nodes[idx].cameraIndex else {
                 return false
             }
             return cameraIndex >= 0 && cameraIndex < rlScene.cameras.count
@@ -615,12 +665,12 @@ public final class GltfImporter {
             let cameraDef = rlScene.cameras[cameraIndex]
             if cameraDef.type == "perspective", let p = cameraDef.perspective {
                 let world = worldMatrices[nodeIndex] ?? matrix_identity_float4x4
-                let cameraToWorld = simdToTransform(world)
+                let cameraToWorld = simdToTransform(world * simd_float4x4(diagonal: SIMD4<Float>(1, 1, -1, 1)))
                 let aspect = p.aspectRatio ?? (Float(targetResolution.x) / max(1, Float(targetResolution.y)))
                 let screenWindow = makeScreenWindow(aspect: aspect)
                 return PerspectiveCamera(
                     cameraToWorld: cameraToWorld,
-                    screenWindow: screenWindow,
+                    screenWindow: screenWindow, usesFilmAspect: p.aspectRatio == nil,
                     shutterOpen: 0,
                     shutterClose: 1,
                     lensRadius: 0,
@@ -632,17 +682,12 @@ public final class GltfImporter {
         }
 
         // Fallback camera looking at origin.
-        let cameraToWorld = Transform(Matrix4x4([
-            [1, 0, 0, 0],
-            [0, 1, 0, 1],
-            [0, 0, 1, 5],
-            [0, 0, 0, 1]
-        ]))
+        let cameraToWorld = Transform.lookAt(eye: Point3f(0, 1, 5), look: Point3f(0, 0, 0), up: Vector3f(0, 1, 0)).inverse()
         let aspect = Float(targetResolution.x) / max(1, Float(targetResolution.y))
         let screenWindow = makeScreenWindow(aspect: aspect)
         return PerspectiveCamera(
             cameraToWorld: cameraToWorld,
-            screenWindow: screenWindow,
+            screenWindow: screenWindow, usesFilmAspect: true,
             shutterOpen: 0,
             shutterClose: 1,
             lensRadius: 0,
@@ -659,7 +704,7 @@ public final class GltfImporter {
         return Bounds3f(Point3f(-1, -1/aspect, 0), Point3f(1, 1/aspect, 0))
     }
 
-    private func materialForPrimitive(_ primitive: RayLoomPrimitive, in scene: RayLoomScene) -> Material {
+    private func materialForPrimitive(_ primitive: RayLoomPrimitive, in scene: RayLoomScene) throws -> Material {
         guard let materialIndex = primitive.materialIndex,
               materialIndex >= 0,
               materialIndex < scene.materials.count else {
@@ -680,10 +725,31 @@ public final class GltfImporter {
         }
 
         // Compatibility-first mapping to existing renderer materials.
-        let kd = ConstantTexture(value: Spectrumf(values: [m.baseColor.x, m.baseColor.y, m.baseColor.z, 1]))
+        let factor = ConstantTexture(value: Spectrumf(values: [m.baseColor.x, m.baseColor.y, m.baseColor.z, 1]))
+        let kd: Texture<Spectrumf>
+        if let index = m.baseColorTexture {
+            guard scene.textures.indices.contains(index) else { throw GltfImporterError.unavailableTexture("index \(index)") }
+            let texture = scene.textures[index]
+            let filename = try baseColorImagePath(texture)
+            if texture.wrapS != texture.wrapT || texture.wrapS == 33648 {
+                report.warning("Sampler for \(texture.name) uses independent or mirrored wrapping. Using a common wrap mode.")
+            }
+            let image = ImageTexture<Spectrumf>(mapping: UVMapping2D(), filename: filename,
+                                                wrapMode: texture.wrapS == 33071 ? .clamp : .repeatMode,
+                                                disableFiltering: texture.magFilter == 9728 && texture.minFilter == 9728,
+                                                encoding: .sRGB, convert: { $0 })
+            kd = ScaleTexture(tex: image, scale: factor, multiply: *)
+        } else {
+            kd = factor
+        }
         let roughness = ConstantTexture(value: max(0.0001, m.roughness))
 
         if m.metallic > 0.7 {
+            if m.baseColorTexture != nil {
+                return MetalMaterial(eta: ConstantTexture(value: Spectrumf(constant: 1)),
+                                     k: ConductorKFromReflectanceTexture(reflectance: kd),
+                                     uRoughness: roughness, vRoughness: roughness, remapRoughness: true)
+            }
             let eta = ConstantTexture(value: Spectrumf(values: [max(0.01, m.baseColor.x), max(0.01, m.baseColor.y), max(0.01, m.baseColor.z), 1]))
             let k = ConstantTexture(value: Spectrumf(values: [1.5, 1.5, 1.5, 1]))
             return MetalMaterial(eta: eta, k: k, uRoughness: roughness, vRoughness: roughness, remapRoughness: true)
@@ -693,11 +759,30 @@ public final class GltfImporter {
         return PlasticMaterial(kd: kd, ks: ks, roughness: roughness)
     }
 
+    private func baseColorImagePath(_ texture: RayLoomTextureBinding) throws -> String {
+        if let path = texture.imagePath, FileManager.default.isReadableFile(atPath: path) { return path }
+        guard let data = texture.embeddedImageData, !data.isEmpty else {
+            throw GltfImporterError.unavailableTexture(texture.imagePath ?? texture.name)
+        }
+        let ext: String
+        if data.starts(with: [0x89, 0x50, 0x4e, 0x47]) { ext = "png" }
+        else if data.starts(with: [0xff, 0xd8]) { ext = "jpg" }
+        else { throw GltfImporterError.unavailableTexture(texture.name) }
+        let directory = try FileManager.default.url(for: .cachesDirectory, in: .userDomainMask,
+                                                     appropriateFor: nil, create: true)
+            .appendingPathComponent("RayLoom/EmbeddedImages", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        let file = directory.appendingPathComponent(digest).appendingPathExtension(ext)
+        if !FileManager.default.fileExists(atPath: file.path) { try data.write(to: file, options: .atomic) }
+        return file.path
+    }
+
     private func computeWorldMatrices(nodes: [RayLoomNode], roots: [Int]) -> [Int: simd_float4x4] {
         var result: [Int: simd_float4x4] = [:]
 
         func dfs(_ idx: Int, _ parent: simd_float4x4) {
-            guard idx >= 0, idx < nodes.count else { return }
+            guard nodes.indices.contains(idx), result[idx] == nil else { return }
             let node = nodes[idx]
             // glTF composes child world as parent * local (column-major convention).
             let world = simd_mul(parent, node.localTransform)
@@ -709,11 +794,6 @@ public final class GltfImporter {
 
         for root in roots {
             dfs(root, matrix_identity_float4x4)
-        }
-        if roots.isEmpty {
-            for i in nodes.indices where result[i] == nil {
-                dfs(i, matrix_identity_float4x4)
-            }
         }
 
         return result

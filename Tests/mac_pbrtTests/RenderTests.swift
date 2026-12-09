@@ -3,6 +3,81 @@ import Foundation
 @testable import mac_pbrt
 
 final class RenderTests: XCTestCase {
+    func testGPUBDPTDiffuseReflectanceUnderUniformSky() throws {
+        // A Lambertian surface with no other geometry reflects rho * sky radiance.
+        // Depth one exercises the terminal light sample, depth two the BSDF escape.
+        let scene = """
+        Film "rgb" "integer xresolution" [16] "integer yresolution" [16]
+        LookAt 0 0 4  0 0 0  0 1 0
+        Camera "perspective" "float fov" [30]
+        WorldBegin
+        LightSource "infinite" "rgb L" [1 1 1]
+        Material "diffuse" "rgb reflectance" [0.7 0.7 0.7]
+        Shape "sphere"
+        WorldEnd
+        """
+        let parsed = try XCTUnwrap(PBRTParser(lexer: PBRTLexer(string: scene)).parse())
+        for depth in [1, 2] {
+            let film = Film(resolution: (16, 16), diagonal: 35, filename: "")
+            let integrator = try GPUBDPTIntegrator(camera: parsed.camera,
+                                                   sampler: IndependentSampler(samplesPerPixel: 256),
+                                                   film: film, maxDepth: depth, diagnosticsOptions: .off)
+            integrator.render(scene: parsed.scene)
+            XCTAssertNil(integrator.lastRenderFailure)
+            var sum = SIMD3<Float>.zero
+            for y in 4..<12 {
+                for x in 4..<12 {
+                    sum += film.getPixel(x: x, y: y).toSIMD3()
+                }
+            }
+            let mean = sum / 64
+            for channel in 0..<3 {
+                XCTAssertEqual(mean[channel], 0.7, accuracy: 0.035, "Depth \(depth), channel \(channel)")
+            }
+        }
+    }
+
+    func testWavefrontMixedBlackbodyLightsAtGrazingIncidence() throws {
+        // Full-frame linear RGB from PBRT-v4 path at 4,096 samples per pixel.
+        let references: [(String, SIMD3<Float>)] = [
+            ("diffuse", SIMD3(5.3089, 2.0611, 0.4410)),
+            ("coateddiffuse", SIMD3(3.1830, 1.2357, 0.2641))
+        ]
+        for (material, reference) in references {
+            let input = """
+            Film "rgb" "integer xresolution" [16] "integer yresolution" [16]
+            LookAt 0 -3 1.5  0 0 0  0 1 0
+            Camera "perspective" "float fov" [14]
+            Integrator "bdpt" "integer maxdepth" [2]
+            WorldBegin
+            Material "\(material)" "rgb reflectance" [0.7 0.7 0.7]
+            Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-20 -20 0  20 -20 0  20 20 0  -20 20 0]
+            AttributeBegin
+            AreaLightSource "diffuse" "blackbody L" [2500] "float scale" [100]
+            Shape "trianglemesh" "integer indices" [0 2 1 0 3 2] "point3 P" [1 -0.5 1.5  2 -0.5 1.5  2 0.5 1.5  1 0.5 1.5]
+            AttributeEnd
+            AttributeBegin
+            AreaLightSource "diffuse" "blackbody L" [3500] "float scale" [30]
+            Translate -1.5 0 1.5
+            Shape "sphere" "float radius" [0.3]
+            AttributeEnd
+            """
+            let parsed = try XCTUnwrap(PBRTParser(lexer: PBRTLexer(string: input)).parse())
+            let film = RenderConfigurationResolver.makeFilm(scene: parsed.scene, camera: parsed.camera,
+                                                             resolution: (16, 16))
+            let integrator = try WavefrontIntegrator(camera: parsed.camera,
+                                                     sampler: IndependentSampler(samplesPerPixel: 256),
+                                                     film: film, maxDepth: 2, diagnosticsOptions: .off)
+            integrator.render(scene: parsed.scene, progress: nil)
+            XCTAssertNil(integrator.lastRenderSetupFailure)
+            let mean = film.radianceSummary().avg
+            for channel in 0..<3 {
+                XCTAssertEqual(mean[channel], reference[channel], accuracy: reference[channel] * 0.05,
+                               "\(material), channel \(channel)")
+            }
+        }
+    }
+
     func testCheckedInRenderFixtureProducesNonBlackImage() throws {
         let url = fixtureURL("direct_red_sphere.pbrt")
         let lexer = try PBRTLexer(contentsOf: url)

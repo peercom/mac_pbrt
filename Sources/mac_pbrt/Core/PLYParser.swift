@@ -261,20 +261,23 @@ public class PLYParser {
                     for _ in 0..<element.count {
                         for prop in element.properties {
                             if prop.isList {
-                                var count = 0
-                                if let c = scanner.scanInt() { count = c }
-                                if count >= 3 {
-                                    let v0 = scanner.scanInt() ?? 0
-                                    var prev = scanner.scanInt() ?? 0
-                                    for _ in 2..<count {
-                                        let next = scanner.scanInt() ?? 0
-                                        indices.append(v0)
-                                        indices.append(prev)
-                                        indices.append(next)
-                                        prev = next
+                                guard let count = scanner.scanInt(), count >= 0 else { return nil }
+                                if prop.name != "vertex_indices" && prop.name != "vertex_index" {
+                                    for _ in 0..<count {
+                                        guard scanner.scanFloat() != nil else { return nil }
                                     }
                                 } else {
-                                    for _ in 0..<count { _ = scanner.scanInt() }
+                                    var first = 0, previous = 0
+                                    for corner in 0..<count {
+                                        guard let index = scanner.scanInt() else { return nil }
+                                        if corner == 0 { first = index }
+                                        if corner >= 2 {
+                                            indices.append(first)
+                                            indices.append(previous)
+                                            indices.append(index)
+                                        }
+                                        previous = index
+                                    }
                                 }
                             } else {
                                 _ = scanner.scanFloat()
@@ -297,128 +300,157 @@ public class PLYParser {
                 }
             }
         } else {
-            // Read Binary (Little/Big Endian)
-            var offset = startOffset
-            let isLittle = format == .binaryLittleEndian
-            
-            // Define a closure to read arbitrary types
-            func readInt(_ type: PropertyType) -> Int {
-                if offset + type.byteSize > data.count { return 0 }
-                var val: Int = 0
-                switch type {
-                case .char, .int8: val = Int(Int8(bitPattern: data[offset]))
-                case .uchar, .uint8: val = Int(data[offset])
-                case .short, .int16:
-                    var v: Int16 = 0
-                    _ = withUnsafeMutableBytes(of: &v) { data.copyBytes(to: $0, from: offset..<offset+2) }
-                    val = isLittle ? Int(Int16(littleEndian: v)) : Int(Int16(bigEndian: v))
-                case .ushort, .uint16:
-                    var v: UInt16 = 0
-                    _ = withUnsafeMutableBytes(of: &v) { data.copyBytes(to: $0, from: offset..<offset+2) }
-                    val = isLittle ? Int(UInt16(littleEndian: v)) : Int(UInt16(bigEndian: v))
-                case .int, .int32:
-                    var v: Int32 = 0
-                    _ = withUnsafeMutableBytes(of: &v) { data.copyBytes(to: $0, from: offset..<offset+4) }
-                    val = isLittle ? Int(Int32(littleEndian: v)) : Int(Int32(bigEndian: v))
-                case .uint, .uint32:
-                    var v: UInt32 = 0
-                    _ = withUnsafeMutableBytes(of: &v) { data.copyBytes(to: $0, from: offset..<offset+4) }
-                    val = isLittle ? Int(UInt32(littleEndian: v)) : Int(UInt32(bigEndian: v))
-                default: break
-                }
-                offset += type.byteSize
-                return val
-            }
-            
-            func readFloat(_ type: PropertyType) -> Float {
-                if offset + type.byteSize > data.count { return 0 }
-                var val: Float = 0
-                switch type {
-                case .float, .float32:
-                    var v: UInt32 = 0
-                    _ = withUnsafeMutableBytes(of: &v) { data.copyBytes(to: $0, from: offset..<offset+4) }
-                    v = isLittle ? UInt32(littleEndian: v) : UInt32(bigEndian: v)
-                    val = Float(bitPattern: v)
-                case .double, .float64:
-                    var v: UInt64 = 0
-                    _ = withUnsafeMutableBytes(of: &v) { data.copyBytes(to: $0, from: offset..<offset+8) }
-                    v = isLittle ? UInt64(littleEndian: v) : UInt64(bigEndian: v)
-                    val = Float(Double(bitPattern: v))
-                case .char, .uchar, .int8, .uint8, .short, .ushort, .int16, .uint16, .int, .uint, .int32, .uint32:
-                    val = Float(readInt(type))
-                    offset -= type.byteSize // readInt advances offset, revert since readFloat will advance it next
-                }
-                offset += type.byteSize
-                return val
-            }
-            
-            for element in elements {
-                if element.name == "vertex" {
-                    for _ in 0..<element.count {
-                        var x: Float = 0, y: Float = 0, z: Float = 0
-                        var nx: Float = 0, ny: Float = 0, nz: Float = 0
-                        var u: Float = 0, v: Float = 0
-                        var hasNormal = false
-                        var hasUV = false
-                        
-                        for prop in element.properties {
-                            let val = readFloat(prop.type)
-                            switch prop.name {
-                            case "x": x = val
-                            case "y": y = val
-                            case "z": z = val
-                            case "nx": nx = val; hasNormal = true
-                            case "ny": ny = val
-                            case "nz": nz = val
-                            case "u", "s", "texture_u": u = val; hasUV = true
-                            case "v", "t", "texture_v": v = val
-                            default: break
-                            }
-                        }
-                        vertices.append(Point3f(x, y, z))
-                        if hasNormal { normals?.append(Normal3f(nx, ny, nz)) }
-                        if hasUV { uvs?.append((u, v)) }
+            let decoded = data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) -> Bool in
+                // Read Binary (Little/Big Endian)
+                var offset = startOffset
+                let isLittle = format == .binaryLittleEndian
+
+                var truncated = false
+                func readInt(_ type: PropertyType) -> Int {
+                    guard offset <= bytes.count - type.byteSize else { truncated = true; return 0 }
+                    var val: Int = 0
+                    switch type {
+                    case .char, .int8: val = Int(Int8(bitPattern: bytes[offset]))
+                    case .uchar, .uint8: val = Int(bytes[offset])
+                    case .short, .int16:
+                        let v = bytes.loadUnaligned(fromByteOffset: offset, as: Int16.self)
+                        val = isLittle ? Int(Int16(littleEndian: v)) : Int(Int16(bigEndian: v))
+                    case .ushort, .uint16:
+                        let v = bytes.loadUnaligned(fromByteOffset: offset, as: UInt16.self)
+                        val = isLittle ? Int(UInt16(littleEndian: v)) : Int(UInt16(bigEndian: v))
+                    case .int, .int32:
+                        let v = bytes.loadUnaligned(fromByteOffset: offset, as: Int32.self)
+                        val = isLittle ? Int(Int32(littleEndian: v)) : Int(Int32(bigEndian: v))
+                    case .uint, .uint32:
+                        let v = bytes.loadUnaligned(fromByteOffset: offset, as: UInt32.self)
+                        val = isLittle ? Int(UInt32(littleEndian: v)) : Int(UInt32(bigEndian: v))
+                    default: break
                     }
-                    if normals?.count == 0 { normals = nil }
-                    if uvs?.count == 0 { uvs = nil }
-                } else if element.name == "face" {
-                    for _ in 0..<element.count {
-                        for prop in element.properties {
-                            if prop.isList, let countType = prop.listCountType {
-                                let count = readInt(countType)
-                                if count >= 3 {
-                                    let v0 = readInt(prop.type)
-                                    var prev = readInt(prop.type)
-                                    for _ in 2..<count {
-                                        let next = readInt(prop.type)
-                                        indices.append(v0)
-                                        indices.append(prev)
-                                        indices.append(next)
-                                        prev = next
+                    offset += type.byteSize
+                    return val
+                }
+
+                func readFloat(_ type: PropertyType) -> Float {
+                    guard offset <= bytes.count - type.byteSize else { truncated = true; return 0 }
+                    var val: Float = 0
+                    switch type {
+                    case .float, .float32:
+                        let v = bytes.loadUnaligned(fromByteOffset: offset, as: UInt32.self)
+                        val = Float(bitPattern: isLittle ? UInt32(littleEndian: v) : UInt32(bigEndian: v))
+                    case .double, .float64:
+                        let v = bytes.loadUnaligned(fromByteOffset: offset, as: UInt64.self)
+                        val = Float(Double(bitPattern: isLittle ? UInt64(littleEndian: v) : UInt64(bigEndian: v)))
+                    case .char, .uchar, .int8, .uint8, .short, .ushort, .int16, .uint16, .int, .uint, .int32, .uint32:
+                        val = Float(readInt(type))
+                        offset -= type.byteSize // readInt advances offset, revert since readFloat will advance it next
+                    }
+                    offset += type.byteSize
+                    return val
+                }
+
+                for element in elements {
+                    guard element.count >= 0 else { return false }
+                    if element.name == "vertex" {
+                        // Packed float positions, normals and UVs are common in binary PLY.
+                        // Resolve the layout and bounds once for the entire vertex block.
+                        let names = element.properties.map(\.name)
+                        let hasNormals = names.dropFirst(3).starts(with: ["nx", "ny", "nz"])
+                        let uvIndex = hasNormals ? 6 : 3
+                        let uvNames = names.dropFirst(uvIndex)
+                        let hasUVs = uvNames.elementsEqual(["u", "v"]) || uvNames.elementsEqual(["s", "t"]) ||
+                                     uvNames.elementsEqual(["texture_u", "texture_v"])
+                        if isLittle, names.starts(with: ["x", "y", "z"]),
+                           names.count == uvIndex + (hasUVs ? 2 : 0),
+                           element.properties.allSatisfy({ !$0.isList && ($0.type == .float || $0.type == .float32) }) {
+                            let stride = names.count * MemoryLayout<Float>.size
+                            guard offset <= bytes.count, element.count <= (bytes.count - offset) / stride else { return false }
+                            func component(_ index: Int) -> Float {
+                                let bits = bytes.loadUnaligned(fromByteOffset: offset + 4 * index, as: UInt32.self)
+                                return Float(bitPattern: UInt32(littleEndian: bits))
+                            }
+                            for _ in 0..<element.count {
+                                vertices.append(Point3f(component(0), component(1), component(2)))
+                                if hasNormals { normals?.append(Normal3f(component(3), component(4), component(5))) }
+                                if hasUVs { uvs?.append((component(uvIndex), component(uvIndex + 1))) }
+                                offset += stride
+                            }
+                            continue
+                        }
+                        for _ in 0..<element.count {
+                            guard !truncated, offset <= bytes.count else { return false }
+                            var x: Float = 0, y: Float = 0, z: Float = 0
+                            var nx: Float = 0, ny: Float = 0, nz: Float = 0
+                            var u: Float = 0, v: Float = 0
+                            var hasNormal = false
+                            var hasUV = false
+
+                            for prop in element.properties {
+                                let val = readFloat(prop.type)
+                                switch prop.name {
+                                case "x": x = val
+                                case "y": y = val
+                                case "z": z = val
+                                case "nx": nx = val; hasNormal = true
+                                case "ny": ny = val
+                                case "nz": nz = val
+                                case "u", "s", "texture_u": u = val; hasUV = true
+                                case "v", "t", "texture_v": v = val
+                                default: break
+                                }
+                            }
+                            vertices.append(Point3f(x, y, z))
+                            if hasNormal { normals?.append(Normal3f(nx, ny, nz)) }
+                            if hasUV { uvs?.append((u, v)) }
+                        }
+                        if normals?.count == 0 { normals = nil }
+                        if uvs?.count == 0 { uvs = nil }
+                    } else if element.name == "face" {
+                        for _ in 0..<element.count {
+                            guard !truncated, offset <= bytes.count else { return false }
+                            for prop in element.properties {
+                                if prop.isList, let countType = prop.listCountType {
+                                    let count = readInt(countType)
+                                    guard count >= 0, count <= (bytes.count - offset) / prop.type.byteSize else { return false }
+                                    if prop.name != "vertex_indices" && prop.name != "vertex_index" {
+                                        offset += count * prop.type.byteSize
+                                    } else if count >= 3 {
+                                        let v0 = readInt(prop.type)
+                                        var prev = readInt(prop.type)
+                                        for _ in 2..<count {
+                                            let next = readInt(prop.type)
+                                            indices.append(v0)
+                                            indices.append(prev)
+                                            indices.append(next)
+                                            prev = next
+                                        }
+                                    } else {
+                                        for _ in 0..<count {
+                                            _ = readInt(prop.type)
+                                        }
                                     }
                                 } else {
-                                    for _ in 0..<count {
-                                        _ = readInt(prop.type)
-                                    }
+                                    offset += prop.type.byteSize
                                 }
-                            } else {
-                                offset += prop.type.byteSize
                             }
                         }
-                    }
-                } else {
-                    for _ in 0..<element.count {
-                        for prop in element.properties {
-                            if prop.isList, let countType = prop.listCountType {
-                                let count = readInt(countType)
-                                offset += count * prop.type.byteSize
-                            } else {
-                                offset += prop.type.byteSize
+                    } else {
+                        for _ in 0..<element.count {
+                            guard !truncated, offset <= bytes.count else { return false }
+                            for prop in element.properties {
+                                if prop.isList, let countType = prop.listCountType {
+                                    let count = readInt(countType)
+                                    guard count >= 0, count <= (bytes.count - offset) / prop.type.byteSize else { return false }
+                                    offset += count * prop.type.byteSize
+                                } else {
+                                    offset += prop.type.byteSize
+                                }
                             }
                         }
                     }
                 }
+                return !truncated && offset <= bytes.count
             }
+            guard decoded else { return nil }
         }
         
         let nTriangles = indices.count / 3
@@ -427,6 +459,8 @@ public class PLYParser {
             return nil
         }
         
+        guard indices.allSatisfy({ $0 >= 0 && $0 < vertices.count }) else { return nil }
+
         return TriangleMesh(
             nTriangles: nTriangles,
             nVertices: vertices.count,

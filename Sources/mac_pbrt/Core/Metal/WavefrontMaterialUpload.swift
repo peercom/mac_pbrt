@@ -126,9 +126,14 @@ extension WavefrontIntegrator {
         var appendedMaterial = false
         if let matte = mat as? MatteMaterial {
             type = 0
-            albedoColor = clampAlbedo(evaluateOrDefault(matte.kd, si: dummySI))
-            let texInfo = loadGPUTextureWithInfo(tex: matte.kd, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
-            albedoTexIndex = texInfo.index; texUScale = texInfo.uScale; texVScale = texInfo.vScale; texUOffset = texInfo.uOffset; texVOffset = texInfo.vOffset; texScaleRGB = texInfo.rgbScale; albedoWrapMode = texInfo.wrapMode; texMappingType = texInfo.mappingType; textureFromRender = texInfo.textureFromRender; planarS = texInfo.planarS; planarT = texInfo.planarT
+            if let constant = matte.kd as? ConstantTexture<Spectrumf> {
+                // Match the nonnegative RGB formerly written to the procedural texture.
+                albedoColor = simd_max(.zero, constant.value.toSIMD3())
+            } else {
+                albedoColor = clampAlbedo(evaluateOrDefault(matte.kd, si: dummySI))
+                let texInfo = loadGPUTextureWithInfo(tex: matte.kd, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
+                albedoTexIndex = texInfo.index; texUScale = texInfo.uScale; texVScale = texInfo.vScale; texUOffset = texInfo.uOffset; texVOffset = texInfo.vOffset; texScaleRGB = texInfo.rgbScale; albedoWrapMode = texInfo.wrapMode; texMappingType = texInfo.mappingType; textureFromRender = texInfo.textureFromRender; planarS = texInfo.planarS; planarT = texInfo.planarT
+            }
         } else if let plastic = mat as? PlasticMaterial {
             type = 4
             albedoColor = evaluateOrDefault(plastic.kd, si: dummySI)
@@ -250,6 +255,11 @@ extension WavefrontIntegrator {
             type = 3
             eta = evaluateOrDefault(metal.eta, si: dummySI)
             k = evaluateOrDefault(metal.k, si: dummySI)
+            if let fromReflectance = metal.k as? ConductorKFromReflectanceTexture,
+               !(fromReflectance.reflectance is ConstantTexture<Spectrumf>) {
+                let texInfo = loadGPUTextureWithInfo(tex: fromReflectance.reflectance, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
+                albedoTexIndex = texInfo.index; texUScale = texInfo.uScale; texVScale = texInfo.vScale; texUOffset = texInfo.uOffset; texVOffset = texInfo.vOffset; texScaleRGB = texInfo.rgbScale; albedoWrapMode = texInfo.wrapMode; texMappingType = texInfo.mappingType; textureFromRender = texInfo.textureFromRender; planarS = texInfo.planarS; planarT = texInfo.planarT
+            }
             // Compute normal-incidence Fresnel reflectance R0 = ((eta-1)^2 + k^2) / ((eta+1)^2 + k^2)
             let etaM1 = eta - simd_float3(1, 1, 1)
             let etaP1 = eta + simd_float3(1, 1, 1)

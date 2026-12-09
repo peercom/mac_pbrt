@@ -1,0 +1,12 @@
+{
+  "resolution": [
+    3840,
+    2160
+  ],
+  "depth": 5,
+  "samples": 1,
+  "finite": true,
+  "meanRGB": 0.16526801884174347,
+  "previousFixBuildVsFinalRelativeRMSE": 4.265806128011581e-08,
+  "maxAbs": 6.103515625e-05
+}

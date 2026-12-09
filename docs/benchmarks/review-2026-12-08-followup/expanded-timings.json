@@ -1,0 +1,910 @@
+{
+  "wavefront": {
+    "addedPairs": [
+      {
+        "baseline": [
+          {
+            "peakFootprintBytes": 2326936,
+            "peakMetalBytes": 0,
+            "phase": "parse",
+            "seconds": 0.00380200007930398
+          },
+          {
+            "peakFootprintBytes": 94192264,
+            "peakMetalBytes": 0,
+            "phase": "setup",
+            "seconds": 0.07076791627332568
+          },
+          {
+            "peakFootprintBytes": 131842744,
+            "peakMetalBytes": 642203648,
+            "phase": "scene-build",
+            "seconds": 0.021767291706055403
+          },
+          {
+            "peakFootprintBytes": 720175848,
+            "peakMetalBytes": 642203648,
+            "phase": "render",
+            "seconds": 11.64302095817402
+          },
+          {
+            "peakFootprintBytes": 734561048,
+            "peakMetalBytes": 642203648,
+            "phase": "output",
+            "seconds": 0.4905851250514388
+          }
+        ],
+        "candidate": [
+          {
+            "peakFootprintBytes": 2474416,
+            "peakMetalBytes": 0,
+            "phase": "parse",
+            "seconds": 0.004949499852955341
+          },
+          {
+            "peakFootprintBytes": 46416544,
+            "peakMetalBytes": 0,
+            "phase": "setup",
+            "seconds": 0.042542458046227694
+          },
+          {
+            "peakFootprintBytes": 84640440,
+            "peakMetalBytes": 641368064,
+            "phase": "scene-build",
+            "seconds": 0.020251375157386065
+          },
+          {
+            "peakFootprintBytes": 672596712,
+            "peakMetalBytes": 641368064,
+            "phase": "render",
+            "seconds": 11.275575708132237
+          },
+          {
+            "peakFootprintBytes": 678839016,
+            "peakMetalBytes": 20611072,
+            "phase": "output",
+            "seconds": 0.4280187087133527
+          }
+        ]
+      },
+      {
+        "candidate": [
+          {
+            "peakFootprintBytes": 2474416,
+            "peakMetalBytes": 0,
+            "phase": "parse",
+            "seconds": 0.0009628334082663059
+          },
+          {
+            "peakFootprintBytes": 46416544,
+            "peakMetalBytes": 0,
+            "phase": "setup",
+            "seconds": 0.06302462471649051
+          },
+          {
+            "peakFootprintBytes": 84607672,
+            "peakMetalBytes": 641368064,
+            "phase": "scene-build",
+            "seconds": 0.013904999941587448
+          },
+          {
+            "peakFootprintBytes": 672580328,
+            "peakMetalBytes": 641368064,
+            "phase": "render",
+            "seconds": 11.205375500023365
+          },
+          {
+            "peakFootprintBytes": 688341736,
+            "peakMetalBytes": 20611072,
+            "phase": "output",
+            "seconds": 0.42974883364513516
+          }
+        ],
+        "baseline": [
+          {
+            "peakFootprintBytes": 2343344,
+            "peakMetalBytes": 0,
+            "phase": "parse",
+            "seconds": 0.0035679168067872524
+          },
+          {
+            "peakFootprintBytes": 94241440,
+            "peakMetalBytes": 0,
+            "phase": "setup",
+            "seconds": 0.05557966651394963
+          },
+          {
+            "peakFootprintBytes": 131875536,
+            "peakMetalBytes": 642203648,
+            "phase": "scene-build",
+            "seconds": 0.014949166681617498
+          },
+          {
+            "peakFootprintBytes": 720225000,
+            "peakMetalBytes": 642203648,
+            "phase": "render",
+            "seconds": 11.655817791819572
+          },
+          {
+            "peakFootprintBytes": 734577432,
+            "peakMetalBytes": 642203648,
+            "phase": "output",
+            "seconds": 0.4847362916916609
+          }
+        ]
+      },
+      {
+        "baseline": [
+          {
+            "peakFootprintBytes": 2343344,
+            "peakMetalBytes": 0,
+            "phase": "parse",
+            "seconds": 0.0008622081950306892
+          },
+          {
+            "peakFootprintBytes": 94225056,
+            "peakMetalBytes": 0,
+            "phase": "setup",
+            "seconds": 0.04940616665408015
+          },
+          {
+            "peakFootprintBytes": 131875536,
+            "peakMetalBytes": 642203648,
+            "phase": "scene-build",
+            "seconds": 0.01485041668638587
+          },
+          {
+            "peakFootprintBytes": 720192232,
+            "peakMetalBytes": 642203648,
+            "phase": "render",
+            "seconds": 11.613196708261967
+          },
+          {
+            "peakFootprintBytes": 734511896,
+            "peakMetalBytes": 642203648,
+            "phase": "output",
+            "seconds": 0.5221239998936653
+          }
+        ],
+        "candidate": [
+          {
+            "peakFootprintBytes": 2474416,
+            "peakMetalBytes": 0,
+            "phase": "parse",
+            "seconds": 0.0014575831592082977
+          },
+          {
+            "peakFootprintBytes": 46465720,
+            "peakMetalBytes": 0,
+            "phase": "setup",
+            "seconds": 0.06293895794078708
+          },
+          {
+            "peakFootprintBytes": 84640464,
+            "peakMetalBytes": 641368064,
+            "phase": "scene-build",
+            "seconds": 0.014433958567678928
+          },
+          {
+            "peakFootprintBytes": 672596712,
+            "peakMetalBytes": 641368064,
+            "phase": "render",
+            "seconds": 11.285882374737412
+          },
+          {
+            "peakFootprintBytes": 683115240,
+            "peakMetalBytes": 20611072,
+            "phase": "output",
+            "seconds": 0.4224025416187942
+          }
+        ]
+      },
+      {
+        "candidate": [
+          {
+            "peakFootprintBytes": 2458008,
+            "peakMetalBytes": 0,
+            "phase": "parse",
+            "seconds": 0.000849500298500061
+          },
+          {
+            "peakFootprintBytes": 46400112,
+            "peakMetalBytes": 0,
+            "phase": "setup",
+            "seconds": 0.03558120829984546
+          },
+          {
+            "peakFootprintBytes": 84624032,
+            "peakMetalBytes": 641368064,
+            "phase": "scene-build",
+            "seconds": 0.01413749996572733
+          },
+          {
+            "peakFootprintBytes": 672629456,
+            "peakMetalBytes": 641368064,
+            "phase": "render",
+            "seconds": 11.27320404164493
+          },
+          {
+            "peakFootprintBytes": 688554704,
+            "peakMetalBytes": 20611072,
+            "phase": "output",
+            "seconds": 0.4263989166356623
+          }
+        ],
+        "baseline": [
+          {
+            "peakFootprintBytes": 2343344,
+            "peakMetalBytes": 0,
+            "phase": "parse",
+            "seconds": 0.0034134997986257076
+          },
+          {
+            "peakFootprintBytes": 94241440,
+            "peakMetalBytes": 0,
+            "phase": "setup",
+            "seconds": 0.048355875071138144
+          },
+          {
+            "peakFootprintBytes": 131875536,
+            "peakMetalBytes": 642203648,
+            "phase": "scene-build",
+            "seconds": 0.01403087517246604
+          },
+          {
+            "peakFootprintBytes": 720241408,
+            "peakMetalBytes": 642203648,
+            "phase": "render",
+            "seconds": 11.538124666549265
+          },
+          {
+            "peakFootprintBytes": 734626608,
+            "peakMetalBytes": 642203648,
+            "phase": "output",
+            "seconds": 0.48967420822009444
+          }
+        ]
+      },
+      {
+        "baseline": [
+          {
+            "peakFootprintBytes": 2343344,
+            "peakMetalBytes": 0,
+            "phase": "parse",
+            "seconds": 0.000862583052366972
+          },
+          {
+            "peakFootprintBytes": 94225056,
+            "peakMetalBytes": 0,
+            "phase": "setup",
+            "seconds": 0.04989879159256816
+          },
+          {
+            "peakFootprintBytes": 131859152,
+            "peakMetalBytes": 642203648,
+            "phase": "scene-build",
+            "seconds": 0.014062166679650545
+          },
+          {
+            "peakFootprintBytes": 720225000,
+            "peakMetalBytes": 642203648,
+            "phase": "render",
+            "seconds": 11.589183249976486
+          },
+          {
+            "peakFootprintBytes": 734626608,
+            "peakMetalBytes": 642203648,
+            "phase": "output",
+            "seconds": 0.4812859585508704
+          }
+        ],
+        "candidate": [
+          {
+            "peakFootprintBytes": 2490800,
+            "peakMetalBytes": 0,
+            "phase": "parse",
+            "seconds": 0.005095916334539652
+          },
+          {
+            "peakFootprintBytes": 46432928,
+            "peakMetalBytes": 0,
+            "phase": "setup",
+            "seconds": 0.050140250008553267
+          },
+          {
+            "peakFootprintBytes": 84656848,
+            "peakMetalBytes": 641368064,
+            "phase": "scene-build",
+            "seconds": 0.01431566709652543
+          },
+          {
+            "peakFootprintBytes": 672596712,
+            "peakMetalBytes": 641368064,
+            "phase": "render",
+            "seconds": 11.219878416508436
+          },
+          {
+            "peakFootprintBytes": 685982440,
+            "peakMetalBytes": 20611072,
+            "phase": "output",
+            "seconds": 0.4229004583321512
+          }
+        ]
+      },
+      {
+        "candidate": [
+          {
+            "peakFootprintBytes": 2458008,
+            "peakMetalBytes": 0,
+            "phase": "parse",
+            "seconds": 0.0008315416052937508
+          },
+          {
+            "peakFootprintBytes": 46400136,
+            "peakMetalBytes": 0,
+            "phase": "setup",
+            "seconds": 0.03848404157906771
+          },
+          {
+            "peakFootprintBytes": 84591264,
+            "peakMetalBytes": 641368064,
+            "phase": "scene-build",
+            "seconds": 0.013846833258867264
+          },
+          {
+            "peakFootprintBytes": 672596688,
+            "peakMetalBytes": 641368064,
+            "phase": "render",
+            "seconds": 11.23983879154548
+          },
+          {
+            "peakFootprintBytes": 692699880,
+            "peakMetalBytes": 20611072,
+            "phase": "output",
+            "seconds": 0.4296868331730366
+          }
+        ],
+        "baseline": [
+          {
+            "peakFootprintBytes": 2343344,
+            "peakMetalBytes": 0,
+            "phase": "parse",
+            "seconds": 0.0035244999453425407
+          },
+          {
+            "peakFootprintBytes": 94208672,
+            "peakMetalBytes": 0,
+            "phase": "setup",
+            "seconds": 0.04913525003939867
+          },
+          {
+            "peakFootprintBytes": 131826384,
+            "peakMetalBytes": 642203648,
+            "phase": "scene-build",
+            "seconds": 0.0146633330732584
+          },
+          {
+            "peakFootprintBytes": 720159464,
+            "peakMetalBytes": 642203648,
+            "phase": "render",
+            "seconds": 11.52025308366865
+          },
+          {
+            "peakFootprintBytes": 734511896,
+            "peakMetalBytes": 642203648,
+            "phase": "output",
+            "seconds": 0.48219566652551293
+          }
+        ]
+      },
+      {
+        "baseline": [
+          {
+            "peakFootprintBytes": 2326936,
+            "peakMetalBytes": 0,
+            "phase": "parse",
+            "seconds": 0.0010128333233296871
+          },
+          {
+            "peakFootprintBytes": 94225008,
+            "peakMetalBytes": 0,
+            "phase": "setup",
+            "seconds": 0.0543242497369647
+          },
+          {
+            "peakFootprintBytes": 131859128,
+            "peakMetalBytes": 642203648,
+            "phase": "scene-build",
+            "seconds": 0.014274291694164276
+          },
+          {
+            "peakFootprintBytes": 720208616,
+            "peakMetalBytes": 642203648,
+            "phase": "render",
+            "seconds": 11.592452458571643
+          },
+          {
+            "peakFootprintBytes": 734528280,
+            "peakMetalBytes": 642203648,
+            "phase": "output",
+            "seconds": 0.4879924585111439
+          }
+        ],
+        "candidate": [
+          {
+            "peakFootprintBytes": 2474416,
+            "peakMetalBytes": 0,
+            "phase": "parse",
+            "seconds": 0.005045708268880844
+          },
+          {
+            "peakFootprintBytes": 46432928,
+            "peakMetalBytes": 0,
+            "phase": "setup",
+            "seconds": 0.048306791577488184
+          },
+          {
+            "peakFootprintBytes": 84640440,
+            "peakMetalBytes": 641368064,
+            "phase": "scene-build",
+            "seconds": 0.014741041697561741
+          },
+          {
+            "peakFootprintBytes": 672596712,
+            "peakMetalBytes": 641368064,
+            "phase": "render",
+            "seconds": 11.266755583696067
+          },
+          {
+            "peakFootprintBytes": 685540072,
+            "peakMetalBytes": 20611072,
+            "phase": "output",
+            "seconds": 0.4228740413673222
+          }
+        ]
+      },
+      {
+        "candidate": [
+          {
+            "peakFootprintBytes": 2474416,
+            "peakMetalBytes": 0,
+            "phase": "parse",
+            "seconds": 0.0006882082670927048
+          },
+          {
+            "peakFootprintBytes": 46383776,
+            "peakMetalBytes": 0,
+            "phase": "setup",
+            "seconds": 0.0350209167227149
+          },
+          {
+            "peakFootprintBytes": 84542136,
+            "peakMetalBytes": 641368064,
+            "phase": "scene-build",
+            "seconds": 0.013253082986921072
+          },
+          {
+            "peakFootprintBytes": 672514792,
+            "peakMetalBytes": 641368064,
+            "phase": "render",
+            "seconds": 11.230234249960631
+          },
+          {
+            "peakFootprintBytes": 693355264,
+            "peakMetalBytes": 20611072,
+            "phase": "output",
+            "seconds": 0.4204742917791009
+          }
+        ],
+        "baseline": [
+          {
+            "peakFootprintBytes": 2343344,
+            "peakMetalBytes": 0,
+            "phase": "parse",
+            "seconds": 0.0035796668380498886
+          },
+          {
+            "peakFootprintBytes": 94241440,
+            "peakMetalBytes": 0,
+            "phase": "setup",
+            "seconds": 0.049685416743159294
+          },
+          {
+            "peakFootprintBytes": 131859152,
+            "peakMetalBytes": 642203648,
+            "phase": "scene-build",
+            "seconds": 0.013907124754041433
+          },
+          {
+            "peakFootprintBytes": 720192256,
+            "peakMetalBytes": 642203648,
+            "phase": "render",
+            "seconds": 11.483455666806549
+          },
+          {
+            "peakFootprintBytes": 734528304,
+            "peakMetalBytes": 642203648,
+            "phase": "output",
+            "seconds": 0.4818250830285251
+          }
+        ]
+      },
+      {
+        "baseline": [
+          {
+            "peakFootprintBytes": 2343344,
+            "peakMetalBytes": 0,
+            "phase": "parse",
+            "seconds": 0.0009644585661590099
+          },
+          {
+            "peakFootprintBytes": 94241440,
+            "peakMetalBytes": 0,
+            "phase": "setup",
+            "seconds": 0.05152162490412593
+          },
+          {
+            "peakFootprintBytes": 131891920,
+            "peakMetalBytes": 642203648,
+            "phase": "scene-build",
+            "seconds": 0.014675625134259462
+          },
+          {
+            "peakFootprintBytes": 720257792,
+            "peakMetalBytes": 642203648,
+            "phase": "render",
+            "seconds": 11.558983458206058
+          },
+          {
+            "peakFootprintBytes": 734626608,
+            "peakMetalBytes": 642203648,
+            "phase": "output",
+            "seconds": 0.4865798749960959
+          }
+        ],
+        "candidate": [
+          {
+            "peakFootprintBytes": 2474416,
+            "peakMetalBytes": 0,
+            "phase": "parse",
+            "seconds": 0.004823458380997181
+          },
+          {
+            "peakFootprintBytes": 46449312,
+            "peakMetalBytes": 0,
+            "phase": "setup",
+            "seconds": 0.0362639999948442
+          },
+          {
+            "peakFootprintBytes": 84640440,
+            "peakMetalBytes": 641368064,
+            "phase": "scene-build",
+            "seconds": 0.01304045831784606
+          },
+          {
+            "peakFootprintBytes": 672695016,
+            "peakMetalBytes": 641368064,
+            "phase": "render",
+            "seconds": 11.207492500077933
+          },
+          {
+            "peakFootprintBytes": 678855400,
+            "peakMetalBytes": 20611072,
+            "phase": "output",
+            "seconds": 0.42591862520202994
+          }
+        ]
+      },
+      {
+        "candidate": [
+          {
+            "peakFootprintBytes": 2474416,
+            "peakMetalBytes": 0,
+            "phase": "parse",
+            "seconds": 0.000691000372171402
+          },
+          {
+            "peakFootprintBytes": 46416568,
+            "peakMetalBytes": 0,
+            "phase": "setup",
+            "seconds": 0.0371395000256598
+          },
+          {
+            "peakFootprintBytes": 84574928,
+            "peakMetalBytes": 641368064,
+            "phase": "scene-build",
+            "seconds": 0.012642333284020424
+          },
+          {
+            "peakFootprintBytes": 672580328,
+            "peakMetalBytes": 641368064,
+            "phase": "render",
+            "seconds": 11.304579582996666
+          },
+          {
+            "peakFootprintBytes": 681788136,
+            "peakMetalBytes": 20611072,
+            "phase": "output",
+            "seconds": 0.4225099999457598
+          }
+        ],
+        "baseline": [
+          {
+            "peakFootprintBytes": 2326936,
+            "peakMetalBytes": 0,
+            "phase": "parse",
+            "seconds": 0.0008476250804960728
+          },
+          {
+            "peakFootprintBytes": 94208648,
+            "peakMetalBytes": 0,
+            "phase": "setup",
+            "seconds": 0.04963487479835749
+          },
+          {
+            "peakFootprintBytes": 131842744,
+            "peakMetalBytes": 642203648,
+            "phase": "scene-build",
+            "seconds": 0.01422599982470274
+          },
+          {
+            "peakFootprintBytes": 720208616,
+            "peakMetalBytes": 642203648,
+            "phase": "render",
+            "seconds": 11.54792479192838
+          },
+          {
+            "peakFootprintBytes": 734593816,
+            "peakMetalBytes": 642203648,
+            "phase": "output",
+            "seconds": 0.4888279167935252
+          }
+        ]
+      },
+      {
+        "baseline": [
+          {
+            "peakFootprintBytes": 2326936,
+            "peakMetalBytes": 0,
+            "phase": "parse",
+            "seconds": 0.0009739585220813751
+          },
+          {
+            "peakFootprintBytes": 94257776,
+            "peakMetalBytes": 0,
+            "phase": "setup",
+            "seconds": 0.05438954150304198
+          },
+          {
+            "peakFootprintBytes": 131908280,
+            "peakMetalBytes": 642203648,
+            "phase": "scene-build",
+            "seconds": 0.013314458075910807
+          },
+          {
+            "peakFootprintBytes": 720274152,
+            "peakMetalBytes": 642203648,
+            "phase": "render",
+            "seconds": 11.609451458323747
+          },
+          {
+            "peakFootprintBytes": 734610200,
+            "peakMetalBytes": 642203648,
+            "phase": "output",
+            "seconds": 0.48852791683748364
+          }
+        ],
+        "candidate": [
+          {
+            "peakFootprintBytes": 2474416,
+            "peakMetalBytes": 0,
+            "phase": "parse",
+            "seconds": 0.0048625413328409195
+          },
+          {
+            "peakFootprintBytes": 46449312,
+            "peakMetalBytes": 0,
+            "phase": "setup",
+            "seconds": 0.04199275001883507
+          },
+          {
+            "peakFootprintBytes": 84640440,
+            "peakMetalBytes": 641368064,
+            "phase": "scene-build",
+            "seconds": 0.015617458149790764
+          },
+          {
+            "peakFootprintBytes": 672613096,
+            "peakMetalBytes": 641368064,
+            "phase": "render",
+            "seconds": 11.261730624828488
+          },
+          {
+            "peakFootprintBytes": 693797632,
+            "peakMetalBytes": 20611072,
+            "phase": "output",
+            "seconds": 0.42468487471342087
+          }
+        ]
+      },
+      {
+        "candidate": [
+          {
+            "peakFootprintBytes": 2474416,
+            "peakMetalBytes": 0,
+            "phase": "parse",
+            "seconds": 0.0007054582238197327
+          },
+          {
+            "peakFootprintBytes": 46367368,
+            "peakMetalBytes": 0,
+            "phase": "setup",
+            "seconds": 0.03532308340072632
+          },
+          {
+            "peakFootprintBytes": 84574880,
+            "peakMetalBytes": 641368064,
+            "phase": "scene-build",
+            "seconds": 0.013540041632950306
+          },
+          {
+            "peakFootprintBytes": 672547536,
+            "peakMetalBytes": 641368064,
+            "phase": "render",
+            "seconds": 10.968994624912739
+          },
+          {
+            "peakFootprintBytes": 683229904,
+            "peakMetalBytes": 20611072,
+            "phase": "output",
+            "seconds": 0.4264204166829586
+          }
+        ],
+        "baseline": [
+          {
+            "peakFootprintBytes": 2343344,
+            "peakMetalBytes": 0,
+            "phase": "parse",
+            "seconds": 0.0008660000748932362
+          },
+          {
+            "peakFootprintBytes": 94225056,
+            "peakMetalBytes": 0,
+            "phase": "setup",
+            "seconds": 0.046557874884456396
+          },
+          {
+            "peakFootprintBytes": 131842768,
+            "peakMetalBytes": 642203648,
+            "phase": "scene-build",
+            "seconds": 0.013330708723515272
+          },
+          {
+            "peakFootprintBytes": 720175848,
+            "peakMetalBytes": 642203648,
+            "phase": "render",
+            "seconds": 11.477062291931361
+          },
+          {
+            "peakFootprintBytes": 734528280,
+            "peakMetalBytes": 642203648,
+            "phase": "output",
+            "seconds": 0.5070607084780931
+          }
+        ]
+      },
+      {
+        "baseline": [
+          {
+            "peakFootprintBytes": 2343344,
+            "peakMetalBytes": 0,
+            "phase": "parse",
+            "seconds": 0.0009363749995827675
+          },
+          {
+            "peakFootprintBytes": 94208672,
+            "peakMetalBytes": 0,
+            "phase": "setup",
+            "seconds": 0.05368370795622468
+          },
+          {
+            "peakFootprintBytes": 131891920,
+            "peakMetalBytes": 642203648,
+            "phase": "scene-build",
+            "seconds": 0.014435208402574062
+          },
+          {
+            "peakFootprintBytes": 720225024,
+            "peakMetalBytes": 642203648,
+            "phase": "render",
+            "seconds": 11.441378958057612
+          },
+          {
+            "peakFootprintBytes": 734528304,
+            "peakMetalBytes": 642203648,
+            "phase": "output",
+            "seconds": 0.48596012499183416
+          }
+        ],
+        "candidate": [
+          {
+            "peakFootprintBytes": 2474416,
+            "peakMetalBytes": 0,
+            "phase": "parse",
+            "seconds": 0.004916124977171421
+          },
+          {
+            "peakFootprintBytes": 46432928,
+            "peakMetalBytes": 0,
+            "phase": "setup",
+            "seconds": 0.03934454172849655
+          },
+          {
+            "peakFootprintBytes": 84640464,
+            "peakMetalBytes": 641368064,
+            "phase": "scene-build",
+            "seconds": 0.014389291405677795
+          },
+          {
+            "peakFootprintBytes": 672662248,
+            "peakMetalBytes": 641368064,
+            "phase": "render",
+            "seconds": 11.231011625379324
+          },
+          {
+            "peakFootprintBytes": 674218728,
+            "peakMetalBytes": 20611072,
+            "phase": "output",
+            "seconds": 0.42392404144629836
+          }
+        ]
+      }
+    ],
+    "pooledDeltaPercent": {
+      "startup": [
+        -18.64188897262242,
+        -16.2774890696207,
+        3.5564016255148045,
+        32.229486173575104,
+        6.700875388168237,
+        31.311187157926245,
+        5.122637718751855,
+        21.056453611709358,
+        -23.14891124027839,
+        7.294097203602434,
+        -21.033895020183955,
+        -2.1804384928207132,
+        -27.109426368175093,
+        -19.406581788443432,
+        -21.999684874353996,
+        -9.035225815011493,
+        -18.411780226754193,
+        -15.068118666004015
+      ],
+      "render": [
+        -1.8654410480965389,
+        -1.7678326041358217,
+        3.5887856849579514,
+        -3.6304201555797944,
+        -3.0003062613184195,
+        -3.5965648638623837,
+        -3.8645275676181368,
+        -2.8184688656112566,
+        -2.2960457835264902,
+        -3.1866338248538684,
+        -2.434098366473303,
+        -2.8095597203398492,
+        -2.205097700493286,
+        -3.040846622880067,
+        -2.1072635414269847,
+        -2.995152998774553,
+        -4.426809353259376,
+        -1.838653657478384
+      ]
+    },
+    "pooledMedian": {
+      "startup": -12.051672240507754,
+      "render": -2.814014292975553
+    }
+  }
+}

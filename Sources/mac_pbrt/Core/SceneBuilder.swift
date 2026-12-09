@@ -25,6 +25,12 @@ public class SceneBuilder {
     private let verboseParseLogging = ProcessInfo.processInfo.environment["PBRT_VERBOSE_PARSE"] == "1"
     private let diagnostics = DiagnosticsLogger()
 
+    public private(set) var assetError: String?
+
+    private func recordAssetError(_ message: String) {
+        if assetError == nil { assetError = message }
+        diagnostics.log(message)
+    }
     public var state: ParserState
     public var primitives: [Primitive] = []
     public var lights: [Light] = []
@@ -36,7 +42,11 @@ public class SceneBuilder {
     public var namedFloatTextures: [String: Texture<Float>] = [:]
     public var namedMedia: [String: Medium] = [:]
     public var instancedPrimitives: [String: [Primitive]] = [:]
-    public var cachedInstancePrototypes: [String: Primitive] = [:]
+    private var instanceDefinitions: [String: InstanceDefinition] = [:]
+    public var cachedInstancePrototypes: [String: Primitive] {
+        get { instanceDefinitions.mapValues(\.primitive) }
+        set { instanceDefinitions = newValue.reduce(into: [:]) { $0[$1.key] = InstanceDefinition($1.value, name: $1.key) } }
+    }
     public var activeInstanceName: String? = nil
     public var baseURL: URL?
     public var sampler: Sampler?
@@ -381,7 +391,11 @@ public class SceneBuilder {
     }
 
     public func instancePrototype(named name: String) -> Primitive? {
-        if let cached = cachedInstancePrototypes[name] {
+        instanceDefinition(named: name)?.primitive
+    }
+
+    func instanceDefinition(named name: String) -> InstanceDefinition? {
+        if let cached = instanceDefinitions[name] {
             return cached
         }
         guard let primitives = instancedPrimitives[name] else {
@@ -393,16 +407,17 @@ public class SceneBuilder {
         } else {
             prototype = BVHAccel(primitives: primitives)
         }
-        cachedInstancePrototypes[name] = prototype
-        return prototype
+        let definition = InstanceDefinition(prototype, name: name)
+        instanceDefinitions[name] = definition
+        return definition
     }
 
     public func addObjectInstance(named name: String, instanceToWorld: Transform) -> Bool {
-        guard let prototype = instancePrototype(named: name) else {
+        guard let definition = instanceDefinition(named: name) else {
             return false
         }
-        primitives.append(InstancePrimitive(prototype: prototype, instanceToWorld: instanceToWorld))
-        appendInstancedAreaLights(for: prototype, instanceToWorld: instanceToWorld)
+        primitives.append(InstancePrimitive(definition: definition, instanceToWorld: instanceToWorld))
+        appendInstancedAreaLights(for: definition.primitive, instanceToWorld: instanceToWorld)
         return true
     }
 
@@ -412,7 +427,7 @@ public class SceneBuilder {
         }
         activeInstanceName = name
         instancedPrimitives[name] = []
-        cachedInstancePrototypes.removeValue(forKey: name)
+        instanceDefinitions.removeValue(forKey: name)
     }
 
     public func endObjectDefinition() {
@@ -665,11 +680,18 @@ public class SceneBuilder {
             let sigma_s = (params["sigma_s"] as? Spectrumf) ?? Spectrumf(constant: 1.0)
             let g = (params["g"] as? Float) ?? 0.0
             let scale = (params["scale"] as? Float) ?? 1.0
+            let le = (params["Le"] as? Spectrumf) ?? (params["le"] as? Spectrumf) ?? Spectrumf(constant: 0.0)
+            let leScale = (params["Lescale"] as? Float) ?? (params["lescale"] as? Float) ?? 1.0
+            let temperatureScale = (params["temperaturescale"] as? Float) ?? 1.0
+            let temperatureOffset = (params["temperatureoffset"] as? Float)
+                ?? (params["temperaturecutoff"] as? Float)
+                ?? 0.0
 
             guard let filename = params["filename"] as? String else {
                 warnUnimplemented("nanovdb medium '\(name)' missing filename"); return
             }
             let gridname = (params["gridname"] as? String) ?? "density"
+            let temperatureName = (params["temperaturename"] as? String) ?? "temperature"
 
             let fileURL: URL
             if filename.hasPrefix("/") {
@@ -680,9 +702,24 @@ public class SceneBuilder {
                 fileURL = URL(fileURLWithPath: filename)
             }
 
-            guard let result = NanoVDBReader.readAndDensify(url: fileURL, gridName: gridname) else {
+            let grids = NanoVDBReader.readGrids(url: fileURL, names: [gridname, temperatureName])
+            guard let result = grids[gridname] else {
                 diagnostics.log("Warning: Failed to read NanoVDB file '\(filename)'")
                 return
+            }
+            let temperature = grids[temperatureName]
+            var temperatureMapping: TemperatureGridMapping?
+            if let t = temperature,
+               t.nx != result.nx || t.ny != result.ny || t.nz != result.nz ||
+                !simd_equal(t.voxelToWorld, result.voxelToWorld) {
+                let dimensions = SIMD3<Int32>(Int32(t.nx), Int32(t.ny), Int32(t.nz))
+                let invSize = 1 / SIMD3<Float>(dimensions)
+                var voxelToTexture = simd_float4x4(diagonal: SIMD4<Float>(invSize, 1))
+                voxelToTexture.columns.3 = SIMD4<Float>(0.5 * invSize, 1)
+                temperatureMapping = TemperatureGridMapping(
+                    dimensions: dimensions,
+                    mediumToTexture: voxelToTexture * t.voxelToWorld.inverse * result.indexToWorld
+                )
             }
 
             let ctm = state.graphicsState.currentTransform
@@ -697,7 +734,13 @@ public class SceneBuilder {
             let mediumToWorld = ctm * nanovdbMap
             let worldToMedium = mediumToWorld.inverse()
 
-            let medium = GridMedium(sigma_a: sigma_a, sigma_s: sigma_s, g: g,
+            let medium = GridMedium(sigma_a: sigma_a, sigma_s: sigma_s,
+                                    le: le, leScale: leScale,
+                                    temperatureGrid: temperature?.densityGrid ?? [],
+                                    temperatureMapping: temperatureMapping,
+                                    temperatureScale: temperatureScale,
+                                    temperatureOffset: temperatureOffset,
+                                    g: g,
                                     densityGrid: result.densityGrid,
                                     nx: result.nx, ny: result.ny, nz: result.nz,
                                     mediumToWorld: mediumToWorld.m.toSIMD4x4(),
@@ -1690,7 +1733,7 @@ public class SceneBuilder {
             }
         case "plymesh":
             guard let filename = params["filename"] as? String else {
-                diagnostics.log("Warning: Missing 'filename' for plymesh")
+                recordAssetError("Missing filename for plymesh.")
                 return
             }
             
@@ -1704,7 +1747,7 @@ public class SceneBuilder {
             }
             
             guard let mesh = PLYParser.parse(url: url, reverseOrientation: state.graphicsState.reverseOrientation) else {
-                diagnostics.log("Warning: Failed to parse PLY mesh at \(url)")
+                recordAssetError("Failed to read PLY mesh at \(url.path).")
                 return
             }
             
@@ -2789,15 +2832,17 @@ public class SceneBuilder {
 
     private func resolveDeferredNamedMaterials() {
         var warnedMissing = Set<String>()
-        primitives = primitives.map { resolveDeferredNamedMaterials(in: $0, warnedMissing: &warnedMissing) }
+        var definitions: [ObjectIdentifier: InstanceDefinition] = [:]
+        primitives = primitives.map { resolveDeferredNamedMaterials(in: $0, warnedMissing: &warnedMissing, definitions: &definitions) }
         instancedPrimitives = instancedPrimitives.mapValues { primitives in
-            primitives.map { resolveDeferredNamedMaterials(in: $0, warnedMissing: &warnedMissing) }
+            primitives.map { resolveDeferredNamedMaterials(in: $0, warnedMissing: &warnedMissing, definitions: &definitions) }
         }
-        cachedInstancePrototypes.removeAll()
+        instanceDefinitions.removeAll()
     }
 
     private func resolveDeferredNamedMaterials(in primitive: Primitive,
-                                               warnedMissing: inout Set<String>) -> Primitive {
+                                               warnedMissing: inout Set<String>,
+                                               definitions: inout [ObjectIdentifier: InstanceDefinition]) -> Primitive {
         if let geo = primitive as? GeometricPrimitive {
             return GeometricPrimitive(shape: geo.shape,
                                       material: resolveDeferredMaterial(geo.material, warnedMissing: &warnedMissing),
@@ -2821,19 +2866,24 @@ public class SceneBuilder {
         }
         if let simple = primitive as? SimpleAggregate {
             return SimpleAggregate(primitives: simple.primitives.map {
-                resolveDeferredNamedMaterials(in: $0, warnedMissing: &warnedMissing)
+                resolveDeferredNamedMaterials(in: $0, warnedMissing: &warnedMissing, definitions: &definitions)
             })
         }
         if let bvh = primitive as? BVHAccel {
             bvh.primitives = bvh.primitives.map {
-                resolveDeferredNamedMaterials(in: $0, warnedMissing: &warnedMissing)
+                resolveDeferredNamedMaterials(in: $0, warnedMissing: &warnedMissing, definitions: &definitions)
             }
             return bvh
         }
         if let instance = primitive as? InstancePrimitive {
-            return InstancePrimitive(prototype: resolveDeferredNamedMaterials(in: instance.prototype,
-                                                                             warnedMissing: &warnedMissing),
-                                     instanceToWorld: instance.instanceToWorld)
+            let key = ObjectIdentifier(instance.definition)
+            if let shared = definitions[key] {
+                return InstancePrimitive(definition: shared, instanceToWorld: instance.instanceToWorld)
+            }
+            let resolved = resolveDeferredNamedMaterials(in: instance.prototype, warnedMissing: &warnedMissing, definitions: &definitions)
+            let definition = InstanceDefinition(resolved, name: instance.definition.name)
+            definitions[key] = definition
+            return InstancePrimitive(definition: definition, instanceToWorld: instance.instanceToWorld)
         }
         return primitive
     }

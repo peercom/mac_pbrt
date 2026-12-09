@@ -189,7 +189,8 @@ public class BVHAccel: Primitive {
             let dim = centroidBounds.maximumExtent()
             
             var mid = (start + end) / 2
-            if centroidBounds.pMax.toSIMD3()[dim] == centroidBounds.pMin.toSIMD3()[dim] {
+            let coincident = centroidBounds.pMax.toSIMD3()[dim] == centroidBounds.pMin.toSIMD3()[dim]
+            if coincident && nPrimitives <= Int(UInt16.max) {
                 // All centroids are the same, create leaf
                 let firstPrimOffset = orderedPrims.count
                 for i in start..<end {
@@ -201,9 +202,9 @@ public class BVHAccel: Primitive {
             } else {
                 // Partition primitives using EqualCounts
                 mid = (start + end) / 2
-                primitiveInfo[start..<end].sort(by: { (p1: BVHPrimitiveInfo, p2: BVHPrimitiveInfo) -> Bool in
-                    p1.centroid.toSIMD3()[dim] < p2.centroid.toSIMD3()[dim]
-                })
+                if !coincident {
+                    primitiveInfo[start..<end].sort { $0.centroid.toSIMD3()[dim] < $1.centroid.toSIMD3()[dim] }
+                }
                 
                 node.initInterior(axis: dim,
                                   c0: recursiveBuild(primitiveInfo: &primitiveInfo, start: start, end: mid, totalNodes: &totalNodes, orderedPrims: &orderedPrims, primitives: primitives),

@@ -2,6 +2,73 @@ import XCTest
 @testable import mac_pbrt
 
 final class GltfBinaryReaderTests: XCTestCase {
+    func testOnlyActiveTextureBindingsShareTheirEmbeddedSource() throws {
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Fixtures/gltf/embedded-base-color.gltf")
+        var document = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: fixture)) as? [String: Any])
+        // The second active binding uses a different sampler for the same image.
+        document["textures"] = [["source": 0], ["source": 0, "sampler": 0], ["source": 0]]
+        document["samplers"] = [["wrapS": 33071, "wrapT": 33071]]
+        var materials = try XCTUnwrap(document["materials"] as? [[String: Any]])
+        materials[0]["normalTexture"] = ["index": 1]
+        materials.append(["emissiveTexture": ["index": 2]])
+        document["materials"] = materials
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".gltf")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try JSONSerialization.data(withJSONObject: document).write(to: file)
+        let bindings = try GltfImporter(url: file, targetResolution: (16, 16)).load().rayLoomScene.textures
+        XCTAssertEqual(bindings.count, 3)
+        let first = try XCTUnwrap(bindings[0].embeddedImageData)
+        let second = try XCTUnwrap(bindings[1].embeddedImageData)
+        first.withUnsafeBytes { a in
+            second.withUnsafeBytes { b in XCTAssertEqual(a.baseAddress, b.baseAddress) }
+        }
+        XCTAssertEqual(bindings[1].wrapS, 33071)
+        XCTAssertNil(bindings[2].embeddedImageData)
+    }
+
+    func testEmbeddedBaseColorUsesLinearFactorAndAuthoredCoordinates() throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Fixtures/gltf/embedded-base-color.gltf")
+        let scene = try GltfImporter(url: url, targetResolution: (16, 16)).load().pbrtScene
+        let tree = try XCTUnwrap(scene.aggregate as? BVHAccel)
+        let primitive = try XCTUnwrap(tree.primitives.first as? MeshPrimitive)
+        let uv = try XCTUnwrap(primitive.mesh.uv)
+        XCTAssertEqual(uv.map(\.u), [0.25, 0.75, 0.25])
+        XCTAssertEqual(uv.map(\.v), [0.875, 0.875, 0.125])
+        let material = try XCTUnwrap(primitive.material as? PlasticMaterial)
+        let si = SurfaceInteraction(p: Point3f(0,0,0), n: Normal3f(0,0,1), wo: Vector3f(0,0,1),
+                                    uv: uv[0], dpdu: Vector3f(1,0,0), dpdv: Vector3f(0,1,0),
+                                    dndu: Normal3f(0,0,0), dndv: Normal3f(0,0,0), time: 0)
+        let rgb = material.kd.evaluate(si: si).toSIMD3()
+        XCTAssertEqual(rgb.x, 0.25, accuracy: 1e-5)
+        XCTAssertEqual(rgb.y, 0, accuracy: 1e-5)
+        XCTAssertEqual(rgb.z, 0, accuracy: 1e-5)
+    }
+
+    func testOnlySelectedSceneContributesGeometryAndCamera() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".gltf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let json = """
+        {"asset":{"version":"2.0"},"scene":1,"scenes":[{"nodes":[0]},{"nodes":[1]}],
+         "nodes":[{"mesh":1,"camera":0},{"children":[2],"translation":[20,0,0]},{"mesh":0,"camera":0}],
+         "cameras":[{"type":"perspective","perspective":{"yfov":0.8,"znear":0.1}}],
+         "meshes":[{"primitives":[{"attributes":{"POSITION":0}}]},{"primitives":[{"attributes":{"POSITION":0}}]}],
+         "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]}],
+         "bufferViews":[{"buffer":0,"byteLength":36}],
+         "buffers":[{"byteLength":36,"uri":"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAA"}]}
+        """
+        try json.write(to: url, atomically: true, encoding: .utf8)
+        let result = try GltfImporter(url: url, targetResolution: (16, 16)).load()
+        XCTAssertEqual(result.pbrtScene.worldBound().pMin.x, 20, accuracy: 1e-5)
+        XCTAssertEqual(result.camera.cameraToWorld.m.m[0][3], 20, accuracy: 1e-5)
+        XCTAssertTrue(result.rayLoomScene.meshes[1].primitives.isEmpty)
+        let center = result.camera.generateRay(sample: CameraSample(pFilm: Point3f(8, 8, 0))).ray
+        let right = result.camera.generateRay(sample: CameraSample(pFilm: Point3f(12, 8, 0))).ray
+        XCTAssertEqual(center.d.z, -1, accuracy: 1e-5)
+        XCTAssertGreaterThan(right.d.x, center.d.x)
+    }
+
     func testImporterReportsInvalidOptionalReferencesWithoutForceUnwraps() throws {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("invalid_optional_refs_\(UUID().uuidString).gltf")

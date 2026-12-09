@@ -23,14 +23,24 @@ enum RenderScenePreparation {
                         status: @escaping StatusHandler) async throws -> PreparedRenderScene {
         var resolution = request.requestedResolution
 
-        if let cached = request.cachedParse,
-           cached.resolution.x == resolution.x,
-           cached.resolution.y == resolution.y {
+        if let cached = request.cachedParse {
+            resolution = request.usesResolutionOverride ? resolution : cached.resolution
+            let source = request.editedCamera?.camera ?? cached.camera
+            let camera: Camera
+            if resolution == cached.resolution {
+                camera = source
+            } else if let resized = cameraAtResolution(source, resolution) {
+                camera = resized
+            } else {
+                throw NSError(domain: "RenderScenePreparation", code: 1, userInfo: [
+                    NSLocalizedDescriptionKey: "Could not rebuild the camera for the requested film resolution."
+                ])
+            }
             await status("Building acceleration structures...")
             return PreparedRenderScene(
                 scene: cached.scene,
-                camera: request.editedCamera?.camera ?? cached.camera,
-                resolution: cached.resolution,
+                camera: camera,
+                resolution: resolution,
                 importReport: cached.importReport,
                 importSummary: cached.importSummary
             )

@@ -1,0 +1,28 @@
+{
+  "cli-1024": {
+    "exit": 0,
+    "appRelativeRMSE": 0.0,
+    "maxAbs": 0.0,
+    "wallSeconds": 3.24,
+    "cpuSeconds": 2.23,
+    "peakMiB": 2523.219940185547
+  },
+  "app-full": {
+    "exit": 0,
+    "appRelativeRMSE": 0.006036111194632071,
+    "maxAbs": 20.72992103267461,
+    "wallSeconds": 3.22,
+    "cpuSeconds": 2.29,
+    "peakMiB": 2580.298110961914
+  },
+  "bothCap1024": {
+    "maxAbs": 0.0,
+    "relativeRMSE": 0.0,
+    "differingChannels": 0
+  },
+  "bothFullResolution": {
+    "maxAbs": 0.0,
+    "relativeRMSE": 0.0,
+    "differingChannels": 0
+  }
+}

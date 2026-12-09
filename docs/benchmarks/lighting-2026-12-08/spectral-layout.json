@@ -1,0 +1,32 @@
+{
+  "packedSHA256": "c35c5f32c1d41e749d87cfc11f8c4805c10887f40694490e4677b900013dbf07",
+  "packedBytes": 18890752,
+  "tables": [
+    {
+      "source": "srgb_scale_f32.bin",
+      "offsetBytes": 0,
+      "lengthBytes": 256,
+      "sha256": "a98b90d5348d62f9ebdf72a7c830f84bdf56d3b1647705faa38e5b706f604083"
+    },
+    {
+      "source": "srgb_coeff_f32.bin",
+      "offsetBytes": 256,
+      "lengthBytes": 9437184,
+      "sha256": "3a7f350fc773da438f1c937496831dac542682b8934f312ad81ba266586e871a"
+    },
+    {
+      "source": "aces2065_1_scale_f32.bin",
+      "offsetBytes": 9437440,
+      "lengthBytes": 256,
+      "sha256": "a98b90d5348d62f9ebdf72a7c830f84bdf56d3b1647705faa38e5b706f604083"
+    },
+    {
+      "source": "aces2065_1_coeff_f32.bin",
+      "offsetBytes": 9437696,
+      "lengthBytes": 9437184,
+      "sha256": "8ee1092c7210f33ab01e4ebfff6446cd5e62911d526e4730e8128eb03447698f"
+    }
+  ],
+  "zeroTailBytes": 15872,
+  "runtime": "The read-only resource is mapped privately. Each render writes its sensor parameters into the tail."
+}

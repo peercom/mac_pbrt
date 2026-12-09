@@ -1,0 +1,37 @@
+{
+  "integrator": "CPU ambient occlusion",
+  "resolution": [
+    32,
+    32
+  ],
+  "samples": 2,
+  "triangles": 4608,
+  "runs": [
+    {
+      "label": "baseline",
+      "wallSeconds": 0.84,
+      "userSeconds": 0.79,
+      "systemSeconds": 0.01
+    },
+    {
+      "label": "candidate",
+      "wallSeconds": 0.02,
+      "userSeconds": 0.01,
+      "systemSeconds": 0.0
+    },
+    {
+      "label": "candidate",
+      "wallSeconds": 0.03,
+      "userSeconds": 0.01,
+      "systemSeconds": 0.0
+    },
+    {
+      "label": "baseline",
+      "wallSeconds": 0.85,
+      "userSeconds": 0.79,
+      "systemSeconds": 0.01
+    }
+  ],
+  "rgbMean": 1.0,
+  "maxAbs": 0.0
+}

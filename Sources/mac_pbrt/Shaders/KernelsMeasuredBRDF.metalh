@@ -720,21 +720,21 @@ kernel void shade_surface_measured(
         bool hasLightEndpoint = false;
 
         if (light.type == 2) {
-            if (is_null_texture(envMap)) {
+            if (light.environmentMapIndex == 0u) {
                 L = n;
                 Li = float3(0.0f);
                 dist = infinite_light_shadow_distance(light);
                 p_light_infinite = 0.0f;
                 lightChoicePMF = 0.0f;
             } else {
-                sample_infinite_light(&rng_dl, n, light, envMap, envMapMarginalCDF, envMapConditionalCDF, lightCtxP, L, Li, dist, p_light_infinite);
+                sample_infinite_light(lights, &rng_dl, n, light, envMap, envMapMarginalCDF, envMapConditionalCDF, lightCtxP, L, Li, dist, p_light_infinite);
             }
         } else if (light.type == 0) {
             float3 toLight = light.position - lightCtxP; dist = length(toLight); L = toLight / dist;
             Li = light.color / (dist * dist);
             lightPoint = light.position; lightNormal = -L; hasLightEndpoint = true;
         } else if (light.type == 6) {
-            if (emissiveTriangleCount > 0) {
+            if (light.texIndex >= 0) {
                 float uPick = rand_float(&rng_dl);
                 uint rangeStart = uint(max(0.0f, floor(light.position.x + 0.5f)));
                 uint rangeEnd = uint(max(0.0f, floor(light.position.y + 0.5f)));

@@ -1,0 +1,13 @@
+{
+  "previousApp": "1d43e16c36618dcc79a0e54bd9e70bb8e8d39e3e3896d1710fe518eeebb7c685",
+  "previousAppShader": "2aa85d2764cab39557a2c0941a475558ef41294562eaeaba26009121772d9f1a",
+  "releaseApp": "68b89e46a532487e0de0c5086122b8ab654817653db370557a8ba9d632e74d3c",
+  "releaseAppShader": "858e634ddbd32b17e2892330bf10a1191eaf6618452e33e83f0972d11ff7c602",
+  "swiftpmBaseline": "16252f020485485fed95b166901a9f32151e753ffe39bc9a025a909faeb0e278",
+  "swiftpmBaselineShader": "141baa89f0f3f374ae5d2fb79779c6e1ca809ed070bb55983922ccdabf753393",
+  "swiftpmCandidate": "07b2e635ac21a761eb3846a02865b1fe7992ec8653b8d2cfc1d4ce7e3fb63dbd",
+  "swiftpmCandidateShader": "f62f99d40eae8999c42e06a122312eb92ad80dde8d8e5981fb6fc2373c2b83ee",
+  "pbrtV4": "6702590fc7c844266dee45724511a81e341cac1a4d8a6ddbc7af175775c03261",
+  "finalSwiftPMRelease": "7c0be54a195970a3d1ddfda0047d2a3c211202d91c644bd87e9eb152f73c6c79",
+  "finalSwiftPMReleaseShader": "f62f99d40eae8999c42e06a122312eb92ad80dde8d8e5981fb6fc2373c2b83ee"
+}

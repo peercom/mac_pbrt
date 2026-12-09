@@ -8,12 +8,17 @@ struct ResolvedIntegratorConfiguration: Equatable {
     let mappedName: String
     let effectiveName: String
     let wasMapped: Bool
+
+    var displayName: String {
+        RenderConfigurationResolver.integratorDisplayName(for: effectiveName) ?? effectiveName
+    }
 }
 
 enum RenderIntegratorOverride: String, CaseIterable, Identifiable, Equatable {
     case scene
     case path
     case bdpt
+    case gpuBDPT = "gpubdpt"
     case simplePath = "simplepath"
     case ambientOcclusion = "ambientocclusion"
     case sppm
@@ -27,7 +32,9 @@ enum RenderIntegratorOverride: String, CaseIterable, Identifiable, Equatable {
         case .path:
             return "Path Tracer (GPU)"
         case .bdpt:
-            return "BDPT (GPU)"
+            return "Wavefront (BDPT fallback)"
+        case .gpuBDPT:
+            return "GPU BDPT (Experimental)"
         case .simplePath:
             return "SimplePath (CPU)"
         case .ambientOcclusion:
@@ -338,6 +345,9 @@ enum RenderConfigurationResolver {
         if let wavefront = integrator as? WavefrontIntegrator {
             return wavefront.textureUploadIssues.map(\.localizedDescription)
         }
+        if let bdpt = integrator as? GPUBDPTIntegrator {
+            return bdpt.textureUploadIssues.map(\.localizedDescription)
+        }
         if let sppm = integrator as? SPPMIntegrator {
             return sppm.textureUploadIssues.map(\.localizedDescription)
         }
@@ -359,6 +369,8 @@ enum RenderConfigurationResolver {
         let failureMessage: String?
         if let failure = (integrator as? WavefrontIntegrator)?.lastRenderSetupFailure {
             failureMessage = "Render failed: \(failure.localizedDescription)"
+        } else if let failure = (integrator as? GPUBDPTIntegrator)?.lastRenderFailure {
+            failureMessage = "Render failed: \(failure.localizedDescription)"
         } else if let failure = (integrator as? SPPMIntegrator)?.lastRenderFailure {
             failureMessage = "Render failed: \(failure.localizedDescription)"
         } else {
@@ -376,7 +388,9 @@ enum RenderConfigurationResolver {
     static func integratorDisplayName(for integratorName: String) -> String? {
         switch integratorName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
         case "bdpt":
-            return "GPU BDPT"
+            return "Wavefront (BDPT fallback)"
+        case "gpubdpt":
+            return "GPU BDPT (Experimental)"
         case "simplepath":
             return "SimplePath"
         case "randomwalk":
@@ -399,9 +413,18 @@ enum RenderConfigurationResolver {
                                film: Film,
                                maxDepth: Int,
                                diagnosticsOptions: RendererDiagnosticsOptions,
-                               functionDefaultOutputFilename: String? = nil) throws -> Integrator {
+                               functionDefaultOutputFilename: String? = nil,
+                               buildOnly: Bool = false) throws -> Integrator {
         switch effectiveIntegratorName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
         case "bdpt":
+            return try WavefrontIntegrator(camera: camera,
+                                           sampler: sampler,
+                                           film: film,
+                                           maxDepth: maxDepth,
+                                           sensorSettings: scene.filmSensorSettings,
+                                           diagnosticsOptions: diagnosticsOptions,
+                                           prepareRenderPipelines: !buildOnly)
+        case "gpubdpt":
             return try GPUBDPTIntegrator(camera: camera,
                                          sampler: sampler,
                                          film: film,
@@ -446,7 +469,8 @@ enum RenderConfigurationResolver {
                                            film: film,
                                            maxDepth: maxDepth,
                                            sensorSettings: scene.filmSensorSettings,
-                                           diagnosticsOptions: diagnosticsOptions)
+                                           diagnosticsOptions: diagnosticsOptions,
+                                           prepareRenderPipelines: !buildOnly)
         }
     }
 

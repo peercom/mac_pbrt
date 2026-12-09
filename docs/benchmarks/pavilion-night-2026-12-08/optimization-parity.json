@@ -1,0 +1,57 @@
+{
+  "textures": {
+    "pairs": 6,
+    "maxRelativeRMSE": 0.0,
+    "correctedBuildRunToRunRelativeRMSE": 0.0
+  },
+  "volume": {
+    "pairs": 6,
+    "maxRelativeRMSE": 0.0,
+    "correctedBuildRunToRunRelativeRMSE": 0.0
+  },
+  "geometry": {
+    "pairs": 6,
+    "maxRelativeRMSE": 1.147643759136922e-06,
+    "correctedBuildRunToRunRelativeRMSE": 1.147643759136922e-06
+  },
+  "pavilion-night": {
+    "pairs": 6,
+    "maxRelativeRMSE": 1.082684507596197e-06,
+    "correctedBuildRunToRunRelativeRMSE": 1.0829778107677083e-06
+  },
+  "bdpt-caustic": {
+    "pairs": 6,
+    "maxRelativeRMSE": 0.0,
+    "correctedBuildRunToRunRelativeRMSE": 0.0
+  },
+  "bdpt": {
+    "pairs": 6,
+    "maxRelativeRMSE": 0.0,
+    "correctedBuildRunToRunRelativeRMSE": 0.0
+  },
+  "wavefront": {
+    "pairs": 6,
+    "maxRelativeRMSE": 0.0,
+    "correctedBuildRunToRunRelativeRMSE": 0.0
+  },
+  "sppm": {
+    "pairs": 6,
+    "maxRelativeRMSE": 0.0,
+    "correctedBuildRunToRunRelativeRMSE": 0.0
+  },
+  "gpubdpt": {
+    "pairs": 6,
+    "maxRelativeRMSE": 0.0,
+    "correctedBuildRunToRunRelativeRMSE": 0.0
+  },
+  "sppm-caustic": {
+    "pairs": 6,
+    "maxRelativeRMSE": 3.302796860381659e-08,
+    "correctedBuildRunToRunRelativeRMSE": 3.077029896277443e-08
+  },
+  "gpubdpt-caustic": {
+    "pairs": 6,
+    "maxRelativeRMSE": 9.293063367495922e-08,
+    "correctedBuildRunToRunRelativeRMSE": 9.65934201811331e-08
+  }
+}

@@ -4,9 +4,28 @@ public class TriangleMesh {
     public let nTriangles: Int
     public let nVertices: Int
     public let vertexIndices: [Int]
+    let localBounds: Bounds3f
     public let p: [Point3f]
     public let n: [Normal3f]?
     public let uv: [(u: Float, v: Float)]?
+
+    private let accelerationLock = NSLock()
+    private var cpuAcceleration: MeshTriangleBVH?
+
+    /// GPU-only meshes never build a CPU index. All instances share the same index.
+    func visitCandidateFaces(ray: Ray, visit: (Int) -> Void) {
+        guard nTriangles > 8 else {
+            for face in 0..<nTriangles { visit(face) }
+            return
+        }
+        let acceleration = accelerationLock.withLock {
+            if let cpuAcceleration { return cpuAcceleration }
+            let built = MeshTriangleBVH(mesh: self)
+            cpuAcceleration = built
+            return built
+        }
+        acceleration.visit(ray: ray, visit: visit)
+    }
 
     public init(nTriangles: Int, nVertices: Int, vertexIndices: [Int], 
                 p: [Point3f], n: [Normal3f]? = nil, uv: [(u: Float, v: Float)]? = nil, reverseOrientation: Bool = false) {
@@ -28,6 +47,7 @@ public class TriangleMesh {
         }
         
         self.vertexIndices = finalIndices
+        self.localBounds = p.reduce(into: Bounds3f()) { $0 = $0.union($1) }
         self.p = p
         self.n = finalNormals
         self.uv = uv
@@ -234,5 +254,88 @@ public struct Triangle: Shape {
                             n: normals,
                             uv: uvs,
                             reverseOrientation: reverseOrientation)
+    }
+}
+
+/// Object-space BVH containing face indices only. The mesh retains the index,
+/// so nodes deliberately hold no references to triangle wrappers or the mesh.
+private struct MeshTriangleBVH {
+    struct Node {
+        let bounds: Bounds3f
+        var first: Int
+        var count: Int
+    }
+    private var nodes: [Node] = []
+    private var faces: [Int]
+
+    init(mesh: TriangleMesh) {
+        faces = Array(0..<mesh.nTriangles)
+        build(mesh, range: faces.indices, depth: 0)
+    }
+
+    private mutating func build(_ mesh: TriangleMesh, range: Range<Int>, depth: Int) {
+        var bounds = Bounds3f()
+        for index in range {
+            let base = 3 * faces[index]
+            for corner in 0..<3 { bounds = bounds.union(mesh.p[mesh.vertexIndices[base + corner]]) }
+        }
+        let node = nodes.count
+        nodes.append(Node(bounds: bounds, first: range.lowerBound, count: range.count))
+        guard range.count > 8 else { return }
+        let axis = bounds.maximumExtent()
+        let midpoint = 0.5 * (bounds.pMin.toSIMD3()[axis] + bounds.pMax.toSIMD3()[axis])
+        var split = range.lowerBound
+        if depth < 32 {
+            for index in range {
+                let base = 3 * faces[index]
+                let a = mesh.p[mesh.vertexIndices[base]].toSIMD3()[axis]
+                let b = mesh.p[mesh.vertexIndices[base + 1]].toSIMD3()[axis]
+                let c = mesh.p[mesh.vertexIndices[base + 2]].toSIMD3()[axis]
+                if (a + b + c) / 3 < midpoint {
+                    faces.swapAt(split, index)
+                    split += 1
+                }
+            }
+        }
+        if split == range.lowerBound || split == range.upperBound {
+            split = range.lowerBound + range.count / 2
+        }
+        build(mesh, range: range.lowerBound..<split, depth: depth + 1)
+        nodes[node].first = nodes.count
+        nodes[node].count = 0
+        build(mesh, range: split..<range.upperBound, depth: depth + 1)
+    }
+
+    func visit(ray: Ray, visit: (Int) -> Void) {
+        // Parallel slab rays need explicit containment, including origins on a face.
+        let origin = ray.o.toSIMD3(), direction = ray.d.toSIMD3()
+        let inverse = 1 / direction
+        func intersects(_ bounds: Bounds3f) -> Bool {
+            let lo = bounds.pMin.toSIMD3(), hi = bounds.pMax.toSIMD3()
+            var near: Float = 0, far = ray.tMax
+            for axis in 0..<3 {
+                if direction[axis] == 0 {
+                    if origin[axis] < lo[axis] || origin[axis] > hi[axis] { return false }
+                } else {
+                    let a = (lo[axis] - origin[axis]) * inverse[axis]
+                    let b = (hi[axis] - origin[axis]) * inverse[axis]
+                    near = max(near, min(a, b).nextDown)
+                    far = min(far, max(a, b).nextUp)
+                    if near > far { return false }
+                }
+            }
+            return true
+        }
+        func traverse(_ index: Int) {
+            let node = nodes[index]
+            guard intersects(node.bounds) else { return }
+            if node.count == 0 {
+                traverse(index + 1)
+                traverse(node.first)
+            } else {
+                for i in node.first..<(node.first + node.count) { visit(faces[i]) }
+            }
+        }
+        traverse(0)
     }
 }

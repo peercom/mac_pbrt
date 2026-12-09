@@ -23,11 +23,19 @@ final class RenderConfigurationResolverTests: XCTestCase {
         XCTAssertTrue(resolved.wasMapped)
     }
 
+    func testRenderDisplayNameFollowsEffectiveIntegrator() {
+        let experimental = RenderConfigurationResolver.resolveIntegratorName(sceneName: "volpath", overrideName: "gpubdpt")
+        XCTAssertEqual(experimental.displayName, "GPU BDPT (Experimental)")
+        XCTAssertEqual(RenderConfigurationResolver.resolveIntegratorName(sceneName: "volpath").displayName, "volpath")
+        XCTAssertEqual(RenderConfigurationResolver.resolveIntegratorName(sceneName: "lightpath").displayName, "Wavefront (BDPT fallback)")
+    }
+
     func testIntegratorOverrideOptionsAreSharedWithSettingsUI() {
         XCTAssertEqual(RenderIntegratorOverride.allCases.map(\.rawValue), [
             "scene",
             "path",
             "bdpt",
+            "gpubdpt",
             "simplepath",
             "ambientocclusion",
             "sppm",
@@ -35,7 +43,8 @@ final class RenderConfigurationResolverTests: XCTestCase {
         XCTAssertEqual(RenderIntegratorOverride.allCases.map(\.displayName), [
             "Use Scene Default",
             "Path Tracer (GPU)",
-            "BDPT (GPU)",
+            "Wavefront (BDPT fallback)",
+            "GPU BDPT (Experimental)",
             "SimplePath (CPU)",
             "Ambient Occlusion (CPU)",
             "SPPM (GPU)",
@@ -43,6 +52,7 @@ final class RenderConfigurationResolverTests: XCTestCase {
         XCTAssertNil(RenderIntegratorOverride.effectiveName(from: nil))
         XCTAssertNil(RenderIntegratorOverride.effectiveName(from: " scene "))
         XCTAssertEqual(RenderIntegratorOverride.effectiveName(from: " BDPT "), "bdpt")
+        XCTAssertEqual(RenderIntegratorOverride.effectiveName(from: " GPUBDPT "), "gpubdpt")
         XCTAssertEqual(RenderIntegratorOverride.effectiveName(from: "randomwalk"), "randomwalk")
     }
 
@@ -80,7 +90,8 @@ final class RenderConfigurationResolverTests: XCTestCase {
     }
 
     func testIntegratorDisplayNamePolicyIsCentralized() {
-        XCTAssertEqual(RenderConfigurationResolver.integratorDisplayName(for: "bdpt"), "GPU BDPT")
+        XCTAssertEqual(RenderConfigurationResolver.integratorDisplayName(for: "bdpt"), "Wavefront (BDPT fallback)")
+        XCTAssertEqual(RenderConfigurationResolver.integratorDisplayName(for: "gpubdpt"), "GPU BDPT (Experimental)")
         XCTAssertEqual(RenderConfigurationResolver.integratorDisplayName(for: "ao"), "Ambient Occlusion")
         XCTAssertEqual(RenderConfigurationResolver.integratorDisplayName(for: "sppm"), "SPPM")
         XCTAssertNil(RenderConfigurationResolver.integratorDisplayName(for: "volpath"))

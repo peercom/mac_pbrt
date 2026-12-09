@@ -1,0 +1,254 @@
+{
+  "native": {
+    "measurements": {
+      "cli": {
+        "phases": [
+          {
+            "peakFootprintBytes": 205194032,
+            "peakMetalBytes": 0,
+            "phase": "parse",
+            "seconds": 0.8219819166697562
+          },
+          {
+            "peakFootprintBytes": 268026792,
+            "peakMetalBytes": 0,
+            "phase": "setup",
+            "seconds": 0.03365475032478571
+          },
+          {
+            "peakFootprintBytes": 2148959360,
+            "peakMetalBytes": 2227961856,
+            "phase": "scene-build",
+            "seconds": 1.0832769582048059
+          },
+          {
+            "peakFootprintBytes": 2704049424,
+            "peakMetalBytes": 2227961856,
+            "phase": "render",
+            "seconds": 0.37986574973911047
+          },
+          {
+            "peakFootprintBytes": 2704049424,
+            "peakMetalBytes": 992051200,
+            "phase": "output",
+            "seconds": 0.9181761252693832
+          }
+        ],
+        "times": [
+          3.33,
+          1.82,
+          0.42
+        ]
+      },
+      "cli-appShader": {
+        "phases": [
+          {
+            "peakFootprintBytes": 205128496,
+            "peakMetalBytes": 0,
+            "phase": "parse",
+            "seconds": 1.041863666381687
+          },
+          {
+            "peakFootprintBytes": 268288912,
+            "peakMetalBytes": 0,
+            "phase": "setup",
+            "seconds": 0.6553301247768104
+          },
+          {
+            "peakFootprintBytes": 2143175832,
+            "peakMetalBytes": 2227961856,
+            "phase": "scene-build",
+            "seconds": 2.1977119999937713
+          },
+          {
+            "peakFootprintBytes": 2704459024,
+            "peakMetalBytes": 2227961856,
+            "phase": "render",
+            "seconds": 0.4367455835454166
+          },
+          {
+            "peakFootprintBytes": 2704459024,
+            "peakMetalBytes": 992051200,
+            "phase": "output",
+            "seconds": 0.9188277497887611
+          }
+        ],
+        "times": [
+          5.5,
+          1.83,
+          0.37
+        ]
+      },
+      "app": {
+        "phases": [
+          {
+            "peakFootprintBytes": 205210392,
+            "peakMetalBytes": 0,
+            "phase": "parse",
+            "seconds": 0.8945950833149254
+          },
+          {
+            "peakFootprintBytes": 269534096,
+            "peakMetalBytes": 0,
+            "phase": "setup",
+            "seconds": 0.09552549989894032
+          },
+          {
+            "peakFootprintBytes": 2217067720,
+            "peakMetalBytes": 2169405440,
+            "phase": "scene-build",
+            "seconds": 0.8206148752942681
+          },
+          {
+            "peakFootprintBytes": 2647344424,
+            "peakMetalBytes": 2169405440,
+            "phase": "render",
+            "seconds": 0.43039116682484746
+          },
+          {
+            "peakFootprintBytes": 2647344424,
+            "peakMetalBytes": 933494784,
+            "phase": "output",
+            "seconds": 0.9087324170395732
+          }
+        ],
+        "times": [
+          3.48,
+          2.01,
+          0.33
+        ]
+      },
+      "app-cliShader": {
+        "phases": [
+          {
+            "peakFootprintBytes": 205603608,
+            "peakMetalBytes": 0,
+            "phase": "parse",
+            "seconds": 0.8520157500170171
+          },
+          {
+            "peakFootprintBytes": 270418808,
+            "peakMetalBytes": 0,
+            "phase": "setup",
+            "seconds": 0.5371917919255793
+          },
+          {
+            "peakFootprintBytes": 2217739416,
+            "peakMetalBytes": 2169405440,
+            "phase": "scene-build",
+            "seconds": 2.1797463335096836
+          },
+          {
+            "peakFootprintBytes": 2648196344,
+            "peakMetalBytes": 2169389056,
+            "phase": "render",
+            "seconds": 0.41533120814710855
+          },
+          {
+            "peakFootprintBytes": 2648196344,
+            "peakMetalBytes": 933478400,
+            "phase": "output",
+            "seconds": 0.9135101665742695
+          }
+        ],
+        "times": [
+          4.92,
+          1.95,
+          0.29
+        ]
+      },
+      "original-appShader": {
+        "phases": [
+          {
+            "peakFootprintBytes": 205079200,
+            "peakMetalBytes": 0,
+            "phase": "parse",
+            "seconds": 10.415832583326846
+          },
+          {
+            "peakFootprintBytes": 324649848,
+            "peakMetalBytes": 0,
+            "phase": "setup",
+            "seconds": 2.5643285419791937
+          },
+          {
+            "peakFootprintBytes": 2256864432,
+            "peakMetalBytes": 2230599680,
+            "phase": "scene-build",
+            "seconds": 0.8443176667205989
+          },
+          {
+            "peakFootprintBytes": 2743797008,
+            "peakMetalBytes": 2230599680,
+            "phase": "render",
+            "seconds": 0.43243854166939855
+          },
+          {
+            "peakFootprintBytes": 2768913704,
+            "peakMetalBytes": 2230599680,
+            "phase": "output",
+            "seconds": 1.0388803333044052
+          }
+        ],
+        "times": [
+          15.33,
+          11.48,
+          0.46
+        ]
+      }
+    },
+    "quality": {
+      "matched-CLI": {
+        "relativeRMSE": 0.0,
+        "maxAbs": 0.0,
+        "meanRelativeDifference": 0.0
+      },
+      "matched-app-shader": {
+        "relativeRMSE": 0.006036100072305931,
+        "maxAbs": 20.72992103267461,
+        "meanRelativeDifference": 2.2362342856160208e-05
+      },
+      "app-vs-cli-with-app-shader": {
+        "relativeRMSE": 0.006036100072305931,
+        "maxAbs": 20.72992103267461,
+        "meanRelativeDifference": 2.2362342856160208e-05
+      },
+      "app-vs-cli-with-cli-shader": {
+        "relativeRMSE": 0.006036100072305931,
+        "maxAbs": 20.72992103267461,
+        "meanRelativeDifference": 2.2362342856160208e-05
+      },
+      "shader-configuration": {
+        "relativeRMSE": 0.0,
+        "maxAbs": 0.0,
+        "meanRelativeDifference": 0.0
+      }
+    }
+  },
+  "extra": {
+    "debug-cli": {
+      "exit": 0,
+      "appRelativeRMSE": 0.006036111194632071,
+      "maxAbs": 20.72992103267461,
+      "wallSeconds": 3.2,
+      "cpuSeconds": 2.21,
+      "peakMiB": 2579.0793838500977
+    },
+    "debug-app": {
+      "exit": 0,
+      "appRelativeRMSE": 0.0,
+      "maxAbs": 0.0,
+      "wallSeconds": 3.2,
+      "cpuSeconds": 2.31,
+      "peakMiB": 2525.251235961914
+    },
+    "older-shipped-app": {
+      "exit": 0,
+      "appRelativeRMSE": 0.0,
+      "maxAbs": 0.0,
+      "wallSeconds": 14.17,
+      "cpuSeconds": 12.27,
+      "peakMiB": 2837.517044067383
+    }
+  }
+}

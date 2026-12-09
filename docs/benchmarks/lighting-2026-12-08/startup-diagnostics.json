@@ -1,0 +1,19 @@
+{
+  "scope": "Diagnostic measurements on the same M2. Acceptance uses the full production scenes and authored benchmark sample counts in acceptance.json.",
+  "sppmOneSample": {
+    "measuredPairs": 24,
+    "baselineMedianStartupMs": 58.41768765822053,
+    "candidateMedianStartupMs": 55.79602066427469,
+    "medianPairedChangePercent": -2.9235271990030953,
+    "build": "Crash-fixed Release, before specializing medium sampling."
+  },
+  "metalInitialization": {
+    "measuredProcessesPerVariant": 12,
+    "included": "Create device, queue, library and eleven wavefront pipelines. Each sample starts a new process.",
+    "medianMs": {
+      "old": 51.46747827529907,
+      "new": 53.24900150299072,
+      "inspect": 52.04200744628906
+    }
+  }
+}

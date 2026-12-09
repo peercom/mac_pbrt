@@ -1,0 +1,44 @@
+{
+  "path-low": {
+    "mean": 0.23566663513580957,
+    "centerMean": 0.2112112045288086,
+    "finite": true,
+    "lit": 1024
+  },
+  "path-high": {
+    "mean": 0.7797162085771561,
+    "centerMean": 0.698579470316569,
+    "finite": true,
+    "lit": 1024
+  },
+  "path-uniform": {
+    "mean": 0.7812164624532064,
+    "centerMean": 0.7001425425211588,
+    "finite": true,
+    "lit": 1024
+  },
+  "path-low-high": {
+    "mean": 1.0152184168497722,
+    "centerMean": 0.9096056620279948,
+    "finite": true,
+    "lit": 1024
+  },
+  "path-low-uniform": {
+    "mean": 1.0168819427490234,
+    "centerMean": 0.9113604227701823,
+    "finite": true,
+    "lit": 1024
+  },
+  "sppm-front": {
+    "mean": 0.6767281524031811,
+    "centerMean": 0.7211079529952258,
+    "finite": true,
+    "lit": 2409
+  },
+  "sppm-back": {
+    "mean": 0.0,
+    "centerMean": 0.0,
+    "finite": true,
+    "lit": 0
+  }
+}

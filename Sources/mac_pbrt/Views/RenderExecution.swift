@@ -51,6 +51,7 @@ enum RenderExecution {
             request.cancellationToken.isCancelled()
         })
 
+        (request.integrator as? WavefrontIntegrator)?.releaseBufferPool()
         return RenderExecutionResult(
             completionReport: RenderConfigurationResolver.completionReport(
                 for: request.integrator,

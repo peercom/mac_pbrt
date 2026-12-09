@@ -1,0 +1,450 @@
+[
+  {
+    "repeat": 0,
+    "version": "before",
+    "case": "bindings-0",
+    "peakMiB": 3.2036285400390625,
+    "parseSeconds": 0.0037443749606609344,
+    "cpuSeconds": 0.0
+  },
+  {
+    "repeat": 0,
+    "version": "before",
+    "case": "bindings-1",
+    "peakMiB": 6.266105651855469,
+    "parseSeconds": 0.0012995833531022072,
+    "cpuSeconds": 0.0
+  },
+  {
+    "repeat": 0,
+    "version": "before",
+    "case": "bindings-12",
+    "peakMiB": 39.57860565185547,
+    "parseSeconds": 0.0036382917314767838,
+    "cpuSeconds": 0.0
+  },
+  {
+    "repeat": 0,
+    "version": "before",
+    "case": "active-12",
+    "peakMiB": 39.93804931640625,
+    "parseSeconds": 0.022135041654109955,
+    "cpuSeconds": 0.02
+  },
+  {
+    "repeat": 0,
+    "version": "shipping",
+    "case": "bindings-0",
+    "peakMiB": 3.187957763671875,
+    "parseSeconds": 0.0009232503361999989,
+    "cpuSeconds": 0.0
+  },
+  {
+    "repeat": 0,
+    "version": "shipping",
+    "case": "bindings-1",
+    "peakMiB": 3.2348785400390625,
+    "parseSeconds": 0.0007432498969137669,
+    "cpuSeconds": 0.0
+  },
+  {
+    "repeat": 0,
+    "version": "shipping",
+    "case": "bindings-12",
+    "peakMiB": 3.2348556518554688,
+    "parseSeconds": 0.0007673748768866062,
+    "cpuSeconds": 0.0
+  },
+  {
+    "repeat": 0,
+    "version": "shipping",
+    "case": "active-12",
+    "peakMiB": 6.5942535400390625,
+    "parseSeconds": 0.018296082969754934,
+    "cpuSeconds": 0.02
+  },
+  {
+    "repeat": 1,
+    "version": "shipping",
+    "case": "bindings-0",
+    "peakMiB": 3.156707763671875,
+    "parseSeconds": 0.0007237079553306103,
+    "cpuSeconds": 0.0
+  },
+  {
+    "repeat": 1,
+    "version": "shipping",
+    "case": "bindings-1",
+    "peakMiB": 3.172332763671875,
+    "parseSeconds": 0.0007158331573009491,
+    "cpuSeconds": 0.0
+  },
+  {
+    "repeat": 1,
+    "version": "shipping",
+    "case": "bindings-12",
+    "peakMiB": 3.2505035400390625,
+    "parseSeconds": 0.0007587084546685219,
+    "cpuSeconds": 0.0
+  },
+  {
+    "repeat": 1,
+    "version": "shipping",
+    "case": "active-12",
+    "peakMiB": 6.5630035400390625,
+    "parseSeconds": 0.01817395817488432,
+    "cpuSeconds": 0.02
+  },
+  {
+    "repeat": 1,
+    "version": "before",
+    "case": "bindings-0",
+    "peakMiB": 3.2348556518554688,
+    "parseSeconds": 0.0007671667262911797,
+    "cpuSeconds": 0.0
+  },
+  {
+    "repeat": 1,
+    "version": "before",
+    "case": "bindings-1",
+    "peakMiB": 6.2817535400390625,
+    "parseSeconds": 0.0011588335037231445,
+    "cpuSeconds": 0.0
+  },
+  {
+    "repeat": 1,
+    "version": "before",
+    "case": "bindings-12",
+    "peakMiB": 39.59423065185547,
+    "parseSeconds": 0.0036260420456528664,
+    "cpuSeconds": 0.0
+  },
+  {
+    "repeat": 1,
+    "version": "before",
+    "case": "active-12",
+    "peakMiB": 39.938026428222656,
+    "parseSeconds": 0.021241958253085613,
+    "cpuSeconds": 0.02
+  },
+  {
+    "repeat": 2,
+    "version": "before",
+    "case": "bindings-0",
+    "peakMiB": 3.2036056518554688,
+    "parseSeconds": 0.0007989583536982536,
+    "cpuSeconds": 0.0
+  },
+  {
+    "repeat": 2,
+    "version": "before",
+    "case": "bindings-1",
+    "peakMiB": 6.250457763671875,
+    "parseSeconds": 0.0011859997175633907,
+    "cpuSeconds": 0.0
+  },
+  {
+    "repeat": 2,
+    "version": "before",
+    "case": "bindings-12",
+    "peakMiB": 39.60985565185547,
+    "parseSeconds": 0.0036485414020717144,
+    "cpuSeconds": 0.0
+  },
+  {
+    "repeat": 2,
+    "version": "before",
+    "case": "active-12",
+    "peakMiB": 39.938026428222656,
+    "parseSeconds": 0.021235249936580658,
+    "cpuSeconds": 0.02
+  },
+  {
+    "repeat": 2,
+    "version": "shipping",
+    "case": "bindings-0",
+    "peakMiB": 3.187957763671875,
+    "parseSeconds": 0.0007666251622140408,
+    "cpuSeconds": 0.0
+  },
+  {
+    "repeat": 2,
+    "version": "shipping",
+    "case": "bindings-1",
+    "peakMiB": 3.2036285400390625,
+    "parseSeconds": 0.0007600835524499416,
+    "cpuSeconds": 0.0
+  },
+  {
+    "repeat": 2,
+    "version": "shipping",
+    "case": "bindings-12",
+    "peakMiB": 3.2348556518554688,
+    "parseSeconds": 0.0008015832863748074,
+    "cpuSeconds": 0.0
+  },
+  {
+    "repeat": 2,
+    "version": "shipping",
+    "case": "active-12",
+    "peakMiB": 6.5786285400390625,
+    "parseSeconds": 0.01822812482714653,
+    "cpuSeconds": 0.02
+  },
+  {
+    "repeat": 3,
+    "version": "shipping",
+    "case": "bindings-0",
+    "peakMiB": 3.156707763671875,
+    "parseSeconds": 0.0007172082550823689,
+    "cpuSeconds": 0.0
+  },
+  {
+    "repeat": 3,
+    "version": "shipping",
+    "case": "bindings-1",
+    "peakMiB": 3.2036285400390625,
+    "parseSeconds": 0.0007137502543628216,
+    "cpuSeconds": 0.0
+  },
+  {
+    "repeat": 3,
+    "version": "shipping",
+    "case": "bindings-12",
+    "peakMiB": 3.2661056518554688,
+    "parseSeconds": 0.0007486250251531601,
+    "cpuSeconds": 0.0
+  },
+  {
+    "repeat": 3,
+    "version": "shipping",
+    "case": "active-12",
+    "peakMiB": 6.5942535400390625,
+    "parseSeconds": 0.01823537517338991,
+    "cpuSeconds": 0.02
+  },
+  {
+    "repeat": 3,
+    "version": "before",
+    "case": "bindings-0",
+    "peakMiB": 3.2348785400390625,
+    "parseSeconds": 0.0007281252183020115,
+    "cpuSeconds": 0.0
+  },
+  {
+    "repeat": 3,
+    "version": "before",
+    "case": "bindings-1",
+    "peakMiB": 6.2817535400390625,
+    "parseSeconds": 0.0011137081310153008,
+    "cpuSeconds": 0.0
+  },
+  {
+    "repeat": 3,
+    "version": "before",
+    "case": "bindings-12",
+    "peakMiB": 39.56298065185547,
+    "parseSeconds": 0.0036039999686181545,
+    "cpuSeconds": 0.0
+  },
+  {
+    "repeat": 3,
+    "version": "before",
+    "case": "active-12",
+    "peakMiB": 39.95362854003906,
+    "parseSeconds": 0.021357374731451273,
+    "cpuSeconds": 0.02
+  },
+  {
+    "repeat": 4,
+    "version": "before",
+    "case": "bindings-0",
+    "peakMiB": 3.2036056518554688,
+    "parseSeconds": 0.0007367916405200958,
+    "cpuSeconds": 0.0
+  },
+  {
+    "repeat": 4,
+    "version": "before",
+    "case": "bindings-1",
+    "peakMiB": 6.234832763671875,
+    "parseSeconds": 0.0022144997492432594,
+    "cpuSeconds": 0.0
+  },
+  {
+    "repeat": 4,
+    "version": "before",
+    "case": "bindings-12",
+    "peakMiB": 39.62548065185547,
+    "parseSeconds": 0.003696916624903679,
+    "cpuSeconds": 0.0
+  },
+  {
+    "repeat": 4,
+    "version": "before",
+    "case": "active-12",
+    "peakMiB": 39.98492431640625,
+    "parseSeconds": 0.021157000213861465,
+    "cpuSeconds": 0.02
+  },
+  {
+    "repeat": 4,
+    "version": "shipping",
+    "case": "bindings-0",
+    "peakMiB": 3.156707763671875,
+    "parseSeconds": 0.0007573748007416725,
+    "cpuSeconds": 0.0
+  },
+  {
+    "repeat": 4,
+    "version": "shipping",
+    "case": "bindings-1",
+    "peakMiB": 3.2036056518554688,
+    "parseSeconds": 0.0007458333857357502,
+    "cpuSeconds": 0.0
+  },
+  {
+    "repeat": 4,
+    "version": "shipping",
+    "case": "bindings-12",
+    "peakMiB": 3.250457763671875,
+    "parseSeconds": 0.0007495000027120113,
+    "cpuSeconds": 0.0
+  },
+  {
+    "repeat": 4,
+    "version": "shipping",
+    "case": "active-12",
+    "peakMiB": 6.5786285400390625,
+    "parseSeconds": 0.01828133361414075,
+    "cpuSeconds": 0.02
+  },
+  {
+    "repeat": 5,
+    "version": "shipping",
+    "case": "bindings-0",
+    "peakMiB": 3.2036056518554688,
+    "parseSeconds": 0.0007123751565814018,
+    "cpuSeconds": 0.0
+  },
+  {
+    "repeat": 5,
+    "version": "shipping",
+    "case": "bindings-1",
+    "peakMiB": 3.2192306518554688,
+    "parseSeconds": 0.0007264581508934498,
+    "cpuSeconds": 0.0
+  },
+  {
+    "repeat": 5,
+    "version": "shipping",
+    "case": "bindings-12",
+    "peakMiB": 3.2192306518554688,
+    "parseSeconds": 0.0008544581942260265,
+    "cpuSeconds": 0.0
+  },
+  {
+    "repeat": 5,
+    "version": "shipping",
+    "case": "active-12",
+    "peakMiB": 6.5473785400390625,
+    "parseSeconds": 0.01823495840653777,
+    "cpuSeconds": 0.02
+  },
+  {
+    "repeat": 5,
+    "version": "before",
+    "case": "bindings-0",
+    "peakMiB": 3.2192306518554688,
+    "parseSeconds": 0.0007432084530591965,
+    "cpuSeconds": 0.0
+  },
+  {
+    "repeat": 5,
+    "version": "before",
+    "case": "bindings-1",
+    "peakMiB": 6.2661285400390625,
+    "parseSeconds": 0.0011963751167058945,
+    "cpuSeconds": 0.0
+  },
+  {
+    "repeat": 5,
+    "version": "before",
+    "case": "bindings-12",
+    "peakMiB": 39.641151428222656,
+    "parseSeconds": 0.0036288336850702763,
+    "cpuSeconds": 0.0
+  },
+  {
+    "repeat": 5,
+    "version": "before",
+    "case": "active-12",
+    "peakMiB": 39.906776428222656,
+    "parseSeconds": 0.02121287491172552,
+    "cpuSeconds": 0.02
+  },
+  {
+    "repeat": 6,
+    "version": "before",
+    "case": "bindings-0",
+    "peakMiB": 3.2192306518554688,
+    "parseSeconds": 0.0007402081973850727,
+    "cpuSeconds": 0.0
+  },
+  {
+    "repeat": 6,
+    "version": "before",
+    "case": "bindings-1",
+    "peakMiB": 6.250457763671875,
+    "parseSeconds": 0.0011372081935405731,
+    "cpuSeconds": 0.0
+  },
+  {
+    "repeat": 6,
+    "version": "before",
+    "case": "bindings-12",
+    "peakMiB": 39.62550354003906,
+    "parseSeconds": 0.0035752500407397747,
+    "cpuSeconds": 0.0
+  },
+  {
+    "repeat": 6,
+    "version": "before",
+    "case": "active-12",
+    "peakMiB": 39.96929931640625,
+    "parseSeconds": 0.021244625095278025,
+    "cpuSeconds": 0.02
+  },
+  {
+    "repeat": 6,
+    "version": "shipping",
+    "case": "bindings-0",
+    "peakMiB": 3.2192535400390625,
+    "parseSeconds": 0.0007711667567491531,
+    "cpuSeconds": 0.0
+  },
+  {
+    "repeat": 6,
+    "version": "shipping",
+    "case": "bindings-1",
+    "peakMiB": 3.2036056518554688,
+    "parseSeconds": 0.0007251249626278877,
+    "cpuSeconds": 0.0
+  },
+  {
+    "repeat": 6,
+    "version": "shipping",
+    "case": "bindings-12",
+    "peakMiB": 3.2348556518554688,
+    "parseSeconds": 0.0007585831917822361,
+    "cpuSeconds": 0.0
+  },
+  {
+    "repeat": 6,
+    "version": "shipping",
+    "case": "active-12",
+    "peakMiB": 6.594276428222656,
+    "parseSeconds": 0.018245875369757414,
+    "cpuSeconds": 0.02
+  }
+]

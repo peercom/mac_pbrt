@@ -14,7 +14,7 @@ struct SceneStatsDialogView: View {
     let latestImportReport: ImportReport?
     let latestImportSummary: GltfImportSummary?
     let estimatedRendererMemoryBytes: UInt64
-    let appResidentMemoryBytes: UInt64
+    let appFootprintBytes: UInt64
 
     var body: some View {
         VStack(spacing: 0) {
@@ -96,7 +96,7 @@ struct SceneStatsDialogView: View {
                     }
 
                     statRow("Renderer Memory", formatBytes(estimatedRendererMemoryBytes))
-                    statRow("App Memory", formatBytes(appResidentMemoryBytes))
+                    statRow("App physical footprint", formatBytes(appFootprintBytes))
                 }
                 .padding()
             }

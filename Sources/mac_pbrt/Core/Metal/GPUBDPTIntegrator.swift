@@ -10,6 +10,13 @@ import Foundation
 public final class GPUBDPTIntegrator: Integrator {
     private let gpuIntegrator: SPPMIntegrator
     private let diagnostics: DiagnosticsLogger
+    public var lastRenderFailure: SPPMIntegrator.RenderFailure? {
+        gpuIntegrator.lastRenderFailure
+    }
+
+    public var textureUploadIssues: [WavefrontIntegrator.TextureUploadIssue] {
+        gpuIntegrator.textureUploadIssues
+    }
 
     public init(camera: Camera,
                 sampler: Sampler,

@@ -61,6 +61,7 @@ struct StatusBar: View {
             // Memory
             if memoryBytes > 0 {
                 statusItem("Memory", formatMemory(memoryBytes))
+                    .help("Current process physical footprint, including charged GPU memory.")
                     .padding(.trailing, 8)
             }
         }

@@ -12,8 +12,46 @@ struct WavefrontMediumResources {
 }
 
 extension WavefrontIntegrator {
+    /// Convert into a reusable slab so staging never scales with volume depth.
+    static func uploadVolumeSlabs<Element>(to texture: MTLTexture, count: Int,
+                                           elementAt: (Int) -> Element) -> Bool {
+        let planeCount = texture.width * texture.height
+        guard planeCount > 0, texture.depth > 0,
+              count == planeCount * texture.depth else { return false }
+        let stride = MemoryLayout<Element>.stride
+        let slabDepth = min(texture.depth, max(1, (4 * 1024 * 1024) / (planeCount * stride)))
+        var staging = [Element](repeating: elementAt(0), count: planeCount * slabDepth)
+        for z in Swift.stride(from: 0, to: texture.depth, by: slabDepth) {
+            let depth = min(slabDepth, texture.depth - z)
+            for i in 0..<(planeCount * depth) {
+                staging[i] = elementAt(z * planeCount + i)
+            }
+            staging.withUnsafeBytes { bytes in
+                texture.replace(region: MTLRegion(origin: MTLOrigin(x: 0, y: 0, z: z),
+                                                  size: MTLSize(width: texture.width, height: texture.height, depth: depth)),
+                                mipmapLevel: 0, slice: 0, withBytes: bytes.baseAddress!,
+                                bytesPerRow: texture.width * stride, bytesPerImage: planeCount * stride)
+            }
+        }
+        return true
+    }
+
     func buildMediumResources(scene: PBRTScene) -> WavefrontMediumResources? {
         let sortedMediaNames = scene.namedMedia.keys.sorted()
+        let required = scene.namedMedia.values.reduce(0) { count, medium in
+            if let grid = medium as? GridMedium {
+                let separateTemperature = !grid.temperatureUsesDensityGrid && !grid.temperatureGrid.isEmpty && grid.temperatureMapping != nil
+                return count + 1 + (grid.leScaleGrid.isEmpty ? 0 : 1) + (separateTemperature ? 1 : 0)
+            }
+            if let rgb = medium as? RGBGridMedium {
+                return count + 2 + (!rgb.leGrid.isEmpty && rgb.leScale > 0 ? 1 : 0)
+            }
+            return count
+        }
+        guard required <= 8 else {
+            recordRenderSetupFailure(.mediumTextureCapacity(required: required))
+            return nil
+        }
         var mediumNameToSlot: [String: Int32] = [:]
         var gpuMedia: [GPU_Medium] = []
         var densityTextures: [MTLTexture] = []
@@ -38,50 +76,75 @@ extension WavefrontIntegrator {
                 m.worldToMedium = matrix_identity_float4x4
                 gpuMedia.append(m)
             } else if let gm = medium as? GridMedium {
-                let texDesc = MTLTextureDescriptor()
-                texDesc.textureType = .type3D
-                texDesc.pixelFormat = .r32Float
-                texDesc.width = gm.nx
-                texDesc.height = gm.ny
-                texDesc.depth = gm.nz
-                texDesc.usage = [.shaderRead]
-                texDesc.storageMode = .shared
-                guard let tex = context.device.makeTexture(descriptor: texDesc) else {
+                let scalarTexDesc = MTLTextureDescriptor()
+                scalarTexDesc.textureType = .type3D
+                scalarTexDesc.pixelFormat = .r32Float
+                scalarTexDesc.width = gm.nx
+                scalarTexDesc.height = gm.ny
+                scalarTexDesc.depth = gm.nz
+                scalarTexDesc.usage = [.shaderRead]
+                scalarTexDesc.storageMode = .shared
+
+                let packsTemperatureWithDensity = !gm.temperatureGrid.isEmpty && gm.temperatureMapping == nil
+                let densityTexDesc = MTLTextureDescriptor()
+                densityTexDesc.textureType = .type3D
+                densityTexDesc.pixelFormat = packsTemperatureWithDensity ? .rg32Float : .r32Float
+                densityTexDesc.width = gm.nx
+                densityTexDesc.height = gm.ny
+                densityTexDesc.depth = gm.nz
+                densityTexDesc.usage = [.shaderRead]
+                densityTexDesc.storageMode = .shared
+
+                guard let tex = context.device.makeTexture(descriptor: densityTexDesc) else {
                     diagnostics.log("Failed to create 3D density texture for medium '\(name)'")
-                    gpuMedia.append(GPU_Medium())
-                    continue
+                    return nil
                 }
                 let region = MTLRegion(origin: MTLOrigin(x: 0, y: 0, z: 0),
                                        size: MTLSize(width: gm.nx, height: gm.ny, depth: gm.nz))
-                let uploadedDensity = gm.densityGrid.withUnsafeBufferPointer { ptr -> Bool in
-                    guard let baseAddress = ptr.baseAddress else { return false }
-                    tex.replace(region: region, mipmapLevel: 0, slice: 0,
-                                withBytes: baseAddress,
-                                bytesPerRow: gm.nx * MemoryLayout<Float>.stride,
-                                bytesPerImage: gm.nx * gm.ny * MemoryLayout<Float>.stride)
-                    return true
+                let uploadedDensity: Bool
+                if packsTemperatureWithDensity {
+                    uploadedDensity = gm.temperatureGrid.count == gm.densityGrid.count
+                        && Self.uploadVolumeSlabs(to: tex, count: gm.densityGrid.count) { i in
+                        simd_float2(gm.densityGrid[i], gm.temperatureGrid[i])
+                    }
+                } else {
+                    uploadedDensity = gm.densityGrid.withUnsafeBufferPointer { ptr -> Bool in
+                        guard let baseAddress = ptr.baseAddress else { return false }
+                        tex.replace(region: region, mipmapLevel: 0, slice: 0,
+                                    withBytes: baseAddress,
+                                    bytesPerRow: gm.nx * MemoryLayout<Float>.stride,
+                                    bytesPerImage: gm.nx * gm.ny * MemoryLayout<Float>.stride)
+                        return true
+                    }
                 }
                 guard uploadedDensity else {
                     diagnostics.log("Failed to upload empty density grid for medium '\(name)'")
-                    gpuMedia.append(GPU_Medium())
-                    continue
+                    return nil
                 }
                 let texIndex = Int32(densityTextures.count)
                 densityTextures.append(tex)
-                MemoryTracker.shared.track("MTLTexture.density3D", bytes: gm.nx * gm.ny * gm.nz * MemoryLayout<Float>.stride)
+                let densityTextureComponents = packsTemperatureWithDensity ? 2 : 1
+                MemoryTracker.shared.track("MTLTexture.density3D", bytes: gm.nx * gm.ny * gm.nz * densityTextureComponents * MemoryLayout<Float>.stride)
 
                 var leTexIndex: Int32 = -1
-                func makeGridFloatTexture(_ values: [Float], label: String) -> MTLTexture? {
-                    guard let leTex = context.device.makeTexture(descriptor: texDesc) else {
+                func makeGridFloatTexture(_ values: [Float], label: String, dimensions: SIMD3<Int32>? = nil) -> MTLTexture? {
+                    scalarTexDesc.width = dimensions.map { Int($0.x) } ?? gm.nx
+                    scalarTexDesc.height = dimensions.map { Int($0.y) } ?? gm.ny
+                    scalarTexDesc.depth = dimensions.map { Int($0.z) } ?? gm.nz
+                    let width = scalarTexDesc.width, height = scalarTexDesc.height, depth = scalarTexDesc.depth
+                    guard width > 0, height > 0, depth > 0, values.count / width / height == depth,
+                          values.count == width * height * depth else { return nil }
+                    let uploadRegion = MTLRegionMake3D(0, 0, 0, width, height, depth)
+                    guard let leTex = context.device.makeTexture(descriptor: scalarTexDesc) else {
                         diagnostics.log("Failed to create 3D \(label) texture for medium '\(name)'")
                         return nil
                     }
                     let uploaded = values.withUnsafeBufferPointer { ptr -> Bool in
                         guard let baseAddress = ptr.baseAddress else { return false }
-                        leTex.replace(region: region, mipmapLevel: 0, slice: 0,
+                        leTex.replace(region: uploadRegion, mipmapLevel: 0, slice: 0,
                                       withBytes: baseAddress,
-                                      bytesPerRow: gm.nx * MemoryLayout<Float>.stride,
-                                      bytesPerImage: gm.nx * gm.ny * MemoryLayout<Float>.stride)
+                                      bytesPerRow: width * MemoryLayout<Float>.stride,
+                                      bytesPerImage: width * height * MemoryLayout<Float>.stride)
                         return true
                     }
                     guard uploaded else {
@@ -93,17 +156,21 @@ extension WavefrontIntegrator {
                 }
                 if !gm.leScaleGrid.isEmpty {
                     guard let leTex = makeGridFloatTexture(gm.leScaleGrid, label: "LeScale") else {
-                        gpuMedia.append(GPU_Medium())
-                        continue
+                        return nil
                     }
                     leTexIndex = Int32(densityTextures.count)
                     densityTextures.append(leTex)
                 }
                 var temperatureTexIndex: Int32 = -1
-                if !gm.temperatureGrid.isEmpty {
-                    guard let tempTex = makeGridFloatTexture(gm.temperatureGrid, label: "temperature") else {
-                        gpuMedia.append(GPU_Medium())
-                        continue
+                var temperatureTexChannel: Float = 0
+                if gm.temperatureUsesDensityGrid {
+                    temperatureTexIndex = texIndex
+                } else if packsTemperatureWithDensity {
+                    temperatureTexIndex = texIndex
+                    temperatureTexChannel = 1
+                } else if !gm.temperatureGrid.isEmpty {
+                    guard let tempTex = makeGridFloatTexture(gm.temperatureGrid, label: "temperature", dimensions: gm.temperatureMapping?.dimensions) else {
+                        return nil
                     }
                     temperatureTexIndex = Int32(densityTextures.count)
                     densityTextures.append(tempTex)
@@ -119,6 +186,8 @@ extension WavefrontIntegrator {
                 m.temperatureTexIndex = temperatureTexIndex
                 m.temperatureScale = gm.temperatureScale
                 m.temperatureOffset = gm.temperatureOffset
+                m.temperatureTexChannel = gm.temperatureMapping == nil ? temperatureTexChannel : 2
+                if let mapping = gm.temperatureMapping { m.mediumToTemperature = mapping.mediumToTexture }
                 m.g = gm.g
                 m.type = 1
                 m.densityTexIndex = texIndex
@@ -154,39 +223,29 @@ extension WavefrontIntegrator {
                         diagnostics.log("Failed to create 3D \(label) texture for rgbgrid medium '\(name)'")
                         return nil
                     }
-                    let packed = values.map { s -> simd_float4 in
-                        let v = s.toSIMD3()
+                    let uploaded = Self.uploadVolumeSlabs(to: tex, count: values.count) { i in
+                        let v = values[i].toSIMD3()
                         return simd_float4(v.x, v.y, v.z, 0)
-                    }
-                    let region = MTLRegion(origin: MTLOrigin(x: 0, y: 0, z: 0),
-                                           size: MTLSize(width: rgm.nx, height: rgm.ny, depth: rgm.nz))
-                    let uploaded = packed.withUnsafeBufferPointer { ptr -> Bool in
-                        guard let baseAddress = ptr.baseAddress else { return false }
-                        tex.replace(region: region, mipmapLevel: 0, slice: 0,
-                                    withBytes: baseAddress,
-                                    bytesPerRow: rgm.nx * MemoryLayout<simd_float4>.stride,
-                                    bytesPerImage: rgm.nx * rgm.ny * MemoryLayout<simd_float4>.stride)
-                        return true
                     }
                     guard uploaded else {
                         diagnostics.log("Failed to upload empty 3D \(label) texture for rgbgrid medium '\(name)'")
                         return nil
                     }
-                    MemoryTracker.shared.track("MTLTexture.rgbgrid.\(label)", bytes: packed.count * MemoryLayout<simd_float4>.stride)
+                    MemoryTracker.shared.track("MTLTexture.rgbgrid.\(label)", bytes: values.count * MemoryLayout<simd_float4>.stride)
                     return tex
                 }
 
                 guard let sigmaATex = makeRGBGridTexture(rgm.sigmaAGrid, label: "sigmaA"),
                       let sigmaSTex = makeRGBGridTexture(rgm.sigmaSGrid, label: "sigmaS") else {
-                    gpuMedia.append(GPU_Medium())
-                    continue
+                    return nil
                 }
                 let sigmaATexIndex = Int32(densityTextures.count)
                 densityTextures.append(sigmaATex)
                 let sigmaSTexIndex = Int32(densityTextures.count)
                 densityTextures.append(sigmaSTex)
                 var leTexIndex: Int32 = -1
-                if !rgm.leGrid.isEmpty, rgm.leScale > 0, let leTex = makeRGBGridTexture(rgm.leGrid, label: "Le") {
+                if !rgm.leGrid.isEmpty, rgm.leScale > 0 {
+                    guard let leTex = makeRGBGridTexture(rgm.leGrid, label: "Le") else { return nil }
                     leTexIndex = Int32(densityTextures.count)
                     densityTextures.append(leTex)
                 }
@@ -230,10 +289,6 @@ extension WavefrontIntegrator {
                                     mipmapLevel: 0, slice: 0, withBytes: &zero,
                                     bytesPerRow: MemoryLayout<Float>.stride,
                                     bytesPerImage: MemoryLayout<Float>.stride)
-
-        if densityTextures.count > 8 {
-            diagnostics.log("[WARNING] Scene needs \(densityTextures.count) 3D medium textures, but GPU medium kernels currently bind 8 slots. Medium grids at index 8+ will sample as black until the renderer moves them to argument-buffer binding.")
-        }
 
         let initialCameraMediumIndex = camera.mediumName.isEmpty
             ? Int32(-1)

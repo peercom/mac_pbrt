@@ -201,7 +201,7 @@ import Testing
 
     #expect(summary.format == .gltf)
     #expect(summary.detectedUnit == .meters)
-    #expect(summary.geometryFidelity == .exactPreview)
+    #expect(summary.geometryFidelity == .proxyPreview)
     #expect(summary.meshCount == 1)
     #expect(summary.triangleCount == 2)
     #expect(summary.objectPreviews.contains(CADBIMImportedObject(name: "Chair A", kind: .mesh, triangleCount: 2)))
@@ -1027,6 +1027,7 @@ import Testing
     let summary = try ArchitecturalSceneImportService().summarize(url: url)
 
     #expect(summary.triangleCount == 0)
+    #expect(summary.geometryFidelity == .proxyPreview)
     #expect(summary.previewMeshes.first?.triangleCount == 12)
     #expect(summary.bounds?.maxX == 1)
 }
@@ -1059,6 +1060,7 @@ import Testing
     let summary = try ArchitecturalSceneImportService().summarize(url: url)
 
     #expect(summary.triangleCount == 1)
+    #expect(summary.geometryFidelity == .proxyPreview)
     #expect(summary.previewMeshes.first?.triangleCount == 12)
     #expect(summary.bounds?.maxY == 1)
 }
@@ -1328,6 +1330,7 @@ import Testing
     let summary = try ArchitecturalSceneImportService().summarize(url: url)
 
     #expect(summary.triangleCount == 1)
+    #expect(summary.geometryFidelity == .proxyPreview)
     #expect(summary.previewMeshes.first?.triangleCount == 12)
     #expect(summary.bounds?.maxX == 1)
 }
@@ -1544,7 +1547,7 @@ import Testing
                                              summary: summary,
                                              cleanupPlan: plan)
     let data = try JSONEncoder().encode(imported)
-    let object = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+    let object = try jsonObjectDictionary(from: data)
     var legacyObject = object
     legacyObject.removeValue(forKey: "sourceMetadata")
     let legacyData = try JSONSerialization.data(withJSONObject: legacyObject)
@@ -1648,7 +1651,7 @@ import Testing
     let imported = importedSceneFixture(name: "Legacy.obj", timestamp: 1_742_473_600)
     let package = ArchitecturalProjectPackage(importedScene: imported)
     let data = try package.encodedData()
-    let object = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+    let object = try jsonObjectDictionary(from: data)
     var legacyObject = object
     legacyObject.removeValue(forKey: "importedScenes")
     let legacyData = try JSONSerialization.data(withJSONObject: legacyObject)
@@ -1689,6 +1692,17 @@ private func importedSceneFixture(name: String, timestamp: TimeInterval) -> Impo
                                       importedAt: Date(timeIntervalSince1970: timestamp),
                                       summary: summary,
                                       cleanupPlan: plan)
+}
+
+private enum ArchitecturalSceneImportTestError: Error {
+    case expectedJSONObject
+}
+
+private func jsonObjectDictionary(from data: Data) throws -> [String: Any] {
+    guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+        throw ArchitecturalSceneImportTestError.expectedJSONObject
+    }
+    return object
 }
 
 private func appendFloat32(_ data: inout Data, _ value: Float) {

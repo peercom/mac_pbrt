@@ -11,14 +11,12 @@ struct NanoVDBReader {
         let nx: Int, ny: Int, nz: Int
         /// Maps [0,1]³ texture coords → world space
         let indexToWorld: simd_float4x4
+        let voxelToWorld: simd_float4x4
         let maxDensity: Float
     }
 
     // MARK: - NanoVDB v32 GridData layout (672 bytes)
     // Offsets verified against PNanoVDB.h and binary inspection
-
-    private static let gridNameOffset = 40       // char[256]
-    private static let gridNameLen = 256
 
     // Map struct at offset 296 within GridData (264 bytes total)
     //   matF[9](36) + invMatF[9](36) + vecF[3](12) + taperF(4) +
@@ -39,12 +37,12 @@ struct NanoVDBReader {
     private static let treeDataSize = 64
 
     // Node sizes (NanoVDB v32, float type)
-    private static let leafNodeSize = 2144       // bbox(16) + valueMask(64) + values(2048) + stats(16)
+    private static let leafNodeSize = 2144       // bbox(16) + valueMask(64) + stats(16) + values(2048)
     private static let lowerNodeSize = 33856     // bbox(24) + flags(8) + masks(1024) + stats(16) + table(4096×8)
 
     // Leaf node internal layout
     private static let leafMaskOffset = 16       // 64 bytes (512 bits)
-    private static let leafValuesOffset = 80     // 512 × float (2048 bytes)
+    private static let leafValuesOffset = 96     // 512 × float (2048 bytes)
 
     // Lower internal node layout for FloatGrid::TreeType::Node1 (LOG2DIM=4).
     // Active value tiles at this level represent constant 8×8×8 leaf blocks.
@@ -61,128 +59,65 @@ struct NanoVDBReader {
     // MARK: - Public API
 
     static func readAndDensify(url: URL, gridName: String = "density") -> DensifyResult? {
+        readGrids(url: url, names: [gridName])[gridName]
+    }
+
+    /// A segment stores a sequence of (metadata, name) pairs, then the payloads.
+    /// Index the segment before decoding so an optional grid never inflates its neighbors.
+    static func readGrids(url: URL, names: Set<String>) -> [String: DensifyResult] {
         let diagnostics = DiagnosticsLogger()
-        guard let rawData = try? Data(contentsOf: url) else {
-            diagnostics.log("NanoVDB: Cannot read file \(url.path)")
-            return nil
-        }
-
-        guard rawData.count >= 16 else {
-            diagnostics.log("NanoVDB: File too small")
-            return nil
-        }
-
-        // File header: 16 bytes (magic(8) + version(4) + gridCount(2) + codec(2))
-        let magic: UInt64 = rawData.read(at: 0)
-        let expectedMagic: UInt64 = 0x304244566f6e614e  // "NanoVDB0"
-        guard magic == expectedMagic else {
-            diagnostics.log("NanoVDB: Bad magic 0x\(String(magic, radix: 16))")
-            return nil
-        }
-
-        let version: UInt32 = rawData.read(at: 8)
-        let gridCount: UInt16 = rawData.read(at: 12)
-        let codec: UInt16 = rawData.read(at: 14)
-        diagnostics.log(.debug, "NanoVDB: version=\(version >> 21).\(version >> 10 & 0x7ff).\(version & 0x3ff), grids=\(gridCount), codec=\(codec)")
-
-        guard gridCount >= 1 else {
-            diagnostics.log("NanoVDB: No grids in file")
-            return nil
-        }
-
-        // Per-grid MetaData: 176 bytes each, starting at offset 16
-        // Layout: gridSize(8) + fileSize(8) + nameKey(8) + voxelCount(8) + gridType(4) + gridClass(4)
-        //         + indexBBox(24) + worldBBox(48) + voxelSize(24) + nameSize(4) + nodeCount[4](16)
-        //         + tileCount[3](12) + codec(2) + padding(2) + version(4) = 176 bytes
-        // Followed by grid name (nameSize bytes)
-        let metaDataSize = 176
-        var gridDataFileOffset = 16  // will advance past all metadata + names
-
-        // First pass: compute where grid data starts
-        var metaEntries: [(gridSize: UInt64, fileSize: UInt64, nameSize: UInt32)] = []
-        for gridIdx in 0..<Int(gridCount) {
-            let metaOff = 16 + gridIdx * metaDataSize
-            let gs: UInt64 = rawData.read(at: metaOff)
-            let fs: UInt64 = rawData.read(at: metaOff + 8)
-            let ns: UInt32 = rawData.read(at: metaOff + 136)  // nameSize offset within MetaData
-            metaEntries.append((gs, fs, ns))
-        }
-
-        // Grid data starts after all MetaData + all grid names
-        gridDataFileOffset = 16 + Int(gridCount) * metaDataSize
-        for entry in metaEntries {
-            gridDataFileOffset += Int(entry.nameSize)
-        }
-
-        // Process each grid
-        var currentGridOffset = gridDataFileOffset
-        for gridIdx in 0..<Int(gridCount) {
-            let entry = metaEntries[gridIdx]
-            let uncompressedSize = Int(entry.gridSize)
-            let fileSize = Int(entry.fileSize)
-
-            guard currentGridOffset + fileSize <= rawData.count else {
-                diagnostics.log("NanoVDB: Grid \(gridIdx) extends past EOF")
-                currentGridOffset += fileSize
-                continue
+        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return [:] }
+        var results: [String: DensifyResult] = [:]
+        var cursor = 0
+        while cursor < data.count && results.count < names.count {
+            guard data.count - cursor >= 16,
+                  data.read(at: cursor) as UInt64 == 0x304244566f6e614e else { break }
+            let count: UInt16 = data.read(at: cursor + 12)
+            let codec: UInt16 = data.read(at: cursor + 14)
+            cursor += 16
+            guard count > 0 else { break }
+            var entries: [(name: String, size: Int, stored: Int)] = []
+            for _ in 0..<count {
+                guard data.count - cursor >= 176,
+                      let size = Int(exactly: data.read(at: cursor) as UInt64),
+                      let stored = Int(exactly: data.read(at: cursor + 8) as UInt64) else { return results }
+                let length = Int(data.read(at: cursor + 136) as UInt32)
+                cursor += 176
+                guard length > 0, length <= data.count - cursor else { return results }
+                let name = data.readCString(at: cursor, maxLen: length)
+                entries.append((name, size, stored))
+                cursor += length
             }
-
-            // Decompress grid data
-            let gridData: Data
-            if codec == 0 {
-                gridData = rawData.subdata(in: currentGridOffset..<(currentGridOffset + fileSize))
-            } else if codec == 1 {
-                // ZIP codec: uint64 compressed_chunk_size + zlib data
-                let chunkCompressedSize: UInt64 = rawData.read(at: currentGridOffset)
-                let zlibStart = currentGridOffset + 8
-                let zlibSize = Int(chunkCompressedSize)
-                guard zlibStart + zlibSize <= rawData.count else {
-                    diagnostics.log("NanoVDB: Compressed data extends past EOF")
-                    currentGridOffset += fileSize
+            for entry in entries {
+                guard entry.stored <= data.count - cursor else { return results }
+                let start = cursor
+                cursor += entry.stored
+                let keys = [entry.name, ""].filter { names.contains($0) && results[$0] == nil }
+                guard !keys.isEmpty, entry.size >= gridDataSize + treeDataSize else { continue }
+                let grid: Data
+                switch codec {
+                case 0:
+                    guard entry.size == entry.stored else { continue }
+                    grid = data.subdata(in: start..<cursor)
+                case 1:
+                    guard entry.stored >= 8,
+                          let length = Int(exactly: data.read(at: start) as UInt64),
+                          length == entry.stored - 8,
+                          let decoded = zlibDecompress(data: data[(start + 8)..<cursor],
+                                                       uncompressedSize: entry.size,
+                                                       diagnostics: diagnostics) else { continue }
+                    grid = decoded
+                default:
+                    diagnostics.log("NanoVDB: Unsupported codec \(codec)")
                     continue
                 }
-                let compressed = rawData.subdata(in: zlibStart..<(zlibStart + zlibSize))
-                guard let decompressed = zlibDecompress(data: compressed, uncompressedSize: uncompressedSize, diagnostics: diagnostics) else {
-                    diagnostics.log("NanoVDB: ZIP decompression failed for grid \(gridIdx)")
-                    currentGridOffset += fileSize
-                    continue
-                }
-                gridData = decompressed
-            } else {
-                diagnostics.log("NanoVDB: Unsupported codec \(codec)")
-                return nil
+                guard grid.read(at: gridTypeOffset) as UInt32 == 1,
+                      let result = densifyGrid(gridData: grid, indexToWorld: parseMap(from: grid),
+                                               diagnostics: diagnostics) else { continue }
+                for key in keys { results[key] = result }
             }
-
-            // Check grid name (at offset 40, 256 chars in GridData)
-            let name = gridData.readCString(at: gridNameOffset, maxLen: gridNameLen)
-            if !gridName.isEmpty && name != gridName {
-                diagnostics.log(.debug, "NanoVDB: Skipping grid '\(name)' (looking for '\(gridName)')")
-                currentGridOffset += fileSize
-                continue
-            }
-            diagnostics.log(.debug, "NanoVDB: Found grid '\(name)'")
-
-            // Check grid type (must be float = 1)
-            let gridType: UInt32 = gridData.read(at: gridTypeOffset)
-            guard gridType == 1 else {
-                diagnostics.log("NanoVDB: Grid type \(gridType) not supported (only float=1)")
-                currentGridOffset += fileSize
-                continue
-            }
-
-            // Parse index-to-world map
-            let indexToWorld = parseMap(from: gridData)
-
-            // Parse tree and densify
-            guard let result = densifyGrid(gridData: gridData, indexToWorld: indexToWorld, diagnostics: diagnostics) else {
-                currentGridOffset += fileSize
-                continue
-            }
-            return result
         }
-
-        diagnostics.log("NanoVDB: Grid '\(gridName)' not found")
-        return nil
+        return results
     }
 
     // MARK: - Map parsing
@@ -271,9 +206,9 @@ struct NanoVDBReader {
             for i in 0..<Int(leafCount) {
                 let leafOff = leafStart + i * leafNodeSize
                 guard leafOff + leafNodeSize <= gridData.count else { break }
-                let ox: Int32 = gridData.read(at: leafOff + 0)
-                let oy: Int32 = gridData.read(at: leafOff + 4)
-                let oz: Int32 = gridData.read(at: leafOff + 8)
+                let ox = (gridData.read(at: leafOff + 0) as Int32) & ~7
+                let oy = (gridData.read(at: leafOff + 4) as Int32) & ~7
+                let oz = (gridData.read(at: leafOff + 8) as Int32) & ~7
                 bboxMin = min(bboxMin, SIMD3(ox, oy, oz))
                 bboxMax = max(bboxMax, SIMD3(ox + 8, oy + 8, oz + 8))
             }
@@ -316,45 +251,48 @@ struct NanoVDBReader {
         var maxVal: Float = 0
         var activeLeafTileVoxelCount = 0
 
-        // Fill from leaf nodes
-        for i in 0..<Int(leafCount) {
-            let leafOff = leafStart + i * leafNodeSize
-            guard leafOff + leafNodeSize <= gridData.count else { break }
-            let ox: Int32 = gridData.read(at: leafOff + 0)
-            let oy: Int32 = gridData.read(at: leafOff + 4)
-            let oz: Int32 = gridData.read(at: leafOff + 8)
+        // A complete leaf contains all 512 float values. Borrow its source storage
+        // once and check the leaf bounds before decoding its voxels.
+        let downsampleShift = downsample.trailingZeroBitCount
+        gridData.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
+            for i in 0..<Int(leafCount) {
+                let leafOff = leafStart + i * leafNodeSize
+                guard leafOff >= 0, leafOff <= bytes.count - leafNodeSize else { break }
+                let ox = bytes.loadUnaligned(fromByteOffset: leafOff + 0, as: Int32.self) & ~7
+                let oy = bytes.loadUnaligned(fromByteOffset: leafOff + 4, as: Int32.self) & ~7
+                let oz = bytes.loadUnaligned(fromByteOffset: leafOff + 8, as: Int32.self) & ~7
 
-            let maskOff = leafOff + leafMaskOffset
-            let valuesOff = leafOff + leafValuesOffset
+                let valuesOff = leafOff + leafValuesOffset
 
-            for voxel in 0..<512 {
-                let byteIdx = voxel / 8
-                let bitIdx = voxel % 8
-                guard (gridData[maskOff + byteIdx] >> bitIdx) & 1 == 1 else { continue }
+                for voxel in 0..<512 {
+                    // PBRT/NanoVDB's getValue()/SampleFromVoxels path returns the
+                    // stored leaf value regardless of the active mask bit. Some fog
+                    // volumes keep non-background positive values in inactive leaf
+                    // entries, so gating by mValueMask erases visible density.
+                    let value = bytes.loadUnaligned(fromByteOffset: valuesOff + voxel * 4, as: Float.self)
+                    if value <= 0 { continue }
 
-                let value: Float = gridData.read(at: valuesOff + voxel * 4)
-                if value <= 0 { continue }
+                    let lx = Int32((voxel >> 6) & 7)
+                    let ly = Int32((voxel >> 3) & 7)
+                    let lz = Int32(voxel & 7)
+                    let sx = Int(ox + lx - bboxMin.x)
+                    let sy = Int(oy + ly - bboxMin.y)
+                    let sz = Int(oz + lz - bboxMin.z)
+                    guard sx >= 0 && sx < sourceNx && sy >= 0 && sy < sourceNy && sz >= 0 && sz < sourceNz else { continue }
+                    let gx = sx >> downsampleShift
+                    let gy = sy >> downsampleShift
+                    let gz = sz >> downsampleShift
 
-                let lx = Int32((voxel >> 6) & 7)
-                let ly = Int32((voxel >> 3) & 7)
-                let lz = Int32(voxel & 7)
-                let sx = Int(ox + lx - bboxMin.x)
-                let sy = Int(oy + ly - bboxMin.y)
-                let sz = Int(oz + lz - bboxMin.z)
-                guard sx >= 0 && sx < sourceNx && sy >= 0 && sy < sourceNy && sz >= 0 && sz < sourceNz else { continue }
-                let gx = sx / downsample
-                let gy = sy / downsample
-                let gz = sz / downsample
+                    guard gx >= 0 && gx < nx && gy >= 0 && gy < ny && gz >= 0 && gz < nz else { continue }
 
-                guard gx >= 0 && gx < nx && gy >= 0 && gy < ny && gz >= 0 && gz < nz else { continue }
-
-                let idx = gx + nx * (gy + ny * gz)
-                if downsample > 1 {
-                    grid[idx] = max(grid[idx], value)
-                } else {
-                    grid[idx] = value
+                    let idx = gx + nx * (gy + ny * gz)
+                    if downsample > 1 {
+                        grid[idx] = max(grid[idx], value)
+                    } else {
+                        grid[idx] = value
+                    }
+                    maxVal = max(maxVal, value)
                 }
-                maxVal = max(maxVal, value)
             }
         }
 
@@ -401,9 +339,9 @@ struct NanoVDBReader {
                             let sy = Int(tileOrigin.y + Int32(y) - bboxMin.y)
                             let sz = Int(tileOrigin.z + Int32(z) - bboxMin.z)
                             guard sx >= 0 && sx < sourceNx && sy >= 0 && sy < sourceNy && sz >= 0 && sz < sourceNz else { continue }
-                            let gx = sx / downsample
-                            let gy = sy / downsample
-                            let gz = sz / downsample
+                            let gx = sx >> downsampleShift
+                            let gy = sy >> downsampleShift
+                            let gz = sz >> downsampleShift
 
                             guard gx >= 0 && gx < nx && gy >= 0 && gy < ny && gz >= 0 && gz < nz else { continue }
 
@@ -442,6 +380,8 @@ struct NanoVDBReader {
             densityGrid: grid,
             nx: nx, ny: ny, nz: nz,
             indexToWorld: combinedIndexToWorld,
+            voxelToWorld: indexToWorld * translateMat * simd_float4x4(diagonal: simd_float4(
+                Float(downsample), Float(downsample), Float(downsample), 1)),
             maxDensity: maxVal
         )
     }
@@ -450,18 +390,24 @@ struct NanoVDBReader {
 
     private static func zlibDecompress(data: Data, uncompressedSize: Int, diagnostics: DiagnosticsLogger) -> Data? {
         var destLen = UInt(uncompressedSize)
-        var dest = [UInt8](repeating: 0, count: uncompressedSize)
+        var dest = Data(count: uncompressedSize)
         let result = data.withUnsafeBytes { srcBuffer -> Int32 in
             guard let srcPtr = srcBuffer.baseAddress?.assumingMemoryBound(to: UInt8.self) else {
                 return Z_DATA_ERROR
             }
-            return uncompress(&dest, &destLen, srcPtr, UInt(data.count))
+            return dest.withUnsafeMutableBytes { output in
+                guard let pointer = output.baseAddress?.assumingMemoryBound(to: UInt8.self) else {
+                    return Z_DATA_ERROR
+                }
+                return uncompress(pointer, &destLen, srcPtr, UInt(data.count))
+            }
         }
-        guard result == Z_OK else {
+        guard result == Z_OK, destLen == UInt(uncompressedSize) else {
             diagnostics.log("NanoVDB: zlib uncompress failed with code \(result)")
             return nil
         }
-        return Data(dest[0..<Int(destLen)])
+        dest.count = Int(destLen)
+        return dest
     }
 
     private static func maskBitIsOn(_ data: Data, offset: Int, bit: Int) -> Bool {
@@ -494,21 +440,21 @@ private extension Data {
         let size = MemoryLayout<T>.size
         guard offset + size <= count else { return 0 }
         return withUnsafeBytes { buffer in
-            buffer.load(fromByteOffset: offset, as: T.self)
+            buffer.loadUnaligned(fromByteOffset: offset, as: T.self)
         }
     }
 
     func read(at offset: Int) -> Float {
         guard offset + 4 <= count else { return 0 }
         return withUnsafeBytes { buffer in
-            buffer.load(fromByteOffset: offset, as: Float.self)
+            buffer.loadUnaligned(fromByteOffset: offset, as: Float.self)
         }
     }
 
     func read(at offset: Int) -> Float64 {
         guard offset + 8 <= count else { return 0 }
         return withUnsafeBytes { buffer in
-            buffer.load(fromByteOffset: offset, as: Float64.self)
+            buffer.loadUnaligned(fromByteOffset: offset, as: Float64.self)
         }
     }
 

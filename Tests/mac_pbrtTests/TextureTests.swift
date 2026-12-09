@@ -1399,6 +1399,7 @@ final class TextureTests: XCTestCase {
             leScale: 1.25,
             leScaleGrid: [0.5, 0.75],
             temperatureGrid: [1200, 1600],
+            temperatureUsesDensityGrid: true,
             temperatureScale: 0.8,
             temperatureOffset: 273,
             g: 0.35,
@@ -1426,6 +1427,7 @@ final class TextureTests: XCTestCase {
         XCTAssertEqual(medium.densityGrid, [0.15, 0.4])
         XCTAssertEqual(medium.leScaleGrid, [0.5, 0.75])
         XCTAssertEqual(medium.temperatureGrid, [1200, 1600])
+        XCTAssertTrue(medium.temperatureUsesDensityGrid)
         XCTAssertEqual(medium.temperatureScale, 0.8, accuracy: 1e-6)
         XCTAssertEqual(medium.temperatureOffset, 273, accuracy: 1e-6)
         XCTAssertEqual(medium.g, 0.35, accuracy: 1e-6)

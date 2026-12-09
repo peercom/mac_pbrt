@@ -1,6 +1,6 @@
 # Loom Binary Scene Format (.loom)
 
-**Version:** 21
+**Version:** 24
 **Byte order:** Little-endian
 **Status:** Stable (v21)
 
@@ -37,7 +37,7 @@ The primary use case is caching: parse a `.pbrt` scene file once (which may invo
 | Offset | Size | Type   | Description                          |
 |--------|------|--------|--------------------------------------|
 | 0      | 4    | UInt32 | Magic number: `0x4D4F4F4C` ("LOOM") |
-| 4      | 4    | UInt32 | Version (currently `20`)             |
+| 4      | 4    | UInt32 | Version (currently `24`)             |
 | 8      | 4    | UInt32 | Flags (reserved, must be `0`)        |
 | 12     | 4    | UInt32 | Section count (N)                    |
 
@@ -210,6 +210,8 @@ Each medium entry:
 | densityGrid   | FloatArray | nx × ny × nz density values     |
 | mediumToWorld  | SIMD4x4   | Medium-to-world transform       |
 | worldToMedium  | SIMD4x4   | World-to-medium transform       |
+
+Version 22 appends the density texture coordinate offset. Version 23 stores whether density also supplies the temperature field alongside the temperature array. Version 24 appends a Boolean after the density coordinate offset. When true, three UInt32 dimensions and a SIMD4x4 transform follow. These map normalized density coordinates to the independently positioned temperature texture. Older files use the density lattice for both fields.
 
 ### Section 5: Image Blobs
 

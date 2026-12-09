@@ -1,0 +1,17 @@
+{
+  "gpubdpt-low": {
+    "previousCenterMean": 0.1692039216965592,
+    "releaseCenterMean": 0.16920391954287575,
+    "relativeRMSE": 4.6402235005570205e-07
+  },
+  "gpubdpt-high": {
+    "previousCenterMean": 0.5606213748299828,
+    "releaseCenterMean": 0.5606213770030687,
+    "relativeRMSE": 5.035197724508407e-07
+  },
+  "gpubdpt-uniform": {
+    "previousCenterMean": 0.5606593283979843,
+    "releaseCenterMean": 0.5606593332098176,
+    "relativeRMSE": 5.112351383048508e-07
+  }
+}

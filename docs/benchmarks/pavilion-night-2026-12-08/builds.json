@@ -1,0 +1,15 @@
+{
+  "hardware": "Apple M2",
+  "physicalMemoryBytes": 8589934592,
+  "os": "26.2",
+  "pbrt-v4 commit": "8c19f304558fd7681e2fef2c395a689d0106fb05",
+  "pbrt-v4 executable sha256": "6702590fc7c844266dee45724511a81e341cac1a4d8a6ddbc7af175775c03261",
+  "previous": {
+    "MacOS/mac_pbrt": "8237117a499f401739c064ec0b8aa94f27a8896e97072f1efb48fb02bf3614c6",
+    "Resources/default.metallib": "858e634ddbd32b17e2892330bf10a1191eaf6618452e33e83f0972d11ff7c602"
+  },
+  "release": {
+    "MacOS/mac_pbrt": "fddcd69457352fb97f8e33b5c7b3ff7e4485dc1ee247e536db158d1790f5a62f",
+    "Resources/default.metallib": "12d5a144b3dc14337122cc54e8b676023b1ca1b2afd3cb2afb4ec0e3a908fa9d"
+  }
+}

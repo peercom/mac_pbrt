@@ -63,6 +63,12 @@ private func outputColorToLinearSRGB(_ rgb: simd_float3, from colorSpace: String
     return rgbFromXYZ_sRGB * xyz
 }
 
+private extension SampledSpectrum where T == Float {
+    var filmComponents: SIMD4<Float> {
+        SIMD4(values[0], values[1], values[2], values[3])
+    }
+}
+
 public class Film: @unchecked Sendable {
     public let fullResolution: (x: Int, y: Int)
     public let sampleBoundsMin: (x: Int, y: Int)
@@ -70,7 +76,10 @@ public class Film: @unchecked Sendable {
     public let filename: String
     public let filter: Filter?
     public let outputColorSpaceName: String
-    private var pixels: [Spectrumf]
+    private var pixels: [SIMD4<Float>]
+    // Only setPixel can supply tabulated spectra. Additive updates preserve the
+    // left operand’s spectral metadata just as SampledSpectrum addition does.
+    private var spectralPairsByPixel: [Int: [Float]] = [:]
     private var weights: [Float]
 
     public init(resolution: (x: Int, y: Int),
@@ -85,9 +94,9 @@ public class Film: @unchecked Sendable {
         self.filename = filename
         self.filter = filter
         self.outputColorSpaceName = outputColorSpaceName.lowercased()
-        self.pixels = Array(repeating: Spectrumf(constant: 0), count: resolution.x * resolution.y)
+        self.pixels = Array(repeating: .zero, count: resolution.x * resolution.y)
         self.weights = Array(repeating: 0.0, count: resolution.x * resolution.y)
-        MemoryTracker.shared.track("Film.pixels", bytes: resolution.x * resolution.y * MemoryLayout<Spectrumf>.stride)
+        MemoryTracker.shared.track("Film.pixels", bytes: resolution.x * resolution.y * MemoryLayout<SIMD4<Float>>.stride)
         MemoryTracker.shared.track("Film.weights", bytes: resolution.x * resolution.y * MemoryLayout<Float>.stride)
     }
 
@@ -116,7 +125,7 @@ public class Film: @unchecked Sendable {
                     if filterWeight > 0 {
                         let finalWeight = weight * filterWeight
                         let index = y * fullResolution.x + x
-                        pixels[index] = pixels[index] + (L * finalWeight)
+                        pixels[index] += L.filmComponents * finalWeight
                         weights[index] += finalWeight
                     }
                 }
@@ -127,7 +136,7 @@ public class Film: @unchecked Sendable {
             let iy = Int(localFilm.y)
             if ix >= 0 && ix < fullResolution.x && iy >= 0 && iy < fullResolution.y {
                 let index = iy * fullResolution.x + ix
-                pixels[index] = pixels[index] + (L * weight)
+                pixels[index] += L.filmComponents * weight
                 weights[index] += weight
             }
         }
@@ -141,25 +150,39 @@ public class Film: @unchecked Sendable {
             return
         }
         let index = localY * fullResolution.x + localX
-        pixels[index] = pixels[index] + (L * weight)
+        pixels[index] += L.filmComponents * weight
         weights[index] += weight
     }
 
     public func setPixel(x: Int, y: Int, L: Spectrumf, weight: Float = 1.0) {
         if x >= 0 && x < fullResolution.x && y >= 0 && y < fullResolution.y {
             let index = y * fullResolution.x + x
-            pixels[index] = L
+            pixels[index] = L.filmComponents
+            if let pairs = L.spectralPairs {
+                spectralPairsByPixel[index] = pairs
+            } else if !spectralPairsByPixel.isEmpty {
+                spectralPairsByPixel.removeValue(forKey: index)
+            }
             weights[index] = weight
         }
     }
 
     public func clear() {
-        self.pixels = Array(repeating: Spectrumf(constant: 0), count: fullResolution.x * fullResolution.y)
+        spectralPairsByPixel.removeAll()
+        self.pixels = Array(repeating: .zero, count: fullResolution.x * fullResolution.y)
         self.weights = Array(repeating: 0.0, count: fullResolution.x * fullResolution.y)
     }
 
     public func getPixel(x: Int, y: Int) -> Spectrumf {
-        pixels[y * fullResolution.x + x]
+        let index = y * fullResolution.x + x
+        let p = pixels[index]
+        var spectrum = Spectrumf(constant: 0)
+        spectrum.values[0] = p.x
+        spectrum.values[1] = p.y
+        spectrum.values[2] = p.z
+        spectrum.values[3] = p.w
+        if !spectralPairsByPixel.isEmpty { spectrum.spectralPairs = spectralPairsByPixel[index] }
+        return spectrum
     }
 
     public func radianceSummary() -> (min: simd_float3, max: simd_float3, avg: simd_float3, nonZeroPixels: Int, weightedPixels: Int) {
@@ -174,7 +197,7 @@ public class Film: @unchecked Sendable {
             let weight = weights[index]
             if weight > 0 { weighted += 1 }
             let pixel = weight > 0 ? (pixels[index] * (1.0 / weight)) : pixels[index]
-            let rgb = outputColorToLinearSRGB(simd_float3(pixel.values[0], pixel.values[1], pixel.values[2]),
+            let rgb = outputColorToLinearSRGB(simd_float3(pixel.x, pixel.y, pixel.z),
                                               from: outputColorSpaceName)
             let sanitized = simd_float3(
                 rgb.x.isFinite ? rgb.x : 0,
@@ -228,7 +251,7 @@ public class Film: @unchecked Sendable {
             let weight = weights[index]
             let normalizedPixel = weight > 0 ? (pixel * (1.0 / weight)) : pixel
 
-            let converted = outputColorToLinearSRGB(simd_float3(normalizedPixel.values[0], normalizedPixel.values[1], normalizedPixel.values[2]),
+            let converted = outputColorToLinearSRGB(simd_float3(normalizedPixel.x, normalizedPixel.y, normalizedPixel.z),
                                                     from: outputColorSpaceName)
 
             var valR = converted.x.isNaN || converted.x.isInfinite ? 0.0 : max(0, converted.x) * exposure
@@ -278,16 +301,16 @@ public class Film: @unchecked Sendable {
         for y in 0..<height {
             for x in 0..<width {
                 let index = y * width + x
-                let pixel: Spectrumf
+                let pixel: SIMD4<Float>
                 if index < pixelCount {
                     let p = pixels[index]
                     let w = weights[index]
                     pixel = w > 0 ? (p * (1.0 / w)) : p
                 } else {
-                    pixel = Spectrumf(constant: 0)
+                    pixel = .zero
                 }
                 let converted = outputColorToLinearSRGB(
-                    simd_float3(pixel.values[0], pixel.values[1], pixel.values[2]),
+                    simd_float3(pixel.x, pixel.y, pixel.z),
                     from: outputColorSpaceName)
                 let r = max(0, (converted.x.isNaN || converted.x.isInfinite) ? 0 : converted.x) * exposure
                 let g = max(0, (converted.y.isNaN || converted.y.isInfinite) ? 0 : converted.y) * exposure
@@ -324,7 +347,7 @@ public class Film: @unchecked Sendable {
             let weight = weights[index]
             // Keep HDR output in raw linear film space for PBRT-like export semantics.
             let normalizedPixel = weight > 0 ? (pixel * (1.0 / weight)) : pixel
-            let converted = outputColorToLinearSRGB(simd_float3(normalizedPixel.values[0], normalizedPixel.values[1], normalizedPixel.values[2]),
+            let converted = outputColorToLinearSRGB(simd_float3(normalizedPixel.x, normalizedPixel.y, normalizedPixel.z),
                                                     from: outputColorSpaceName)
             
             // Sanitize values

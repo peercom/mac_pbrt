@@ -136,6 +136,7 @@ extension WavefrontIntegrator {
                     }
                     emitterRangeEnd[slotIndex] = emissiveIndex + 1
                     emitterTotalArea[slotIndex] += area
+                    triangles[Int(emissiveIndex)].cumulativeArea = emitterTotalArea[slotIndex]
                     emitterTotalPower[slotIndex] += emission * area
                     emitterCentroidWeighted[slotIndex] += ((p0 + p1 + p2) * (1.0 / 3.0)) * area
                     emitterAvgNormal[slotIndex] += lightNormal * area
@@ -158,17 +159,7 @@ extension WavefrontIntegrator {
                 let lenAvg = length(avgN)
                 let avgNormal = lenAvg > 1e-8 ? avgN / lenAvg : simd_float3(0, 1, 0)
 
-                let e1 = triangles[i].p1 - triangles[i].p0
-                let e2 = triangles[i].p2 - triangles[i].p0
-                var n = cross(e1, e2)
-                let len = length(n)
-                if len > 1e-8 {
-                    n /= len
-                } else {
-                    n = simd_float3(0, 1, 0)
-                }
-
-                let cosDiff = dot(n, avgNormal)
+                let cosDiff = dot(triangles[i].normal, avgNormal)
                 if cosDiff < emitterCosThetaO[slot] {
                     emitterCosThetaO[slot] = cosDiff
                 }
@@ -267,6 +258,9 @@ extension WavefrontIntegrator {
                 let boundsDiagClamp = validBounds
                     ? max(0.0, length(boundsMax - boundsMin) * 0.5)
                     : 0.0
+                // Each slot is one emitter instance. Use its spectrum for direct
+                // lighting just as a ray hitting one of its triangles does.
+                let firstTriangle = resources.triangles[Int(start)]
 
                 gpuLights.append(
                     GPU_Light(
@@ -280,7 +274,8 @@ extension WavefrontIntegrator {
                         phi: 0,
                         cosTheta_o: resources.emitterCosThetaO[slot],
                         cosTheta_e: 0.0,
-                        twoSided: (resources.triangles.first(where: { Int($0.emitterSlot) == slot })?.twoSidedFlag ?? 0.0) > 0.0
+                        twoSided: firstTriangle.twoSidedFlag > 0.0,
+                        portalV0: simd_float3(firstTriangle.blackbodyTemperature, firstTriangle.blackbodyScale, 0)
                     )
                 )
             }
@@ -308,8 +303,32 @@ extension WavefrontIntegrator {
         sceneRadius: Float,
         textureLoader: MTKTextureLoader,
         gatheredTextures: inout [MTLTexture]
-    ) -> [GPU_Light] {
-        scene.lights.compactMap { light -> GPU_Light? in
+    ) -> [GPU_Light]? {
+        environmentMap = nil
+        secondaryEnvironmentMaps.removeAll()
+        environmentImageRecords.removeAll()
+        var offsetsByImage: [ObjectIdentifier: SIMD2<UInt32>] = [:]
+        var images: [ImageInfiniteLight] = []
+        var marginalCount = 0
+        var conditionalCount = 0
+        for case let image as ImageInfiniteLight in scene.lights {
+            let id = ObjectIdentifier(image)
+            guard offsetsByImage[id] == nil else { continue }
+            guard let m = UInt32(exactly: marginalCount), let c = UInt32(exactly: conditionalCount) else {
+                recordRenderSetupFailure(.bufferAllocation("environment distributions"))
+                return nil
+            }
+            offsetsByImage[id] = SIMD2(m, c)
+            marginalCount += image.gpuDistribution.pMarginal.cdf.count
+            conditionalCount += image.gpuDistribution.flatConditionalCDF.count
+            images.append(image)
+        }
+        guard uploadEnvironmentCDFs(images) else {
+            recordRenderSetupFailure(.bufferAllocation("environment distributions"))
+            return nil
+        }
+        var texturesByLight: [ObjectIdentifier: MTLTexture] = [:]
+        let lights = scene.lights.compactMap { light -> GPU_Light? in
             if let pt = light as? PointLight {
                 diagnostics.log(.debug, "[GPU_Light] Point: color=\(pt.i.toSIMD3()), pos=\(pt.pLight.toSIMD3())")
                 return GPU_Light(color: pt.i.toSIMD3(), position: pt.pLight.toSIMD3(), direction: simd_float3(0, 0, 0), type: 0,
@@ -318,7 +337,24 @@ extension WavefrontIntegrator {
                 return GPU_Light(color: dist.l.toSIMD3(), position: simd_float3(0, 0, 0), direction: dist.wLight.toSIMD3(), type: 1, coneAngles: simd_float2(sceneRadius, 0), phi: sceneRadius,
                                  portalV0: simd_float3(dist.blackbodyTemperature, dist.blackbodyScale, 0))
             } else if let envLight = light as? EnvironmentLight {
-                return buildEnvironmentLight(envLight, textureLoader: textureLoader)
+                let id = ObjectIdentifier(envLight)
+                let needsImage = envLight is ImageInfiniteLight || !((envLight as? InfiniteAreaLight)?.filename ?? "").isEmpty
+                var texture = texturesByLight[id]
+                if needsImage, texture == nil {
+                    if let image = envLight as? ImageInfiniteLight {
+                        texture = makeEnvironmentTexture(image, textureLoader: textureLoader)
+                    } else if let area = envLight as? InfiniteAreaLight {
+                        texture = makeInfiniteAreaTexture(area, textureLoader: textureLoader)
+                    }
+                    guard let texture else {
+                        recordRenderSetupFailure(.bufferAllocation("environment image"))
+                        return nil
+                    }
+                    texturesByLight[id] = texture
+                    if environmentMap == nil { environmentMap = texture }
+                    else { secondaryEnvironmentMaps.append(texture) }
+                }
+                return buildEnvironmentLight(envLight, texture: texture, offsets: offsetsByImage[id] ?? .zero)
             } else if let spot = light as? SpotLight {
                 let angles = simd_float2(spot.cosTotalWidth, spot.cosFalloffStart)
                 let worldToLight = spot.pWorldToObj.m.toSIMD4x4()
@@ -337,15 +373,10 @@ extension WavefrontIntegrator {
             }
             return nil
         }
+        return lastRenderSetupFailure == nil ? lights : nil
     }
 
-    private func buildEnvironmentLight(_ envLight: EnvironmentLight, textureLoader: MTKTextureLoader) -> GPU_Light {
-        if let imageLight = envLight as? ImageInfiniteLight {
-            uploadImageInfiniteTextureIfNeeded(imageLight, textureLoader: textureLoader)
-        } else if let infiniteLight = envLight as? InfiniteAreaLight {
-            uploadInfiniteAreaTextureIfPresent(infiniteLight, textureLoader: textureLoader)
-        }
-
+    private func buildEnvironmentLight(_ envLight: EnvironmentLight, texture: MTLTexture?, offsets: SIMD2<UInt32>) -> GPU_Light {
         var lightL = simd_float3(1, 1, 1)
         var envMapData = simd_float3(0, 0, 0)
         var portalV0 = simd_float3.zero
@@ -358,7 +389,8 @@ extension WavefrontIntegrator {
 
         if let imageLight = envLight as? ImageInfiniteLight {
             lightL = imageLight.L.toSIMD3()
-            envMapData = uploadEnvironmentCDFs(imageLight)
+            let distribution = imageLight.gpuDistribution
+            envMapData = simd_float3(Float(distribution.pConditionalV[0].count), Float(distribution.pMarginal.count), distribution.integral)
 
             if let verts = imageLight.portalVertices, verts.count == 4,
                let normal = imageLight.portalNormal,
@@ -380,19 +412,24 @@ extension WavefrontIntegrator {
         let worldToLight = envLight.worldToLight.m.toSIMD4x4()
         let rgbColorSpaceIndex: Int32 = (envLight as? ImageInfiniteLight)?.gpuRGBColorSpaceIndex ?? 0
         diagnostics.log(.debug, "[DEBUG] Infinite light GPU_Light.color = \(lightL), envMapData = \(envMapData), hasEnvMap = \(environmentMap != nil)")
-        return GPU_Light(color: lightL, position: simd_float3(0, 0, 0), direction: simd_float3(0, 1, 0), type: 2, worldToLight: worldToLight, coneAngles: simd_float2(envLight.worldRadius, 0), texIndex: rgbColorSpaceIndex, envMapSizeIntegral: envMapData,
+        var result = GPU_Light(color: lightL, position: simd_float3(0, 0, 0), direction: simd_float3(0, 1, 0), type: 2, worldToLight: worldToLight, coneAngles: simd_float2(envLight.worldRadius, 0), texIndex: rgbColorSpaceIndex, envMapSizeIntegral: envMapData,
                          phi: envLight.worldRadius,
                          portalV0: portalV0, portalV1: portalV1, portalV2: portalV2, portalV3: portalV3,
                          portalNormal: portalNormal, portalArea: portalArea, hasPortal: hasPortal,
                          rgbColorSpaceIndex: rgbColorSpaceIndex)
+        if let texture {
+            if texture === environmentMap {
+                result.environmentMapIndex = 1
+            } else {
+                result.environmentMapIndex = UInt32(environmentImageRecords.count + 2)
+                environmentImageRecords.append(GPU_EnvironmentImage(texture: texture.gpuResourceID,
+                    marginalCDFOffset: offsets.x, conditionalCDFOffset: offsets.y))
+            }
+        }
+        return result
     }
 
-    private func uploadImageInfiniteTextureIfNeeded(_ imageLight: ImageInfiniteLight, textureLoader: MTKTextureLoader) {
-        if environmentMap != nil {
-            diagnostics.log(.debug, "[WavefrontIntegrator] Reusing cached HDR Environment Map texture.")
-            return
-        }
-
+    private func makeEnvironmentTexture(_ imageLight: ImageInfiniteLight, textureLoader: MTKTextureLoader) -> MTLTexture? {
         let resolution = imageLight.resolution
         let pixelCount = Int(resolution.x) * Int(resolution.y)
         let texDesc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: Int(resolution.x), height: Int(resolution.y), mipmapped: false)
@@ -406,18 +443,17 @@ extension WavefrontIntegrator {
                     .generateMipmaps: false,
                     .origin: MTKTextureLoader.Origin.topLeft
                 ]
-                environmentMap = try textureLoader.newTexture(URL: url, options: options)
+                let texture = try textureLoader.newTexture(URL: url, options: options)
                 diagnostics.log(.debug, "[WavefrontIntegrator] Reloaded HDR Environment Map from file: \(imageLight.filename)")
+                return texture
             } catch {
                 diagnostics.log("Warning: \(imageLight.filename): unable to reload PBRT v4 image infinite light texture: \(error); using a white fallback texture.")
-                uploadWhiteEnvironmentFallback(descriptor: texDesc, resolution: resolution, pixelCount: pixelCount)
+                return makeWhiteEnvironmentFallback(descriptor: texDesc, resolution: resolution, pixelCount: pixelCount)
             }
-            return
         }
 
         guard let texture = context.device.makeTexture(descriptor: texDesc) else {
-            diagnostics.log("[WavefrontIntegrator] Warning: Failed to allocate environment map texture; infinite light will use shader fallback.")
-            return
+            return nil
         }
 
         var maxLum: Float = 0.0
@@ -443,19 +479,19 @@ extension WavefrontIntegrator {
             texture.replace(region: MTLRegionMake2D(0, 0, Int(resolution.x), Int(resolution.y)), mipmapLevel: 0, withBytes: baseAddress, bytesPerRow: bytesPerRow)
         }
 
-        environmentMap = texture
         let sizeMB = Double(pixelCount * 8) / (1024 * 1024)
         diagnostics.log(.debug, "[WavefrontIntegrator] Loaded HDR Environment Map from CPU cache as rgba16Float. Size: \(resolution.x)x\(resolution.y), Max Lum: \(maxLum), \(String(format: "%.1f", sizeMB)) MB")
 
         let pixelsMB = Double(imageLight.imagePixels.count * MemoryLayout<simd_float4>.stride) / (1024 * 1024)
         imageLight.imagePixels = []
         diagnostics.log(.debug, "[Memory] Freed CPU env map pixels (\(String(format: "%.1f", pixelsMB)) MB)")
+        return texture
     }
 
-    private func uploadWhiteEnvironmentFallback(descriptor: MTLTextureDescriptor, resolution: simd_int2, pixelCount: Int) {
+    private func makeWhiteEnvironmentFallback(descriptor: MTLTextureDescriptor, resolution: simd_int2, pixelCount: Int) -> MTLTexture? {
         guard let fallbackTex = context.device.makeTexture(descriptor: descriptor) else {
             diagnostics.log("[WavefrontIntegrator] Warning: Failed to allocate white environment fallback texture.")
-            return
+            return nil
         }
 
         let white = floatToFloat16(1.0)
@@ -468,14 +504,12 @@ extension WavefrontIntegrator {
             guard let baseAddress = rawBuffer.baseAddress else { return }
             fallbackTex.replace(region: MTLRegionMake2D(0, 0, Int(resolution.x), Int(resolution.y)), mipmapLevel: 0, withBytes: baseAddress, bytesPerRow: bytesPerRow)
         }
-        environmentMap = fallbackTex
+        return fallbackTex
     }
 
-    private func uploadInfiniteAreaTextureIfPresent(_ light: InfiniteAreaLight, textureLoader: MTKTextureLoader) {
+    private func makeInfiniteAreaTexture(_ light: InfiniteAreaLight, textureLoader: MTKTextureLoader) -> MTLTexture? {
         let file = light.filename ?? ""
-        if file.isEmpty {
-            return
-        }
+        if file.isEmpty { return nil }
 
         do {
             let url = URL(fileURLWithPath: file)
@@ -483,30 +517,51 @@ extension WavefrontIntegrator {
                 .generateMipmaps: false,
                 .origin: MTKTextureLoader.Origin.topLeft
             ]
-            environmentMap = try textureLoader.newTexture(URL: url, options: options)
+            let texture = try textureLoader.newTexture(URL: url, options: options)
             diagnostics.log(.debug, "[WavefrontIntegrator] Loaded EXR Environment Map fallback: \(file)")
+            return texture
         } catch {
             diagnostics.log("[WavefrontIntegrator] Warning: Failed to load EXR Environment Map \(file): \(error)")
+            return nil
         }
     }
 
-    private func uploadEnvironmentCDFs(_ imageLight: ImageInfiniteLight) -> simd_float3 {
-        let dist = imageLight.gpuDistribution
-        let marginalBytes = dist.pMarginal.cdf.count * MemoryLayout<Float>.stride
-        envMapMarginalCDF = context.device.makeBuffer(bytes: dist.pMarginal.cdf, length: marginalBytes, options: .storageModeManaged)
+    // Tables for all lights share four buffers. Offsets are measured in floats.
+    // The compensated distributions use the same grid dimensions as the originals.
+    private func uploadEnvironmentCDFs(_ images: [ImageInfiniteLight]) -> Bool {
+        guard !images.isEmpty else { return true }
+        func upload(_ tables: [[Float]]) -> MTLBuffer? {
+            let bytes = tables.reduce(0) { $0 + $1.count * MemoryLayout<Float>.stride }
+            guard bytes <= context.device.maxBufferLength,
+                  let buffer = context.device.makeBuffer(length: bytes, options: .storageModeShared) else { return nil }
+            var destination = buffer.contents()
+            for table in tables {
+                table.withUnsafeBytes { source in
+                    destination.copyMemory(from: source.baseAddress!, byteCount: source.count)
+                    destination += source.count
+                }
+            }
+            MemoryTracker.shared.track("MTLBuffer.envMapCDF", bytes: bytes)
+            return buffer
+        }
+        guard let marginal = upload(images.map { $0.gpuDistribution.pMarginal.cdf }),
+              let conditional = upload(images.map { $0.gpuDistribution.flatConditionalCDF }),
+              let compensatedMarginal = upload(images.map { $0.gpuCompensatedDistribution.pMarginal.cdf }),
+              let compensatedConditional = upload(images.map { $0.gpuCompensatedDistribution.flatConditionalCDF }) else { return false }
+        envMapMarginalCDF = marginal
+        envMapConditionalCDF = conditional
+        envMapCompensatedMarginalCDF = compensatedMarginal
+        envMapCompensatedConditionalCDF = compensatedConditional
+        return true
+    }
 
-        let condBytes = dist.flatConditionalCDF.count * MemoryLayout<Float>.stride
-        envMapConditionalCDF = context.device.makeBuffer(bytes: dist.flatConditionalCDF, length: condBytes, options: .storageModeManaged)
-
-        let compDist = imageLight.gpuCompensatedDistribution
-        let compMarginalBytes = compDist.pMarginal.cdf.count * MemoryLayout<Float>.stride
-        envMapCompensatedMarginalCDF = context.device.makeBuffer(bytes: compDist.pMarginal.cdf, length: compMarginalBytes, options: .storageModeManaged)
-
-        let compCondBytes = compDist.flatConditionalCDF.count * MemoryLayout<Float>.stride
-        envMapCompensatedConditionalCDF = context.device.makeBuffer(bytes: compDist.flatConditionalCDF, length: compCondBytes, options: .storageModeManaged)
-        MemoryTracker.shared.track("MTLBuffer.envMapCDF", bytes: marginalBytes + condBytes + compMarginalBytes + compCondBytes)
-
-        return simd_float3(Float(dist.pConditionalV[0].count), Float(dist.pMarginal.count), dist.integral)
+    func bindEnvironment(to encoder: MTLComputeCommandEncoder, primary: MTLTexture?, index: Int) {
+        encoder.setTexture(primary, index: index)
+        // The primary texture is directly bound. Metal needs explicit residency
+        // for texture handles read indirectly from the light buffer.
+        if !secondaryEnvironmentMaps.isEmpty {
+            encoder.useResources(secondaryEnvironmentMaps, usage: .read)
+        }
     }
 
     private func appendLightTextureIfPresent(
@@ -615,7 +670,7 @@ extension WavefrontIntegrator {
                 light.cosTheta_o = 1.0
                 light.cosTheta_e = -1.0
             case 2: // InfiniteLight::Phi ~ 4*pi*pi*R^2*L with map integral scale when available
-                let envIntegral = max(1e-6, light.envMapSizeIntegral.z)
+                let envIntegral: Float = light.environmentMapIndex == 0 ? 1 : max(1e-6, light.envMapSizeIntegral.z)
                 power = 4.0 * pi * pi * radius2 * avg * envIntegral
                 light.cosTheta_o = 1.0
                 light.cosTheta_e = -1.0
@@ -649,7 +704,11 @@ extension WavefrontIntegrator {
                 let area = max(1e-6, light.coneAngles.x)
                 let sideFactor: Float = light.twoSided ? 2.0 : 1.0
                 power = sideFactor * pi * area * avg
-                light.cosTheta_o = 0.0
+                // Mesh lights already carry their normal cone. Sphere normals
+                // cover every direction, while a disk has a single normal.
+                if light.texIndex < 0 {
+                    light.cosTheta_o = light.coneAngles.y == 1 ? -1 : 1
+                }
                 light.cosTheta_e = 0.0
             default:
                 power = avg
@@ -662,9 +721,34 @@ extension WavefrontIntegrator {
             gpuLights[i] = light
         }
 
-        let lightBufSize = gpuLights.count * MemoryLayout<GPU_Light>.stride
-        lightBuffer = context.device.makeBuffer(bytes: gpuLights, length: lightBufSize, options: .storageModeShared)
-        MemoryTracker.shared.track("MTLBuffer.lights", bytes: lightBufSize)
+        let lightBytes = gpuLights.count * MemoryLayout<GPU_Light>.stride
+        let imageStride = MemoryLayout<GPU_EnvironmentImage>.stride
+        let bufferBytes = lightBytes + environmentImageRecords.count * imageStride
+        if environmentImageRecords.isEmpty {
+            lightBuffer = context.device.makeBuffer(bytes: gpuLights, length: lightBytes, options: .storageModeShared)
+        } else {
+            // Light records and image records are both aligned to 16 bytes.
+            // Keeping resource handles out of GPU_Light matters in the ray loops
+            // that copy and process lights without ever sampling an image.
+            guard bufferBytes <= context.device.maxBufferLength,
+                  let buffer = context.device.makeBuffer(length: bufferBytes, options: .storageModeShared) else {
+                lightBuffer = nil
+                return
+            }
+            let imageBase = UInt32(lightBytes / imageStride)
+            for i in gpuLights.indices where gpuLights[i].environmentMapIndex >= 2 {
+                gpuLights[i].environmentMapIndex += imageBase - 2
+            }
+            gpuLights.withUnsafeBytes { bytes in
+                buffer.contents().copyMemory(from: bytes.baseAddress!, byteCount: bytes.count)
+            }
+            environmentImageRecords.withUnsafeBytes { bytes in
+                (buffer.contents() + lightBytes).copyMemory(from: bytes.baseAddress!, byteCount: bytes.count)
+            }
+            lightBuffer = buffer
+            environmentImageRecords.removeAll()
+        }
+        MemoryTracker.shared.track("MTLBuffer.lights", bytes: bufferBytes)
 
         let rawLightPower = weights
         let sumW: Float = weights.reduce(0, +)

@@ -106,49 +106,63 @@ public struct MeshPrimitive: Primitive {
     }
     
     public func bounds() -> Bounds3f {
-        var b = Bounds3f()
-        for i in 0..<mesh.p.count {
-            b = b.union(objectToWorld.apply(mesh.p[i]))
-        }
-        return b
+        guard !mesh.p.isEmpty else { return Bounds3f() }
+        return objectToWorld.apply(bounds: mesh.localBounds)
     }
     
     public func intersect(ray: Ray) -> (tHit: Float, si: SurfaceInteraction)? {
-        // GPU only parser - Fallback for CPU
-        var closestHit: (tHit: Float, si: SurfaceInteraction)? = nil
+        var closestHit: (tHit: Float, si: SurfaceInteraction)?
+        var closestFace = Int.max
         var rayCopy = ray
-        let nTriangles = mesh.nTriangles
-        
-        for i in 0..<nTriangles {
-            let tri = Triangle(objectToWorld: objectToWorld, worldToObject: worldToObject, reverseOrientation: false, mesh: mesh, triangleIndex: i)
-            if var hit = tri.intersect(ray: rayCopy) {
-                material?.computeBSDF(si: &hit.si)
-                if let areaLightEmission, !areaLightEmission.isBlack() {
-                    hit.si.areaLight = DiffuseAreaLight(Lemit: areaLightEmission,
-                                                        shape: tri,
-                                                        twoSided: areaLightTwoSided,
-                                                        emissionImage: areaLightEmissionImage,
-                                                        imageScale: areaLightImageScale,
-                                                        blackbodyTemperature: areaLightBlackbodyTemperature,
-                                                        blackbodyScale: areaLightBlackbodyScale)
-                }
-                hit.si.insideMedium = insideMedium
-                hit.si.outsideMedium = outsideMedium
-                closestHit = hit
-                rayCopy.tMax = hit.tHit
-            }
+        mesh.visitCandidateFaces(ray: worldToObject.apply(ray)) { i in
+            let tri = Triangle(objectToWorld: objectToWorld, worldToObject: worldToObject,
+                               reverseOrientation: false, mesh: mesh, triangleIndex: i)
+            guard let hit = tri.intersect(ray: rayCopy) else { return }
+            if let previous = closestHit, hit.tHit == previous.tHit && i >= closestFace { return }
+            closestHit = hit
+            closestFace = i
+            rayCopy.tMax = min(ray.tMax, hit.tHit.nextUp)
         }
-        return closestHit
+        if var hit = closestHit {
+            material?.computeBSDF(si: &hit.si)
+            if let areaLightEmission, !areaLightEmission.isBlack() {
+                let tri = Triangle(objectToWorld: objectToWorld, worldToObject: worldToObject,
+                                   reverseOrientation: false, mesh: mesh, triangleIndex: closestFace)
+                hit.si.areaLight = DiffuseAreaLight(Lemit: areaLightEmission, shape: tri,
+                                                    twoSided: areaLightTwoSided, emissionImage: areaLightEmissionImage,
+                                                    imageScale: areaLightImageScale, blackbodyTemperature: areaLightBlackbodyTemperature,
+                                                    blackbodyScale: areaLightBlackbodyScale)
+            }
+            hit.si.insideMedium = insideMedium
+            hit.si.outsideMedium = outsideMedium
+            return hit
+        }
+        return nil
+    }
+}
+
+final class InstanceDefinition {
+    let name: String?
+    let primitive: Primitive
+
+    init(_ primitive: Primitive, name: String? = nil) {
+        self.name = name
+        self.primitive = primitive
     }
 }
 
 public struct InstancePrimitive: Primitive {
-    public let prototype: Primitive
+    let definition: InstanceDefinition
+    public var prototype: Primitive { definition.primitive }
     public let instanceToWorld: Transform
     public let worldToInstance: Transform
     
     public init(prototype: Primitive, instanceToWorld: Transform) {
-        self.prototype = prototype
+        self.init(definition: InstanceDefinition(prototype), instanceToWorld: instanceToWorld)
+    }
+
+    init(definition: InstanceDefinition, instanceToWorld: Transform) {
+        self.definition = definition
         self.instanceToWorld = instanceToWorld
         self.worldToInstance = instanceToWorld.inverse()
     }

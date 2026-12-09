@@ -1,0 +1,6 @@
+{
+  "Wavefront, one mesh emitter": 0.0234067175478195,
+  "PBRT-v4 path, power light sampler": 0.02334545978712597,
+  "PBRT-v4 path, default BVH light sampler": 0.02759226356633271,
+  "Wavefront, candle faces grouped by normal into up to 24 separate emitters": 0.02749895868074894
+}

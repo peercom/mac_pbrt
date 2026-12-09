@@ -1,0 +1,110 @@
+[
+  {
+    "case": "cloud_medium_attenuation",
+    "exact": true,
+    "relativeRMSE": 0.0,
+    "maxAbs": 0.0
+  },
+  {
+    "case": "direct_red_sphere",
+    "exact": true,
+    "relativeRMSE": 0.0,
+    "maxAbs": 0.0
+  },
+  {
+    "case": "emissive_triangle",
+    "exact": true,
+    "relativeRMSE": 0.0,
+    "maxAbs": 0.0
+  },
+  {
+    "case": "finite-clamp",
+    "exact": true,
+    "relativeRMSE": 0.0,
+    "maxAbs": 0.0
+  },
+  {
+    "case": "glass_sphere",
+    "exact": true,
+    "relativeRMSE": 0.0,
+    "maxAbs": 0.0
+  },
+  {
+    "case": "gpu_curve_direct",
+    "exact": true,
+    "relativeRMSE": 0.0,
+    "maxAbs": 0.0
+  },
+  {
+    "case": "gpu_curve_emissive",
+    "exact": true,
+    "relativeRMSE": 0.0,
+    "maxAbs": 0.0
+  },
+  {
+    "case": "homogeneous_medium_attenuation",
+    "exact": true,
+    "relativeRMSE": 0.0,
+    "maxAbs": 0.0
+  },
+  {
+    "case": "homogeneous_medium_emission",
+    "exact": true,
+    "relativeRMSE": 0.0,
+    "maxAbs": 0.0
+  },
+  {
+    "case": "image_env_sphere",
+    "exact": true,
+    "relativeRMSE": 0.0,
+    "maxAbs": 0.0
+  },
+  {
+    "case": "infinite_light_sphere",
+    "exact": true,
+    "relativeRMSE": 0.0,
+    "maxAbs": 0.0
+  },
+  {
+    "case": "native_curve_cpu",
+    "exact": true,
+    "relativeRMSE": 0.0,
+    "maxAbs": 0.0
+  },
+  {
+    "case": "rgbgrid_medium_attenuation",
+    "exact": true,
+    "relativeRMSE": 0.0,
+    "maxAbs": 0.0
+  },
+  {
+    "case": "rgbgrid_medium_emission",
+    "exact": true,
+    "relativeRMSE": 0.0,
+    "maxAbs": 0.0
+  },
+  {
+    "case": "smoke_ao",
+    "exact": true,
+    "relativeRMSE": 0.0,
+    "maxAbs": 0.0
+  },
+  {
+    "case": "uniformgrid_medium_attenuation",
+    "exact": true,
+    "relativeRMSE": 0.0,
+    "maxAbs": 0.0
+  },
+  {
+    "case": "uniformgrid_medium_emission",
+    "exact": true,
+    "relativeRMSE": 0.0,
+    "maxAbs": 0.0
+  },
+  {
+    "case": "white_hair_mesh",
+    "exact": true,
+    "relativeRMSE": 0.0,
+    "maxAbs": 0.0
+  }
+]

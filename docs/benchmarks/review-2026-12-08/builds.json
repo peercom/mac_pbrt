@@ -1,0 +1,17 @@
+{
+  "os": "26.2",
+  "chip": "Apple M2",
+  "memoryBytes": 8589934592,
+  "swift": "Apple Swift version 6.3.3 (swiftlang-6.3.3.1.3 clang-2100.1.1.101)\nTarget: arm64-apple-macosx26.0",
+  "baselineDescription": "Pre-fix working tree on main at 92775e5, including preceding optimizations",
+  "baseCommit": "92775e52a25a18b191465500a8ee55a248be8643",
+  "hashes": {
+    "baseline/mac_pbrt": "45bd190fb0a3e8b21481b7600e6e05500f208fb21d1a5f3dd5520ca59664e805",
+    "candidate/mac_pbrt": "296389029eb941b67d6ee79432df7b74f89849ac52c115aa8da8cb5f04fb4b59",
+    "review.metallib": "699ae4e25b4946f7b1b21aa883b77b7d07c2f5b8877f4fefc83a0db60cd01811",
+    "candidate.metallib": "5c9fc99d63dc5ea4d82faebb5bb94f8eef65ed49840d7b8849f4135407694a72",
+    ".build/xcode-release/Build/Products/Release/mac_pbrt.app/Contents/MacOS/mac_pbrt": "849c6b1626f31945b4bcd8dbed9e27a79586c085ce3c64dfedf813e0ee63583f"
+  },
+  "comparison": "Alternating process order per pair, one warmup, six measured pairs per workload. Time is the median paired ratio. Footprint is the median of the process phase peaks.",
+  "rawArtifacts": "/tmp/rayloom-review.PT2zVz"
+}

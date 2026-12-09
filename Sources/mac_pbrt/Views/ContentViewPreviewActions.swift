@@ -7,6 +7,7 @@ import SceneKit
 
 extension ContentView {
     func resetDerivedSceneArtifacts() {
+        renderIntegratorDisplayName = nil
         previewBuildTask?.cancel()
         previewBuildTask = nil
         sceneGraphBuildTask?.cancel()

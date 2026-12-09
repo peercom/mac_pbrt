@@ -2,6 +2,7 @@ import Metal
 import MetalKit
 import MetalPerformanceShaders
 import Foundation
+import Darwin
 import simd
 
 extension WavefrontIntegrator {
@@ -149,42 +150,8 @@ extension WavefrontIntegrator {
                                     sensorSettings: FilmSensorSettings,
                                     writeDiagnostics: Bool = true) -> MTLBuffer? {
         let diagnostics = DiagnosticsLogger()
-        let expectedScaleBytes = 64 * MemoryLayout<Float>.stride
-        let expectedCoeffCount = 3 * 64 * 64 * 64 * 3
-        let expectedCoeffBytes = expectedCoeffCount * MemoryLayout<Float>.stride
         let sensorCurveCount = 471 // 360...830 inclusive
-        let sensorParamCount = 16 + (3 * sensorCurveCount) // params + optional R/G/B curves
-        let sensorParamBytes = sensorParamCount * MemoryLayout<Float>.stride
-
-        func candidateURLs(fileName: String) -> [URL] {
-            var urls: [URL] = []
-            if let bundleURL = Bundle.main.url(forResource: fileName, withExtension: nil) {
-                urls.append(bundleURL)
-            }
-            // Fallback for development runs where resources are kept in source tree.
-            let sourceRoot = URL(fileURLWithPath: #filePath)
-                .deletingLastPathComponent() // Metal
-                .deletingLastPathComponent() // Core
-                .deletingLastPathComponent() // mac_pbrt
-            urls.append(sourceRoot.appendingPathComponent("Resources/rgb2spec/\(fileName)"))
-            return urls
-        }
-
-        func loadData(fileName: String, expectedBytes: Int) -> Data? {
-            for url in candidateURLs(fileName: fileName) {
-                if let data = try? Data(contentsOf: url), data.count == expectedBytes {
-                    return data
-                }
-            }
-            return nil
-        }
-
-        guard let scaleData = loadData(fileName: "srgb_scale_f32.bin", expectedBytes: expectedScaleBytes),
-              let coeffData = loadData(fileName: "srgb_coeff_f32.bin", expectedBytes: expectedCoeffBytes),
-              let acesScaleData = loadData(fileName: "aces2065_1_scale_f32.bin", expectedBytes: expectedScaleBytes),
-              let acesCoeffData = loadData(fileName: "aces2065_1_coeff_f32.bin", expectedBytes: expectedCoeffBytes) else {
-            return nil
-        }
+        let sensorParamCount = 16 + 3 * sensorCurveCount
 
         let sensorName = sensorSettings.sensorName.lowercased()
         var whiteBalance = sensorSettings.whiteBalance
@@ -216,9 +183,9 @@ extension WavefrontIntegrator {
         // outputRGBFromSensorRGB = RGBFromXYZ * XYZFromSensorRGB.
         // For cie1931, XYZFromSensorRGB = whiteBalance matrix (identity when D65→D65).
         // For named sensors (canon, nikon, etc.), compute projection matrix via ColorChecker training.
+        let namedSensorCurves = sensorName == "cie1931" ? nil : loadPBRTNamedSensorCurves(sensorName: sensorName)
         var xyzFromSensorRGB: simd_float3x3
-        if sensorName != "cie1931",
-           let sensorCurves = loadPBRTNamedSensorCurves(sensorName: sensorName),
+        if let sensorCurves = namedSensorCurves,
            let projMatrix = computeXYZFromSensorRGB(
                sensorR: sensorCurves.r, sensorG: sensorCurves.g, sensorB: sensorCurves.b,
                illuminantWhiteBalance: whiteBalance) {
@@ -230,10 +197,9 @@ extension WavefrontIntegrator {
             diagnostics.log(.debug, "[SENSOR] projMatrix=\(projMatrix)")
             diagnostics.log(.debug, "[SENSOR] xyzFromSensorRGB=\(xyzFromSensorRGB)")
         } else if sensorName != "cie1931" {
-            let curvesResult = loadPBRTNamedSensorCurves(sensorName: sensorName)
             var failDiag = "SENSOR LOAD FAILURE for '\(sensorName)'\n"
-            failDiag += "curvesLoaded=\(curvesResult != nil)\n"
-            if let sc = curvesResult {
+            failDiag += "curvesLoaded=\(namedSensorCurves != nil)\n"
+            if let sc = namedSensorCurves {
                 failDiag += "curveR.count=\(sc.r.count), curveG.count=\(sc.g.count), curveB.count=\(sc.b.count)\n"
                 let pm = computeXYZFromSensorRGB(sensorR: sc.r, sensorG: sc.g, sensorB: sc.b, illuminantWhiteBalance: whiteBalance)
                 failDiag += "projMatrixComputed=\(pm != nil)\n"
@@ -315,7 +281,7 @@ extension WavefrontIntegrator {
         sensorTail[14] = (maxComponent < 1e30 && maxComponent > 0) ? maxComponent : 0.0
 
         if sensorName != "cie1931" {
-            if let sensorCurves = loadPBRTNamedSensorCurves(sensorName: sensorName) {
+            if let sensorCurves = namedSensorCurves {
                 sensorTail[10] = 1.0
                 let base = 16
                 for i in 0..<sensorCurveCount {
@@ -364,17 +330,43 @@ extension WavefrontIntegrator {
             }
         }
 
-        var combined = Data()
-        combined.reserveCapacity((expectedScaleBytes + expectedCoeffBytes) * Self.rgb2specTableCount + sensorParamBytes)
-        combined.append(scaleData)
-        combined.append(coeffData)
-        combined.append(acesScaleData)
-        combined.append(acesCoeffData)
-        sensorTail.withUnsafeBytes { combined.append(contentsOf: $0) }
-        return combined.withUnsafeBytes { ptr in
-            guard let baseAddress = ptr.baseAddress else { return nil }
-            return device.makeBuffer(bytes: baseAddress, length: ptr.count, options: .storageModeShared)
+        // Both immutable tables use the shader's native order. The zero-filled
+        // sensor region extends to a page boundary and is private to each render.
+        let resource = "rgb2spec_tables_f32"
+        var url = Bundle.main.url(forResource: resource, withExtension: "bin")
+        #if SWIFT_PACKAGE
+        // SwiftPM CLI resources live beside the executable. Bare development
+        // executables can still use the table in the source checkout.
+        if url == nil {
+            let adjacentBundle = Bundle.main.bundleURL.appendingPathComponent("mac_pbrt_mac_pbrt.bundle")
+            url = Bundle(url: adjacentBundle)?.url(forResource: resource, withExtension: "bin")
         }
+        #endif
+        let sourceRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let tableURL = url ?? sourceRoot.appendingPathComponent("Resources/rgb2spec/\(resource).bin")
+        let fd = open(tableURL.path, O_RDONLY)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        let tableBytes = Self.sensorParamBase * MemoryLayout<Float>.stride
+        let length = tableBytes + sensorParamCount * MemoryLayout<Float>.stride
+        let pageSize = Int(getpagesize())
+        let mappingLength = ((length + pageSize - 1) / pageSize) * pageSize
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_size >= mappingLength,
+              let mapping = mmap(nil, mappingLength, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0),
+              mapping != MAP_FAILED else { return nil }
+        sensorTail.withUnsafeBytes { bytes in
+            mapping.advanced(by: tableBytes).copyMemory(from: bytes.baseAddress!, byteCount: bytes.count)
+        }
+        if let buffer = device.makeBuffer(bytesNoCopy: mapping, length: mappingLength,
+                                           options: .storageModeShared, deallocator: { address, bytes in
+                                               munmap(address, bytes)
+                                           }) {
+            return buffer
+        }
+        defer { munmap(mapping, mappingLength) }
+        return device.makeBuffer(bytes: mapping, length: length, options: .storageModeShared)
     }
 
     struct NamedSensorCurves {
@@ -783,7 +775,10 @@ extension WavefrontIntegrator {
         blit.generateMipmaps(for: scaledTex)
         blit.endEncoding()
         cmdBuf.commit()
-        cmdBuf.waitUntilCompleted()
+        if let failure = cmdBuf.executionFailureAfterWaiting() {
+            recordTextureUploadIssue(.textureOptimizationSkipped(failure.localizedDescription))
+            return texture
+        }
 
         let bpp = srgb ? 4 : 1
         let origMB = Double(texture.width * texture.height * bpp) / (1024 * 1024)
@@ -834,7 +829,10 @@ extension WavefrontIntegrator {
             blit.generateMipmaps(for: tex)
             blit.endEncoding()
             cmdBuf.commit()
-            cmdBuf.waitUntilCompleted()
+            if let failure = cmdBuf.executionFailureAfterWaiting() {
+                recordTextureUploadIssue(.textureOptimizationSkipped(failure.localizedDescription))
+                return nil
+            }
         } else {
             recordTextureUploadIssue(.mipmapGenerationSkipped(label))
         }
@@ -860,7 +858,7 @@ extension WavefrontIntegrator {
         }
         
         let filename = imgTex.filename
-        let textureCacheKey = "\(filename):\(imgTex.mipmap.encoding)"
+        let textureCacheKey = "\(filename):\(imgTex.mipmap.encoding):\(Self.maxTextureSize)"
         if let existingTexIdx = textureMap[textureCacheKey] {
             return existingTexIdx
         }
@@ -1023,7 +1021,7 @@ extension WavefrontIntegrator {
             return targetIndex
         }
 
-        let cacheKey = imgTex.filename + ":\(imgTex.mipmap.encoding):\(imgTex.channelHint.rawValue)"
+        let cacheKey = imgTex.filename + ":\(imgTex.mipmap.encoding):\(imgTex.channelHint.rawValue):\(Self.maxTextureSize)"
         if let existingTexIdx = textureMap[cacheKey] {
             return existingTexIdx
         }
@@ -1113,6 +1111,12 @@ extension WavefrontIntegrator {
     /// File-backed textures return a default; only ConstantTexture and simple
     /// ScaleTexture chains are evaluated.
     func evaluateOrDefault(_ tex: Texture<Spectrumf>, si: SurfaceInteraction) -> simd_float3 {
+        if let conductor = tex as? ConductorKFromReflectanceTexture,
+           conductor.reflectance is ImageTexture<Spectrumf> || (conductor.reflectance as? ScaleTexture<Spectrumf>)?.tex is ImageTexture<Spectrumf> {
+            // A neutral 0.5 reflectance gives k = 2. The GPU samples the actual
+            // image at the hit, so preparing its fallback needs no CPU decode.
+            return SIMD3(repeating: 2)
+        }
         if tex is ImageTexture<Spectrumf> { return simd_float3(0.5, 0.5, 0.5) }
         if let st = tex as? ScaleTexture<Spectrumf>, st.tex is ImageTexture<Spectrumf> {
             return simd_float3(0.5, 0.5, 0.5)

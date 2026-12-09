@@ -52,7 +52,7 @@ public final class GltfBufferResolver {
                         throw GltfBufferResolverError.invalidBufferURI(uri)
                     }
                     debug("buffer[\(index)] resolving \(uri) -> \(bufferURL.path)")
-                    guard let data = try? Data(contentsOf: bufferURL) else {
+                    guard let data = try? Data(contentsOf: bufferURL, options: .mappedIfSafe) else {
                         report.error("Failed to read external buffer \(uri) at \(bufferURL.path).", fileURL: sourceURL)
                         throw GltfBufferResolverError.invalidBufferURI(uri)
                     }

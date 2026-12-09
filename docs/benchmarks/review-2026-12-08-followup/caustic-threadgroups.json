@@ -1,0 +1,218 @@
+[
+  {
+    "case": "sppm-caustic",
+    "repetition": 0,
+    "label": "local",
+    "renderSeconds": 1.3673986247740686
+  },
+  {
+    "case": "sppm-caustic",
+    "repetition": 0,
+    "label": "local32",
+    "renderSeconds": 1.0130257499404252
+  },
+  {
+    "case": "sppm-caustic",
+    "repetition": 0,
+    "label": "orig",
+    "renderSeconds": 1.1754417503252625
+  },
+  {
+    "case": "sppm-caustic",
+    "repetition": 0,
+    "label": "local256",
+    "renderSeconds": 1.1267517497763038
+  },
+  {
+    "case": "sppm-caustic",
+    "repetition": 0,
+    "label": "local64",
+    "renderSeconds": 1.0762315834872425
+  },
+  {
+    "case": "sppm-caustic",
+    "repetition": 0,
+    "label": "local128",
+    "renderSeconds": 1.0788694587536156
+  },
+  {
+    "case": "sppm-caustic",
+    "repetition": 1,
+    "label": "local64",
+    "renderSeconds": 1.0122980414889753
+  },
+  {
+    "case": "sppm-caustic",
+    "repetition": 1,
+    "label": "local256",
+    "renderSeconds": 1.125257708132267
+  },
+  {
+    "case": "sppm-caustic",
+    "repetition": 1,
+    "label": "local",
+    "renderSeconds": 1.2263637916184962
+  },
+  {
+    "case": "sppm-caustic",
+    "repetition": 1,
+    "label": "local32",
+    "renderSeconds": 0.9997511669062078
+  },
+  {
+    "case": "sppm-caustic",
+    "repetition": 1,
+    "label": "orig",
+    "renderSeconds": 1.1874077497050166
+  },
+  {
+    "case": "sppm-caustic",
+    "repetition": 1,
+    "label": "local128",
+    "renderSeconds": 0.9846408748999238
+  },
+  {
+    "case": "sppm-caustic",
+    "repetition": 2,
+    "label": "local128",
+    "renderSeconds": 1.0086516668088734
+  },
+  {
+    "case": "sppm-caustic",
+    "repetition": 2,
+    "label": "local32",
+    "renderSeconds": 0.9953546668402851
+  },
+  {
+    "case": "sppm-caustic",
+    "repetition": 2,
+    "label": "local64",
+    "renderSeconds": 1.024524874985218
+  },
+  {
+    "case": "sppm-caustic",
+    "repetition": 2,
+    "label": "local",
+    "renderSeconds": 1.2128743333742023
+  },
+  {
+    "case": "sppm-caustic",
+    "repetition": 2,
+    "label": "orig",
+    "renderSeconds": 1.1680057914927602
+  },
+  {
+    "case": "sppm-caustic",
+    "repetition": 2,
+    "label": "local256",
+    "renderSeconds": 1.0541925416328013
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repetition": 0,
+    "label": "local",
+    "renderSeconds": 3.5552204167470336
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repetition": 0,
+    "label": "local32",
+    "renderSeconds": 3.2359127080999315
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repetition": 0,
+    "label": "orig",
+    "renderSeconds": 3.6801522918976843
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repetition": 0,
+    "label": "local256",
+    "renderSeconds": 3.755668416619301
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repetition": 0,
+    "label": "local64",
+    "renderSeconds": 3.45196320861578
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repetition": 0,
+    "label": "local128",
+    "renderSeconds": 3.388897125143558
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repetition": 1,
+    "label": "local64",
+    "renderSeconds": 3.345648791640997
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repetition": 1,
+    "label": "local256",
+    "renderSeconds": 3.609763083048165
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repetition": 1,
+    "label": "local",
+    "renderSeconds": 3.7954532499425113
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repetition": 1,
+    "label": "local32",
+    "renderSeconds": 3.3572726249694824
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repetition": 1,
+    "label": "orig",
+    "renderSeconds": 4.012935374863446
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repetition": 1,
+    "label": "local128",
+    "renderSeconds": 3.327018791809678
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repetition": 2,
+    "label": "local128",
+    "renderSeconds": 3.3696845420636237
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repetition": 2,
+    "label": "local32",
+    "renderSeconds": 3.3708599586971104
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repetition": 2,
+    "label": "local64",
+    "renderSeconds": 3.366684874985367
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repetition": 2,
+    "label": "local",
+    "renderSeconds": 3.7256659166887403
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repetition": 2,
+    "label": "orig",
+    "renderSeconds": 4.00496633304283
+  },
+  {
+    "case": "gpubdpt-caustic",
+    "repetition": 2,
+    "label": "local256",
+    "renderSeconds": 3.5710475416854024
+  }
+]

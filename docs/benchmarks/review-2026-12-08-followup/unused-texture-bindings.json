@@ -1,0 +1,115 @@
+{
+  "imageBytes": 3147775,
+  "rows": [
+    {
+      "bindings": 0,
+      "repeat": 0,
+      "parseSeconds": 0.00545124989002943,
+      "peakMiB": 3.0786056518554688,
+      "cpuSeconds": 0.0
+    },
+    {
+      "bindings": 1,
+      "repeat": 0,
+      "parseSeconds": 0.0012348750606179237,
+      "peakMiB": 6.125480651855469,
+      "cpuSeconds": 0.0
+    },
+    {
+      "bindings": 12,
+      "repeat": 0,
+      "parseSeconds": 0.0038275416009128094,
+      "peakMiB": 39.48485565185547,
+      "cpuSeconds": 0.0
+    },
+    {
+      "bindings": 12,
+      "repeat": 1,
+      "parseSeconds": 0.0035621249116957188,
+      "peakMiB": 39.48487854003906,
+      "cpuSeconds": 0.0
+    },
+    {
+      "bindings": 1,
+      "repeat": 1,
+      "parseSeconds": 0.001177541445940733,
+      "peakMiB": 6.1411285400390625,
+      "cpuSeconds": 0.0
+    },
+    {
+      "bindings": 0,
+      "repeat": 1,
+      "parseSeconds": 0.0007993751205503941,
+      "peakMiB": 3.047332763671875,
+      "cpuSeconds": 0.0
+    },
+    {
+      "bindings": 0,
+      "repeat": 2,
+      "parseSeconds": 0.0007578330114483833,
+      "peakMiB": 3.0629806518554688,
+      "cpuSeconds": 0.0
+    },
+    {
+      "bindings": 1,
+      "repeat": 2,
+      "parseSeconds": 0.0011515412479639053,
+      "peakMiB": 6.109832763671875,
+      "cpuSeconds": 0.0
+    },
+    {
+      "bindings": 12,
+      "repeat": 2,
+      "parseSeconds": 0.0035685417242348194,
+      "peakMiB": 39.50048065185547,
+      "cpuSeconds": 0.0
+    },
+    {
+      "bindings": 12,
+      "repeat": 3,
+      "parseSeconds": 0.003568124957382679,
+      "peakMiB": 39.484901428222656,
+      "cpuSeconds": 0.0
+    },
+    {
+      "bindings": 1,
+      "repeat": 3,
+      "parseSeconds": 0.0011390000581741333,
+      "peakMiB": 6.109832763671875,
+      "cpuSeconds": 0.0
+    },
+    {
+      "bindings": 0,
+      "repeat": 3,
+      "parseSeconds": 0.0007467917166650295,
+      "peakMiB": 3.0316848754882812,
+      "cpuSeconds": 0.0
+    },
+    {
+      "bindings": 0,
+      "repeat": 4,
+      "parseSeconds": 0.0007463749498128891,
+      "peakMiB": 3.062957763671875,
+      "cpuSeconds": 0.0
+    },
+    {
+      "bindings": 1,
+      "repeat": 4,
+      "parseSeconds": 0.0011424580588936806,
+      "peakMiB": 6.1411285400390625,
+      "cpuSeconds": 0.0
+    },
+    {
+      "bindings": 12,
+      "repeat": 4,
+      "parseSeconds": 0.0034932917915284634,
+      "peakMiB": 39.50050354003906,
+      "cpuSeconds": 0.0
+    }
+  ],
+  "medianMiB": {
+    "0": 3.055145263671875,
+    "1": 6.125480651855469,
+    "12": 39.49269104003906
+  }
+}

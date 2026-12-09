@@ -108,15 +108,33 @@ public final class MetalContext: Sendable {
         self.library = loadedLibrary
     }
     
-    public func makeComputePipelineState(functionName: String) throws -> MTLComputePipelineState {
-        guard let function = library.makeFunction(name: functionName) else {
-            let available = library.functionNames.sorted().joined(separator: ", ")
-            throw Error.functionNotFound(name: functionName, available: available)
-        }
+    public func makeComputePipelineState(functionName: String, constants: MTLFunctionConstantValues? = nil) throws -> MTLComputePipelineState {
         do {
+            // Kernels using optional function constants must be specialized even
+            // when the caller uses all shader defaults.
+            let function = try library.makeFunction(name: functionName,
+                                                    constantValues: constants ?? MTLFunctionConstantValues())
             return try device.makeComputePipelineState(function: function)
         } catch {
+            if !library.functionNames.contains(functionName) {
+                let available = library.functionNames.sorted().joined(separator: ", ")
+                throw Error.functionNotFound(name: functionName, available: available)
+            }
             throw Error.pipelineCompileFailed(name: functionName, underlying: error)
         }
+    }
+}
+
+extension MTLCommandBuffer {
+    func executionFailureAfterWaiting() -> WavefrontIntegrator.RenderSetupFailure? {
+        waitUntilCompleted()
+        return MetalContext.executionFailure(status: status, error: error)
+    }
+}
+
+extension MetalContext {
+    static func executionFailure(status: MTLCommandBufferStatus, error: Swift.Error?) -> WavefrontIntegrator.RenderSetupFailure? {
+        guard status != .completed else { return nil }
+        return .gpuExecution(error?.localizedDescription ?? "Command ended with status \(status.rawValue)")
     }
 }

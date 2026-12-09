@@ -1,0 +1,33 @@
+{
+  "completedUTC": "2026-11-23T22:01:56.576406+00:00",
+  "hardware": "Apple M2",
+  "physicalMemoryBytes": 8589934592,
+  "os": "ProductName:\t\tmacOS\nProductVersion:\t\t26.2\nBuildVersion:\t\t25C56",
+  "swift": "Apple Swift version 6.3.3 (swiftlang-6.3.3.1.3 clang-2100.1.1.101)\nTarget: arm64-apple-macosx26.0",
+  "buildCommand": "swift build -c release --product mac_pbrt",
+  "testCommand": "RAYLOOM_METALLIB_PATH=/tmp/rayloom-memory-audit/candidate/final-metal/default.metallib swift test -c release --disable-swift-testing",
+  "gitHead": "92775e52a25a18b191465500a8ee55a248be8643",
+  "baseline": "Pre-existing working tree plus identical phase instrumentation, preserved under /tmp/rayloom-memory-audit/baseline/source",
+  "rawArtifactDirectory": "/tmp/rayloom-memory-audit/release-final",
+  "hashes": {
+    "/tmp/rayloom-memory-audit/baseline/mac_pbrt": "3cbe7c1be1a6ff6cfe12cfd007705eb800ade6e16e51148b4ab371b59e172e6f",
+    "/tmp/rayloom-memory-audit/candidate/mac_pbrt": "02a07c43b5f4d9664341ca2966118d0a98386b6b6685763452ae502beb7a9300",
+    "/tmp/rayloom-memory-audit/baseline/metal/default.metallib": "671a426abed1157fb7eafefe979b961a4c1d0b67d3980bf1b1aa6098c897e4a9",
+    "/tmp/rayloom-memory-audit/candidate/final-metal/default.metallib": "671a426abed1157fb7eafefe979b961a4c1d0b67d3980bf1b1aa6098c897e4a9",
+    "/tmp/rayloom-memory-audit/preexisting.patch": "60bd6b7843d85f399b46e93b9307feb3378ebcb8f486cbe482915d7ae4af7e0d"
+  },
+  "validation": {
+    "xctest": {
+      "executed": 265,
+      "skipped": 2,
+      "failures": 0,
+      "skipReason": "Matchbulb temperature-volume asset unavailable",
+      "log": "/tmp/rayloom-memory-audit/candidate/final-xctest.log"
+    },
+    "metalCompileCheck": "passed",
+    "smallFixturePairs": 18,
+    "smallFixturesPixelIdentical": true,
+    "representativeRenderPairs": 60,
+    "nonfiniteImages": 0
+  }
+}

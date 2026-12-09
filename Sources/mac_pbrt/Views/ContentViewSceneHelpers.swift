@@ -49,7 +49,7 @@ func parseScene(url: URL, resolution: (x: Int, y: Int)?) throws -> (scene: PBRTS
     let lexer = try PBRTLexer(contentsOf: url)
     let parser = PBRTParser(lexer: lexer, overrideResolution: resolution)
     guard let parsed = parser.parse() else {
-        throw NSError(domain: "PBRTSwift", code: 1001, userInfo: [NSLocalizedDescriptionKey: "Could not parse PBRT scene"])
+        throw NSError(domain: "PBRTSwift", code: 1001, userInfo: [NSLocalizedDescriptionKey: parser.builder.assetError ?? "Could not parse PBRT scene"])
     }
 
     var effectiveResolution = resolution ?? (x: 1280, y: 720)
@@ -162,22 +162,10 @@ func estimateRendererMemoryBytes(resolution: (x: Int, y: Int)) -> UInt64 {
     let bytes = nPixels * MemoryLayout<GPU_Ray>.stride +
         nPixels * MemoryLayout<GPU_Intersection>.stride +
         nPixels * MemoryLayout<GPU_FilmPixel>.stride +
-        nPixels * MemoryLayout<UInt32>.stride * 3 +
+        nPixels * MemoryLayout<UInt32>.stride * 9 +
         (nPixels * shadowMultiplier) * MemoryLayout<GPU_ShadowRay>.stride +
         (nPixels * shadowMultiplier) * MemoryLayout<UInt32>.stride
     return UInt64(bytes)
-}
-
-func currentResidentMemoryBytes() -> UInt64 {
-    var info = mach_task_basic_info()
-    var count = mach_msg_type_number_t(MemoryLayout<mach_task_basic_info>.size / MemoryLayout<integer_t>.size)
-    let result: kern_return_t = withUnsafeMutablePointer(to: &info) {
-        $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
-            task_info(mach_task_self_, task_flavor_t(MACH_TASK_BASIC_INFO), $0, &count)
-        }
-    }
-    guard result == KERN_SUCCESS else { return 0 }
-    return UInt64(info.resident_size)
 }
 
 // MARK: - Save Panel Delegate

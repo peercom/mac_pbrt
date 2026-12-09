@@ -140,7 +140,7 @@ final class EditableCameraState: @unchecked Sendable {
         case .perspective:
             return PerspectiveCamera(
                 cameraToWorld: cameraToWorld,
-                screenWindow: screenWindow,
+                screenWindow: screenWindow, usesFilmAspect: true,
                 shutterOpen: shutterOpen,
                 shutterClose: shutterClose,
                 lensRadius: lensRadius,
@@ -152,7 +152,7 @@ final class EditableCameraState: @unchecked Sendable {
         case .orthographic:
             return OrthographicCamera(
                 cameraToWorld: cameraToWorld,
-                screenWindow: screenWindow,
+                screenWindow: screenWindow, usesFilmAspect: true,
                 shutterOpen: shutterOpen,
                 shutterClose: shutterClose,
                 lensRadius: lensRadius,

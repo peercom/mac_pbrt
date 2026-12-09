@@ -57,6 +57,26 @@ final class RenderScenePreparationTests: XCTestCase {
         XCTAssertEqual(perspective.fullResolution.y, 11)
     }
 
+    func testResolutionOverrideRetainsEditedSceneAndCamera() async throws {
+        let scene = PBRTScene(aggregate: SimpleAggregate(primitives: []))
+        let camera = makePerspectiveCamera(resolution: (8, 8))
+        let cached = CachedParseResult(scene: scene, camera: camera, resolution: (8, 8),
+                                       importReport: nil, importSummary: nil)
+        let moved = Transform.translate(Vector3f(2, 3, 4))
+        let edited = PerspectiveCamera(cameraToWorld: moved, screenWindow: camera.screenWindow,
+                                       usesFilmAspect: true, shutterOpen: 0, shutterClose: 1,
+                                       lensRadius: 0.25, focalDistance: 12, fov: 50, fullResolution: (8, 8))
+        let request = RenderScenePreparationRequest(requestedResolution: (16, 8), usesResolutionOverride: true,
+                                                    sceneURL: nil, cachedParse: cached, editedCamera: SendableCameraBox(camera: edited))
+        let prepared = try await RenderScenePreparation.prepare(request: request) { _ in }
+        XCTAssertTrue(prepared.scene === scene)
+        let result = try XCTUnwrap(prepared.camera as? PerspectiveCamera)
+        XCTAssertEqual(result.fullResolution.x, 16)
+        XCTAssertEqual(result.screenWindow.pMax.x, 2)
+        XCTAssertEqual(result.cameraToWorld.m.m[0][3], 2)
+        XCTAssertEqual(result.lensRadius, 0.25)
+    }
+
     private func makePerspectiveCamera(resolution: (x: Int, y: Int)) -> PerspectiveCamera {
         PerspectiveCamera(
             cameraToWorld: Transform(),

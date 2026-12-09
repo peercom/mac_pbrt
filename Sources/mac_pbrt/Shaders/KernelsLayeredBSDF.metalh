@@ -8,23 +8,31 @@ inline float power_heuristic_layered(float fPdf, float gPdf) {
     return (f * f) / max(1e-8f, f * f + g * g);
 }
 
-inline float smooth_coated_diffuse_factor(float3 wo, float3 wi, float thickness, float eta) {
-    if (wo.z * wi.z <= 0.0f || eta <= 0.0f) return 0.0f;
-    float cos_o = abs(wo.z);
-    float cos_i = abs(wi.z);
-    float sin2_to = max(0.0f, 1.0f - cos_o * cos_o) / max(1e-8f, eta * eta);
-    float sin2_ti = max(0.0f, 1.0f - cos_i * cos_i) / max(1e-8f, eta * eta);
-    if (sin2_to >= 1.0f || sin2_ti >= 1.0f) return 0.0f;
-    float cos_to = sqrt(max(0.0f, 1.0f - sin2_to));
-    float cos_ti = sqrt(max(0.0f, 1.0f - sin2_ti));
-    float To = 1.0f - fresnel_dielectric(cos_o, 1.0f, eta);
-    float Ti = 1.0f - fresnel_dielectric(cos_i, 1.0f, eta);
-    float Tr = exp(-thickness * (1.0f / max(1e-6f, cos_to) + 1.0f / max(1e-6f, cos_ti)));
-    float jacobian = (cos_o * cos_i) / max(1e-6f, cos_to * cos_ti);
-    return To * Ti * Tr * jacobian * jacobian;
+// A smooth top interface transmits a single direction at each endpoint.
+template <typename Spectrum>
+inline Spectrum smooth_coated_diffuse_f(float3 wo, float3 wi, float thickness, float eta,
+                                        Spectrum reflectance, int maxDepth, int nSamples, thread RNG *rng) {
+    float cosO = abs(wo.z), cosI = abs(wi.z);
+    float invEta2 = 1.0f / (eta * eta);
+    float cosO2 = 1.0f - (1.0f - cosO * cosO) * invEta2;
+    float cosI2 = 1.0f - (1.0f - cosI * cosI) * invEta2;
+    if (cosO2 <= 0.0f || cosI2 <= 0.0f) return Spectrum(0.0f);
+    float transmission = (1.0f - fresnel_dielectric(cosO, 1.0f, eta)) *
+                         (1.0f - fresnel_dielectric(cosI, 1.0f, eta));
+    float attenuation = exp(-thickness * (rsqrt(cosO2) + rsqrt(cosI2)));
+    Spectrum sum = Spectrum(float(nSamples));
+    // Each return to the Lambertian base costs two layer interactions.
+    for (int sample = 0; sample < nSamples; ++sample) {
+        Spectrum weight = Spectrum(1.0f);
+        for (int depth = 2; depth < maxDepth; depth += 2) {
+            float mu = sqrt(max(rand_float(rng), 1e-12f));
+            float reflection = fresnel_dielectric(-mu, 1.0f, eta);
+            weight *= reflectance * (reflection * exp(-2.0f * thickness / mu));
+            sum += weight;
+        }
+    }
+    return reflectance * (M_1_PI_F * transmission * attenuation * invEta2 / float(nSamples)) * sum;
 }
-
-
 
 inline float hg_p_layered(float3 wo, float3 wi, float g) {
     float cosT = dot(wo, wi);
@@ -61,7 +69,7 @@ inline float3 top_f(float3 wo, float3 wi, float eta, float alphax, float alphay)
         if (wh.x == 0.0f && wh.y == 0.0f && wh.z == 0.0f) return float3(0.0f);
         wh = normalize(wh);
         if (wh.z < 0.0f) wh = -wh;
-        float F = fresnel_dielectric(abs(dot(wi, wh)), 1.0f, eta);
+        float F = fresnel_dielectric(copysign(abs(dot(wi, wh)), wi.z), 1.0f, eta);
         float D = trowbridge_reitz_D(wh, alphax, alphay);
         float G = trowbridge_reitz_G(wo, wi, alphax, alphay);
         return float3(F * D * G / max(1e-8f, 4.0f * abs(wo.z) * abs(wi.z)));
@@ -69,7 +77,7 @@ inline float3 top_f(float3 wo, float3 wi, float eta, float alphax, float alphay)
         float eta_it = (wo.z > 0.0f) ? eta : (1.0f / eta);
         float3 wh = normalize(wo + wi * eta_it);
         if (wh.z < 0.0f) wh = -wh;
-        float F = fresnel_dielectric(abs(dot(wo, wh)), 1.0f, eta);
+        float F = fresnel_dielectric(copysign(abs(dot(wo, wh)), wo.z), 1.0f, eta);
         float D = trowbridge_reitz_D(wh, alphax, alphay);
         float G = trowbridge_reitz_G(wo, wi, alphax, alphay);
         float denom = dot(wo, wh) + eta_it * dot(wi, wh);
@@ -88,14 +96,14 @@ inline float top_pdf(float3 wo, float3 wi, float eta, float alphax, float alphay
         wh = normalize(wh);
         if (wh.z < 0.0f) wh = -wh;
         float pdf_wh = trowbridge_reitz_visible_wm_pdf(wo, wh, alphax, alphay);
-        float F = fresnel_dielectric(abs(dot(wo, wh)), 1.0f, eta);
+        float F = fresnel_dielectric(copysign(abs(dot(wo, wh)), wo.z), 1.0f, eta);
         return F * pdf_wh / max(1e-8f, 4.0f * abs(dot(wo, wh)));
     } else {
         float eta_it = (wo.z > 0.0f) ? eta : (1.0f / eta);
         float3 wh = normalize(wo + wi * eta_it);
         if (wh.z < 0.0f) wh = -wh;
         float pdf_wh = trowbridge_reitz_visible_wm_pdf(wo, wh, alphax, alphay);
-        float F = fresnel_dielectric(abs(dot(wo, wh)), 1.0f, eta);
+        float F = fresnel_dielectric(copysign(abs(dot(wo, wh)), wo.z), 1.0f, eta);
         float denom = dot(wo, wh) + eta_it * dot(wi, wh);
         if (denom == 0.0f) return 0.0f;
         float dwh_dwi = abs(dot(wi, wh)) * eta_it * eta_it / (denom * denom);
@@ -139,7 +147,7 @@ inline BSDFSampleLayered top_sample_f(float3 wo, float uc, float2 u, float eta, 
     float3 wh = sample_trowbridge_reitz_visible_normal(wo, alphax, alphay, u.x, u.y);
     if (wo.z * wh.z < 0.0f) wh = -wh;
     
-    float F = fresnel_dielectric(abs(dot(wo, wh)), 1.0f, eta);
+    float F = fresnel_dielectric(copysign(abs(dot(wo, wh)), wo.z), 1.0f, eta);
     if (uc < F) {
         s.wi = -wo + 2.0f * dot(wo, wh) * wh;
         if (wo.z * s.wi.z <= 0.0f) return s;
@@ -218,7 +226,7 @@ inline BSDFSampleLayered top_sample_f_transmit(float3 wo, float2 u, float eta, f
     if (cosTheta_i < 0.0f) cosTheta_t = -cosTheta_t;
     s.wi = -eta_it * wo + (eta_it * cosTheta_i - cosTheta_t) * wh;
     if (wo.z * s.wi.z >= 0.0f) return s;
-    float F = fresnel_dielectric(abs(dot(wo, wh)), 1.0f, eta);
+    float F = fresnel_dielectric(copysign(abs(dot(wo, wh)), wo.z), 1.0f, eta);
     float D = trowbridge_reitz_D(wh, alphax, alphay);
     float G = trowbridge_reitz_G(wo, s.wi, alphax, alphay);
     float eta_val = (wo.z > 0.0f) ? eta : (1.0f / eta);
@@ -259,7 +267,7 @@ inline BSDFSampleLayered top_sample_f_reflect(float3 wo, float2 u, float eta, fl
     if (wo.z * s.wi.z <= 0.0f) return s;
     s.isReflection = true; s.isTransmission = false; s.isSpecular = false;
 
-    float F = fresnel_dielectric(abs(dot(wo, wh)), 1.0f, eta);
+    float F = fresnel_dielectric(copysign(abs(dot(wo, wh)), wo.z), 1.0f, eta);
     float D = trowbridge_reitz_D(wh, alphax, alphay);
     float G = trowbridge_reitz_G(wo, s.wi, alphax, alphay);
     s.f = float3(F * D * G / max(1e-8f, 4.0f * abs(wo.z) * abs(s.wi.z)));
@@ -354,6 +362,14 @@ inline float layered_bxdf_pdf(float3 wo, float3 wi, float thickness, float3 albe
     if (wo.z < 0.0f) {
         wo = -wo;
         wi = -wi;
+    }
+    if (max(alphax, alphay) <= 1.0e-3f || eta == 1.0f) {
+        // PBRT's TRT density has only the diffuse reflection strategy when
+        // both transmission events are delta distributions.
+        float cosT2 = 1.0f - (1.0f - wi.z * wi.z) / (eta * eta);
+        float cosO2 = 1.0f - (1.0f - wo.z * wo.z) / (eta * eta);
+        float trt = wo.z * wi.z > 0.0f && cosO2 > 0.0f ? sqrt(max(0.0f, cosT2)) * M_1_PI_F : 0.0f;
+        return mix(0.25f * M_1_PI_F, trt, 0.9f);
     }
     bool enteredTop = true;
     float pdfSum = 0.0f;
@@ -521,7 +537,7 @@ inline float3 layered_bxdf_f(float3 wo, float3 wi, float thickness, float3 albed
     bool hasAlbedo = (albedo.x > 0.0f || albedo.y > 0.0f || albedo.z > 0.0f);
 
     if (sameHemi && !hasAlbedo && max(alphax, alphay) <= 1.0e-3f) {
-        return diffuseR * ((1.0f / M_PI_F) * smooth_coated_diffuse_factor(wo, wi, thickness, eta));
+        return smooth_coated_diffuse_f(wo, wi, thickness, eta, diffuseR, maxDepth, nSamples, rng);
     }
     
     if (sameHemi) {
@@ -634,7 +650,7 @@ inline float4 layered_bxdf_f_spectral(float3 wo, float3 wi, float thickness, flo
     bool hasAlbedo = any(coatAlb_s > 0.0f);
 
     if (sameHemi && !hasAlbedo && max(alphax, alphay) <= 1.0e-3f) {
-        return diffuseR_s * ((1.0f / M_PI_F) * smooth_coated_diffuse_factor(wo, wi, thickness, eta));
+        return smooth_coated_diffuse_f(wo, wi, thickness, eta, diffuseR_s, maxDepth, nSamples, rng);
     }
 
     if (sameHemi) {
@@ -748,7 +764,7 @@ inline float4 layered_bxdf_f_spectral(float3 wo, float3 wi, float thickness, flo
     return f / float(max(1, nSamples));
 }
 
-inline float4 layered_bxdf_sample_f_spectral(float3 wo, thread float3* wi_out, thread float* pdf_out, float thickness, float4 coatAlb_s, float g, int maxDepth, int nSamples, float eta, float4 diffuseR_s, float alphax, float alphay, thread RNG *rng) {
+inline float4 layered_bxdf_sample_f_spectral(float3 wo, thread float3* wi_out, thread float* pdf_out, float thickness, float4 coatAlb_s, float g, int maxDepth, int nSamples, float eta, float4 diffuseR_s, float alphax, float alphay, float initialUc, float2 initialU, thread RNG *rng) {
     bool flipWi = false;
     if (wo.z < 0.0f) {
         wo = -wo;
@@ -758,10 +774,10 @@ inline float4 layered_bxdf_sample_f_spectral(float3 wo, thread float3* wi_out, t
     BSDFSampleLayered bs;
     float4 bs_f_s;
     if (enteredTop) {
-        bs = top_sample_f(wo, rand_float(rng), float2(rand_float(rng), rand_float(rng)), eta, alphax, alphay);
+        bs = top_sample_f(wo, initialUc, initialU, eta, alphax, alphay);
         bs_f_s = float4(bs.f.x);
     } else {
-        bs = bottom_sample_f(wo, float2(rand_float(rng), rand_float(rng)), float3(1.0f));
+        bs = bottom_sample_f(wo, initialU, float3(1.0f));
         bs_f_s = diffuseR_s * (1.0f / M_PI_F);
     }
 
@@ -914,7 +930,7 @@ inline float layered_bxdf_pdf_conductor(float3 wo, float3 wi, float thickness, f
     return (0.1f * (1.0f / (4.0f * M_PI_F))) + (0.9f * estimatedPdf);
 }
 
-inline float3 layered_bxdf_sample_f_conductor(float3 wo, thread float3* wi_out, thread float* pdf_out, float thickness, float3 albedo, float g, int maxDepth, int nSamples, float eta, float3 cEta, float3 cK, float condAlphax, float condAlphay, float alphax, float alphay, thread RNG *rng) {
+inline float3 layered_bxdf_sample_f_conductor(float3 wo, thread float3* wi_out, thread float* pdf_out, float thickness, float3 albedo, float g, int maxDepth, int nSamples, float eta, float3 cEta, float3 cK, float condAlphax, float condAlphay, float alphax, float alphay, float initialUc, float2 initialU, thread RNG *rng) {
     bool flipWi = false;
     if (wo.z < 0.0f) {
         wo = -wo;
@@ -922,8 +938,8 @@ inline float3 layered_bxdf_sample_f_conductor(float3 wo, thread float3* wi_out, 
     }
     bool enteredTop = true;
     BSDFSampleLayered bs;
-    if (enteredTop) bs = top_sample_f(wo, rand_float(rng), float2(rand_float(rng), rand_float(rng)), eta, alphax, alphay);
-    else bs = bottom_conductor_sample_f(wo, float2(rand_float(rng), rand_float(rng)), cEta, cK, condAlphax, condAlphay);
+    if (enteredTop) bs = top_sample_f(wo, initialUc, initialU, eta, alphax, alphay);
+    else bs = bottom_conductor_sample_f(wo, initialU, cEta, cK, condAlphax, condAlphay);
 
     if (!bs.valid || bs.pdf == 0.0f) return float3(0.0f);
     if (bs.isReflection) {

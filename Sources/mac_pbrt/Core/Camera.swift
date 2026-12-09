@@ -57,3 +57,39 @@ public protocol ProjectiveCamera: Camera {
     var lensRadius: Float { get }
     var focalDistance: Float { get }
 }
+
+/// Rebuild the projection at the requested film size, preserving an explicit screen window.
+func cameraAtResolution(_ camera: Camera, _ size: (x: Int, y: Int)) -> Camera? {
+    guard size.x > 0, size.y > 0 else { return nil }
+    let aspect = Float(size.x) / Float(size.y)
+    let x = max(1, aspect), y = max(1, 1 / aspect)
+    let filmWindow = Bounds3f(Point3f(-x, -y, 0), Point3f(x, y, 0))
+    if let c = camera as? PerspectiveCamera {
+        return PerspectiveCamera(cameraToWorld: c.cameraToWorld,
+                                 screenWindow: c.usesFilmAspect ? filmWindow : c.screenWindow,
+                                 usesFilmAspect: c.usesFilmAspect, shutterOpen: c.shutterOpen,
+                                 shutterClose: c.shutterClose, lensRadius: c.lensRadius,
+                                 focalDistance: c.focalDistance, fov: c.fov, fullResolution: size,
+                                 mediumName: c.mediumName)
+    }
+    if let c = camera as? OrthographicCamera {
+        return OrthographicCamera(cameraToWorld: c.cameraToWorld,
+                                  screenWindow: c.usesFilmAspect ? filmWindow : c.screenWindow,
+                                  usesFilmAspect: c.usesFilmAspect, shutterOpen: c.shutterOpen,
+                                  shutterClose: c.shutterClose, lensRadius: c.lensRadius,
+                                  focalDistance: c.focalDistance, fullResolution: size, mediumName: c.mediumName)
+    }
+    if let c = camera as? SphericalCamera {
+        return SphericalCamera(cameraToWorld: c.cameraToWorld, shutterOpen: c.shutterOpen,
+                               shutterClose: c.shutterClose, fullResolution: size, mapping: c.mapping,
+                               mediumName: c.mediumName)
+    }
+    if let c = camera as? RealisticCamera {
+        return RealisticCamera(cameraToWorld: c.cameraToWorld, shutterOpen: c.shutterOpen,
+                               shutterClose: c.shutterClose, fullResolution: size,
+                               filmDiagonalMM: c.filmDiagonalMM, lensFileURL: c.lensFileURL,
+                               focusDistance: c.focusDistance, apertureDiameterMM: c.apertureDiameterMM,
+                               approximateFOV: c.approximateFOV, mediumName: c.mediumName)
+    }
+    return nil
+}

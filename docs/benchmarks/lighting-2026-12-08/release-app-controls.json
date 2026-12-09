@@ -1,0 +1,26 @@
+{
+  "Ganesha": {
+    "width": 1440,
+    "height": 1440,
+    "finite": true,
+    "lit": 1722383,
+    "relativeRMSE": 1.430575266899466e-14,
+    "maxAbs": 1.1641532182693481e-10
+  },
+  "sppm-front": {
+    "width": 64,
+    "height": 64,
+    "finite": true,
+    "lit": 2323,
+    "relativeRMSE": 0.0,
+    "maxAbs": 0.0
+  },
+  "sppm-low-high": {
+    "width": 16,
+    "height": 16,
+    "finite": true,
+    "lit": 256,
+    "relativeRMSE": 0.0,
+    "maxAbs": 0.0
+  }
+}

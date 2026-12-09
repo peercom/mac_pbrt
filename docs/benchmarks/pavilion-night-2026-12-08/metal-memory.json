@@ -1,0 +1,18 @@
+{
+  "pavilion-night": {
+    "baseline": 1319.046875,
+    "candidate": 1296.015625
+  },
+  "geometry": {
+    "baseline": 1618.21875,
+    "candidate": 1618.21875
+  },
+  "textures": {
+    "baseline": 348.859375,
+    "candidate": 237.859375
+  },
+  "volume": {
+    "baseline": 227.296875,
+    "candidate": 227.296875
+  }
+}

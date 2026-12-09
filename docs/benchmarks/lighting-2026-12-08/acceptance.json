@@ -1,0 +1,100 @@
+{
+  "timing": {
+    "bdpt": {
+      "measuredPairs": 6,
+      "pairedMedianPercent": {
+        "startup": -6.545607118501307,
+        "render": -27.39390876687255
+      },
+      "medianPairedStartupDeltaMs": -3.660145914182067
+    },
+    "bdpt-caustic": {
+      "measuredPairs": 6,
+      "pairedMedianPercent": {
+        "startup": -15.944576079176127,
+        "render": -2.741430499943415
+      },
+      "medianPairedStartupDeltaMs": -15.800521243363619
+    },
+    "geometry": {
+      "measuredPairs": 6,
+      "pairedMedianPercent": {
+        "startup": -6.68441265244904,
+        "render": -7.5703535791985965
+      },
+      "medianPairedStartupDeltaMs": -130.8273123577237
+    },
+    "gpubdpt": {
+      "measuredPairs": 6,
+      "pairedMedianPercent": {
+        "startup": -19.301256992458132,
+        "render": -27.88698806621923
+      },
+      "medianPairedStartupDeltaMs": -15.919562662020326
+    },
+    "gpubdpt-caustic": {
+      "measuredPairs": 6,
+      "pairedMedianPercent": {
+        "startup": -12.124395104224945,
+        "render": -6.072256636773405
+      },
+      "medianPairedStartupDeltaMs": -13.519458007067442
+    },
+    "gzip": {
+      "measuredPairs": 6,
+      "pairedMedianPercent": {
+        "startup": -0.6628674888141783
+      },
+      "medianPairedStartupDeltaMs": -5.302541423588991
+    },
+    "instances": {
+      "measuredPairs": 6,
+      "pairedMedianPercent": {
+        "startup": -1.7289582215034571
+      },
+      "medianPairedStartupDeltaMs": -1.4058125670999289
+    },
+    "sppm": {
+      "measuredPairs": 6,
+      "pairedMedianPercent": {
+        "startup": -40.86647799402212,
+        "render": -21.66588715293585
+      },
+      "medianPairedStartupDeltaMs": -43.43170835636556
+    },
+    "sppm-caustic": {
+      "measuredPairs": 6,
+      "pairedMedianPercent": {
+        "startup": 2.5271292926840214,
+        "render": 0.670874093971946
+      },
+      "medianPairedStartupDeltaMs": 0.8745831437408924
+    },
+    "textures": {
+      "measuredPairs": 6,
+      "pairedMedianPercent": {
+        "startup": -2.547336486435303,
+        "render": -15.803331248016661
+      },
+      "medianPairedStartupDeltaMs": -24.31083330884576
+    },
+    "volume": {
+      "measuredPairs": 6,
+      "pairedMedianPercent": {
+        "startup": -2.684195718143434,
+        "render": 1.5601731905142469
+      },
+      "medianPairedStartupDeltaMs": -31.80027101188898
+    },
+    "wavefront": {
+      "measuredPairs": 6,
+      "pairedMedianPercent": {
+        "startup": -30.69623012810425,
+        "render": -22.43575929165194
+      },
+      "medianPairedStartupDeltaMs": -41.626479011029005
+    }
+  },
+  "timingFailures": [],
+  "imageFailures": []
+}

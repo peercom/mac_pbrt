@@ -23,6 +23,8 @@ enum WavefrontKernelNames {
 }
 
 enum SPPMKernelNames {
+    static let reduceBounds = "sppm_reduce_bounds"
+    static let finalizeBounds = "sppm_finalize_bounds"
     static let generateVisiblePoints = "sppm_generate_visible_points"
     static let bdptConnectVisiblePoints = "bdpt_connect_visible_points"
     static let buildHashGrid = "sppm_build_hash_grid"
@@ -298,7 +300,7 @@ enum SPPMPhotonTraceBindings {
     static let pixelCount = 2
     static let gridSize = 3
     static let gridMin = 4
-    static let inverseCellSize = 5
+    static let gridScaleAndVisibility = 5
     static let listNodePool = 6
     static let maxNodes = 7
     static let materials = 8

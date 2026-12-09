@@ -5,7 +5,7 @@ import simd
 // Serializes SceneBuilder state for fast loading.
 
 private let loomMagic: UInt32 = 0x4D4F4F4C // "LOOM" in little-endian
-private let loomVersion: UInt32 = 22
+private let loomVersion: UInt32 = 24
 private let nilSentinel: UInt32 = 0xFFFF_FFFF
 private let radiansToDegrees: Float = 180.0 / .pi
 
@@ -238,6 +238,7 @@ public class LoomWriter {
     private var floatTextureIndex: [ObjectIdentifier: UInt32] = [:]
     private var spectrumTextureIndex: [ObjectIdentifier: UInt32] = [:]
     private var materialIndex: [ObjectIdentifier: UInt32] = [:]
+    private var instanceDefinitions: [String: [Primitive]] = [:]
     private var prototypeToName: [ObjectIdentifier: String] = [:]
 
     // Image blob deduplication
@@ -316,71 +317,27 @@ public class LoomWriter {
     // MARK: - Index Building
 
     private func buildPrototypeNameMap() {
-        // The parser builds a BVHAccel/SimpleAggregate from instancedPrimitives[name] and stores it
-        // as InstancePrimitive.prototype. We rebuild the same prototypes here to get ObjectIdentifier matches.
-        // But that won't work since they're different objects. Instead, we search for InstancePrimitives
-        // and try to match their prototype's content. The simplest approach: scan InstancePrimitives and
-        // for each one, check which named group's primitive count matches the prototype.
-
-        for prim in builder.primitives {
-            if let inst = prim as? InstancePrimitive {
-                // We need to figure out which name this belongs to. We'll scan all primitives
-                // and use a heuristic: if the prototype is a BVHAccel, its primitives array
-                // should match the count in instancedPrimitives[name].
-                let protoId = ObjectIdentifier(inst.prototype as AnyObject)
-                if prototypeToName[protoId] == nil {
-                    // Try to match by finding which name created this prototype
-                    for (name, prims) in builder.instancedPrimitives {
-                        // Rebuild prototype the same way the parser does
-                        let testProto: Primitive
-                        if prims.count == 1 {
-                            testProto = prims[0]
-                        } else {
-                            // Can't rebuild BVH and match by identity. Check if prototype IS one of the prims.
-                            // Actually, just check if any other InstancePrimitive with this name's prototype matches.
-                            continue
-                        }
-                        if ObjectIdentifier(testProto as AnyObject) == protoId {
-                            prototypeToName[protoId] = name
-                            break
-                        }
-                    }
-                }
+        instanceDefinitions = builder.instancedPrimitives
+        var assignedNames = Set<String>()
+        var uniqueIndex = 0
+        for case let inst as InstancePrimitive in builder.primitives {
+            let identity = ObjectIdentifier(inst.definition)
+            guard prototypeToName[identity] == nil else { continue }
+            var name = inst.definition.name ?? ""
+            if name.isEmpty || assignedNames.contains(name) {
+                repeat {
+                    name = "instance-\(uniqueIndex)"
+                    uniqueIndex += 1
+                } while instanceDefinitions[name] != nil
             }
-        }
-
-        // For multi-primitive instances (BVHAccel prototypes), we use a different approach:
-        // the prototype BVHAccel object was created once and shared among all InstancePrimitive
-        // with the same name. We group InstancePrimitives by prototype identity and match
-        // to instance names by elimination.
-        var protoGroups: [ObjectIdentifier: [InstancePrimitive]] = [:]
-        for prim in builder.primitives {
-            if let inst = prim as? InstancePrimitive {
-                let protoId = ObjectIdentifier(inst.prototype as AnyObject)
-                protoGroups[protoId, default: []].append(inst)
-            }
-        }
-
-        // For any unresolved prototypes, try matching by primitive count
-        let unmatchedNames = Set(builder.instancedPrimitives.keys).subtracting(Set(prototypeToName.values))
-        let unmatchedProtos = protoGroups.keys.filter { prototypeToName[$0] == nil }
-
-        if unmatchedNames.count == 1 && unmatchedProtos.count == 1,
-           let protoId = unmatchedProtos.first,
-           let name = unmatchedNames.first {
-            prototypeToName[protoId] = name
-        } else if !unmatchedNames.isEmpty && !unmatchedProtos.isEmpty {
-            // Match by primitive count heuristic
-            for protoId in unmatchedProtos {
-                if let bvh = protoGroups[protoId]?.first?.prototype as? BVHAccel {
-                    let count = bvh.primitives.count
-                    for name in unmatchedNames where prototypeToName.values.contains(name) == false {
-                        if builder.instancedPrimitives[name]?.count == count {
-                            prototypeToName[protoId] = name
-                            break
-                        }
-                    }
-                }
+            assignedNames.insert(name)
+            prototypeToName[identity] = name
+            if let aggregate = inst.prototype as? BVHAccel {
+                instanceDefinitions[name] = aggregate.primitives
+            } else if let aggregate = inst.prototype as? SimpleAggregate {
+                instanceDefinitions[name] = aggregate.primitives
+            } else {
+                instanceDefinitions[name] = [inst.prototype]
             }
         }
     }
@@ -561,7 +518,7 @@ public class LoomWriter {
             }
         }
         for p in builder.primitives { collectPrimitiveTextures(p) }
-        for (_, prims) in builder.instancedPrimitives { for p in prims { collectPrimitiveTextures(p) } }
+        for (_, prims) in instanceDefinitions { for p in prims { collectPrimitiveTextures(p) } }
     }
 
     private func collectImageBlob<T: MIPMapSample>(_ tex: Texture<T>) {
@@ -623,7 +580,7 @@ public class LoomWriter {
             else if let mesh = prim as? MeshPrimitive, let mat = mesh.material { visitChild(mat) }
         }
         for p in builder.primitives { collectPrimMat(p) }
-        for (_, prims) in builder.instancedPrimitives { for p in prims { collectPrimMat(p) } }
+        for (_, prims) in instanceDefinitions { for p in prims { collectPrimMat(p) } }
     }
 
     // MARK: - Section Writers
@@ -810,6 +767,7 @@ public class LoomWriter {
                 w.writeFloat(g.leScale)
                 w.writeFloatArray(g.leScaleGrid)
                 w.writeFloatArray(g.temperatureGrid)
+                w.writeBool(g.temperatureUsesDensityGrid)
                 w.writeFloat(g.temperatureScale)
                 w.writeFloat(g.temperatureOffset)
                 w.writeFloat(g.g)
@@ -825,6 +783,13 @@ public class LoomWriter {
                 w.writeSIMD4x4(g.mediumToWorld)
                 w.writeSIMD4x4(g.worldToMedium)
                 w.writeSIMD3(g.textureCoordOffset)
+                w.writeBool(g.temperatureMapping != nil)
+                if let mapping = g.temperatureMapping {
+                    w.writeUInt32(UInt32(mapping.dimensions.x))
+                    w.writeUInt32(UInt32(mapping.dimensions.y))
+                    w.writeUInt32(UInt32(mapping.dimensions.z))
+                    w.writeSIMD4x4(mapping.mediumToTexture)
+                }
             } else if let g = medium as? RGBGridMedium {
                 w.writeUInt32(2)
                 w.writeSpectrumfArray(g.sigmaAGrid)
@@ -1267,8 +1232,8 @@ public class LoomWriter {
 
     private func writeInstances() -> Data {
         let w = LoomBinaryWriter()
-        w.writeUInt32(UInt32(builder.instancedPrimitives.count))
-        for (name, prims) in builder.instancedPrimitives {
+        w.writeUInt32(UInt32(instanceDefinitions.count))
+        for (name, prims) in instanceDefinitions {
             w.writeString(name)
             w.writeUInt32(UInt32(prims.count))
             for prim in prims {
@@ -1327,7 +1292,7 @@ public class LoomWriter {
             }
         } else if let inst = prim as? InstancePrimitive {
             w.writeUInt32(2) // instance
-            let protoId = ObjectIdentifier(inst.prototype as AnyObject)
+            let protoId = ObjectIdentifier(inst.definition)
             let name = prototypeToName[protoId] ?? ""
             w.writeString(name)
             w.writeTransform(inst.instanceToWorld)
@@ -1815,6 +1780,7 @@ public class LoomReader {
                 let leScale: Float
                 let leScaleGrid: [Float]
                 let temperatureGrid: [Float]
+                let temperatureUsesDensityGrid: Bool
                 let temperatureScale: Float
                 let temperatureOffset: Float
                 if fileVersion >= 2 {
@@ -1822,6 +1788,7 @@ public class LoomReader {
                     leScale = r.readFloat()
                     leScaleGrid = r.readFloatArray()
                     temperatureGrid = r.readFloatArray()
+                    temperatureUsesDensityGrid = fileVersion >= 23 ? r.readBool() : false
                     temperatureScale = r.readFloat()
                     temperatureOffset = r.readFloat()
                 } else {
@@ -1829,6 +1796,7 @@ public class LoomReader {
                     leScale = 0
                     leScaleGrid = []
                     temperatureGrid = []
+                    temperatureUsesDensityGrid = false
                     temperatureScale = 1
                     temperatureOffset = 0
                 }
@@ -1848,9 +1816,18 @@ public class LoomReader {
                 let m2w = r.readSIMD4x4()
                 let w2m = r.readSIMD4x4()
                 let textureCoordOffset = fileVersion >= 22 ? r.readSIMD3() : .zero
+                var temperatureMapping: TemperatureGridMapping?
+                if fileVersion >= 24 && r.readBool() {
+                    let dimensions = SIMD3<Int32>(Int32(bitPattern: r.readUInt32()),
+                                                  Int32(bitPattern: r.readUInt32()),
+                                                  Int32(bitPattern: r.readUInt32()))
+                    temperatureMapping = TemperatureGridMapping(dimensions: dimensions, mediumToTexture: r.readSIMD4x4())
+                }
                 builder.namedMedia[name] = GridMedium(sigma_a: sigma_a, sigma_s: sigma_s,
                     le: le, leScale: leScale, leScaleGrid: leScaleGrid,
-                    temperatureGrid: temperatureGrid, temperatureScale: temperatureScale, temperatureOffset: temperatureOffset,
+                    temperatureGrid: temperatureGrid, temperatureMapping: temperatureMapping,
+                    temperatureUsesDensityGrid: temperatureUsesDensityGrid,
+                    temperatureScale: temperatureScale, temperatureOffset: temperatureOffset,
                     g: g,
                     densityGrid: density, nx: nx, ny: ny, nz: nz,
                     mediumToWorld: m2w, worldToMedium: w2m, scale: scale,
@@ -2455,17 +2432,11 @@ public class LoomReader {
         case 2: // instance
             let name = r.readString()
             let instanceToWorld = r.readTransform()
-            if let prims = builder.instancedPrimitives[name] {
-                let prototype: Primitive
-                if prims.count > 1 {
-                    prototype = BVHAccel(primitives: prims)
-                } else {
-                    prototype = SimpleAggregate(primitives: prims)
-                }
+            if let definition = builder.instanceDefinition(named: name) {
                 if registerAreaLights {
-                    builder.appendInstancedAreaLights(for: prototype, instanceToWorld: instanceToWorld)
+                    builder.appendInstancedAreaLights(for: definition.primitive, instanceToWorld: instanceToWorld)
                 }
-                return InstancePrimitive(prototype: prototype, instanceToWorld: instanceToWorld)
+                return InstancePrimitive(definition: definition, instanceToWorld: instanceToWorld)
             }
             return nil
         default:
@@ -2626,7 +2597,7 @@ public class LoomReader {
         case "orthographic":
             return OrthographicCamera(
                 cameraToWorld: cameraToWorld,
-                screenWindow: screenWindow,
+                screenWindow: screenWindow, usesFilmAspect: state.screenWindow == nil && state.frameAspectRatio == nil,
                 shutterOpen: state.shutterOpen,
                 shutterClose: state.shutterClose,
                 lensRadius: state.lensRadius,
@@ -2666,7 +2637,7 @@ public class LoomReader {
             }
             return PerspectiveCamera(
                 cameraToWorld: cameraToWorld,
-                screenWindow: screenWindow,
+                screenWindow: screenWindow, usesFilmAspect: state.screenWindow == nil && state.frameAspectRatio == nil,
                 shutterOpen: state.shutterOpen,
                 shutterClose: state.shutterClose,
                 lensRadius: state.lensRadius,
@@ -2678,7 +2649,7 @@ public class LoomReader {
         default: // perspective
             return PerspectiveCamera(
                 cameraToWorld: cameraToWorld,
-                screenWindow: screenWindow,
+                screenWindow: screenWindow, usesFilmAspect: state.screenWindow == nil && state.frameAspectRatio == nil,
                 shutterOpen: state.shutterOpen,
                 shutterClose: state.shutterClose,
                 lensRadius: state.lensRadius,
