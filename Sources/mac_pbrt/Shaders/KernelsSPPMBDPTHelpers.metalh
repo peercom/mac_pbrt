@@ -142,7 +142,7 @@ inline float3 sppm_material_transmission_rgb(GPU_Material mat, float2 uv,
         if (transTexIdx >= 0 && transTexIdx < 119) {
             float2 scaled_uv = texture_uv_transform(uv, mat.transmittanceTexTransform);
             float4 texColor = sample_texture_wrap(textures[transTexIdx], scaled_uv, mat.transmittanceWrapMode);
-            transmission = clamp(texColor.rgb * mat.roughness.y, float3(0.0f), float3(1.0f));
+            transmission = clamp(texColor.rgb * mat.conductorParams.xyz * mat.roughness.y, float3(0.0f), float3(1.0f));
         }
     }
     return transmission;
@@ -293,13 +293,17 @@ inline float4 evaluate_bsdf_for_sppm(GPU_Material mat, float3 wo, float3 wi, flo
             float etaMaterial = max(mat.eta.x, 1e-4f);
             float3 conductorEta = mat.albedo;
             float3 conductorK = mat.k;
-            float condAlphax = max(0.001f, mat.emission.x);
-            float condAlphay = max(0.001f, mat.emission.y);
-            float3 f_layered = layered_bxdf_f_conductor(
-                wo, wi, coatThickness, clamp(mat.sigmaA, float3(0.0f), float3(1.0f)), coatG,
-                coatMaxDepth, coatNSamples, etaMaterial, conductorEta, conductorK,
+            float condAlphax = max(0.001f, mat.conductorParams.x);
+            float condAlphay = max(0.001f, mat.conductorParams.y);
+            // Per wavelength, as pbrt-v4 evaluates the layered BSDF.
+            float4 f_layered = layered_bxdf_f_conductor(
+                wo, wi, coatThickness,
+                sample_rgb_spectrum_runtime(clamp(mat.sigmaA, float3(0.0f), float3(0.999f)), lambda, rgb2specData), coatG,
+                coatMaxDepth, coatNSamples, etaMaterial,
+                max(float4(0.0f), sample_rgb_unbounded_spectrum_runtime(conductorEta, lambda, rgb2specData)),
+                max(float4(0.0f), sample_rgb_unbounded_spectrum_runtime(conductorK, lambda, rgb2specData)),
                 condAlphax, condAlphay, max(0.001f, mat.roughness.x), max(0.001f, mat.roughness.y), rng);
-            return sample_rgb_unbounded_spectrum_runtime(max(f_layered, float3(0.0f)), lambda, rgb2specData);
+            return max(f_layered, float4(0.0f));
         }
 
         // Specular materials: mirror (1), glass (2), thinDielectric (5)
@@ -411,7 +415,7 @@ inline float sppm_bsdf_pdf(GPU_Material mat, float3 wo, float3 wi, float2 uv,
                                              clamp(mat.sigmaA, float3(0.0f), float3(1.0f)),
                                              coatG, coatMaxDepth, coatNSamples, etaMaterial,
                                              mat.albedo, mat.k,
-                                             max(0.001f, mat.emission.x), max(0.001f, mat.emission.y),
+                                             max(0.001f, mat.conductorParams.x), max(0.001f, mat.conductorParams.y),
                                              max(0.001f, mat.roughness.x), max(0.001f, mat.roughness.y),
                                              &pdfRng);
         }
@@ -758,14 +762,17 @@ inline float3 sample_bsdf_for_photon(GPU_Material mat, float3 wo, float2 uv,
             float etaMaterial = max(mat.eta.x, 1e-4f);
             float3 conductorEta = mat.albedo;
             float3 conductorK = mat.k;
-            float condAlphax = max(0.001f, mat.emission.x);
-            float condAlphay = max(0.001f, mat.emission.y);
+            float condAlphax = max(0.001f, mat.conductorParams.x);
+            float condAlphay = max(0.001f, mat.conductorParams.y);
             float3 wi = float3(0.0f);
             float initialUc = rand_float(rng);
             float2 initialU = float2(rand_float(rng), rand_float(rng));
-            float3 f_layered = layered_bxdf_sample_f_conductor(
-                wo, &wi, &pdf, coatThickness, clamp(mat.sigmaA, float3(0.0f), float3(1.0f)), coatG,
-                coatMaxDepth, coatNSamples, etaMaterial, conductorEta, conductorK,
+            float4 f_layered = layered_bxdf_sample_f_conductor(
+                wo, &wi, &pdf, coatThickness,
+                sample_rgb_spectrum_runtime(clamp(mat.sigmaA, float3(0.0f), float3(0.999f)), lambda, rgb2specData), coatG,
+                coatMaxDepth, coatNSamples, etaMaterial,
+                max(float4(0.0f), sample_rgb_unbounded_spectrum_runtime(conductorEta, lambda, rgb2specData)),
+                max(float4(0.0f), sample_rgb_unbounded_spectrum_runtime(conductorK, lambda, rgb2specData)),
                 condAlphax, condAlphay, max(0.001f, mat.roughness.x), max(0.001f, mat.roughness.y),
                 initialUc, initialU, rng);
             if (pdf <= 1e-8f || wi.z == 0.0f) {
@@ -773,8 +780,7 @@ inline float3 sample_bsdf_for_photon(GPU_Material mat, float3 wo, float2 uv,
                 return float3(0.0f, 0.0f, 1.0f);
             }
             isSpecular = false;
-            float3 f_over_pdf_rgb = f_layered * (abs(wi.z) / pdf);
-            f_over_pdf = sample_rgb_unbounded_spectrum_runtime(max(f_over_pdf_rgb, float3(0.0f)), lambda, rgb2specData);
+            f_over_pdf = max(f_layered * (abs(wi.z) / pdf), float4(0.0f));
             return normalize(wi);
         }
 

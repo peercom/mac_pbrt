@@ -612,7 +612,7 @@ kernel void shade_surface_measured(
     device GPU_EmissiveTriangle *emissiveTriangles [[buffer(16)]],
     constant uint &emissiveTriangleCount [[buffer(17)]],
     device float *emissiveTriangleCDF [[buffer(18)]],
-    constant uint &emissiveNEESamples [[buffer(19)]],
+    constant GPU_ShadeFrame &shadeFrame [[buffer(19)]],
     constant uint &pathDepth [[buffer(20)]],
     device uint *surfaceHitIndices [[buffer(21)]],
     device atomic_uint *surfaceHitCount [[buffer(22)]],
@@ -656,6 +656,8 @@ kernel void shade_surface_measured(
     if ((inst.vertexOffset & 0x80000000) != 0) {
         geom_n = hit.n; n = hit.n; hit_uv = hit.uv; dpdu_w = analytic_hit_dpdu(hit);
         apply_curve_shading_normal(hit, ray.direction, geom_n, n);
+        n = analytic_material_shading_normal(materials[matIdx], hit, n, geom_n, textures,
+            material_bump_footprint(materials[matIdx], shadeFrame, pathDepth, ray.origin, ray.direction, hit.p, geom_n));
         // Face-forward for analytic shapes
         if (dot(geom_n, ray.direction) > 0.0f) { geom_n = -geom_n; n = -n; }
     } else {
@@ -676,6 +678,10 @@ kernel void shade_surface_measured(
         float b_u = hit.barycentrics.x, b_v = hit.barycentrics.y, b_w = 1.0f - b_u - b_v;
         hit_uv = b_w * uv0 + b_u * uv1 + b_v * uv2;
         dpdu_w = triangle_dpdu(uv0, uv1, uv2, p0, p1, p2);
+        if (shadeFrame.tangentBase != 0u) {
+            dpdu_w = triangle_shading_tangent(normals, shadeFrame.tangentBase + inst.vertexOffset, i0, i1, i2,
+                                              hit.barycentrics, inst, dpdu_w);
+        }
 
         float3 n0 = normals[inst.vertexOffset + i0];
         float3 n1 = normals[inst.vertexOffset + i1];
@@ -690,7 +696,8 @@ kernel void shade_surface_measured(
         if (dot(geom_n, ray.direction) > 0) { geom_n = -geom_n; n = -n; }
 
         GPU_Material mat_tmp = materials[matIdx];
-        n = material_shading_normal(mat_tmp, hit_uv, hit.p, p0, p1, p2, uv0, uv1, uv2, n, geom_n, textures);
+        n = material_shading_normal(mat_tmp, hit_uv, hit.p, p0, p1, p2, uv0, uv1, uv2, n, geom_n, textures,
+            material_bump_footprint(mat_tmp, shadeFrame, pathDepth, ray.origin, ray.direction, hit.p, geom_n));
     }
     // PBRT v4 MeasuredBxDF::f mirrors wo and wi when wo lies below the
     // shading plane, which is the same as shading on that side.

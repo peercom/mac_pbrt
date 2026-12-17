@@ -519,6 +519,8 @@ public class SPPMIntegrator: Integrator {
                                     rasterOffset: rasterOffset,
                                     rngSeed: rngSeed,
                                     renderOptions: renderOptionBits)
+            // The stand-in keeps the lens's on-axis exposure (pbrt-v4 CameraRay::weight).
+            gpuCamera.rayWeight = rc.perspectiveMatch().weight
         } else {
             gpuCamera = GPU_Camera(cameraToWorld: matrix_identity_float4x4,
                                     rasterToCamera: matrix_identity_float4x4,

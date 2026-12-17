@@ -196,7 +196,7 @@ final class WavefrontBindingIndicesTests: XCTestCase {
                 ("emissiveTriangles", WavefrontSurfaceShadingBindings.emissiveTriangles),
                 ("emissiveTriangleCount", WavefrontSurfaceShadingBindings.emissiveTriangleCount),
                 ("emissiveTriangleCDF", WavefrontSurfaceShadingBindings.emissiveTriangleCDF),
-                ("emissiveNEESamples", WavefrontSurfaceShadingBindings.emissiveNEESamples),
+                ("shadeFrame", WavefrontSurfaceShadingBindings.shadeFrame),
                 ("pathDepth", WavefrontSurfaceShadingBindings.pathDepth),
                 ("surfaceHitIndices", WavefrontSurfaceShadingBindings.surfaceHitIndices),
                 ("surfaceHitCount", WavefrontSurfaceShadingBindings.surfaceHitCount),
@@ -609,7 +609,7 @@ final class WavefrontBindingIndicesTests: XCTestCase {
         XCTAssertEqual(WavefrontSurfaceShadingBindings.emissiveTriangles, 16)
         XCTAssertEqual(WavefrontSurfaceShadingBindings.emissiveTriangleCount, 17)
         XCTAssertEqual(WavefrontSurfaceShadingBindings.emissiveTriangleCDF, 18)
-        XCTAssertEqual(WavefrontSurfaceShadingBindings.emissiveNEESamples, 19)
+        XCTAssertEqual(WavefrontSurfaceShadingBindings.shadeFrame, 19)
         XCTAssertEqual(WavefrontSurfaceShadingBindings.pathDepth, 20)
         XCTAssertEqual(WavefrontSurfaceShadingBindings.surfaceHitIndices, 21)
         XCTAssertEqual(WavefrontSurfaceShadingBindings.surfaceHitCount, 22)
@@ -669,5 +669,30 @@ final class WavefrontBindingIndicesTests: XCTestCase {
         XCTAssertEqual(WavefrontMediumProcessingBindings.environmentMapTexture, 8)
         XCTAssertEqual(WavefrontMediumProcessingBindings.materialTextureStart, 9)
         XCTAssertEqual(WavefrontMediumProcessingBindings.materialTextureCount, 119)
+    }
+
+    /// The shader asserts the byte size of the structs it shares with Swift; the Swift
+    /// mirrors have to have the same stride or every element after the first is misread.
+    func testSharedStructStridesMatchShaderAssertions() throws {
+        let kernels = try ShaderSourceTestSupport.shaderSource(relativePath: "Sources/mac_pbrt/Shaders/Kernels.metal")
+        func assertedSize(_ name: String) throws -> Int {
+            let marker = "static_assert(sizeof(\(name)) == "
+            let start = try XCTUnwrap(kernels.range(of: marker), "\(name) has no size assertion").upperBound
+            let digits = kernels[start...].prefix { $0.isNumber }
+            return try XCTUnwrap(Int(digits))
+        }
+        XCTAssertEqual(MemoryLayout<GPU_Material>.stride, try assertedSize("GPU_Material"))
+        XCTAssertEqual(MemoryLayout<GPU_ShadeFrame>.stride, try assertedSize("GPU_ShadeFrame"))
+    }
+
+    /// pbrt-v4 ReadFloatFile: `#` starts a comment that runs to the end of the line.
+    func testSpectrumFileIgnoresHashComments() throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("spd-comments-\(UUID().uuidString).spd")
+        try "# measured 400 0.9\n400 0.25 # trailing 500 0.9\n700 0.75\n"
+            .write(to: url, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let spectrum = try XCTUnwrap(Spectrumf.loadSPDSpectrum(from: url.path))
+        XCTAssertEqual(spectrum.spectralPairs, [400, 0.25, 700, 0.75])
     }
 }

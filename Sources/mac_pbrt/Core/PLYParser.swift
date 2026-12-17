@@ -96,7 +96,17 @@ public class PLYParser {
         }
     }
     
-    public static func parse(url: URL, reverseOrientation: Bool = false) -> TriangleMesh? {
+    /// `quadsAsPatches`: pbrt-v4 turns four-sided faces into bilinear patches, except
+    /// when the mesh is displaced (TriQuadMesh::ConvertToOnlyTriangles).
+    public static func parse(url: URL, reverseOrientation: Bool = false, quadsAsPatches: Bool = true) -> TriangleMesh? {
+        parseWithFaces(url: url, reverseOrientation: reverseOrientation, quadsAsPatches: quadsAsPatches)?.mesh
+    }
+
+    /// Also returns how many of the mesh's triangles, in order, belong to each face of the
+    /// file: pbrt-v4 makes every triangle and every quad a shape of its own, which matters
+    /// when an area light's "power" is spread over each shape's area.
+    public static func parseWithFaces(url: URL, reverseOrientation: Bool = false,
+                                      quadsAsPatches: Bool = true) -> (mesh: TriangleMesh, trianglesPerFace: [Int])? {
         let data: Data
         do {
             data = try loadPLYData(url)
@@ -115,7 +125,8 @@ public class PLYParser {
         }
         
         // 2. Parse data
-        return parseData(data: data, format: format, elements: elements, startOffset: headerEndOffset, reverseOrientation: reverseOrientation)
+        return parseData(data: data, format: format, elements: elements, startOffset: headerEndOffset,
+                         reverseOrientation: reverseOrientation, quadsAsPatches: quadsAsPatches)
     }
 
     private static func loadPLYData(_ url: URL) throws -> Data {
@@ -199,11 +210,25 @@ public class PLYParser {
         return false
     }
     
-    private static func parseData(data: Data, format: PLYFormat, elements: [Element], startOffset: Int, reverseOrientation: Bool) -> TriangleMesh? {
+    private static func parseData(data: Data, format: PLYFormat, elements: [Element], startOffset: Int, reverseOrientation: Bool, quadsAsPatches: Bool) -> (mesh: TriangleMesh, trianglesPerFace: [Int])? {
         var vertices: [Point3f] = []
         var normals: [Normal3f]? = nil
         var uvs: [(u: Float, v: Float)]? = nil
         var indices: [Int] = []
+        // Four-sided faces in pbrt's patch corner order (p00, p10, p01, p11).
+        var quads: [Int] = []
+        // pbrt-v4 ignores faces that are neither triangles nor quads.
+        var ignoredFaces = 0
+        func addFace(_ face: [Int]) {
+            switch face.count {
+            case 3:
+                indices.append(contentsOf: face)
+            case 4:
+                quads.append(contentsOf: [face[0], face[1], face[3], face[2]])
+            default:
+                ignoredFaces += 1
+            }
+        }
 
         if let vertexElement = elements.first(where: { $0.name == "vertex" }) {
             vertices.reserveCapacity(vertexElement.count)
@@ -267,17 +292,13 @@ public class PLYParser {
                                         guard scanner.scanFloat() != nil else { return nil }
                                     }
                                 } else {
-                                    var first = 0, previous = 0
-                                    for corner in 0..<count {
+                                    var face: [Int] = []
+                                    face.reserveCapacity(min(count, 8))
+                                    for _ in 0..<count {
                                         guard let index = scanner.scanInt() else { return nil }
-                                        if corner == 0 { first = index }
-                                        if corner >= 2 {
-                                            indices.append(first)
-                                            indices.append(previous)
-                                            indices.append(index)
-                                        }
-                                        previous = index
+                                        if face.count < 5 { face.append(index) }
                                     }
+                                    addFace(face)
                                 }
                             } else {
                                 _ = scanner.scanFloat()
@@ -414,20 +435,14 @@ public class PLYParser {
                                     guard count >= 0, count <= (bytes.count - offset) / prop.type.byteSize else { return false }
                                     if prop.name != "vertex_indices" && prop.name != "vertex_index" {
                                         offset += count * prop.type.byteSize
-                                    } else if count >= 3 {
-                                        let v0 = readInt(prop.type)
-                                        var prev = readInt(prop.type)
-                                        for _ in 2..<count {
-                                            let next = readInt(prop.type)
-                                            indices.append(v0)
-                                            indices.append(prev)
-                                            indices.append(next)
-                                            prev = next
-                                        }
                                     } else {
+                                        var face: [Int] = []
+                                        face.reserveCapacity(min(count, 8))
                                         for _ in 0..<count {
-                                            _ = readInt(prop.type)
+                                            let index = readInt(prop.type)
+                                            if face.count < 5 { face.append(index) }
                                         }
+                                        addFace(face)
                                     }
                                 } else {
                                     offset += prop.type.byteSize
@@ -454,15 +469,34 @@ public class PLYParser {
             guard decoded else { return nil }
         }
         
+        if ignoredFaces > 0 {
+            DiagnosticsLogger().log("Warning: PLY file has \(ignoredFaces) face(s) with fewer than 3 or more than 4 vertices; ignored (as in pbrt).")
+        }
+        guard indices.allSatisfy({ $0 >= 0 && $0 < vertices.count }),
+              quads.allSatisfy({ $0 >= 0 && $0 < vertices.count }) else { return nil }
+        if normals?.count != vertices.count { normals = nil }
+        if uvs?.count != vertices.count { uvs = nil }
+
+        var trianglesPerFace = [Int](repeating: 1, count: indices.count / 3)
+        if quadsAsPatches {
+            trianglesPerFace += BilinearPatchTessellation.append(quadIndices: quads, p: &vertices, n: &normals, uv: &uvs,
+                                                                 triIndices: &indices)
+        } else {
+            // A displaced mesh is triangles only (TriQuadMesh::ConvertToOnlyTriangles).
+            trianglesPerFace += [Int](repeating: 1, count: quads.count / 2)
+            for q in stride(from: 0, to: quads.count, by: 4) {
+                indices.append(contentsOf: [quads[q], quads[q + 1], quads[q + 3],
+                                            quads[q], quads[q + 3], quads[q + 2]])
+            }
+        }
+
         let nTriangles = indices.count / 3
         if nTriangles == 0 {
             DiagnosticsLogger().log("Warning: PLY file had no recognizable triangles")
             return nil
         }
-        
-        guard indices.allSatisfy({ $0 >= 0 && $0 < vertices.count }) else { return nil }
 
-        return TriangleMesh(
+        return (TriangleMesh(
             nTriangles: nTriangles,
             nVertices: vertices.count,
             vertexIndices: indices,
@@ -470,6 +504,6 @@ public class PLYParser {
             n: normals,
             uv: uvs,
             reverseOrientation: reverseOrientation
-        )
+        ), trianglesPerFace)
     }
 }

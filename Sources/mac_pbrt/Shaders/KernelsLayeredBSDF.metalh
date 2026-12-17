@@ -76,6 +76,9 @@ inline bool layered_top_is_specular(float eta, float alphax, float alphay) {
 }
 
 inline float3 top_f(float3 wo, float3 wi, float eta, float alphax, float alphay) {
+    // pbrt-v4 DielectricBxDF::f: a smooth interface is a delta, it has no value for a
+    // given pair of directions (so a point light leaves no glint on a smooth coat).
+    if (layered_top_is_specular(eta, alphax, alphay)) return float3(0.0f);
     bool reflect = (wo.z * wi.z >= 0.0f);
     if (reflect) {
         float3 wh = wo + wi;
@@ -90,6 +93,8 @@ inline float3 top_f(float3 wo, float3 wi, float eta, float alphax, float alphay)
         float eta_it = (wo.z > 0.0f) ? eta : (1.0f / eta);
         float3 wh = normalize(wo + wi * eta_it);
         if (wh.z < 0.0f) wh = -wh;
+        // pbrt-v4 DielectricBxDF::f: discard backfacing microfacets.
+        if (dot(wh, wi) * wi.z < 0.0f || dot(wh, wo) * wo.z < 0.0f) return float3(0.0f);
         float F = fresnel_dielectric(copysign(abs(dot(wo, wh)), wo.z), 1.0f, eta);
         float D = trowbridge_reitz_D(wh, alphax, alphay);
         float G = trowbridge_reitz_G(wo, wi, alphax, alphay);
@@ -102,6 +107,7 @@ inline float3 top_f(float3 wo, float3 wi, float eta, float alphax, float alphay)
 }
 
 inline float top_pdf(float3 wo, float3 wi, float eta, float alphax, float alphay) {
+    if (layered_top_is_specular(eta, alphax, alphay)) return 0.0f;
     bool reflect = (wo.z * wi.z >= 0.0f);
     if (reflect) {
         float3 wh = wo + wi;
@@ -115,6 +121,8 @@ inline float top_pdf(float3 wo, float3 wi, float eta, float alphax, float alphay
         float eta_it = (wo.z > 0.0f) ? eta : (1.0f / eta);
         float3 wh = normalize(wo + wi * eta_it);
         if (wh.z < 0.0f) wh = -wh;
+        // pbrt-v4 DielectricBxDF::PDF: discard backfacing microfacets.
+        if (dot(wh, wi) * wi.z < 0.0f || dot(wh, wo) * wo.z < 0.0f) return 0.0f;
         float pdf_wh = trowbridge_reitz_visible_wm_pdf(wo, wh, alphax, alphay);
         float F = fresnel_dielectric(copysign(abs(dot(wo, wh)), wo.z), 1.0f, eta);
         float denom = dot(wo, wh) + eta_it * dot(wi, wh);
@@ -122,6 +130,25 @@ inline float top_pdf(float3 wo, float3 wi, float eta, float alphax, float alphay
         float dwh_dwi = abs(dot(wi, wh)) * eta_it * eta_it / (denom * denom);
         return (1.0f - F) * pdf_wh * dwh_dwi;
     }
+}
+
+// pbrt-v4 DielectricBxDF::PDF with BxDFReflTransFlags::Transmission: the density of
+// sampling `wi` by transmission alone, without the Fresnel choice between the two lobes.
+// LayeredBxDF::f weights light leaving through the exit interface with it.
+inline float top_pdf_transmit(float3 wo, float3 wi, float eta, float alphax, float alphay) {
+    if (layered_top_is_specular(eta, alphax, alphay)) return 0.0f;
+    if (wo.z * wi.z >= 0.0f) return 0.0f;
+    float eta_it = (wo.z > 0.0f) ? eta : (1.0f / eta);
+    float3 wh = normalize(wo + wi * eta_it);
+    if (wh.z < 0.0f) wh = -wh;
+    // Discard backfacing microfacets, as pbrt does.
+    if (dot(wi, wh) * wi.z < 0.0f || dot(wo, wh) * wo.z < 0.0f) return 0.0f;
+    float F = fresnel_dielectric(copysign(abs(dot(wo, wh)), wo.z), 1.0f, eta);
+    if (F >= 1.0f) return 0.0f;
+    float denom = dot(wo, wh) + eta_it * dot(wi, wh);
+    if (denom == 0.0f) return 0.0f;
+    float dwh_dwi = abs(dot(wi, wh)) * eta_it * eta_it / (denom * denom);
+    return trowbridge_reitz_visible_wm_pdf(wo, wh, alphax, alphay) * dwh_dwi;
 }
 
 inline BSDFSampleLayered top_sample_f(float3 wo, float uc, float2 u, float eta, float alphax, float alphay, bool radianceMode = true) {
@@ -322,18 +349,56 @@ inline BSDFSampleLayered bottom_sample_f(float3 wo, float2 u, float3 R) {
 // Conductor Bottom Interface (for CoatedConductor)
 // ----------------------------------------------------
 
-inline float3 bottom_conductor_f(float3 wo, float3 wi, float3 cEta, float3 cK,
-                                  float alphax, float alphay) {
-    if (wo.z * wi.z <= 0.0f) return float3(0.0f);
+// pbrt-v4 ConductorBxDF: with an effectively smooth distribution the conductor is a
+// mirror, a delta with no value and no density for a given pair of directions.
+inline bool layered_conductor_is_specular(float alphax, float alphay) {
+    return max(alphax, alphay) <= 1.0e-3f;
+}
+
+// A layered-walk sample whose value is RGB (float3) or per wavelength (float4).
+template <typename S>
+struct LayeredSampleS {
+    S f;
+    float3 wi;
+    float pdf;
+    bool isReflection;
+    bool isTransmission;
+    bool isSpecular;
+    bool valid;
+};
+
+// The dielectric top interface is grey, so its samples widen to any spectrum type.
+template <typename S>
+inline LayeredSampleS<S> layered_sample_as(BSDFSampleLayered b) {
+    LayeredSampleS<S> r;
+    r.f = S(b.f.x);
+    r.wi = b.wi;
+    r.pdf = b.pdf;
+    r.isReflection = b.isReflection;
+    r.isTransmission = b.isTransmission;
+    r.isSpecular = b.isSpecular;
+    r.valid = b.valid;
+    return r;
+}
+
+inline float layered_max_component(float3 v) { return max(v.x, max(v.y, v.z)); }
+inline float layered_max_component(float4 v) { return max(max(v.x, v.y), max(v.z, v.w)); }
+
+template <typename S>
+inline S bottom_conductor_f(float3 wo, float3 wi, S cEta, S cK,
+                            float alphax, float alphay) {
+    if (layered_conductor_is_specular(alphax, alphay)) return S(0.0f);
+    if (wo.z * wi.z <= 0.0f) return S(0.0f);
     float3 wh = normalize(wo + wi);
     if (wh.z < 0.0f) wh = -wh;
-    float3 F = fresnel_conductor(abs(dot(wi, wh)), float3(1.0f), cEta, cK);
+    S F = fresnel_conductor_from_vacuum(abs(dot(wi, wh)), cEta, cK);
     float D = trowbridge_reitz_D(wh, alphax, alphay);
     float G = trowbridge_reitz_G(wo, wi, alphax, alphay);
     return F * D * G / max(1e-8f, 4.0f * abs(wo.z) * abs(wi.z));
 }
 
 inline float bottom_conductor_pdf(float3 wo, float3 wi, float alphax, float alphay) {
+    if (layered_conductor_is_specular(alphax, alphay)) return 0.0f;
     if (wo.z * wi.z <= 0.0f) return 0.0f;
     float3 wh = normalize(wo + wi);
     if (wh.z < 0.0f) wh = -wh;
@@ -341,19 +406,29 @@ inline float bottom_conductor_pdf(float3 wo, float3 wi, float alphax, float alph
            / max(1e-6f, 4.0f * abs(dot(wo, wh)));
 }
 
-inline BSDFSampleLayered bottom_conductor_sample_f(float3 wo, float2 u,
-                                                    float3 cEta, float3 cK,
-                                                    float alphax, float alphay) {
-    BSDFSampleLayered s;
+template <typename S>
+inline LayeredSampleS<S> bottom_conductor_sample_f(float3 wo, float2 u,
+                                                   S cEta, S cK,
+                                                   float alphax, float alphay) {
+    LayeredSampleS<S> s;
     s.valid = false;
-    s.f = float3(0.0f); s.wi = float3(0.0f); s.pdf = 0.0f;
+    s.f = S(0.0f); s.wi = float3(0.0f); s.pdf = 0.0f;
     s.isReflection = false; s.isTransmission = false; s.isSpecular = false;
     if (abs(wo.z) < 1e-6f) return s;
+    if (layered_conductor_is_specular(alphax, alphay)) {
+        // Perfect specular reflection: f = Fr / |cos|, pdf 1.
+        s.wi = float3(-wo.x, -wo.y, wo.z);
+        s.f = fresnel_conductor_from_vacuum(abs(s.wi.z), cEta, cK) / abs(s.wi.z);
+        s.pdf = 1.0f;
+        s.isReflection = true; s.isTransmission = false; s.isSpecular = true;
+        s.valid = true;
+        return s;
+    }
     float3 wh = sample_trowbridge_reitz_visible_normal(wo, alphax, alphay, u.x, u.y);
     if (dot(wo, wh) < 0.0f) wh = -wh;
     s.wi = -wo + 2.0f * dot(wo, wh) * wh;
     if (wo.z * s.wi.z <= 0.0f) return s;
-    float3 F = fresnel_conductor(abs(dot(s.wi, wh)), float3(1.0f), cEta, cK);
+    S F = fresnel_conductor_from_vacuum(abs(dot(s.wi, wh)), cEta, cK);
     float D = trowbridge_reitz_D(wh, alphax, alphay);
     float G = trowbridge_reitz_G(wo, s.wi, alphax, alphay);
     s.f = F * D * G / max(1e-8f, 4.0f * abs(wo.z) * abs(s.wi.z));
@@ -615,7 +690,7 @@ inline float3 layered_bxdf_f(float3 wo, float3 wi, float thickness, float3 albed
                     z = zp;
                     if (((z < exitZ && w.z > 0.0f) || (z > exitZ && w.z < 0.0f)) && !exitSpecular) {
                         float3 fExit = (exitZ == 0.0f) ? bottom_f(-w, wi, diffuseR) : top_f(-w, wi, eta, alphax, alphay);
-                        float exitPDF = (exitZ == 0.0f) ? bottom_pdf(-w, wi) : top_pdf(-w, wi, eta, alphax, alphay);
+                        float exitPDF = (exitZ == 0.0f) ? bottom_pdf(-w, wi) : top_pdf_transmit(-w, wi, eta, alphax, alphay);
                         float wtExit = power_heuristic_layered(p_phase, exitPDF);
                         f += beta * tr_layer(zp - exitZ, w) * fExit * wtExit;
                     }
@@ -649,7 +724,7 @@ inline float3 layered_bxdf_f(float3 wo, float3 wi, float thickness, float3 albed
                 w = bs.wi;
 
                 float3 fExit = (exitZ == 0.0f) ? bottom_f(-w, wi, diffuseR) : top_f(-w, wi, eta, alphax, alphay);
-                float exitPDF = (exitZ == 0.0f) ? bottom_pdf(-w, wi) : top_pdf(-w, wi, eta, alphax, alphay);
+                float exitPDF = (exitZ == 0.0f) ? bottom_pdf(-w, wi) : top_pdf_transmit(-w, wi, eta, alphax, alphay);
                 wt = nonExitSpecular ? 1.0f : power_heuristic_layered(bs.pdf, exitPDF);
                 if (!exitSpecular) f += beta * tr_layer(thickness, bs.wi) * fExit * wt;
             }
@@ -744,7 +819,7 @@ inline float4 layered_bxdf_f_spectral(float3 wo, float3 wi, float thickness, flo
                     z = zp;
                     if (((z < exitZ && w.z > 0.0f) || (z > exitZ && w.z < 0.0f)) && !exitSpecular) {
                         float4 fExit = (exitZ == 0.0f) ? diffuseR_s * (1.0f / M_PI_F) : float4(top_f(-w, wi, eta, alphax, alphay).x);
-                        float exitPDF = (exitZ == 0.0f) ? bottom_pdf(-w, wi) : top_pdf(-w, wi, eta, alphax, alphay);
+                        float exitPDF = (exitZ == 0.0f) ? bottom_pdf(-w, wi) : top_pdf_transmit(-w, wi, eta, alphax, alphay);
                         float wtExit = power_heuristic_layered(p_phase, exitPDF);
                         f += beta * tr_layer(zp - exitZ, w) * fExit * wtExit;
                     }
@@ -908,29 +983,29 @@ inline float layered_bxdf_pdf_conductor(float3 wo, float3 wi, float thickness, f
 
     for (int s = 0; s < nSamples; ++s) {
         if (sameHemisphere) {
-            BSDFSampleLayered wos, wis;
+            LayeredSampleS<float3> wos, wis;
             if (enteredTop) {
-                wos = top_sample_f_transmit(wo, float2(rand_float(rng), rand_float(rng)), eta, alphax, alphay);
-                wis = top_sample_f_transmit(wi, float2(rand_float(rng), rand_float(rng)), eta, alphax, alphay, false);
+                wos = layered_sample_as<float3>(top_sample_f_transmit(wo, float2(rand_float(rng), rand_float(rng)), eta, alphax, alphay));
+                wis = layered_sample_as<float3>(top_sample_f_transmit(wi, float2(rand_float(rng), rand_float(rng)), eta, alphax, alphay, false));
             } else {
                 wos = bottom_conductor_sample_f(wo, float2(rand_float(rng), rand_float(rng)), cEta, cK, condAlphax, condAlphay);
                 wis = bottom_conductor_sample_f(wi, float2(rand_float(rng), rand_float(rng)), cEta, cK, condAlphax, condAlphay);
             }
             if (!wos.valid || !wos.isTransmission || !wis.valid || !wis.isTransmission) continue;
 
-            BSDFSampleLayered rs;
+            LayeredSampleS<float3> rs;
             float rPDF;
             if (enteredTop) {
                 rs = bottom_conductor_sample_f(-wos.wi, float2(rand_float(rng), rand_float(rng)), cEta, cK, condAlphax, condAlphay);
                 rPDF = bottom_conductor_pdf(-wos.wi, -wis.wi, condAlphax, condAlphay);
             } else {
-                rs = top_sample_f(-wos.wi, rand_float(rng), float2(rand_float(rng), rand_float(rng)), eta, alphax, alphay);
+                rs = layered_sample_as<float3>(top_sample_f(-wos.wi, rand_float(rng), float2(rand_float(rng), rand_float(rng)), eta, alphax, alphay));
                 rPDF = top_pdf(-wos.wi, -wis.wi, eta, alphax, alphay);
             }
             // PBRT v4 LayeredBxDF::PDF: no MIS when either interface is specular.
             bool topSpecularPdf = layered_top_is_specular(eta, alphax, alphay);
             bool tSpecular = enteredTop && topSpecularPdf;
-            bool rSpecular = !enteredTop && topSpecularPdf;
+            bool rSpecular = enteredTop ? layered_conductor_is_specular(condAlphax, condAlphay) : topSpecularPdf;
             if (tSpecular) {
                 pdfSum += rPDF;
             } else if (rs.valid && rs.isReflection) {
@@ -945,13 +1020,13 @@ inline float layered_bxdf_pdf_conductor(float3 wo, float3 wi, float thickness, f
                 }
             }
         } else {
-            BSDFSampleLayered wos, wis;
+            LayeredSampleS<float3> wos, wis;
             if (enteredTop) {
-                wos = top_sample_f_transmit(wo, float2(rand_float(rng), rand_float(rng)), eta, alphax, alphay);
+                wos = layered_sample_as<float3>(top_sample_f_transmit(wo, float2(rand_float(rng), rand_float(rng)), eta, alphax, alphay));
                 wis = bottom_conductor_sample_f(wi, float2(rand_float(rng), rand_float(rng)), cEta, cK, condAlphax, condAlphay);
             } else {
                 wos = bottom_conductor_sample_f(wo, float2(rand_float(rng), rand_float(rng)), cEta, cK, condAlphax, condAlphay);
-                wis = top_sample_f_transmit(wi, float2(rand_float(rng), rand_float(rng)), eta, alphax, alphay, false);
+                wis = layered_sample_as<float3>(top_sample_f_transmit(wi, float2(rand_float(rng), rand_float(rng)), eta, alphax, alphay, false));
             }
             if (!wos.valid || !wos.isTransmission || !wis.valid || !wis.isTransmission) continue;
 
@@ -971,50 +1046,51 @@ inline float layered_bxdf_pdf_conductor(float3 wo, float3 wi, float thickness, f
     return (0.1f * (1.0f / (4.0f * M_PI_F))) + (0.9f * estimatedPdf);
 }
 
-inline float3 layered_bxdf_sample_f_conductor(float3 wo, thread float3* wi_out, thread float* pdf_out, float thickness, float3 albedo, float g, int maxDepth, int nSamples, float eta, float3 cEta, float3 cK, float condAlphax, float condAlphay, float alphax, float alphay, float initialUc, float2 initialU, thread RNG *rng) {
+template <typename S>
+inline S layered_bxdf_sample_f_conductor(float3 wo, thread float3* wi_out, thread float* pdf_out, float thickness, S albedo, float g, int maxDepth, int nSamples, float eta, S cEta, S cK, float condAlphax, float condAlphay, float alphax, float alphay, float initialUc, float2 initialU, thread RNG *rng) {
     bool flipWi = false;
     if (wo.z < 0.0f) {
         wo = -wo;
         flipWi = true;
     }
     bool enteredTop = true;
-    BSDFSampleLayered bs;
-    if (enteredTop) bs = top_sample_f(wo, initialUc, initialU, eta, alphax, alphay);
+    LayeredSampleS<S> bs;
+    if (enteredTop) bs = layered_sample_as<S>(top_sample_f(wo, initialUc, initialU, eta, alphax, alphay));
     else bs = bottom_conductor_sample_f(wo, initialU, cEta, cK, condAlphax, condAlphay);
 
-    if (!bs.valid || bs.pdf == 0.0f) return float3(0.0f);
+    if (!bs.valid || bs.pdf == 0.0f) return S(0.0f);
     if (bs.isReflection) {
         *wi_out = flipWi ? -bs.wi : bs.wi;
         *pdf_out = bs.pdf;
         return bs.f;
     }
 
-    float3 f = bs.f * abs(bs.wi.z);
+    S f = bs.f * abs(bs.wi.z);
     float pdf = bs.pdf;
     float z = enteredTop ? thickness : 0.0f;
     float3 w = bs.wi;
 
-    bool hasAlbedo = (albedo.x > 0.0f || albedo.y > 0.0f || albedo.z > 0.0f);
+    bool hasAlbedo = layered_max_component(albedo) > 0.0f;
 
     for (int depth = 0; depth < maxDepth; ++depth) {
-        float maxBeta = max(f.x, max(f.y, f.z)) / max(1e-8f, pdf);
+        float maxBeta = layered_max_component(f) / max(1e-8f, pdf);
         if (depth > 3 && maxBeta < 0.25f) {
             float q = max(0.0f, 1.0f - maxBeta);
-            if (rand_float(rng) < q) return float3(0.0f);
+            if (rand_float(rng) < q) return S(0.0f);
             pdf *= (1.0f - q);
         }
-        if (w.z == 0.0f) return float3(0.0f);
+        if (w.z == 0.0f) return S(0.0f);
 
         if (hasAlbedo) {
             float sigma_t = 1.0f;
             float dz = -log(max(1e-8f, 1.0f - rand_float(rng))) * abs(w.z) / sigma_t;
             float zp = (w.z > 0.0f) ? (z + dz) : (z - dz);
-            if (zp == z) return float3(0.0f);
+            if (zp == z) return S(0.0f);
 
             if (0.0f < zp && zp < thickness) {
                 float p_phase;
                 float3 wi_phase = hg_sample_p_layered(-w, g, float2(rand_float(rng), rand_float(rng)), &p_phase);
-                if (p_phase == 0.0f || wi_phase.z == 0.0f) return float3(0.0f);
+                if (p_phase == 0.0f || wi_phase.z == 0.0f) return S(0.0f);
 
                 f *= albedo * p_phase;
                 pdf *= p_phase;
@@ -1028,11 +1104,11 @@ inline float3 layered_bxdf_sample_f_conductor(float3 wo, thread float3* wi_out, 
             f *= tr_layer(thickness, w);
         }
 
-        BSDFSampleLayered intf;
+        LayeredSampleS<S> intf;
         if (z == 0.0f) intf = bottom_conductor_sample_f(-w, float2(rand_float(rng), rand_float(rng)), cEta, cK, condAlphax, condAlphay);
-        else intf = top_sample_f(-w, rand_float(rng), float2(rand_float(rng), rand_float(rng)), eta, alphax, alphay);
+        else intf = layered_sample_as<S>(top_sample_f(-w, rand_float(rng), float2(rand_float(rng), rand_float(rng)), eta, alphax, alphay));
 
-        if (!intf.valid || intf.pdf == 0.0f || intf.wi.z == 0.0f) return float3(0.0f);
+        if (!intf.valid || intf.pdf == 0.0f || intf.wi.z == 0.0f) return S(0.0f);
         f *= intf.f;
         pdf *= intf.pdf;
         w = intf.wi;
@@ -1046,11 +1122,12 @@ inline float3 layered_bxdf_sample_f_conductor(float3 wo, thread float3* wi_out, 
 
         f *= abs(intf.wi.z);
     }
-    return float3(0.0f);
+    return S(0.0f);
 }
 
-inline float3 layered_bxdf_f_conductor(float3 wo, float3 wi, float thickness, float3 albedo, float g, int maxDepth, int nSamples, float eta, float3 cEta, float3 cK, float condAlphax, float condAlphay, float alphax, float alphay, thread RNG *rng) {
-    float3 f = float3(0.0f);
+template <typename S>
+inline S layered_bxdf_f_conductor(float3 wo, float3 wi, float thickness, S albedo, float g, int maxDepth, int nSamples, float eta, S cEta, S cK, float condAlphax, float condAlphay, float alphax, float alphay, thread RNG *rng) {
+    S f = S(0.0f);
     if (wo.z < 0.0f) {
         wo = -wo;
         wi = -wi;
@@ -1063,29 +1140,29 @@ inline float3 layered_bxdf_f_conductor(float3 wo, float3 wi, float thickness, fl
     bool exitSpecular = (exitZ != 0.0f) && topSpecular;
 
     if (sameHemi) {
-        if (enteredTop) f = float(nSamples) * top_f(wo, wi, eta, alphax, alphay);
+        if (enteredTop) f = S(float(nSamples) * top_f(wo, wi, eta, alphax, alphay).x);
         else f = float(nSamples) * bottom_conductor_f(wo, wi, cEta, cK, condAlphax, condAlphay);
     }
 
-    bool hasAlbedo = (albedo.x > 0.0f || albedo.y > 0.0f || albedo.z > 0.0f);
+    bool hasAlbedo = layered_max_component(albedo) > 0.0f;
 
     for (int s = 0; s < nSamples; ++s) {
-        BSDFSampleLayered wos;
-        if (enteredTop) wos = top_sample_f_transmit(wo, float2(rand_float(rng), rand_float(rng)), eta, alphax, alphay);
+        LayeredSampleS<S> wos;
+        if (enteredTop) wos = layered_sample_as<S>(top_sample_f_transmit(wo, float2(rand_float(rng), rand_float(rng)), eta, alphax, alphay));
         else wos = bottom_conductor_sample_f(wo, float2(rand_float(rng), rand_float(rng)), cEta, cK, condAlphax, condAlphay);
         if (!wos.valid || !wos.isTransmission) continue;
 
-        BSDFSampleLayered wis;
-        if (!sameHemi ^ enteredTop) wis = top_sample_f_transmit(wi, float2(rand_float(rng), rand_float(rng)), eta, alphax, alphay, false);
+        LayeredSampleS<S> wis;
+        if (!sameHemi ^ enteredTop) wis = layered_sample_as<S>(top_sample_f_transmit(wi, float2(rand_float(rng), rand_float(rng)), eta, alphax, alphay, false));
         else wis = bottom_conductor_sample_f(wi, float2(rand_float(rng), rand_float(rng)), cEta, cK, condAlphax, condAlphay);
         if (!wis.valid || !wis.isTransmission) continue;
 
-        float3 beta = wos.f * abs(wos.wi.z) / max(1e-8f, wos.pdf);
+        S beta = wos.f * abs(wos.wi.z) / max(1e-8f, wos.pdf);
         float z = enteredTop ? thickness : 0.0f;
         float3 w = wos.wi;
 
         for (int depth = 0; depth < maxDepth; ++depth) {
-            float maxBeta = max(beta.x, max(beta.y, beta.z));
+            float maxBeta = layered_max_component(beta);
             if (depth > 3 && maxBeta < 0.25f) {
                 float q = max(0.0f, 1.0f - maxBeta);
                 if (rand_float(rng) < q) break;
@@ -1112,8 +1189,8 @@ inline float3 layered_bxdf_f_conductor(float3 wo, float3 wi, float thickness, fl
                     w = wi_phase;
                     z = zp;
                     if (((z < exitZ && w.z > 0.0f) || (z > exitZ && w.z < 0.0f)) && !exitSpecular) {
-                        float3 fExit = (exitZ == 0.0f) ? bottom_conductor_f(-w, wi, cEta, cK, condAlphax, condAlphay) : top_f(-w, wi, eta, alphax, alphay);
-                        float exitPDF = (exitZ == 0.0f) ? bottom_conductor_pdf(-w, wi, condAlphax, condAlphay) : top_pdf(-w, wi, eta, alphax, alphay);
+                        S fExit = (exitZ == 0.0f) ? bottom_conductor_f(-w, wi, cEta, cK, condAlphax, condAlphay) : S(top_f(-w, wi, eta, alphax, alphay).x);
+                        float exitPDF = (exitZ == 0.0f) ? bottom_conductor_pdf(-w, wi, condAlphax, condAlphay) : top_pdf_transmit(-w, wi, eta, alphax, alphay);
                         float wtExit = power_heuristic_layered(p_phase, exitPDF);
                         f += beta * tr_layer(zp - exitZ, w) * fExit * wtExit;
                     }
@@ -1124,29 +1201,29 @@ inline float3 layered_bxdf_f_conductor(float3 wo, float3 wi, float thickness, fl
 
             if (z == exitZ) {
                 // Reflection-only sampling at exit interface (pbrt-v4 BxDFReflTransFlags::Reflection)
-                BSDFSampleLayered bs;
+                LayeredSampleS<S> bs;
                 if (z == 0.0f) bs = bottom_conductor_sample_f(-w, float2(rand_float(rng), rand_float(rng)), cEta, cK, condAlphax, condAlphay);
-                else bs = top_sample_f_reflect(-w, float2(rand_float(rng), rand_float(rng)), eta, alphax, alphay);
+                else bs = layered_sample_as<S>(top_sample_f_reflect(-w, float2(rand_float(rng), rand_float(rng)), eta, alphax, alphay));
                 if (!bs.valid || bs.pdf == 0.0f) break;
                 beta *= bs.f * abs(bs.wi.z) / max(1e-8f, bs.pdf);
                 w = bs.wi;
             } else {
-                float3 fNonExit = (z == 0.0f) ? bottom_conductor_f(-w, -wis.wi, cEta, cK, condAlphax, condAlphay) : top_f(-w, -wis.wi, eta, alphax, alphay);
+                S fNonExit = (z == 0.0f) ? bottom_conductor_f(-w, -wis.wi, cEta, cK, condAlphax, condAlphay) : S(top_f(-w, -wis.wi, eta, alphax, alphay).x);
                 float pdfNonExit = (z == 0.0f) ? bottom_conductor_pdf(-w, -wis.wi, condAlphax, condAlphay) : top_pdf(-w, -wis.wi, eta, alphax, alphay);
-                bool nonExitSpecular = (z != 0.0f) && topSpecular;
+                bool nonExitSpecular = (z != 0.0f) ? topSpecular : layered_conductor_is_specular(condAlphax, condAlphay);
                 float wt = exitSpecular ? 1.0f : power_heuristic_layered(wis.pdf, pdfNonExit);
                 if (!nonExitSpecular) f += beta * fNonExit * abs(wis.wi.z) * wt * tr_layer(thickness, wis.wi) * wis.f / max(1e-8f, wis.pdf);
 
                 // Reflection-only sampling at non-exit interface (pbrt-v4 BxDFReflTransFlags::Reflection)
-                BSDFSampleLayered bs;
+                LayeredSampleS<S> bs;
                 if (z == 0.0f) bs = bottom_conductor_sample_f(-w, float2(rand_float(rng), rand_float(rng)), cEta, cK, condAlphax, condAlphay);
-                else bs = top_sample_f_reflect(-w, float2(rand_float(rng), rand_float(rng)), eta, alphax, alphay);
+                else bs = layered_sample_as<S>(top_sample_f_reflect(-w, float2(rand_float(rng), rand_float(rng)), eta, alphax, alphay));
                 if (!bs.valid || bs.pdf == 0.0f) break;
                 beta *= bs.f * abs(bs.wi.z) / max(1e-8f, bs.pdf);
                 w = bs.wi;
 
-                float3 fExit = (exitZ == 0.0f) ? bottom_conductor_f(-w, wi, cEta, cK, condAlphax, condAlphay) : top_f(-w, wi, eta, alphax, alphay);
-                float exitPDF = (exitZ == 0.0f) ? bottom_conductor_pdf(-w, wi, condAlphax, condAlphay) : top_pdf(-w, wi, eta, alphax, alphay);
+                S fExit = (exitZ == 0.0f) ? bottom_conductor_f(-w, wi, cEta, cK, condAlphax, condAlphay) : S(top_f(-w, wi, eta, alphax, alphay).x);
+                float exitPDF = (exitZ == 0.0f) ? bottom_conductor_pdf(-w, wi, condAlphax, condAlphay) : top_pdf_transmit(-w, wi, eta, alphax, alphay);
                 wt = nonExitSpecular ? 1.0f : power_heuristic_layered(bs.pdf, exitPDF);
                 if (!exitSpecular) f += beta * tr_layer(thickness, bs.wi) * fExit * wt;
             }

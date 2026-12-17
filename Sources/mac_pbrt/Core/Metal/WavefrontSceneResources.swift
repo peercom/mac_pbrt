@@ -7,6 +7,9 @@ extension WavefrontIntegrator {
     /// Stored at every vertex of a mesh that has no "uv" parameter. The shaders replace it
     /// with pbrt-v4's per-triangle default (0,0), (1,0), (1,1); see apply_default_triangle_uv.
     static let missingMeshUVSentinel = simd_float2(repeating: -1.0e30)
+    /// Same, for a mesh whose winding ReverseOrientation swapped: the shaders then hand
+    /// out pbrt's default coordinates in the file's vertex order.
+    static let missingMeshUVSentinelReversed = simd_float2(-1.0e30, -2.0e30)
 
     struct AreaLightImagePayload {
         let image: DiffuseAreaLightImage
@@ -71,6 +74,21 @@ extension WavefrontIntegrator {
             var dummyN = Normal3f(0, 1, 0)
             normalBuffer = context.device.makeBuffer(bytes: &dummyN, length: MemoryLayout<Normal3f>.stride, options: .storageModeShared)
         } else {
+            // Meshes with "S" tangents: one tangent per vertex follows the normals, zero
+            // for every vertex without one.
+            meshTangentBase = 0
+            if !pendingMeshTangents.isEmpty {
+                let vertexCount = allNormals.count
+                var tangents = [Normal3f](repeating: Normal3f(0, 0, 0), count: vertexCount)
+                for span in pendingMeshTangents where span.vertexStart + span.tangents.count <= vertexCount {
+                    for (i, t) in span.tangents.enumerated() {
+                        tangents[span.vertexStart + i] = Normal3f(t.x, t.y, t.z)
+                    }
+                }
+                allNormals.append(contentsOf: tangents)
+                meshTangentBase = UInt32(vertexCount)
+            }
+            pendingMeshTangents = []
             let nbSize = allNormals.count * MemoryLayout<Normal3f>.stride
             normalBuffer = context.device.makeBuffer(bytes: allNormals, length: nbSize, options: .storageModeShared)
             MemoryTracker.shared.track("MTLBuffer.normals", bytes: nbSize)
@@ -103,8 +121,7 @@ extension WavefrontIntegrator {
         let matSize = gpuMaterials.count * MemoryLayout<GPU_Material>.stride
         // The upload includes mix children as well as top-level materials.
         materialQueueKinds = Set(gpuMaterials.map { Self.materialQueueKind(type: $0.type) })
-        // Coated conductor stores roughness in its emission field.
-        hasSurfaceEmission = gpuMaterials.contains { $0.type != 8 && $0.emission != .zero }
+        hasSurfaceEmission = gpuMaterials.contains { $0.emission != .zero }
         materialBuffer = context.device.makeBuffer(bytes: gpuMaterials, length: matSize, options: .storageModeShared)
         MemoryTracker.shared.track("MTLBuffer.materials", bytes: matSize)
 
@@ -151,7 +168,6 @@ extension WavefrontIntegrator {
             let isLight = matIdx >= 0
                 && matIdx < gpuMaterials.count
                 && length(gpuMaterials[matIdx].emission) > 0.0
-                && gpuMaterials[matIdx].type != 8
             let isTransparent = matIdx >= 0
                 && matIdx < gpuMaterials.count
                 && (gpuMaterials[matIdx].type == 2 || gpuMaterials[matIdx].type == 5)
@@ -416,6 +432,9 @@ extension WavefrontIntegrator {
                     return
                 }
                 geometry = (built.accel, UInt32(allVertices.count), UInt32(allIndices.count))
+                if let tangents = mesh.s, tangents.count == mesh.p.count {
+                    pendingMeshTangents.append((vertexStart: allVertices.count, tangents: tangents))
+                }
                 allVertices.append(contentsOf: mesh.p)
                 if let meshNormals = mesh.n {
                     allNormals.append(contentsOf: meshNormals)
@@ -430,7 +449,7 @@ extension WavefrontIntegrator {
                 if let meshUVs = mesh.uv {
                     allUVs.append(contentsOf: meshUVs.map { simd_float2($0.u, $0.v) })
                 } else {
-                    allUVs.append(contentsOf: [simd_float2](repeating: Self.missingMeshUVSentinel, count: mesh.p.count))
+                    allUVs.append(contentsOf: [simd_float2](repeating: mesh.windingReversed ? Self.missingMeshUVSentinelReversed : Self.missingMeshUVSentinel, count: mesh.p.count))
                 }
 
                 if canShareGeometry { meshGeometryCache[meshID] = geometry }
@@ -468,10 +487,17 @@ extension WavefrontIntegrator {
             let outsideMediumIndex = mediumNameToSlot[geo.outsideMedium] ?? -1
             
             let useAnalytic: Bool = {
-                if geo.shape is Sphere { return !tessellateSpheres }
                 // Emissive cylinders and partial disks have no analytic light
                 // sampler, so tessellate them and light them as emissive triangles.
                 let isEmitter = geo.areaLight is DiffuseAreaLight
+                if let sphere = geo.shape as? Sphere {
+                    // An emitting sphere stays analytic only when it is whole and has one
+                    // radiance: a partial one must not glow on its inner face (triangles
+                    // carry the emitting side), and an emission image needs triangles.
+                    if let light = geo.areaLight as? DiffuseAreaLight,
+                       !(Self.isWholeSphere(sphere) && Self.sphereEmitterUsesAnalyticLight(light)) { return false }
+                    return !tessellateSpheres
+                }
                 if geo.shape is Cylinder { return !tessellateCylinders && !isEmitter }
                 if let disk = geo.shape as? Disk {
                     return !tessellateDisks && (!isEmitter || Self.isFullDisk(disk))
@@ -593,17 +619,23 @@ extension WavefrontIntegrator {
                 if let meshUVs = mesh.uv {
                     allUVs.append(contentsOf: meshUVs.map { simd_float2($0.u, $0.v) })
                 } else {
-                    allUVs.append(contentsOf: [simd_float2](repeating: Self.missingMeshUVSentinel, count: mesh.p.count))
+                    allUVs.append(contentsOf: [simd_float2](repeating: mesh.windingReversed ? Self.missingMeshUVSentinelReversed : Self.missingMeshUVSentinel, count: mesh.p.count))
                 }
                 
                 let diffuseArea = geo.areaLight as? DiffuseAreaLight
                 let twoSidedAreaLight = diffuseArea?.twoSided ?? false
+                // A tessellated sphere emitter is still lit by the analytic sphere light,
+                // unless it has an emission image: then its triangles are the light.
+                let analyticSphereLight: Bool = {
+                    guard geo.shape is Sphere, let diffuseArea else { return false }
+                    return Self.sphereEmitterUsesAnalyticLight(diffuseArea)
+                }()
                 let areaLightImage = diffuseArea.flatMap { areaLight in
                     areaLight.emissionImage.flatMap { image in
                         areaLight.imageScale.map { AreaLightImagePayload(image: image, imageScale: $0) }
                     }
                 }
-                instances.append((accel: buildResult.accel, transform: instanceTransform * geo.shape.objectToWorld, vertexOffset: vOffset, indexOffset: iOffset, indexCount: UInt32(mesh.vertexIndices.count), materialIndex: matIdx, insideMediumIndex: insideMediumIndex, outsideMediumIndex: outsideMediumIndex, areaLightTwoSided: twoSidedAreaLight, areaLightShapeType: (geo.shape is Sphere && diffuseArea != nil) ? 1 : 0, areaLightImage: areaLightImage, areaLightBlackbodyTemperature: diffuseArea?.blackbodyTemperature ?? 0, areaLightBlackbodyScale: diffuseArea?.blackbodyScale ?? 0))
+                instances.append((accel: buildResult.accel, transform: instanceTransform * geo.shape.objectToWorld, vertexOffset: vOffset, indexOffset: iOffset, indexCount: UInt32(mesh.vertexIndices.count), materialIndex: matIdx, insideMediumIndex: insideMediumIndex, outsideMediumIndex: outsideMediumIndex, areaLightTwoSided: twoSidedAreaLight, areaLightShapeType: analyticSphereLight ? 1 : 0, areaLightImage: areaLightImage, areaLightBlackbodyTemperature: diffuseArea?.blackbodyTemperature ?? 0, areaLightBlackbodyScale: diffuseArea?.blackbodyScale ?? 0))
             }
         }
     }

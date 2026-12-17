@@ -15,7 +15,8 @@ using namespace metal;
 
 // Verify struct sizes match between Metal and Swift
 static_assert(sizeof(GPU_Intersection) == 64, "GPU_Intersection size mismatch");
-static_assert(sizeof(GPU_Material) == 368, "GPU_Material size mismatch");
+static_assert(sizeof(GPU_Material) == 416, "GPU_Material size mismatch");
+static_assert(sizeof(GPU_ShadeFrame) == 192, "GPU_ShadeFrame size mismatch");
 static_assert(sizeof(GPU_Ray) == 192, "GPU_Ray size mismatch");
 static_assert(sizeof(GPU_ShadowRay) == 144, "GPU_ShadowRay size mismatch");
 static_assert(sizeof(GPU_SPPMVisiblePoint) == 256, "GPU_SPPMVisiblePoint size mismatch");
@@ -33,6 +34,7 @@ kernel void generate_rays(
     device float *filterConditionalCDF      [[buffer(7)]],
     device const float *filterCellWeights   [[buffer(8)]],
     device float *pixelFilterWeights        [[buffer(9)]],
+    device const float *lensData            [[buffer(10)]],
     uint2 id [[thread_position_in_grid]]
 ) {
     if (id.x >= resolution.x || id.y >= resolution.y) return;
@@ -81,6 +83,8 @@ kernel void generate_rays(
     
     float3 originCamera = float3(0.0f, 0.0f, 0.0f);
     float3 dirCamera;
+    // pbrt-v4 CameraRay::weight. A ray the lens blocks still counts as a (black) sample.
+    float cameraRayWeight = 1.0f;
     
     if (camera.type == 0) {
         // Perspective
@@ -130,10 +134,21 @@ kernel void generate_rays(
         float3 d = camera_equal_area_square_to_sphere(float2(pRaster.x / float(max(1u, camera.fullResolution.x)),
                                                              pRaster.y / float(max(1u, camera.fullResolution.y))));
         dirCamera = float3(d.x, d.z, d.y);
+    } else if (camera.type == 4) {
+        // Realistic: trace the ray from the film through the lens elements.
+        float2 uLens = float2(
+            bdpt_sampler_1d(camera.renderOptions, &rng, sampleIndex, index,
+                            GPU_CAMERA_LENS_SAMPLE_DIM_X, camera.rngSeed),
+            bdpt_sampler_1d(camera.renderOptions, &rng, sampleIndex, index,
+                            GPU_CAMERA_LENS_SAMPLE_DIM_Y, camera.rngSeed));
+        dirCamera = float3(0.0f, 0.0f, 1.0f);
+        cameraRayWeight = realistic_camera_generate_ray(lensData, camera, pRaster, uLens,
+                                                        originCamera, dirCamera);
     } else {
-        // Realistic / Fallback
         dirCamera = float3(0.0f, 0.0f, 1.0f);
     }
+    // A perspective stand-in for a realistic camera carries the lens's on-axis weight.
+    if (camera.type != 4) cameraRayWeight *= camera.rayWeight;
     
     float3 origin = (camera.cameraToWorld * float4(originCamera, 1.0f)).xyz;
     float3 direction = normalize((camera.cameraToWorld * float4(dirCamera, 0.0f)).xyz);
@@ -144,9 +159,9 @@ kernel void generate_rays(
     rays[index].origin = origin;
     rays[index].direction = direction;
     rays[index].prevSurfacePoint = origin;
-    rays[index].throughput = GPU_SampledSpectrum { float4(1.0f) };
+    rays[index].throughput = GPU_SampledSpectrum { float4(cameraRayWeight) };
     rays[index].tMax = 1e30f;
-    rays[index].active = true;
+    rays[index].active = cameraRayWeight > 0.0f;
     rays[index].anyNonSpecularBounces = false;
     rays[index].lastSpecularBounce = 1;
     rays[index].mediumIndex = initialMediumIndex;
@@ -198,6 +213,7 @@ kernel void intersect_rays(
     float2 bestAnalyticUV = float2(0.0f);
     float3 bestAnalyticN = float3(0.0f);
     float3 bestCurveTangent = float3(0.0f);
+    uint bestQuadricFrame = 0u;
 
     while (q.next()) {
         if (q.get_candidate_intersection_type() == raytracing::intersection_type::triangle) {
@@ -219,7 +235,7 @@ kernel void intersect_rays(
                     apply_default_triangle_uv(uv0, uv1, uv2);
                     float b_w = 1.0f - bary.x - bary.y;
                     float2 hitUV = b_w * uv0 + bary.x * uv1 + bary.y * uv2;
-                    float alphaVal = sample_texture_wrap(textures[mat.alphaTexIndex], texture_uv_transform(hitUV, mat.alphaTexTransform), mat.alphaWrapMode).x;
+                    float alphaVal = material_alpha_value(mat, textures, 127, hitUV, ray.origin + ray.direction * q.get_candidate_triangle_distance());
                     if (alpha_test_rejects(alphaVal, ray.origin, ray.direction)) {
                         continue; // Skip this intersection (stochastic alpha test)
                     }
@@ -233,11 +249,13 @@ kernel void intersect_rays(
             float2 uv;
             float3 localN;
             float3 curveTangent;
-            if (analytic_intersection_eval(ray, q.get_candidate_instance_id(), q.get_candidate_primitive_id(), instanceData, analyticShapes, numAnalyticShapes, minD, maxD, tHit, uv, localN, curveTangent)) {
+            uint quadricFrame;
+            if (analytic_intersection_alpha(ray, q.get_candidate_instance_id(), q.get_candidate_primitive_id(), instanceData, analyticShapes, numAnalyticShapes, materials, textures, minD, maxD, tHit, uv, localN, curveTangent, quadricFrame)) {
                 bestAnalyticT = tHit;
                 bestAnalyticUV = uv;
                 bestAnalyticN = localN;
                 bestCurveTangent = curveTangent;
+                bestQuadricFrame = quadricFrame;
                 q.commit_bounding_box_intersection(tHit);
             }
         }
@@ -255,12 +273,32 @@ kernel void intersect_rays(
 
         if (q.get_committed_intersection_type() == raytracing::intersection_type::triangle) {
             hit.barycentrics = q.get_committed_triangle_barycentric_coord();
+            // A mix material's textured `amount` is looked up at the hit's uv before the
+            // shade kernels interpolate it, so supply it here for those hits.
+            hit.uv = float2(0.0f);
+            GPU_InstanceData hitInst = instanceData[hit.materialIndex];
+            hit.p = triangle_hit_point(hitInst, indices, vertices, uint(hit.primitiveIndex), hit.barycentrics, hit.p);
+            if (hitInst.materialIndex >= 0 && materials[hitInst.materialIndex].type == 9) {
+                uint mi0 = indices[hitInst.indexOffset + hit.primitiveIndex * 3];
+                uint mi1 = indices[hitInst.indexOffset + hit.primitiveIndex * 3 + 1];
+                uint mi2 = indices[hitInst.indexOffset + hit.primitiveIndex * 3 + 2];
+                float2 muv0 = uvs[hitInst.vertexOffset + mi0];
+                float2 muv1 = uvs[hitInst.vertexOffset + mi1];
+                float2 muv2 = uvs[hitInst.vertexOffset + mi2];
+                apply_default_triangle_uv(muv0, muv1, muv2);
+                hit.uv = (1.0f - hit.barycentrics.x - hit.barycentrics.y) * muv0 +
+                         hit.barycentrics.x * muv1 + hit.barycentrics.y * muv2;
+            }
         } else {
             // Restore payload locally evaluated during commit phase.
             // Curve hits carry their tangent (see encode_unit_vector_oct).
             hit.barycentrics = encode_analytic_hit_tangent(bestCurveTangent, bestAnalyticUV);
             hit.uv = bestAnalyticUV;
             hit.n = bestAnalyticN;
+            hit.p = analytic_refined_hit_point(hit.p, uint(hit.materialIndex), uint(hit.primitiveIndex),
+                                               instanceData, analyticShapes, numAnalyticShapes);
+            // Quadric dpdu/dpdv lengths for bump and normal mapping (see pack_quadric_frame).
+            hit.materialOverrideIndex = int(bestQuadricFrame);
         }
     }
     hits[index] = hit;
@@ -294,6 +332,7 @@ kernel void intersect_rays_queued(
     device GPU_Material *materials [[buffer(9)]],
     device uint *indices [[buffer(10)]],
     device float2 *uvs [[buffer(11)]],
+    device packed_float3 *vertices [[buffer(12)]],
     array<texture2d<float>, 127> textures [[texture(0)]],
     uint tid [[thread_position_in_grid]]
 ) {
@@ -317,6 +356,7 @@ kernel void intersect_rays_queued(
     float2 bestAnalyticUV = float2(0.0f);
     float3 bestAnalyticN = float3(0.0f);
     float3 bestCurveTangent = float3(0.0f);
+    uint bestQuadricFrame = 0u;
 
     while (q.next()) {
         if (q.get_candidate_intersection_type() == raytracing::intersection_type::triangle) {
@@ -338,7 +378,7 @@ kernel void intersect_rays_queued(
                     apply_default_triangle_uv(uv0, uv1, uv2);
                     float b_w = 1.0f - bary.x - bary.y;
                     float2 hitUV = b_w * uv0 + bary.x * uv1 + bary.y * uv2;
-                    float alphaVal = sample_texture_wrap(textures[mat.alphaTexIndex], texture_uv_transform(hitUV, mat.alphaTexTransform), mat.alphaWrapMode).x;
+                    float alphaVal = material_alpha_value(mat, textures, 127, hitUV, ray.origin + ray.direction * q.get_candidate_triangle_distance());
                     if (alpha_test_rejects(alphaVal, ray.origin, ray.direction)) {
                         continue;
                     }
@@ -352,11 +392,13 @@ kernel void intersect_rays_queued(
             float2 uv;
             float3 localN;
             float3 curveTangent;
-            if (analytic_intersection_eval(ray, q.get_candidate_instance_id(), q.get_candidate_primitive_id(), instanceData, analyticShapes, numAnalyticShapes, minD, maxD, tHit, uv, localN, curveTangent)) {
+            uint quadricFrame;
+            if (analytic_intersection_alpha(ray, q.get_candidate_instance_id(), q.get_candidate_primitive_id(), instanceData, analyticShapes, numAnalyticShapes, materials, textures, minD, maxD, tHit, uv, localN, curveTangent, quadricFrame)) {
                 bestAnalyticT = tHit;
                 bestAnalyticUV = uv;
                 bestAnalyticN = localN;
                 bestCurveTangent = curveTangent;
+                bestQuadricFrame = quadricFrame;
                 q.commit_bounding_box_intersection(tHit);
             }
         }
@@ -374,11 +416,31 @@ kernel void intersect_rays_queued(
 
         if (q.get_committed_intersection_type() == raytracing::intersection_type::triangle) {
             hit.barycentrics = q.get_committed_triangle_barycentric_coord();
+            // A mix material's textured `amount` is looked up at the hit's uv before the
+            // shade kernels interpolate it, so supply it here for those hits.
+            hit.uv = float2(0.0f);
+            GPU_InstanceData hitInst = instanceData[hit.materialIndex];
+            hit.p = triangle_hit_point(hitInst, indices, vertices, uint(hit.primitiveIndex), hit.barycentrics, hit.p);
+            if (hitInst.materialIndex >= 0 && materials[hitInst.materialIndex].type == 9) {
+                uint mi0 = indices[hitInst.indexOffset + hit.primitiveIndex * 3];
+                uint mi1 = indices[hitInst.indexOffset + hit.primitiveIndex * 3 + 1];
+                uint mi2 = indices[hitInst.indexOffset + hit.primitiveIndex * 3 + 2];
+                float2 muv0 = uvs[hitInst.vertexOffset + mi0];
+                float2 muv1 = uvs[hitInst.vertexOffset + mi1];
+                float2 muv2 = uvs[hitInst.vertexOffset + mi2];
+                apply_default_triangle_uv(muv0, muv1, muv2);
+                hit.uv = (1.0f - hit.barycentrics.x - hit.barycentrics.y) * muv0 +
+                         hit.barycentrics.x * muv1 + hit.barycentrics.y * muv2;
+            }
         } else {
             // Curve hits carry their tangent (see encode_unit_vector_oct).
             hit.barycentrics = encode_analytic_hit_tangent(bestCurveTangent, bestAnalyticUV);
             hit.uv = bestAnalyticUV;
             hit.n = bestAnalyticN;
+            hit.p = analytic_refined_hit_point(hit.p, uint(hit.materialIndex), uint(hit.primitiveIndex),
+                                               instanceData, analyticShapes, numAnalyticShapes);
+            // Quadric dpdu/dpdv lengths for bump and normal mapping (see pack_quadric_frame).
+            hit.materialOverrideIndex = int(bestQuadricFrame);
         }
     }
     hits[index] = hit;
@@ -501,7 +563,7 @@ kernel void handle_emissive_hits_queued(
     GPU_InstanceData inst = instanceData[hit.materialIndex];
     GPU_Material mat = materials[inst.materialIndex];
 
-    if (length(mat.emission) > 0.0f && mat.type != 8) { // type 8 reuses emission.xy for conductor roughness
+    if (length(mat.emission) > 0.0f) {
         float4 r_u = max(ray.prevRU, float4(0.0f));
         float4 r_l = max(ray.prevRL, float4(0.0f));
         float weight = 1.0f / max(1e-8f, spectrum_average(r_u));
@@ -535,11 +597,11 @@ kernel void handle_emissive_hits_queued(
                 float err;
                 float3 candNormal;
                 if ((int)round(cand.coneAngles.y) == 1) {
-                    float radius = sqrt(candArea * (1.0f / (4.0f * M_PI_F)));
+                    float radius = analytic_sphere_light_hit_radius(cand, sqrt(candArea * (1.0f / (4.0f * M_PI_F))));
                     float len = length(d);
                     err = abs(len - radius) / max(radius, 1e-8f);
                     candNormal = len > 0.0f ? d / len : float3(0.0f, 1.0f, 0.0f);
-                    candNormal *= analytic_sphere_light_normal_sign(cand);
+                    candNormal *= analytic_sphere_light_hit_normal_sign(cand);
                 } else {
                     float radius = sqrt(candArea * (1.0f / M_PI_F));
                     candNormal = normalize(cand.direction);
@@ -693,10 +755,7 @@ kernel void compact_surface_hits(
 
     // Resolve mix materials (type 9) by probabilistic selection
     GPU_Material mat;
-    int resolvedMatIdx = resolve_mix_material(inst.materialIndex, index, sampleIndex, hits[index].uv, materials, textures, mat);
-    if (resolvedMatIdx != inst.materialIndex) {
-        hits[index].materialOverrideIndex = resolvedMatIdx;
-    }
+    resolve_mix_material(inst.materialIndex, index, sampleIndex, hits[index].uv, materials, textures, mat);
 
     if (mat.type == 1) { // Mirror
         uint outIndex = atomic_fetch_add_explicit(&mirrorHitCount[0], 1u, memory_order_relaxed);
@@ -897,7 +956,11 @@ kernel void process_medium_rays_queued(
 
         // Check for transparent grid using global majorant
         float globalMajorant = rgbGridMedium ? medium.maxDensity : (medium.maxDensity * max(0.0f, sigma_t_spectral[0]));
-        if (globalMajorant <= 1e-8f) {
+        // With zero extinction at the first wavelength only, the walk below still
+        // attenuates the other wavelengths (pbrt-v4 SampleT_maj, sigma_maj[0] == 0).
+        float otherMajorant = rgbGridMedium ? 0.0f
+            : medium.maxDensity * spectrum_max_component(max(float4(0.0f), sigma_t_spectral));
+        if (globalMajorant <= 1e-8f && otherMajorant <= 1e-8f) {
             increment_gpu_debug_counter(mediumDebugCounters, 5u, diagnosticsEnabled);
             rays[index] = ray;
             return;
@@ -987,7 +1050,12 @@ kernel void process_medium_rays_queued(
                 float localMajorant = max(0.0f, sigmaMajSpectral[0]);
 
                 if (localMajorant <= 1e-8f) {
-                    // Empty voxel — free flight, no transmittance change
+                    // No event can be sampled at the first wavelength. An empty voxel
+                    // changes nothing; otherwise the other wavelengths are attenuated
+                    // by the majorant, as in pbrt-v4 SampleT_maj.
+                    float4 TmajFree = exp(-max(0.0f, min(tSegEnd, tMax) - tSegStart) * sigmaMajSpectral);
+                    Tr_ratio_spectral *= TmajFree;
+                    rL_ratio_spectral *= TmajFree;
                     tSegStart = tSegEnd;
                     // Advance DDA
                     if (tNext.x <= tNext.y && tNext.x <= tNext.z) {
@@ -1256,7 +1324,7 @@ kernel void process_medium_rays_queued(
             }
         }
         // Fallback: if no majorant grid, use global majorant (original path)
-        else if (tMin < tMaxClip && !hasMajorantGrid) {
+        else if (tMin < tMaxClip && !hasMajorantGrid && globalMajorant > 1e-8f) {
             float majorant = globalMajorant;
             float t = tMin;
             while (true) {
@@ -1350,6 +1418,12 @@ kernel void process_medium_rays_queued(
 
     float sigmaMaj0 = max(0.0f, sigma_t_spectral[0]);
     if (sigmaMaj0 <= 1e-8f) {
+        // pbrt-v4 SampleT_maj with sigma_maj[0] == 0: no event can be sampled at the
+        // first wavelength, but the others are still attenuated on the way through.
+        float4 passWeight = exp(-sigma_t_spectral * tMax);
+        ray.throughput.values *= passWeight;
+        ray.prevRU = max(ray.prevRU, float4(0.0f)) * passWeight;
+        ray.prevRL = max(ray.prevRL, float4(0.0f)) * passWeight;
         rays[index] = ray;
         increment_gpu_debug_counter(mediumDebugCounters, 4u, diagnosticsEnabled);
         return;
@@ -1641,7 +1715,7 @@ kernel void trace_shadow_rays_queued(
                     apply_default_triangle_uv(uv0, uv1, uv2);
                     float b_w = 1.0f - bary.x - bary.y;
                     float2 hitUV = b_w * uv0 + bary.x * uv1 + bary.y * uv2;
-                    float alphaVal = sample_texture_wrap(textures[mat.alphaTexIndex], texture_uv_transform(hitUV, mat.alphaTexTransform), mat.alphaWrapMode).x;
+                    float alphaVal = material_alpha_value(mat, textures, 127, hitUV, shadowRay.origin + shadowRay.direction * q.get_candidate_triangle_distance());
                     if (alpha_test_rejects(alphaVal, shadowRay.origin, shadowRay.direction)) {
                         continue;
                     }
@@ -1659,7 +1733,9 @@ kernel void trace_shadow_rays_queued(
             float tHit;
             float2 uv;
             float3 localN;
-            if (analytic_intersection_eval(shadowRay, q.get_candidate_instance_id(), q.get_candidate_primitive_id(), instanceData, analyticShapes, numAnalyticShapes, minD, maxD, tHit, uv, localN)) {
+            float3 unusedTangent;
+            uint unusedFrame;
+            if (analytic_intersection_alpha(shadowRay, q.get_candidate_instance_id(), q.get_candidate_primitive_id(), instanceData, analyticShapes, numAnalyticShapes, materials, textures, minD, maxD, tHit, uv, localN, unusedTangent, unusedFrame)) {
                 q.commit_bounding_box_intersection(tHit);
             }
         }
@@ -1845,7 +1921,7 @@ kernel void shade_surface_mirror(
     device GPU_EmissiveTriangle *emissiveTriangles [[buffer(16)]],
     constant uint &emissiveTriangleCount [[buffer(17)]],
     device float *emissiveTriangleCDF [[buffer(18)]],
-    constant uint &emissiveNEESamples [[buffer(19)]],
+    constant GPU_ShadeFrame &shadeFrame [[buffer(19)]],
     constant uint &pathDepth [[buffer(20)]],
     device uint *surfaceHitIndices [[buffer(21)]],
     device atomic_uint *surfaceHitCount [[buffer(22)]],
@@ -1890,6 +1966,8 @@ kernel void shade_surface_mirror(
         apply_curve_shading_normal(hit, ray.direction, geom_n, n);
         hit_uv = hit.uv;
         dpdu_w = analytic_hit_dpdu(hit);
+        n = analytic_material_shading_normal(materials[matIdx], hit, n, geom_n, textures,
+            material_bump_footprint(materials[matIdx], shadeFrame, pathDepth, ray.origin, ray.direction, hit.p, geom_n));
     } else {
         // Compute geometric normal using offsets
         uint i0 = indices[inst.indexOffset + hit.primitiveIndex * 3];
@@ -1913,6 +1991,10 @@ kernel void shade_surface_mirror(
         float b_w = 1.0f - b_u - b_v;
         hit_uv = b_w * uv0 + b_u * uv1 + b_v * uv2;
         dpdu_w = triangle_dpdu(uv0, uv1, uv2, p0, p1, p2);
+        if (shadeFrame.tangentBase != 0u) {
+            dpdu_w = triangle_shading_tangent(normals, shadeFrame.tangentBase + inst.vertexOffset, i0, i1, i2,
+                                              hit.barycentrics, inst, dpdu_w);
+        }
 
         float3 n0 = normals[inst.vertexOffset + i0];
         float3 n1 = normals[inst.vertexOffset + i1];
@@ -1928,7 +2010,8 @@ kernel void shade_surface_mirror(
 
         // Apply tangent-space normal mapping, then height-map bump perturbation.
         GPU_Material mat_tmp = materials[matIdx];
-        n = material_shading_normal(mat_tmp, hit_uv, hit.p, p0, p1, p2, uv0, uv1, uv2, n, geom_n, textures);
+        n = material_shading_normal(mat_tmp, hit_uv, hit.p, p0, p1, p2, uv0, uv1, uv2, n, geom_n, textures,
+            material_bump_footprint(mat_tmp, shadeFrame, pathDepth, ray.origin, ray.direction, hit.p, geom_n));
     }
     rays[index].prevSurfacePoint = hit.p;
     rays[index].prevSurfaceNormal = n;
@@ -2038,7 +2121,7 @@ kernel void shade_surface_glass(
     device GPU_EmissiveTriangle *emissiveTriangles [[buffer(16)]],
     constant uint &emissiveTriangleCount [[buffer(17)]],
     device float *emissiveTriangleCDF [[buffer(18)]],
-    constant uint &emissiveNEESamples [[buffer(19)]],
+    constant GPU_ShadeFrame &shadeFrame [[buffer(19)]],
     constant uint &pathDepth [[buffer(20)]],
     device uint *surfaceHitIndices [[buffer(21)]],
     device atomic_uint *surfaceHitCount [[buffer(22)]],
@@ -2084,6 +2167,8 @@ kernel void shade_surface_glass(
         apply_curve_shading_normal(hit, ray.direction, geom_n, n);
         hit_uv = hit.uv;
         dpdu_w = analytic_hit_dpdu(hit);
+        n = analytic_material_shading_normal(materials[matIdx], hit, n, geom_n, textures,
+            material_bump_footprint(materials[matIdx], shadeFrame, pathDepth, ray.origin, ray.direction, hit.p, geom_n));
     } else {
         // Compute geometric normal using offsets
         uint i0 = indices[inst.indexOffset + hit.primitiveIndex * 3];
@@ -2107,6 +2192,10 @@ kernel void shade_surface_glass(
         float b_w = 1.0f - b_u - b_v;
         hit_uv = b_w * uv0 + b_u * uv1 + b_v * uv2;
         dpdu_w = triangle_dpdu(uv0, uv1, uv2, p0, p1, p2);
+        if (shadeFrame.tangentBase != 0u) {
+            dpdu_w = triangle_shading_tangent(normals, shadeFrame.tangentBase + inst.vertexOffset, i0, i1, i2,
+                                              hit.barycentrics, inst, dpdu_w);
+        }
 
         float3 n0 = normals[inst.vertexOffset + i0];
         float3 n1 = normals[inst.vertexOffset + i1];
@@ -2122,7 +2211,8 @@ kernel void shade_surface_glass(
 
         // Apply tangent-space normal mapping, then height-map bump perturbation.
         GPU_Material mat_tmp = materials[matIdx];
-        n = material_shading_normal(mat_tmp, hit_uv, hit.p, p0, p1, p2, uv0, uv1, uv2, n, geom_n, textures);
+        n = material_shading_normal(mat_tmp, hit_uv, hit.p, p0, p1, p2, uv0, uv1, uv2, n, geom_n, textures,
+            material_bump_footprint(mat_tmp, shadeFrame, pathDepth, ray.origin, ray.direction, hit.p, geom_n));
     }
     rays[index].prevSurfacePoint = hit.p;
     rays[index].prevSurfaceNormal = n;
@@ -2751,7 +2841,7 @@ kernel void shade_surface_metal(
     device GPU_EmissiveTriangle *emissiveTriangles [[buffer(16)]],
     constant uint &emissiveTriangleCount [[buffer(17)]],
     device float *emissiveTriangleCDF [[buffer(18)]],
-    constant uint &emissiveNEESamples [[buffer(19)]],
+    constant GPU_ShadeFrame &shadeFrame [[buffer(19)]],
     constant uint &pathDepth [[buffer(20)]],
     device uint *surfaceHitIndices [[buffer(21)]],
     device atomic_uint *surfaceHitCount [[buffer(22)]],
@@ -2796,6 +2886,8 @@ kernel void shade_surface_metal(
         apply_curve_shading_normal(hit, ray.direction, geom_n, n);
         hit_uv = hit.uv;
         dpdu_w = analytic_hit_dpdu(hit);
+        n = analytic_material_shading_normal(materials[matIdx], hit, n, geom_n, textures,
+            material_bump_footprint(materials[matIdx], shadeFrame, pathDepth, ray.origin, ray.direction, hit.p, geom_n));
     } else {
         // Compute geometric normal using offsets
         uint i0 = indices[inst.indexOffset + hit.primitiveIndex * 3];
@@ -2819,6 +2911,10 @@ kernel void shade_surface_metal(
         float b_w = 1.0f - b_u - b_v;
         hit_uv = b_w * uv0 + b_u * uv1 + b_v * uv2;
         dpdu_w = triangle_dpdu(uv0, uv1, uv2, p0, p1, p2);
+        if (shadeFrame.tangentBase != 0u) {
+            dpdu_w = triangle_shading_tangent(normals, shadeFrame.tangentBase + inst.vertexOffset, i0, i1, i2,
+                                              hit.barycentrics, inst, dpdu_w);
+        }
 
         float3 n0 = normals[inst.vertexOffset + i0];
         float3 n1 = normals[inst.vertexOffset + i1];
@@ -2834,7 +2930,8 @@ kernel void shade_surface_metal(
 
         // Apply tangent-space normal mapping, then height-map bump perturbation.
         GPU_Material mat_tmp = materials[matIdx];
-        n = material_shading_normal(mat_tmp, hit_uv, hit.p, p0, p1, p2, uv0, uv1, uv2, n, geom_n, textures);
+        n = material_shading_normal(mat_tmp, hit_uv, hit.p, p0, p1, p2, uv0, uv1, uv2, n, geom_n, textures,
+            material_bump_footprint(mat_tmp, shadeFrame, pathDepth, ray.origin, ray.direction, hit.p, geom_n));
     }
     // PBRT v4's conductor BxDF is two-sided: flip the frame to the side the
     // ray arrives from so direct lighting and BSDF sampling agree on
@@ -2851,7 +2948,7 @@ kernel void shade_surface_metal(
     GPU_Material mat = materials[matIdx];
     // Per-hit roughness from texture programs (image maps, procedurals).
     apply_material_roughness_programs(mat, textures, 127, hit_uv, hit.p, geom_n);
-    uint emissiveSampleCount = max(emissiveNEESamples, 1u);
+    uint emissiveSampleCount = max(shadeFrame.emissiveNEESamples, 1u);
     
     float3 albedo = mat.albedo;
     if (mat.albedoTexIndex >= 0 && mat.albedoTexIndex < 127) {
@@ -3317,7 +3414,7 @@ kernel void shade_surface_metal(
     device GPU_EmissiveTriangle *emissiveTriangles [[buffer(16)]],
     constant uint &emissiveTriangleCount [[buffer(17)]],
     device float *emissiveTriangleCDF [[buffer(18)]],
-    constant uint &emissiveNEESamples [[buffer(19)]],
+    constant GPU_ShadeFrame &shadeFrame [[buffer(19)]],
     constant uint &pathDepth [[buffer(20)]],
     device uint *surfaceHitIndices [[buffer(21)]],
     device atomic_uint *surfaceHitCount [[buffer(22)]],
@@ -3362,6 +3459,8 @@ kernel void shade_surface_metal(
         apply_curve_shading_normal(hit, ray.direction, geom_n, n);
         hit_uv = hit.uv;
         dpdu_w = analytic_hit_dpdu(hit);
+        n = analytic_material_shading_normal(materials[matIdx], hit, n, geom_n, textures,
+            material_bump_footprint(materials[matIdx], shadeFrame, pathDepth, ray.origin, ray.direction, hit.p, geom_n));
     } else {
         // Compute geometric normal using offsets
         uint i0 = indices[inst.indexOffset + hit.primitiveIndex * 3];
@@ -3385,6 +3484,10 @@ kernel void shade_surface_metal(
         float b_w = 1.0f - b_u - b_v;
         hit_uv = b_w * uv0 + b_u * uv1 + b_v * uv2;
         dpdu_w = triangle_dpdu(uv0, uv1, uv2, p0, p1, p2);
+        if (shadeFrame.tangentBase != 0u) {
+            dpdu_w = triangle_shading_tangent(normals, shadeFrame.tangentBase + inst.vertexOffset, i0, i1, i2,
+                                              hit.barycentrics, inst, dpdu_w);
+        }
 
         float3 n0 = normals[inst.vertexOffset + i0];
         float3 n1 = normals[inst.vertexOffset + i1];
@@ -3400,7 +3503,8 @@ kernel void shade_surface_metal(
 
         // Apply tangent-space normal mapping, then height-map bump perturbation.
         GPU_Material mat_tmp = materials[matIdx];
-        n = material_shading_normal(mat_tmp, hit_uv, hit.p, p0, p1, p2, uv0, uv1, uv2, n, geom_n, textures);
+        n = material_shading_normal(mat_tmp, hit_uv, hit.p, p0, p1, p2, uv0, uv1, uv2, n, geom_n, textures,
+            material_bump_footprint(mat_tmp, shadeFrame, pathDepth, ray.origin, ray.direction, hit.p, geom_n));
     }
     rays[index].prevSurfacePoint = hit.p;
     rays[index].prevSurfaceNormal = n;
@@ -3409,7 +3513,7 @@ kernel void shade_surface_metal(
     GPU_Material mat = materials[matIdx];
     // Per-hit roughness from texture programs (image maps, procedurals).
     apply_material_roughness_programs(mat, textures, 127, hit_uv, hit.p, geom_n);
-    uint emissiveSampleCount = max(emissiveNEESamples, 1u);
+    uint emissiveSampleCount = max(shadeFrame.emissiveNEESamples, 1u);
     
     float3 albedo = mat.albedo;
     if (mat.albedoTexIndex >= 0 && mat.albedoTexIndex < 127) {
@@ -3465,7 +3569,7 @@ kernel void shade_surface_metal(
         int coatNSamples = isSubsurfaceApprox ? max(2, int(round(mat.alpha))) : max(1, int(round(mat.alpha)));
         float3 diffuseReflectance = clamp(albedo, float3(0.0f), float3(1.0f));
         float4 diffuseR_spectral = sample_rgb_spectrum_runtime(diffuseReflectance, ray.lambda.lambda, rgb2specData);
-        float4 coatAlb_spectral = (mat.type == 7 || mat.type == 10)
+        float4 coatAlb_spectral = (mat.type == 7 || mat.type == 8 || mat.type == 10)
             ? sample_rgb_spectrum_runtime(clamp(mat.sigmaA, float3(0.0f), float3(0.999f)), ray.lambda.lambda, rgb2specData) : float4(0.0f);
         float3 specularColor = (mat.type == 7 || mat.type == 8 || mat.type == 10) ? float3(1.0f) : mat.k;
         float4 specularColor_spectral = sample_rgb_unbounded_spectrum_runtime(specularColor, ray.lambda.lambda, rgb2specData);
@@ -3474,7 +3578,7 @@ kernel void shade_surface_metal(
         // emission.xy stores conductor base roughness
         float3 conductorEta = mat.albedo;  // Reused for type 8
         float3 conductorK = mat.k;         // Reused for type 8
-        if (mat.type == 8 && mat.emission.z > 0.5f) {
+        if (mat.type == 8 && mat.conductorParams.z > 0.5f) {
             // pbrt-v4 CoatedConductorMaterial with a textured `reflectance`: eta = 1 and
             // k = 2 sqrt(r) / sqrt(1 - r) from the sample at the hit, both relative to
             // the coating's IOR.
@@ -3483,8 +3587,23 @@ kernel void shade_surface_metal(
             conductorEta = float3(1.0f / coatingEta);
             conductorK = 2.0f * sqrt(r) / sqrt(1.0f - r) / coatingEta;
         }
-        float condAlphax = max(0.001f, mat.emission.x);
-        float condAlphay = max(0.001f, mat.emission.y);
+        // pbrt-v4 evaluates the layered BSDF per wavelength; the conductor's eta and k
+        // are spectra, and with `reflectance` k follows from it at each wavelength.
+        float4 conductorEta_s = float4(0.0f), conductorK_s = float4(0.0f);
+        if (mat.type == 8) {
+            if (mat.conductorParams.z > 0.5f) {
+                float coatingEta = mat.eta.x != 0.0f ? mat.eta.x : 1.0f;
+                float4 r_s = clamp(sample_rgb_spectrum_runtime(clamp(albedo, 0.0f, 1.0f), ray.lambda.lambda, rgb2specData),
+                                   float4(0.0f), float4(0.9999f));
+                conductorEta_s = float4(1.0f / coatingEta);
+                conductorK_s = 2.0f * sqrt(r_s) / sqrt(1.0f - r_s) / coatingEta;
+            } else {
+                conductorEta_s = max(float4(0.0f), sample_rgb_unbounded_spectrum_runtime(conductorEta, ray.lambda.lambda, rgb2specData));
+                conductorK_s = max(float4(0.0f), sample_rgb_unbounded_spectrum_runtime(conductorK, ray.lambda.lambda, rgb2specData));
+            }
+        }
+        float condAlphax = max(0.001f, mat.conductorParams.x);
+        float condAlphay = max(0.001f, mat.conductorParams.y);
         if (mat.type == 8 && regularize_path_bsdfs(ray.renderOptions) && ray.anyNonSpecularBounces) {
             regularize_distribution(condAlphax, condAlphay);
         }
@@ -3651,8 +3770,10 @@ kernel void shade_surface_metal(
                 
                 float4 f_diffuse_spectral = float4(0.0f);
                 float4 f_specular_spectral = float4(0.0f);
+                float4 f_conductor_spectral = float4(0.0f);
                 if (mat.type == 8) {
-                    f_diffuse = layered_bxdf_f_conductor(wo_l, wi_l, coatThickness, coatAlbedo, coatG, coatMaxDepth, coatNSamples, etaMaterial, conductorEta, conductorK, condAlphax, condAlphay, alphax, alphay, &rng_dl);
+                    f_conductor_spectral = layered_bxdf_f_conductor(wo_l, wi_l, coatThickness, coatAlb_spectral, coatG, coatMaxDepth, coatNSamples, etaMaterial, conductorEta_s, conductorK_s, condAlphax, condAlphay, alphax, alphay, &rng_dl);
+                    f_diffuse = f_conductor_spectral.xyz;
                 } else if (mat.type == 7 || mat.type == 10) {
                     f_diffuse_spectral = layered_bxdf_f_spectral(wo_l, wi_l, coatThickness, coatAlb_spectral, coatG, coatMaxDepth, coatNSamples, etaMaterial, diffuseR_spectral, alphax, alphay, &rng_dl);
                     // p_diffuse and p_spec are implicit in the layered_bxdf_pdf
@@ -3706,7 +3827,7 @@ kernel void shade_surface_metal(
                 float directDenomMIS = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
                 float4 unoccludedPacket;
                 if (mat.type == 8) {
-                    float4 f_diffuse_spectral_conductor = sample_rgb_unbounded_spectrum_runtime(f_diffuse, ray.lambda.lambda, rgb2specData);
+                    float4 f_diffuse_spectral_conductor = f_conductor_spectral;
                     float4 fCosSpectral = f_diffuse_spectral_conductor * cosTheta;
                     unoccludedPacket = spectral_direct_packet_light_spectral_f(ray.throughput.values, ray.lambda.lambda, light, Li, fCosSpectral, rgb2specData);
                 } else {
@@ -3786,11 +3907,13 @@ kernel void shade_surface_metal(
                         float3 f_diffuse = float3(0.0f);
                         float4 f_diffuse_spectral_emit = float4(0.0f);
                         float4 f_specular_spectral_emit = float4(0.0f);
+                        float4 f_conductor_spectral_emit = float4(0.0f);
 
                         if (mat.type == 8) {
                             float bsdfPdf = layered_bxdf_pdf_conductor(wo_l, wi_l, coatThickness, coatAlbedo, coatG, coatMaxDepth, coatNSamples, etaMaterial, conductorEta, conductorK, condAlphax, condAlphay, alphax, alphay, &rng_dl);
                             float w_layered = p_light / max(1e-8f, p_light + bsdfPdf);
-                            f_diffuse = layered_bxdf_f_conductor(wo_l, wi_l, coatThickness, coatAlbedo, coatG, coatMaxDepth, coatNSamples, etaMaterial, conductorEta, conductorK, condAlphax, condAlphay, alphax, alphay, &rng_dl) * w_layered;
+                            f_conductor_spectral_emit = layered_bxdf_f_conductor(wo_l, wi_l, coatThickness, coatAlb_spectral, coatG, coatMaxDepth, coatNSamples, etaMaterial, conductorEta_s, conductorK_s, condAlphax, condAlphay, alphax, alphay, &rng_dl) * w_layered;
+                            f_diffuse = f_conductor_spectral_emit.xyz;
                         } else if (mat.type == 7 || mat.type == 10) {
                             float bsdfPdf = layered_bxdf_pdf(wo_l, wi_l, coatThickness, coatAlbedo, coatG, coatMaxDepth, coatNSamples, etaMaterial, diffuseReflectance, alphax, alphay, &rng_dl);
                             float w_layered = p_light / max(1e-8f, p_light + bsdfPdf);
@@ -3822,7 +3945,7 @@ kernel void shade_surface_metal(
                         float cosTheta = max(0.0f, dot(nShade, wi));
                         float4 unoccludedEmitPacket;
                         if (mat.type == 8) {
-                            float4 f_diffuse_spectral_emit_conductor = sample_rgb_unbounded_spectrum_runtime(f_diffuse, ray.lambda.lambda, rgb2specData);
+                            float4 f_diffuse_spectral_emit_conductor = f_conductor_spectral_emit;
                             float4 fCosSpectralEmit = f_diffuse_spectral_emit_conductor * cosTheta;
                             unoccludedEmitPacket = spectral_direct_packet_spectral_f(ray.throughput.values, ray.lambda.lambda, Li_emit, fCosSpectralEmit, rgb2specData) * invEmissiveSamples;
                         } else {
@@ -3902,11 +4025,10 @@ kernel void shade_surface_metal(
         
         float3 wi;
         float3 wi_l;
-        float3 f_bounce = float3(0.0f);
         float4 f_bounce_spectral = float4(0.0f);
         float pdf = 0.0f;
         if (mat.type == 8) {
-            f_bounce = layered_bxdf_sample_f_conductor(wo_l, &wi_l, &pdf, coatThickness, coatAlbedo, coatG, coatMaxDepth, coatNSamples, etaMaterial, conductorEta, conductorK, condAlphax, condAlphay, alphax, alphay, rnd0, float2(rnd1, rnd2), &rng);
+            f_bounce_spectral = layered_bxdf_sample_f_conductor(wo_l, &wi_l, &pdf, coatThickness, coatAlb_spectral, coatG, coatMaxDepth, coatNSamples, etaMaterial, conductorEta_s, conductorK_s, condAlphax, condAlphay, alphax, alphay, rnd0, float2(rnd1, rnd2), &rng);
             if (pdf > 0.0f && wi_l.z != 0.0f) {
                 wi = normalize(wi_l.x * ss + wi_l.y * ts + wi_l.z * nShade);
             } else {
@@ -3997,7 +4119,7 @@ kernel void shade_surface_metal(
 
         float bounceScale = abs(wi_l.z) / max(pdf, 1e-8f);
         if (mat.type == 8) {
-            float4 f_bounce_spectral_conductor = sample_rgb_unbounded_spectrum_runtime(f_bounce, ray.lambda.lambda, rgb2specData);
+            float4 f_bounce_spectral_conductor = f_bounce_spectral;
             rays[index].throughput.values *= f_bounce_spectral_conductor * bounceScale;
         } else {
             rays[index].throughput.values *= f_bounce_spectral * bounceScale;
@@ -4040,7 +4162,7 @@ kernel void shade_surface_hair(
     device GPU_EmissiveTriangle *emissiveTriangles [[buffer(16)]],
     constant uint &emissiveTriangleCount [[buffer(17)]],
     device float *emissiveTriangleCDF [[buffer(18)]],
-    constant uint &emissiveNEESamples [[buffer(19)]],
+    constant GPU_ShadeFrame &shadeFrame [[buffer(19)]],
     constant uint &pathDepth [[buffer(20)]],
     device uint *surfaceHitIndices [[buffer(21)]],
     device atomic_uint *surfaceHitCount [[buffer(22)]],
@@ -4085,6 +4207,8 @@ kernel void shade_surface_hair(
         apply_curve_shading_normal(hit, ray.direction, geom_n, n);
         hit_uv = hit.uv;
         dpdu_w = analytic_hit_dpdu(hit);
+        n = analytic_material_shading_normal(materials[matIdx], hit, n, geom_n, textures,
+            material_bump_footprint(materials[matIdx], shadeFrame, pathDepth, ray.origin, ray.direction, hit.p, geom_n));
     } else {
         // Compute geometric normal using offsets
         uint i0 = indices[inst.indexOffset + hit.primitiveIndex * 3];
@@ -4108,6 +4232,10 @@ kernel void shade_surface_hair(
         float b_w = 1.0f - b_u - b_v;
         hit_uv = b_w * uv0 + b_u * uv1 + b_v * uv2;
         dpdu_w = triangle_dpdu(uv0, uv1, uv2, p0, p1, p2);
+        if (shadeFrame.tangentBase != 0u) {
+            dpdu_w = triangle_shading_tangent(normals, shadeFrame.tangentBase + inst.vertexOffset, i0, i1, i2,
+                                              hit.barycentrics, inst, dpdu_w);
+        }
 
         float3 n0 = normals[inst.vertexOffset + i0];
         float3 n1 = normals[inst.vertexOffset + i1];
@@ -4123,7 +4251,8 @@ kernel void shade_surface_hair(
 
         // Apply tangent-space normal mapping, then height-map bump perturbation.
         GPU_Material mat_tmp = materials[matIdx];
-        n = material_shading_normal(mat_tmp, hit_uv, hit.p, p0, p1, p2, uv0, uv1, uv2, n, geom_n, textures);
+        n = material_shading_normal(mat_tmp, hit_uv, hit.p, p0, p1, p2, uv0, uv1, uv2, n, geom_n, textures,
+            material_bump_footprint(mat_tmp, shadeFrame, pathDepth, ray.origin, ray.direction, hit.p, geom_n));
     }
     rays[index].prevSurfacePoint = hit.p;
     rays[index].prevSurfaceNormal = n;
@@ -4187,10 +4316,11 @@ kernel void shade_surface_hair(
                                                 gpu_compact_path_surface_indirect_bsdf_sample_dim_y(pathDepth),
                                                 ray.rngSeed);
         
-        float3 sigma_a = mat.sigmaA;
         float eta = mat.hairEta > 0.1f ? mat.hairEta : 1.55f;
         float beta_m = max(0.01f, mat.betaM);
         float beta_n = max(0.01f, mat.betaN);
+        // pbrt-v4 HairBxDF works per wavelength.
+        float4 sigma_a = hair_sigma_a_spectral(mat, beta_n, ray.lambda.lambda, rgb2specData);
         float alpha = mat.alpha * (M_PI_F / 180.0f); // Convert alpha to radians
 
         // PBRT parity step: hair participates in direct-light sampling (non-specular glossy).
@@ -4346,8 +4476,8 @@ kernel void shade_surface_hair(
             }
 
             float3 wi_l_dl = float3(dot(L, vX), dot(L, vY), dot(L, vZ));
-            float3 f_hair = hair_f_eval(wo_l, wi_l_dl, h, eta, sigma_a, beta_m, beta_n, alpha);
-            if (!(f_hair.x > 0.0f || f_hair.y > 0.0f || f_hair.z > 0.0f)) continue;
+            float4 f_hair = hair_f_eval(wo_l, wi_l_dl, h, eta, sigma_a, beta_m, beta_n, alpha);
+            if (!any(f_hair > float4(0.0f))) continue;
 
             bool useMIS = light_uses_mis(lights[i]);
             float lightPDF = lightChoicePMF;
@@ -4361,7 +4491,7 @@ kernel void shade_surface_hair(
             float4 r_u_shadow = prevRUForShadow * bsdfPDFForMIS;
             float4 r_l_shadow = prevRUForShadow * lightPDFForMIS;
             float directDenomMIS = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
-            float4 f_hair_spectral = sample_rgb_unbounded_spectrum_runtime(f_hair, ray.lambda.lambda, rgb2specData);
+            float4 f_hair_spectral = f_hair;
             float4 fCosSpectral = f_hair_spectral * abs(wi_l_dl.z);
             float4 unoccludedPacket = spectral_direct_packet_light_spectral_f(ray.throughput.values, ray.lambda.lambda, light, Li, fCosSpectral, rgb2specData);
             float3 shadowOrigin;
@@ -4462,9 +4592,9 @@ kernel void shade_surface_hair(
         wi_l = float3(sinTheta_i, cosTheta_i * cos(phi_i), cosTheta_i * sin(phi_i));
         wi = normalize(wi_l.x * vX + wi_l.y * vY + wi_l.z * vZ);
 
-        float3 f_bounce = hair_f_eval(wo_l, wi_l, h, eta, sigma_a, beta_m, beta_n, alpha);
+        float4 f_bounce = hair_f_eval(wo_l, wi_l, h, eta, sigma_a, beta_m, beta_n, alpha);
         float pdf = hair_bsdf_pdf(wo_l, wi_l, h, eta, sigma_a, beta_m, beta_n, alpha);
-        if (pdf <= 1e-8f || !(f_bounce.x > 0.0f || f_bounce.y > 0.0f || f_bounce.z > 0.0f)) { rays[index].active = false; return; }
+        if (pdf <= 1e-8f || !any(f_bounce > float4(0.0f))) { rays[index].active = false; return; }
         
         rays[index].origin = spawn_surface_ray_origin(hit.p, geom_n, n, wi);
         rays[index].direction = wi;
@@ -4476,7 +4606,7 @@ kernel void shade_surface_hair(
         rays[index].etaScale = ray.etaScale;
 
         float bounceScale = abs(wi_l.z) / max(1e-5f, pdf);
-        float4 f_bounce_spectral = sample_rgb_unbounded_spectrum_runtime(f_bounce, ray.lambda.lambda, rgb2specData);
+        float4 f_bounce_spectral = f_bounce;
         rays[index].throughput.values *= f_bounce_spectral * bounceScale;
         if (isnan(rays[index].throughput.values.x) || isnan(rays[index].throughput.values.y) || isnan(rays[index].throughput.values.z) ||
             isinf(rays[index].throughput.values.x) || isinf(rays[index].throughput.values.y) || isinf(rays[index].throughput.values.z)) {
@@ -4516,7 +4646,7 @@ kernel void shade_surface_matte(
     device GPU_EmissiveTriangle *emissiveTriangles [[buffer(16)]],
     constant uint &emissiveTriangleCount [[buffer(17)]],
     device float *emissiveTriangleCDF [[buffer(18)]],
-    constant uint &emissiveNEESamples [[buffer(19)]],
+    constant GPU_ShadeFrame &shadeFrame [[buffer(19)]],
     constant uint &pathDepth [[buffer(20)]],
     device uint *surfaceHitIndices [[buffer(21)]],
     device atomic_uint *surfaceHitCount [[buffer(22)]],
@@ -4563,6 +4693,8 @@ kernel void shade_surface_matte(
         apply_curve_shading_normal(hit, ray.direction, geom_n, n);
         hit_uv = hit.uv;
         dpdu_w = analytic_hit_dpdu(hit);
+        n = analytic_material_shading_normal(materials[matIdx], hit, n, geom_n, textures,
+            material_bump_footprint(materials[matIdx], shadeFrame, pathDepth, ray.origin, ray.direction, hit.p, geom_n));
         // Face-forward for analytic shapes
         if (dot(geom_n, ray.direction) > 0.0f) { geom_n = -geom_n; n = -n; geomNormalFlipped = true; }
     } else {
@@ -4588,6 +4720,10 @@ kernel void shade_surface_matte(
         float b_w = 1.0f - b_u - b_v;
         hit_uv = b_w * uv0 + b_u * uv1 + b_v * uv2;
         dpdu_w = triangle_dpdu(uv0, uv1, uv2, p0, p1, p2);
+        if (shadeFrame.tangentBase != 0u) {
+            dpdu_w = triangle_shading_tangent(normals, shadeFrame.tangentBase + inst.vertexOffset, i0, i1, i2,
+                                              hit.barycentrics, inst, dpdu_w);
+        }
 
         float3 n0 = normals[inst.vertexOffset + i0];
         float3 n1 = normals[inst.vertexOffset + i1];
@@ -4605,7 +4741,8 @@ kernel void shade_surface_matte(
 
         // Apply tangent-space normal mapping, then height-map bump perturbation.
         GPU_Material mat_tmp = materials[matIdx];
-        n = material_shading_normal(mat_tmp, hit_uv, hit.p, p0, p1, p2, uv0, uv1, uv2, n, geom_n, textures);
+        n = material_shading_normal(mat_tmp, hit_uv, hit.p, p0, p1, p2, uv0, uv1, uv2, n, geom_n, textures,
+            material_bump_footprint(mat_tmp, shadeFrame, pathDepth, ray.origin, ray.direction, hit.p, geom_n));
     }
     // PBRT v4 evaluates the BSDF in the shading frame: when the view direction
     // lies below the shading plane (bumped or interpolated normal at a grazing
@@ -4619,7 +4756,7 @@ kernel void shade_surface_matte(
     GPU_Material mat = materials[matIdx];
     // Per-hit roughness from texture programs (image maps, procedurals).
     apply_material_roughness_programs(mat, textures, 127, hit_uv, hit.p, geom_n);
-    uint emissiveSampleCount = max(emissiveNEESamples, 1u);
+    uint emissiveSampleCount = max(shadeFrame.emissiveNEESamples, 1u);
 
     float3 albedo = mat.albedo;
     if (mat.albedoTexIndex >= 0 && mat.albedoTexIndex < 127) {
@@ -4644,7 +4781,7 @@ kernel void shade_surface_matte(
         if (transTexIdx >= 0 && transTexIdx < 127) {
             float2 trans_uv = texture_uv_transform(hit_uv, mat.transmittanceTexTransform);
             float4 transTexColor = sample_texture_wrap(textures[transTexIdx], trans_uv, mat.transmittanceWrapMode);
-            mat.k = clamp(transTexColor.rgb * mat.roughness.y, float3(0.0f), float3(1.0f));
+            mat.k = clamp(transTexColor.rgb * mat.conductorParams.xyz * mat.roughness.y, float3(0.0f), float3(1.0f));
         } else {
             mat.k = clamp(mat.k, float3(0.0f), float3(1.0f));
         }
@@ -5334,7 +5471,7 @@ kernel void sppm_generate_visible_points(
         ? sample_visible_wavelength_packet(bdptWavelengthBase)
         : sample_sppm_iteration_wavelengths(iterationIndex, camera.rngSeed, camera.renderOptions);
 
-    float4 throughput = float4(1.0f);
+    float4 throughput = float4(camera.rayWeight);
     float cameraPdfFwd = 0.0f;
     float cameraPdfRev = 0.0f;
     float pendingCameraPdfDir = bdptCameraContinuation
@@ -5383,7 +5520,7 @@ kernel void sppm_generate_visible_points(
                         apply_default_triangle_uv(uv0, uv1, uv2);
                         float b_w = 1.0f - bary.x - bary.y;
                         float2 hitUV = b_w * uv0 + bary.x * uv1 + bary.y * uv2;
-                        float alphaVal = sample_texture_wrap(textures[mat.alphaTexIndex], texture_uv_transform(hitUV, mat.alphaTexTransform), mat.alphaWrapMode).x;
+                        float alphaVal = material_alpha_value(mat, textures, 119, hitUV, ray.origin + ray.direction * q.get_candidate_triangle_distance());
                         if (alpha_test_rejects(alphaVal, ray.origin, ray.direction)) continue;
                     }
                 }
@@ -5536,6 +5673,9 @@ kernel void sppm_generate_visible_points(
                         float4 Tr_spectral = exp(-sigma_t_spectral * surfaceDist);
                         throughput *= Tr_spectral / max(Tr_spectral[0], 1e-8f);
                     }
+                } else {
+                    // The first wavelength is not attenuated here; the others still are.
+                    throughput *= exp(-sigma_t_spectral * surfaceDist);
                 }
             }
         }
@@ -5912,7 +6052,7 @@ kernel void sppm_generate_visible_points(
             }
         }
 
-        bool hitIsEmitterSurface = (length(mat.emission) > 0.0f && mat.type != 8) ||
+        bool hitIsEmitterSurface = (length(mat.emission) > 0.0f) ||
                                    directEmissiveIndex >= 0;
 
         // Add emissive contribution directly
@@ -5983,7 +6123,8 @@ kernel void sppm_generate_visible_points(
                     float radius = (shapeType == 1) ? sqrt(area * (1.0f / (4.0f * M_PI_F)))
                                                     : sqrt(area * M_1_PI_F);
                     float centerDist = length(hitP - areaLight.position);
-                    if (shapeType == 1 && abs(centerDist - radius) > max(1e-3f, radius * 0.05f)) {
+                    float hitRadius = (shapeType == 1) ? analytic_sphere_light_hit_radius(areaLight, radius) : radius;
+                    if (shapeType == 1 && abs(centerDist - hitRadius) > max(1e-3f, hitRadius * 0.05f)) {
                         continue;
                     }
 
@@ -5992,7 +6133,7 @@ kernel void sppm_generate_visible_points(
                     emitTriForSpectrum.blackbodyTemperature = areaLight.portalV0.x;
                     emitTriForSpectrum.blackbodyScale = areaLight.portalV0.y;
                     float3 emitNg = (shapeType == 1 && centerDist > 1e-8f)
-                        ? normalize(hitP - areaLight.position) * analytic_sphere_light_normal_sign(areaLight)
+                        ? normalize(hitP - areaLight.position) * analytic_sphere_light_hit_normal_sign(areaLight)
                         : normalize(areaLight.direction);
                     if (!all(isfinite(emitNg)) || length_squared(emitNg) < 1e-8f) {
                         emitNg = unflippedGeomN;
@@ -7086,7 +7227,7 @@ kernel void bdpt_connect_visible_points(
                         apply_default_triangle_uv(uv0, uv1, uv2);
                         float b_w = 1.0f - bary.x - bary.y;
                         float2 hitUV = b_w * uv0 + bary.x * uv1 + bary.y * uv2;
-                        float alphaVal = sample_texture_wrap(textures[mat.alphaTexIndex], texture_uv_transform(hitUV, mat.alphaTexTransform), mat.alphaWrapMode).x;
+                        float alphaVal = material_alpha_value(mat, textures, 119, hitUV, ray.origin + ray.direction * q.get_candidate_triangle_distance());
                         if (alpha_test_rejects(alphaVal, ray.origin, ray.direction)) continue;
                     }
                 }
@@ -7152,6 +7293,9 @@ kernel void bdpt_connect_visible_points(
                         float4 Tr_spectral = exp(-sigma_t_spectral * surfaceDist);
                         beta *= Tr_spectral / max(Tr_spectral[0], 1e-8f);
                     }
+                } else {
+                    // The first wavelength is not attenuated here; the others still are.
+                    beta *= exp(-sigma_t_spectral * surfaceDist);
                 }
             }
 
@@ -8026,7 +8170,7 @@ kernel void sppm_trace_photons(
                         apply_default_triangle_uv(uv0, uv1, uv2);
                         float b_w = 1.0f - bary.x - bary.y;
                         float2 hitUV = b_w * uv0 + bary.x * uv1 + bary.y * uv2;
-                        float alphaVal = sample_texture_wrap(textures[mat.alphaTexIndex], texture_uv_transform(hitUV, mat.alphaTexTransform), mat.alphaWrapMode).x;
+                        float alphaVal = material_alpha_value(mat, textures, 119, hitUV, ray.origin + ray.direction * q.get_candidate_triangle_distance());
                         if (alpha_test_rejects(alphaVal, ray.origin, ray.direction)) continue;
                     }
                 }
@@ -8208,6 +8352,9 @@ kernel void sppm_trace_photons(
                         float4 TrSpectral = exp(-sigma_t_spectral * photonSurfaceDist);
                         beta *= TrSpectral / max(TrSpectral[0], 1e-8f);
                     }
+                } else {
+                    // The first wavelength is not attenuated here; the others still are.
+                    beta *= exp(-sigma_t_spectral * photonSurfaceDist);
                 }
             }
         }

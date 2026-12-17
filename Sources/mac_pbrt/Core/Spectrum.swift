@@ -61,6 +61,32 @@ public enum RGBColorSpaceConversion {
         let xyzFromSourceRGB = source.inverse
         return target * (xyzFromSourceRGB * rgb)
     }
+
+    /// Converts a reflectance (or other white-relative coefficient) between colour
+    /// spaces. pbrt-v4 builds RGBAlbedoSpectrum and RGBUnboundedSpectrum with the colour
+    /// space's own table, so (1, 1, 1) is a flat spectrum whatever the space's white
+    /// point. Converting through XYZ alone would turn ACES white (D60) into a tinted
+    /// sRGB colour; a Bradford adaptation between the two white points keeps it white.
+    public static func convertReflectanceRGB(_ rgb: simd_float3, from sourceName: String, to targetName: String = "srgb") -> simd_float3 {
+        let source = rgbFromXYZMatrix(named: sourceName)
+        let target = rgbFromXYZMatrix(named: targetName)
+        func xyz(_ xy: simd_float2) -> simd_float3 {
+            let y = max(1e-6 as Float, xy.y)
+            return simd_float3(xy.x / y, 1, (1 - xy.x - xy.y) / y)
+        }
+        let bradford = simd_float3x3(rows: [
+            simd_float3(0.8951, 0.2664, -0.1614),
+            simd_float3(-0.7502, 1.7135, 0.0367),
+            simd_float3(0.0389, -0.0685, 1.0296)
+        ])
+        let sourceCone = bradford * xyz(source.white)
+        let targetCone = bradford * xyz(target.white)
+        let gain = simd_float3(targetCone.x / max(1e-6 as Float, sourceCone.x),
+                               targetCone.y / max(1e-6 as Float, sourceCone.y),
+                               targetCone.z / max(1e-6 as Float, sourceCone.z))
+        let adapt = bradford.inverse * simd_float3x3(diagonal: gain) * bradford
+        return target.matrix * (adapt * (source.matrix.inverse * rgb))
+    }
 }
 
 public struct SampledValues<T: PBRTFloat>: MutableCollection, RandomAccessCollection {
@@ -258,56 +284,11 @@ extension SampledSpectrum where T == Float {
 
     private static let spdFileCache = SPDFileCache()
 
+    /// pbrt-v4's CIE 1931 tables (util/spectrum.cpp), compiled into the app.
     private static func loadCIETablesFromPBRT() -> (x: [Float], y: [Float], z: [Float], yIntegral: Float)? {
-        let sourceRoot = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent() // Spectrum.swift → Core/
-            .deletingLastPathComponent() // Core → mac_pbrt/
-            .deletingLastPathComponent() // mac_pbrt → Sources/
-            .deletingLastPathComponent() // Sources → project root
-        let pbrtSpectrumPath = sourceRoot
-            .appendingPathComponent("pbrt-v4/src/pbrt/util/spectrum.cpp")
-            .path
-        guard let content = try? String(contentsOfFile: pbrtSpectrumPath, encoding: .utf8) else {
-            return nil
-        }
-        guard let x = extractFloatArray(named: "CIE_X", in: content),
-              let y = extractFloatArray(named: "CIE_Y", in: content),
-              let z = extractFloatArray(named: "CIE_Z", in: content),
-              x.count == y.count, y.count == z.count, !x.isEmpty else {
-            return nil
-        }
-        let yIntegral = max(1e-6, y.reduce(0, +))
-        return (x, y, z, yIntegral)
-    }
-
-    private static func extractFloatArray(named arrayName: String, in source: String) -> [Float]? {
-        let pattern = #"const\s+Float\s+"# + NSRegularExpression.escapedPattern(for: arrayName) + #"\[[^\]]*\]\s*=\s*\{([^}]*)\}\s*;"#
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.dotMatchesLineSeparators]) else {
-            return nil
-        }
-        let nsSource = source as NSString
-        let allRange = NSRange(location: 0, length: nsSource.length)
-        guard let match = regex.firstMatch(in: source, options: [], range: allRange),
-              match.numberOfRanges >= 2 else {
-            return nil
-        }
-        let valuesText = nsSource.substring(with: match.range(at: 1))
-        let numberPattern = #"[+-]?(?:\d+\.\d*|\d*\.\d+|\d+)(?:[eE][+-]?\d+)?"#
-        guard let numberRegex = try? NSRegularExpression(pattern: numberPattern) else {
-            return nil
-        }
-        let valuesNSString = valuesText as NSString
-        let valueRange = NSRange(location: 0, length: valuesNSString.length)
-        let matches = numberRegex.matches(in: valuesText, options: [], range: valueRange)
-        var numbers: [Float] = []
-        numbers.reserveCapacity(matches.count)
-        for m in matches {
-            let token = valuesNSString.substring(with: m.range)
-            if let v = Float(token) {
-                numbers.append(v)
-            }
-        }
-        return numbers.isEmpty ? nil : numbers
+        let x = Spectra.cieX, y = Spectra.cieY, z = Spectra.cieZ
+        guard x.count == y.count, y.count == z.count, !x.isEmpty else { return nil }
+        return (x, y, z, max(1e-6, y.reduce(0, +)))
     }
 
     static func interpolatePairs(_ pairs: [(w: Float, v: Float)], wavelength: Float) -> Float {
@@ -479,9 +460,13 @@ extension SampledSpectrum where T == Float {
         if let cached = spdFileCache.spectrum(for: path) {
             return cached
         }
-        guard let content = try? String(contentsOfFile: path, encoding: .utf8) else {
+        guard let fileText = try? String(contentsOfFile: path, encoding: .utf8) else {
             return nil
         }
+        // pbrt-v4 ReadFloatFile: everything from '#' to the end of a line is a comment.
+        let content = fileText.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "\n" || $0 == "\r" })
+            .map { line in line.firstIndex(of: "#").map { String(line[..<$0]) } ?? String(line) }
+            .joined(separator: "\n")
         let numberPattern = #"[+-]?(?:\d+\.\d*|\d*\.\d+|\d+)(?:[eE][+-]?\d+)?"#
         guard let numberRegex = try? NSRegularExpression(pattern: numberPattern) else {
             return nil

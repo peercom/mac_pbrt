@@ -62,6 +62,7 @@ extension WavefrontIntegrator {
         var transmittanceWrapMode: Int32 = 0
         // Texture programs (per-hit texture trees); 0 = none.
         var albedoProgram: Int32 = 0
+        var alphaProgram: Int32 = 0
         var displacementProgram: Int32 = 0
         var textureProgramSlot: Int32 = -1
 
@@ -93,6 +94,13 @@ extension WavefrontIntegrator {
             alphaTexIdx = alphaTexInfo.index
             alphaTexTransform = gpuTextureTransform(alphaTexInfo)
             alphaWrapMode = alphaTexInfo.wrapMode
+            // Anything but an image or a constant (3D procedurals above all) is evaluated
+            // at the hit point; the texture baked over uv stays as the fallback.
+            if !isPlainGPUTexture(alphaTex),
+               let program = compileTextureProgram(alphaTex, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader) {
+                alphaProgram = program.ref
+                textureProgramSlot = program.slot
+            }
         }
         if loadDetailTextures, let normalTex = MaterialNormalMapStore.texture(for: mat) {
             let normalTexInfo = loadGPUTextureWithInfo(tex: normalTex, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
@@ -118,9 +126,12 @@ extension WavefrontIntegrator {
             let amountTexIndex = amountTexInfo.index
             let encodedAmountTexIndex = Float(bitPattern: UInt32(bitPattern: amountTexIndex))
             // Fill in the reserved slot with actual sub-material indices
+            // pbrt-v4: emission belongs to the shape, whatever its material. The mix slot
+            // itself carries it; the sub-materials stay non-emissive.
             gpuMaterials[Int(matIdx)] = GPU_Material(albedo: .zero, type: 9,
                 albedoTexIndex: subIdx1,
                 roughness: simd_float2(amount, 0),
+                emission: emission,
                 sigmaA: simd_float3(encodedAmountTexIndex, 0, 0),
                 bumpTexIndex: subIdx2,
                 alphaTexIndex: alphaTexIdx,
@@ -146,6 +157,8 @@ extension WavefrontIntegrator {
         }
 
         var appendedMaterial = false
+        // Diffuse transmission (type 11): rgb factor on the transmittance image's texels.
+        var transmittanceTexelScale = simd_float3(1, 1, 1)
         if let matte = mat as? MatteMaterial {
             type = 0
             if let constant = matte.kd as? ConstantTexture<Spectrumf> {
@@ -209,7 +222,7 @@ extension WavefrontIntegrator {
             albedoColor = evaluateOrDefault(cc.conductorEta, si: dummySI)
             albedoTexIndex = -1
             k = evaluateOrDefault(cc.conductorK, si: dummySI)
-            // A textured `reflectance` is sampled at the hit; emission.z flags it for the
+            // A textured `reflectance` is sampled at the hit; conductorParams.z flags it for the
             // shader, which then derives the conductor's eta and k from the sample.
             var conductorReflectanceFlag: Float = 0
             if let fromReflectance = cc.conductorK as? ConductorKFromReflectanceTexture,
@@ -247,7 +260,7 @@ extension WavefrontIntegrator {
                 GPU_Material(
                     albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex,
                     roughness: roughness, eta: eta, k: k,
-                    emission: simd_float3(cur, cvr, conductorReflectanceFlag),
+                    emission: emission,
                     sigmaA: ccAlb, betaM: ccThick, betaN: ccG,
                     hairEta: ccMD, alpha: ccNS,
                     bumpTexIndex: bumpTexIndex, bumpScale: bumpScale, alphaTexIndex: alphaTexIdx, normalTexIndex: normalTexIndex,
@@ -259,6 +272,7 @@ extension WavefrontIntegrator {
                     texScaleR: texScaleRGB.x, texScaleG: texScaleRGB.y, texScaleB: texScaleRGB.z,
                     albedoWrapMode: albedoWrapMode, bumpWrapMode: bumpWrapMode,
                     alphaWrapMode: alphaWrapMode, normalWrapMode: normalWrapMode))
+            gpuMaterials[gpuMaterials.count - 1].conductorParams = simd_float4(cur, cvr, conductorReflectanceFlag, 0)
             appendedMaterial = true
         } else if let mirror = mat as? MirrorMaterial {
             type = 1
@@ -369,6 +383,16 @@ extension WavefrontIntegrator {
             let a = evaluateFloatOrDefault(hair.alpha, si: dummySI, defaultValue: 2.0)
             let e = evaluateFloatOrDefault(hair.eta, si: dummySI, defaultValue: 1.55)
             gpuMaterials.append(GPU_Material(albedo: simd_float3(0,0,0), type: type, albedoTexIndex: -1, roughness: .zero, eta: .zero, k: .zero, emission: emission, sigmaA: sigA, betaM: bm, betaN: bn, hairEta: e, alpha: a, bumpTexIndex: bumpTexIndex, bumpScale: bumpScale, alphaTexIndex: alphaTexIdx, normalTexIndex: normalTexIndex, bumpTexTransform: bumpTexTransform, alphaTexTransform: alphaTexTransform, normalTexTransform: normalTexTransform, transmittanceTexTransform: transmittanceTexTransform, bumpWrapMode: bumpWrapMode, alphaWrapMode: alphaWrapMode, normalWrapMode: normalWrapMode))
+            // The path tracer evaluates hair per wavelength: a hair coloured by reflectance
+            // keeps that colour (conductorParams.x = 1), and the constant melanin
+            // concentrations ride in k.xy for when the other one is textured.
+            if hair.sigmaA == nil, let color = hair.color {
+                gpuMaterials[gpuMaterials.count - 1].albedo = clampAlbedo(evaluateOrDefault(color, si: dummySI))
+                gpuMaterials[gpuMaterials.count - 1].conductorParams.x = 1
+            }
+            gpuMaterials[gpuMaterials.count - 1].k = simd_float3(
+                max(0, hair.eumelanin?.evaluate(si: dummySI) ?? 0),
+                max(0, hair.pheomelanin?.evaluate(si: dummySI) ?? 0), 0)
             appendedMaterial = true
         } else if let sss = mat as? SubsurfaceMaterial {
             type = 10
@@ -417,6 +441,8 @@ extension WavefrontIntegrator {
             k = clampAlbedo(evaluateOrDefault(dt.transmittance, si: dummySI) * scaleVal)
             let transTexInfo = loadGPUTextureWithInfo(tex: dt.transmittance, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
             roughness = simd_float2(Float(bitPattern: UInt32(bitPattern: transTexInfo.index)), scaleVal)
+            // The image's own "scale" (a ScaleTexture around it) multiplies each texel.
+            transmittanceTexelScale = transTexInfo.rgbScale
             transmittanceTexTransform = gpuTextureTransform(transTexInfo)
             transmittanceWrapMode = transTexInfo.wrapMode
         } else if let measured = mat as? MeasuredMaterial {
@@ -431,6 +457,11 @@ extension WavefrontIntegrator {
         }
 
         if !appendedMaterial {
+            defer {
+                if type == 11 {
+                    gpuMaterials[gpuMaterials.count - 1].conductorParams = simd_float4(transmittanceTexelScale, 0)
+                }
+            }
             gpuMaterials.append(GPU_Material(albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex, roughness: roughness, eta: eta, k: k, emission: emission, sigmaA: sigmaA, bumpTexIndex: bumpTexIndex, bumpScale: bumpScale, alphaTexIndex: alphaTexIdx, normalTexIndex: normalTexIndex, texUScale: texUScale, texVScale: texVScale, texUOffset: texUOffset, texVOffset: texVOffset, bumpTexTransform: bumpTexTransform, alphaTexTransform: alphaTexTransform, normalTexTransform: normalTexTransform, transmittanceTexTransform: transmittanceTexTransform, texMappingType: texMappingType, textureFromRender: textureFromRender, planarS: planarS, planarT: planarT, texScaleR: texScaleRGB.x, texScaleG: texScaleRGB.y, texScaleB: texScaleRGB.z, albedoWrapMode: albedoWrapMode, bumpWrapMode: bumpWrapMode, alphaWrapMode: alphaWrapMode, normalWrapMode: normalWrapMode, transmittanceWrapMode: transmittanceWrapMode))
         }
         // Texture programs: per-hit albedo, displacement and roughness.
@@ -476,12 +507,48 @@ extension WavefrontIntegrator {
             let conductorRoughnessPrograms = roughnessProgram(conductorRoughnessU) | (roughnessProgram(conductorRoughnessV) << 16)
             let texturePrograms = albedoProgram | (displacementProgram << 16)
 
-            if (texturePrograms != 0 || roughnessPrograms != 0 || conductorRoughnessPrograms != 0),
+            // The other parameters pbrt-v4 evaluates at every hit: (target << 16) | program,
+            // with the targets listed at GPU_Material.paramPrograms0 in ShaderTypes.h.
+            var paramEntries: [Int32] = []
+            func addParam<T: MIPMapSample>(_ target: Int32, _ tex: Texture<T>?) {
+                guard paramEntries.count < 8, loadDetailTextures, let tex, !(tex is ConstantTexture<T>),
+                      let program = compileTextureProgram(tex, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader) else {
+                    return
+                }
+                textureProgramSlot = program.slot
+                paramEntries.append((target << 16) | (program.ref & 0xFFFF))
+            }
+            if let coated = mat as? CoatedDiffuseMaterial {
+                addParam(1, coated.thickness); addParam(2, coated.g); addParam(3, coated.albedo)
+            } else if let coated = mat as? CoatedConductorMaterial {
+                addParam(1, coated.thickness); addParam(2, coated.g); addParam(3, coated.albedo)
+                if !(coated.conductorK is ConductorKFromReflectanceTexture) {
+                    addParam(4, coated.conductorEta); addParam(5, coated.conductorK)
+                }
+            } else if let metal = mat as? MetalMaterial, !(metal.k is ConductorKFromReflectanceTexture) {
+                addParam(4, metal.eta); addParam(5, metal.k)
+            } else if let hair = mat as? HairMaterial {
+                // pbrt-v4 HairMaterial: sigma_a wins over the colour, which wins over melanin.
+                if hair.sigmaA != nil {
+                    addParam(6, hair.sigmaA)
+                } else if hair.color != nil {
+                    addParam(7, hair.color)
+                } else {
+                    addParam(8, hair.eumelanin); addParam(9, hair.pheomelanin)
+                }
+                addParam(10, hair.betaM); addParam(11, hair.betaN); addParam(12, hair.alpha); addParam(13, hair.eta)
+            }
+            while paramEntries.count < 8 { paramEntries.append(0) }
+
+            if (texturePrograms != 0 || roughnessPrograms != 0 || conductorRoughnessPrograms != 0 || alphaProgram != 0
+                || paramEntries[0] != 0),
                textureProgramSlot >= 0, Int(matIdx) < gpuMaterials.count {
+                gpuMaterials[Int(matIdx)].paramPrograms0 = simd_int4(paramEntries[0], paramEntries[1], paramEntries[2], paramEntries[3])
+                gpuMaterials[Int(matIdx)].paramPrograms1 = simd_int4(paramEntries[4], paramEntries[5], paramEntries[6], paramEntries[7])
                 gpuMaterials[Int(matIdx)].texturePrograms = texturePrograms
                 gpuMaterials[Int(matIdx)].roughnessPrograms = roughnessPrograms
                 gpuMaterials[Int(matIdx)].conductorRoughnessPrograms = conductorRoughnessPrograms
-                gpuMaterials[Int(matIdx)].textureProgramInfo = (textureProgramSlot << 8) | (remapRoughness ? 1 : 0)
+                gpuMaterials[Int(matIdx)].textureProgramInfo = ((alphaProgram & 0xFFFF) << 16) | (textureProgramSlot << 8) | (remapRoughness ? 1 : 0)
                 diagnostics.log(.debug, "[GPU MAT] mat[\(matIdx)] texture programs: albedo/displacement=\(texturePrograms) roughness=\(roughnessPrograms) conductorRoughness=\(conductorRoughnessPrograms) slot=\(textureProgramSlot)")
             }
         }

@@ -322,34 +322,37 @@ extension WavefrontIntegrator {
     }
 
     func packMediumSpectralData(sigmaA: Spectrumf, sigmaS: Spectrumf) -> simd_float2 {
-        guard let aPairsRaw = sigmaA.spectralPairs, let sPairsRaw = sigmaS.spectralPairs else {
+        // A tabulated spectrum on either coefficient keeps its shape; the other one, if it
+        // was given as rgb, is the same RGBUnboundedSpectrum the shaders would build.
+        guard sigmaA.spectralPairs != nil || sigmaS.spectralPairs != nil else {
             return .zero
         }
-        let aCount = aPairsRaw.count / 2
-        let sCount = sPairsRaw.count / 2
-        guard aCount > 0, sCount > 0 else { return .zero }
 
-        var aPairs: [(w: Float, v: Float)] = []
-        aPairs.reserveCapacity(aCount)
-        for i in 0..<aCount {
-            aPairs.append((w: aPairsRaw[i * 2], v: aPairsRaw[i * 2 + 1]))
+        func sampler(_ spectrum: Spectrumf) -> (Float) -> Float {
+            if let raw = spectrum.spectralPairs, raw.count >= 2 {
+                var pairs: [(w: Float, v: Float)] = []
+                pairs.reserveCapacity(raw.count / 2)
+                for i in 0..<(raw.count / 2) {
+                    pairs.append((w: raw[i * 2], v: raw[i * 2 + 1]))
+                }
+                pairs.sort { $0.w < $1.w }
+                return { wavelength in
+                    guard let first = pairs.first, let last = pairs.last else { return 0 }
+                    if wavelength < first.w || wavelength > last.w { return 0 }
+                    if wavelength == first.w { return first.v }
+                    if wavelength == last.w { return last.v }
+                    return Spectrumf.interpolatePairs(pairs, wavelength: wavelength)
+                }
+            }
+            // pbrt-v4 RGBUnboundedSpectrum: scale = 2 max(r, g, b), sigmoid of rgb / scale.
+            let rgb = simd_float3(max(0, spectrum.values[0]), max(0, spectrum.values[1]), max(0, spectrum.values[2]))
+            let scale = 2 * max(rgb.x, max(rgb.y, rgb.z))
+            guard scale > 0 else { return { _ in 0 } }
+            let polynomial = RGBToSpectrumTable.shared(rgb / scale)
+            return { wavelength in scale * polynomial.evaluate(lambda: wavelength) }
         }
-        aPairs.sort { $0.w < $1.w }
-
-        var sPairs: [(w: Float, v: Float)] = []
-        sPairs.reserveCapacity(sCount)
-        for i in 0..<sCount {
-            sPairs.append((w: sPairsRaw[i * 2], v: sPairsRaw[i * 2 + 1]))
-        }
-        sPairs.sort { $0.w < $1.w }
-
-        func samplePiecewiseZero(_ pairs: [(w: Float, v: Float)], wavelength: Float) -> Float {
-            guard let first = pairs.first, let last = pairs.last else { return 0 }
-            if wavelength < first.w || wavelength > last.w { return 0 }
-            if wavelength == first.w { return first.v }
-            if wavelength == last.w { return last.v }
-            return Spectrumf.interpolatePairs(pairs, wavelength: wavelength)
-        }
+        let sampleSigmaA = sampler(sigmaA)
+        let sampleSigmaS = sampler(sigmaS)
 
         let offset = Int32(spectralConductorData.count)
         let lambdaMin = 360
@@ -357,8 +360,8 @@ extension WavefrontIntegrator {
         let denseCount = lambdaMax - lambdaMin + 1
         for lambdaNm in lambdaMin...lambdaMax {
             let lambda = Float(lambdaNm)
-            let sigmaAValue = samplePiecewiseZero(aPairs, wavelength: lambda)
-            let sigmaSValue = samplePiecewiseZero(sPairs, wavelength: lambda)
+            let sigmaAValue = sampleSigmaA(lambda)
+            let sigmaSValue = sampleSigmaS(lambda)
             spectralConductorData.append(lambda)
             spectralConductorData.append(sigmaAValue)
             spectralConductorData.append(sigmaSValue)

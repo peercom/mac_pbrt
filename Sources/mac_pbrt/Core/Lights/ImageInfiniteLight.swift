@@ -253,12 +253,17 @@ public class ImageInfiniteLight: EnvironmentLight {
                     } else {
                         let bytePtr = ptr
                         let bytesPerPixel = cgImage.bitsPerPixel / 8
+                        let srgb8ToLinear: [Float] = (0..<256).map { i in
+                            let v = Float(i) / 255.0
+                            return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+                        }
                         for y in 0..<height {
                             for x in 0..<width {
                                 let idx = (y * cgImage.bytesPerRow) + (x * bytesPerPixel)
-                                let r = Float(bytePtr[idx]) / 255.0
-                                let g = bytesPerPixel > 1 ? Float(bytePtr[idx+1]) / 255.0 : r
-                                let b = bytesPerPixel > 2 ? Float(bytePtr[idx+2]) / 255.0 : r
+                                // pbrt-v4 Image::Read decodes 8-bit images with the sRGB curve.
+                                let r = srgb8ToLinear[Int(bytePtr[idx])]
+                                let g = bytesPerPixel > 1 ? srgb8ToLinear[Int(bytePtr[idx+1])] : r
+                                let b = bytesPerPixel > 2 ? srgb8ToLinear[Int(bytePtr[idx+2])] : r
                                 filter.append((r + g + b) / 3.0)
                                 let gpuRGB = Self.gpuRGBForCurrentSpectrumTable(
                                     simd_float3(r, g, b),

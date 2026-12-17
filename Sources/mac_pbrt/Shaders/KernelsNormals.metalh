@@ -1,3 +1,129 @@
+// pbrt-v4 Triangle::InteractionFromIntersection: a mesh's per-vertex "S" tangents, when
+// present, replace dpdu as the shading tangent. They follow the normals in that buffer.
+inline float3 triangle_shading_tangent(device packed_float3 *normals, uint base,
+                                       uint i0, uint i1, uint i2, float2 barycentrics,
+                                       GPU_InstanceData inst, float3 dpdu) {
+    float3 s = (1.0f - barycentrics.x - barycentrics.y) * float3(normals[base + i0])
+             + barycentrics.x * float3(normals[base + i1])
+             + barycentrics.y * float3(normals[base + i2]);
+    if (dot(s, s) == 0.0f) return dpdu;
+    float3 sWorld = (inst.objectToWorld * float4(s, 0.0f)).xyz;
+    return (dot(sWorld, sWorld) > 0.0f && all(isfinite(sWorld))) ? sWorld : dpdu;
+}
+
+// The pixel footprint at a hit: how far the hit point moves across one pixel in x and
+// in y. Zero means unknown.
+struct TexFootprint {
+    float3 dpdx;
+    float3 dpdy;
+};
+
+inline TexFootprint no_tex_footprint() {
+    TexFootprint fp;
+    fp.dpdx = float3(0.0f);
+    fp.dpdy = float3(0.0f);
+    return fp;
+}
+
+// pbrt-v4 SurfaceInteraction::ComputeDifferentials. A camera ray carries its own
+// differentials (PerspectiveCamera / OrthographicCamera::GenerateRayDifferential, scaled
+// as in RayDifferential::ScaleDifferentials); every later vertex uses
+// CameraBase::Approximate_dp_dxy. pbrt also follows the differentials through specular
+// bounces, which is not done here.
+inline TexFootprint surface_pixel_footprint(GPU_ShadeFrame frame, uint pathDepth,
+                                            float3 rayO, float3 rayD, float3 p, float3 n) {
+    TexFootprint fp = no_tex_footprint();
+    if (frame.footprintMode == 0) return fp;
+    float scale = frame.differentialScale;
+
+    if (pathDepth == 0u) {
+        float3 rxO = rayO, ryO = rayO, rxD = rayD, ryD = rayD;
+        bool haveDifferentials = false;
+        float dz = dot(rayD, frame.cameraForward);
+        if (frame.footprintMode == 1 && dz > 1e-6f) {
+            // The ray's origin may have moved along the ray; the lens point is where
+            // the ray crosses the camera plane.
+            float3 pLens = rayO - rayD * (dot(rayO - frame.cameraPosition, frame.cameraForward) / dz);
+            float focus = frame.focalDistance > 0.0f ? frame.focalDistance : 1.0f;
+            float3 pFocus = pLens + rayD * (focus / dz);
+            float3 pUnit = (pFocus - frame.cameraPosition) / focus;
+            rxO = pLens;
+            ryO = pLens;
+            rxD = normalize(frame.cameraPosition + focus * (pUnit + frame.pixelDx) - pLens);
+            ryD = normalize(frame.cameraPosition + focus * (pUnit + frame.pixelDy) - pLens);
+            rxD = rayD + (rxD - rayD) * scale;
+            ryD = rayD + (ryD - rayD) * scale;
+            haveDifferentials = true;
+        } else if (frame.footprintMode == 2 && frame.focalDistance <= 0.0f) {
+            rxO = rayO + frame.pixelDx * scale;
+            ryO = rayO + frame.pixelDy * scale;
+            haveDifferentials = true;
+        }
+        float nx = dot(n, rxD), ny = dot(n, ryD);
+        if (haveDifferentials && nx != 0.0f && ny != 0.0f) {
+            float3 px = rxO + (dot(n, p - rxO) / nx) * rxD;
+            float3 py = ryO + (dot(n, p - ryO) / ny) * ryD;
+            fp.dpdx = px - p;
+            fp.dpdy = py - p;
+            if (!all(isfinite(fp.dpdx)) || !all(isfinite(fp.dpdy))) return no_tex_footprint();
+            return fp;
+        }
+    }
+
+    float3 toP = p - frame.cameraPosition;
+    float3 pCamera = float3(dot(toP, frame.cameraRight), dot(toP, frame.cameraUp), dot(toP, frame.cameraForward));
+    float3 nCamera = float3(dot(n, frame.cameraRight), dot(n, frame.cameraUp), dot(n, frame.cameraForward));
+    float dist = length(pCamera);
+    if (dist <= 0.0f) return fp;
+
+    // pbrt-v4 RotateFromTo(Normalize(pCamera), (0, 0, 1)), as rows.
+    float3 from = pCamera / dist;
+    float3 to = float3(0.0f, 0.0f, 1.0f);
+    float3 refl = (abs(from.x) < 0.72f) ? float3(1.0f, 0.0f, 0.0f) : float3(0.0f, 1.0f, 0.0f);
+    float3 u = refl - from, v = refl - to;
+    float uu = dot(u, u), vv = dot(v, v), uv = dot(u, v);
+    float3 row0 = float3(1.0f, 0.0f, 0.0f) - (2.0f / uu) * u.x * u - (2.0f / vv) * v.x * v + (4.0f * uv / (uu * vv)) * v.x * u;
+    float3 row1 = float3(0.0f, 1.0f, 0.0f) - (2.0f / uu) * u.y * u - (2.0f / vv) * v.y * v + (4.0f * uv / (uu * vv)) * v.y * u;
+    float3 row2 = float3(0.0f, 0.0f, 1.0f) - (2.0f / uu) * u.z * u - (2.0f / vv) * v.z * v + (4.0f * uv / (uu * vv)) * v.z * u;
+
+    float3 pDownZ = float3(dot(row0, pCamera), dot(row1, pCamera), dot(row2, pCamera));
+    float3 nDownZ = float3(dot(row0, nCamera), dot(row1, nCamera), dot(row2, nCamera));
+    float d = nDownZ.z * pDownZ.z;
+
+    float3 xO = frame.minPosDifferentialX, xD = float3(0.0f, 0.0f, 1.0f) + frame.minDirDifferentialX;
+    float3 yO = frame.minPosDifferentialY, yD = float3(0.0f, 0.0f, 1.0f) + frame.minDirDifferentialY;
+    float3 px = xO + (-(dot(nDownZ, xO) - d) / dot(nDownZ, xD)) * xD - pDownZ;
+    float3 py = yO + (-(dot(nDownZ, yO) - d) / dot(nDownZ, yD)) * yD - pDownZ;
+    // Back through the inverse (transpose) rotation, then to render space.
+    float3 pxCamera = px.x * row0 + px.y * row1 + px.z * row2;
+    float3 pyCamera = py.x * row0 + py.y * row1 + py.z * row2;
+    fp.dpdx = scale * (pxCamera.x * frame.cameraRight + pxCamera.y * frame.cameraUp + pxCamera.z * frame.cameraForward);
+    fp.dpdy = scale * (pyCamera.x * frame.cameraRight + pyCamera.y * frame.cameraUp + pyCamera.z * frame.cameraForward);
+    if (!all(isfinite(fp.dpdx)) || !all(isfinite(fp.dpdy))) return no_tex_footprint();
+    return fp;
+}
+
+// The footprint is only worked out for materials that use it.
+inline TexFootprint material_bump_footprint(GPU_Material mat, GPU_ShadeFrame frame, uint pathDepth,
+                                            float3 rayO, float3 rayD, float3 p, float3 n) {
+    if (material_displacement_program(mat) == 0) return no_tex_footprint();
+    return surface_pixel_footprint(frame, pathDepth, rayO, rayD, p, n);
+}
+
+// pbrt-v4 ComputeDifferentials: screen-space change of (u, v), as (dudx, dvdx, dudy, dvdy).
+inline float4 footprint_duv(TexFootprint fp, float3 dpdu, float3 dpdv) {
+    float ata00 = dot(dpdu, dpdu), ata01 = dot(dpdu, dpdv), ata11 = dot(dpdv, dpdv);
+    float invDet = 1.0f / (ata00 * ata11 - ata01 * ata01);
+    if (!isfinite(invDet)) invDet = 0.0f;
+    float atb0x = dot(dpdu, fp.dpdx), atb1x = dot(dpdv, fp.dpdx);
+    float atb0y = dot(dpdu, fp.dpdy), atb1y = dot(dpdv, fp.dpdy);
+    float4 duv = float4((ata11 * atb0x - ata01 * atb1x) * invDet,
+                        (ata00 * atb1x - ata01 * atb0x) * invDet,
+                        (ata11 * atb0y - ata01 * atb1y) * invDet,
+                        (ata00 * atb1y - ata01 * atb0y) * invDet);
+    return select(float4(0.0f), clamp(duv, float4(-1e8f), float4(1e8f)), isfinite(duv));
+}
+
 inline float3 bump_normal(int bumpTexIndex, float bumpScale, int wrapMode, float4 texTransform,
                           float2 hit_uv,
                           float3 p0, float3 p1, float3 p2,
@@ -116,7 +242,8 @@ inline float3 bump_normal_program(GPU_Material mat,
                                   float3 p0, float3 p1, float3 p2,
                                   float2 uv0, float2 uv1, float2 uv2,
                                   float3 n, float3 geom_n,
-                                  array<texture2d<float>, 127> textures) {
+                                  array<texture2d<float>, 127> textures,
+                                  TexFootprint fp) {
     float2 duv02 = uv0 - uv2;
     float2 duv12 = uv1 - uv2;
     float3 dp02 = p0 - p2;
@@ -140,14 +267,31 @@ inline float3 bump_normal_program(GPU_Material mat,
         dpdv = (-duv12.x * dp02 + duv02.x * dp12) * invDet;
     }
 
-    const float du = 0.0005f;
-    const float dv = 0.0005f;
     // The program contains any ScaleTexture, so mat.bumpScale is not applied.
     int program = material_displacement_program(mat);
     int info = mat.textureProgramInfo;
-    float h0 = eval_texture_program(textures, 127, info, program, hit_uv, pHit, geom_n).x;
-    float hu = eval_texture_program(textures, 127, info, program, hit_uv + float2(du, 0.0f), pHit + du * dpdu, geom_n).x;
-    float hv = eval_texture_program(textures, 127, info, program, hit_uv + float2(0.0f, dv), pHit + dv * dpdv, geom_n).x;
+
+    // pbrt-v4 BumpMap: the step is half the pixel's extent in u and in v, and the
+    // displacement is filtered under the same footprint at all three points. Images are
+    // sampled by the GPU's bilinear filter, which is too coarse for steps that small, so
+    // a program that reads an image keeps the fixed step.
+    float du = 0.0005f;
+    float dv = 0.0005f;
+    float4 duv = float4(0.0f);
+    float3 dpdx = float3(0.0f), dpdy = float3(0.0f);
+    bool haveFootprint = any(fp.dpdx != float3(0.0f)) || any(fp.dpdy != float3(0.0f));
+    if (haveFootprint && !texture_program_has_image(textures, 127, info, program)) {
+        duv = footprint_duv(fp, dpdu, dpdv);
+        dpdx = fp.dpdx;
+        dpdy = fp.dpdy;
+        float stepU = 0.5f * (abs(duv.x) + abs(duv.z));
+        float stepV = 0.5f * (abs(duv.y) + abs(duv.w));
+        if (stepU != 0.0f) du = stepU;
+        if (stepV != 0.0f) dv = stepV;
+    }
+    float h0 = eval_texture_program_filtered(textures, 127, info, program, hit_uv, pHit, geom_n, duv, dpdx, dpdy).x;
+    float hu = eval_texture_program_filtered(textures, 127, info, program, hit_uv + float2(du, 0.0f), pHit + du * dpdu, geom_n, duv, dpdx, dpdy).x;
+    float hv = eval_texture_program_filtered(textures, 127, info, program, hit_uv + float2(0.0f, dv), pHit + dv * dpdv, geom_n, duv, dpdx, dpdy).x;
 
     float3 bumpedDpdu = dpdu + ((hu - h0) / du) * n;
     float3 bumpedDpdv = dpdv + ((hv - h0) / dv) * n;
@@ -164,16 +308,34 @@ inline float3 material_shading_normal(GPU_Material mat,
                                       float2 uv0, float2 uv1, float2 uv2,
                                       float3 n,
                                       float3 geom_n,
-                                      array<texture2d<float>, 127> textures) {
+                                      array<texture2d<float>, 127> textures,
+                                      TexFootprint fp) {
     if (mat.normalTexIndex >= 0 && mat.normalTexIndex < 127) {
         n = normal_map_normal(mat.normalTexIndex, mat.normalWrapMode, mat.normalTexTransform, hit_uv, p0, p1, p2, uv0, uv1, uv2, n, geom_n, textures);
     }
     if (material_displacement_program(mat) != 0) {
-        n = bump_normal_program(mat, hit_uv, pHit, p0, p1, p2, uv0, uv1, uv2, n, geom_n, textures);
+        n = bump_normal_program(mat, hit_uv, pHit, p0, p1, p2, uv0, uv1, uv2, n, geom_n, textures, fp);
     } else if (mat.bumpTexIndex >= 0 && mat.bumpTexIndex < 127) {
         n = bump_normal(mat.bumpTexIndex, mat.bumpScale, mat.bumpWrapMode, mat.bumpTexTransform, hit_uv, p0, p1, p2, uv0, uv1, uv2, n, textures);
     }
     return n;
+}
+
+// Normal map and bump map on a sphere, cylinder or disk. pbrt-v4 applies them to any
+// shape; the hit carries dpdu and dpdv, presented here as a unit-uv triangle.
+inline float3 analytic_material_shading_normal(GPU_Material mat, GPU_Intersection hit,
+                                               float3 n, float3 geom_n,
+                                               array<texture2d<float>, 127> textures,
+                                               TexFootprint fp) {
+    bool hasNormalMap = mat.normalTexIndex >= 0 && mat.normalTexIndex < 127;
+    bool hasBump = material_displacement_program(mat) != 0 || (mat.bumpTexIndex >= 0 && mat.bumpTexIndex < 127);
+    if ((!hasNormalMap && !hasBump) || !analytic_hit_is_quadric(hit)) return n;
+    float3 dpdu, dpdv;
+    analytic_hit_quadric_frame(hit, dpdu, dpdv);
+    return material_shading_normal(mat, hit.uv, hit.p,
+                                   hit.p + dpdu, hit.p + dpdv, hit.p,
+                                   hit.uv + float2(1.0f, 0.0f), hit.uv + float2(0.0f, 1.0f), hit.uv,
+                                   n, geom_n, textures, fp);
 }
 
 inline float3 bump_normal_sppm(int bumpTexIndex, float bumpScale, int wrapMode, float4 texTransform,

@@ -104,6 +104,8 @@ extension WavefrontIntegrator {
         memoryTrackers.append(DeallocationTracker("WavefrontIntegrator"))
         spectralConductorData.removeAll(keepingCapacity: true)
         spectralConductorBuffer = nil
+        pendingMeshTangents.removeAll()
+        meshTangentBase = 0
         let res = film.fullResolution
         let nPixels = res.x * res.y
         let worldBounds = scene.worldBound()
@@ -327,8 +329,9 @@ extension WavefrontIntegrator {
         let processMediumThreadsPerThreadgroupWidth = activeMediumPipelines.map { threadgroupWidth1D(for: $0.process) } ?? 1
         let nullBoundaryThreadsPerThreadgroupWidth = threadgroupWidth1D(for: pipelines.continueNullBoundaryHitsPipeline)
         // Extra intersect/medium/null passes per bounce for rays crossing null
-        // interfaces (enter + exit of two nested shells fits in four).
-        let maxNullBoundaryPassesPerBounce = 4
+        // interfaces. A ray left over after the last pass continues in the next bounce and
+        // so loses one bounce of depth; eight passes cover nine crossings in a row.
+        let maxNullBoundaryPassesPerBounce = 8
         let compactHitsThreadsPerThreadgroupWidth = threadgroupWidth1D(for: pipelines.compactSurfaceHitsPipeline)
         let escapedThreadsPerThreadgroupWidth = threadgroupWidth1D(for: pipelines.handleEscapedRaysPipeline)
         let emissiveThreadsPerThreadgroupWidth = threadgroupWidth1D(for: pipelines.handleEmissiveHitsPipeline)
@@ -499,6 +502,8 @@ extension WavefrontIntegrator {
                                       UInt32(max(0, film.sampleBoundsMin.y)))
 
         var gpuCamera: GPU_Camera
+        // Lens description for a realistic camera; a zero header otherwise.
+        var lensData = [Float](repeating: 0, count: 8)
         if let pc = camera as? PerspectiveCamera {
             gpuCamera = GPU_Camera(
                 cameraToWorld: pc.cameraToWorld.m.toSIMD4x4(),
@@ -539,15 +544,17 @@ extension WavefrontIntegrator {
                 renderOptions: renderOptionBits
             )
         } else if let rc = camera as? RealisticCamera {
-            let pc = rc.perspectiveApproximation(screenWindow: Self.defaultScreenWindow(for: rc.fullResolution))
+            // pbrt-v4 RealisticCamera: every camera ray is traced through the lens
+            // elements on the GPU (realistic_camera_generate_ray).
+            lensData = rc.gpuLensData()
             gpuCamera = GPU_Camera(
-                cameraToWorld: pc.cameraToWorld.m.toSIMD4x4(),
-                rasterToCamera: pc.rasterToCamera.m.toSIMD4x4(),
-                lensRadius: pc.lensRadius,
-                focalDistance: pc.focalDistance,
-                type: 0,
-                fullResolution: simd_uint2(UInt32(max(1, pc.fullResolution.x)),
-                                           UInt32(max(1, pc.fullResolution.y))),
+                cameraToWorld: rc.cameraToWorld.m.toSIMD4x4(),
+                rasterToCamera: matrix_identity_float4x4,
+                lensRadius: 0,
+                focalDistance: 1,
+                type: 4,
+                fullResolution: simd_uint2(UInt32(max(1, rc.fullResolution.x)),
+                                           UInt32(max(1, rc.fullResolution.y))),
                 rasterOffset: rasterOffset,
                 rngSeed: cameraSeed,
                 renderOptions: renderOptionBits
@@ -568,6 +575,16 @@ extension WavefrontIntegrator {
         gpuCamera.filterType = filmFilterMetadata.type
         gpuCamera.filterIntegral = filmFilterMetadata.integral
         gpuCamera.filterParams = filmFilterMetadata.params
+        var shadeFrame = GPU_ShadeFrame(camera: gpuCamera, emissiveNEESamples: self.emissiveNEESamples,
+                                        samplesPerPixel: totalSamples)
+        shadeFrame.tangentBase = meshTangentBase
+        guard let lensDataBuffer = context.device.makeBuffer(
+                bytes: lensData,
+                length: lensData.count * MemoryLayout<Float>.stride,
+                options: .storageModeShared) else {
+            recordRenderSetupFailure(.bufferAllocation("camera lens buffer"))
+            return
+        }
 
         RenderMemoryBenchmark.shared.begin("render", device: context.device)
         for s in 0..<totalSamples {
@@ -600,6 +617,7 @@ extension WavefrontIntegrator {
                 genEncoder.setBuffer(filterConditionalBuffer, offset: 0, index: WavefrontRayGenerationBindings.filterConditionalCDF)
                 genEncoder.setBuffer(filterCellWeightBuffer, offset: 0, index: WavefrontRayGenerationBindings.filterCellWeights)
                 genEncoder.setBuffer(pixelFilterWeightBuffer, offset: 0, index: WavefrontRayGenerationBindings.pixelFilterWeights)
+                genEncoder.setBuffer(lensDataBuffer, offset: 0, index: WavefrontRayGenerationBindings.lensData)
 
                 genEncoder.dispatchThreads(threadsPerGrid, threadsPerThreadgroup: generateThreadsPerThreadgroup)
                 genEncoder.endEncoding()
@@ -667,6 +685,7 @@ extension WavefrontIntegrator {
                         intersectEncoder.setBuffer(matBuf, offset: 0, index: WavefrontQueuedIntersectionBindings.materials)
                         intersectEncoder.setBuffer(iBuf, offset: 0, index: WavefrontQueuedIntersectionBindings.indices)
                         intersectEncoder.setBuffer(uvBuf, offset: 0, index: WavefrontQueuedIntersectionBindings.uvs)
+                        intersectEncoder.setBuffer(vBuf, offset: 0, index: WavefrontQueuedIntersectionBindings.vertices)
                         if !self.textures.isEmpty {
                             intersectEncoder.setTextures(self.textures, range: 0..<min(self.textures.count, 127))
                         }
@@ -987,8 +1006,8 @@ extension WavefrontIntegrator {
                         var emissiveCount = self.emissiveTriangleCount
                         shadeEncoder.setBytes(&emissiveCount, length: MemoryLayout<UInt32>.size, index: WavefrontSurfaceShadingBindings.emissiveTriangleCount)
                         shadeEncoder.setBuffer(emissiveCDFBuf, offset: 0, index: WavefrontSurfaceShadingBindings.emissiveTriangleCDF)
-                        var emissiveSamples = self.emissiveNEESamples
-                        shadeEncoder.setBytes(&emissiveSamples, length: MemoryLayout<UInt32>.size, index: WavefrontSurfaceShadingBindings.emissiveNEESamples)
+                        var shadeFrameValue = shadeFrame
+                        shadeEncoder.setBytes(&shadeFrameValue, length: MemoryLayout<GPU_ShadeFrame>.stride, index: WavefrontSurfaceShadingBindings.shadeFrame)
                         var pathDepthValue = UInt32(bounce)
                         shadeEncoder.setBytes(&pathDepthValue, length: MemoryLayout<UInt32>.size, index: WavefrontSurfaceShadingBindings.pathDepth)
                         shadeEncoder.setBuffer(hitIdxBuf, offset: 0, index: WavefrontSurfaceShadingBindings.surfaceHitIndices)
@@ -1058,8 +1077,8 @@ extension WavefrontIntegrator {
                         var emissiveCount = self.emissiveTriangleCount
                         mEncoder.setBytes(&emissiveCount, length: MemoryLayout<UInt32>.size, index: WavefrontSurfaceShadingBindings.emissiveTriangleCount)
                         mEncoder.setBuffer(emissiveCDFBuf, offset: 0, index: WavefrontSurfaceShadingBindings.emissiveTriangleCDF)
-                        var emissiveSamples = self.emissiveNEESamples
-                        mEncoder.setBytes(&emissiveSamples, length: MemoryLayout<UInt32>.size, index: WavefrontSurfaceShadingBindings.emissiveNEESamples)
+                        var shadeFrameValue = shadeFrame
+                        mEncoder.setBytes(&shadeFrameValue, length: MemoryLayout<GPU_ShadeFrame>.stride, index: WavefrontSurfaceShadingBindings.shadeFrame)
                         var pathDepthValue = UInt32(bounce)
                         mEncoder.setBytes(&pathDepthValue, length: MemoryLayout<UInt32>.size, index: WavefrontSurfaceShadingBindings.pathDepth)
                         mEncoder.setBuffer(measuredHitIndexBuffer, offset: 0, index: WavefrontSurfaceShadingBindings.surfaceHitIndices)

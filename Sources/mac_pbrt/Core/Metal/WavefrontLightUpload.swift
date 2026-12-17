@@ -50,8 +50,6 @@ extension WavefrontIntegrator {
             if matIdx < 0 || matIdx >= gpuMaterials.count { continue }
             let baseEmission = gpuMaterials[matIdx].emission
             if length(baseEmission) <= 0 { continue }
-            // Type 8 (coatedConductor) reuses emission.xy for conductor roughness.
-            if gpuMaterials[matIdx].type == 8 { continue }
 
             if (inst.vertexOffset & 0x8000_0000) != 0 { continue }
             if inst.areaLightShapeType == 1 { continue }
@@ -114,10 +112,12 @@ extension WavefrontIntegrator {
                         triUV1 = allUVs.indices.contains(vOffset + i1) ? allUVs[vOffset + i1] : simd_float2.zero
                         triUV2 = allUVs.indices.contains(vOffset + i2) ? allUVs[vOffset + i2] : simd_float2.zero
                         if triUV0.x < -1.0e29 {
-                            // Mesh without "uv": pbrt-v4's per-triangle default.
+                            // Mesh without "uv": pbrt-v4's per-triangle default, in the file's
+                            // vertex order (ReverseOrientation swapped the last two).
+                            let reversed = triUV0.y < -1.5e30
                             triUV0 = simd_float2(0, 0)
-                            triUV1 = simd_float2(1, 0)
-                            triUV2 = simd_float2(1, 1)
+                            triUV1 = reversed ? simd_float2(1, 1) : simd_float2(1, 0)
+                            triUV2 = reversed ? simd_float2(1, 0) : simd_float2(1, 1)
                         }
                         let entry = Self.emissionImageEntry(for: payload,
                                                             entries: &emissionImageEntries,
@@ -759,6 +759,22 @@ extension WavefrontIntegrator {
         disk.innerRadius <= 0 && disk.phiMax >= 2 * Float.pi - 1e-4
     }
 
+    /// A sphere emitter is lit by the GPU's analytic sphere light unless it carries an
+    /// emission image, which only emissive triangles can show. pbrt-v4's Sphere::Sample
+    /// ignores "zmin", "zmax" and "phimax", so a partial sphere is sampled as the whole
+    /// sphere there too; only what a ray can hit differs.
+    static func sphereEmitterUsesAnalyticLight(_ light: DiffuseAreaLight) -> Bool {
+        light.emissionImage == nil
+    }
+
+    /// True when no part of the sphere is cut away by "zmin", "zmax" or "phimax".
+    static func isWholeSphere(_ sphere: Sphere) -> Bool {
+        let tolerance = 1e-5 * max(sphere.radius, 1e-20)
+        return sphere.zMin <= -sphere.radius + tolerance
+            && sphere.zMax >= sphere.radius - tolerance
+            && sphere.phiMax >= 2 * Float.pi - 1e-4
+    }
+
     private func buildAnalyticAreaLight(_ area: DiffuseAreaLight) -> GPU_Light? {
         // Mesh area lights are represented by emissive triangles. Analytic
         // area lights, notably sphere lights, still need a separate GPU_Light.
@@ -766,7 +782,7 @@ extension WavefrontIntegrator {
         // when disk tessellation is off) are skipped by the emissive-triangle
         // builder; everything else is already sampled through its triangles.
         let isAnalyticEmitter: Bool = {
-            if area.shape is Sphere { return true }
+            if area.shape is Sphere { return Self.sphereEmitterUsesAnalyticLight(area) }
             if let disk = area.shape as? Disk { return !tessellateDisks && Self.isFullDisk(disk) }
             return false
         }()
@@ -775,17 +791,40 @@ extension WavefrontIntegrator {
         }
 
         let bounds = area.shape.bounds()
-        let center = simd_float3(
+        var center = simd_float3(
             (bounds.pMin.x + bounds.pMax.x) * 0.5,
             (bounds.pMin.y + bounds.pMax.y) * 0.5,
             (bounds.pMin.z + bounds.pMax.z) * 0.5
         )
         let (sampleIt, _) = area.shape.sample(u: (0.5, 0.5))
         let normal = sampleIt.n.toVector().toSIMD3()
-        let areaValue = max(0.0, area.shape.area())
+        var areaValue = max(0.0, area.shape.area())
+        if let sphere = area.shape as? Sphere {
+            // The shader samples a sphere of radius sqrt(area / 4 pi) around `position`.
+            // pbrt-v4 Sphere::Sample uses the sphere's centre and its "radius" as given,
+            // whatever part of the sphere is kept and whatever scale its transform has.
+            center = sphere.objectToWorld.apply(Point3f(0, 0, 0)).toSIMD3()
+            areaValue = 4 * Float.pi * sphere.radius * sphere.radius
+        }
         let fallbackShapeType: Float = (area.shape is Sphere) ? 1.0 : 0.0
         // PBRT v4: ReverseOrientation makes a one-sided sphere emit inward.
-        let emitsInward: Float = ((area.shape as? Sphere)?.reverseOrientation ?? false) ? 1.0 : 0.0
+        // The radius of the sphere as rays hit it, when a scale in its transform makes
+        // that differ from the "radius" pbrt samples the light with (0 = the same).
+        let hitRadius: Float = {
+            guard let sphere = area.shape as? Sphere else { return 0 }
+            let axes = [Vector3f(1, 0, 0), Vector3f(0, 1, 0), Vector3f(0, 0, 1)]
+            let scale = axes.map { sphere.objectToWorld.apply($0).length }.reduce(0, +) / 3
+            return abs(scale - 1) > 1e-4 ? sphere.radius * scale : 0
+        }()
+        // Bit 0: sampled points emit inward (Sphere::Sample flips for ReverseOrientation
+        // only). Bit 1: a ray that hits the sphere sees the inward normal (Sphere::Intersect
+        // also flips under a transform that swaps handedness).
+        let emitsInward: Float = {
+            guard let sphere = area.shape as? Sphere else { return 0 }
+            let sampled: Float = sphere.reverseOrientation ? 1 : 0
+            let hit: Float = (sphere.reverseOrientation != sphere.transformSwapsHandedness) ? 2 : 0
+            return sampled + hit
+        }()
 
         return GPU_Light(
             color: area.Lemit.toSIMD3(),
@@ -799,7 +838,8 @@ extension WavefrontIntegrator {
             cosTheta_o: 0,
             cosTheta_e: 0,
             twoSided: area.twoSided,
-            portalV0: simd_float3(area.blackbodyTemperature, area.blackbodyScale, emitsInward)
+            portalV0: simd_float3(area.blackbodyTemperature, area.blackbodyScale, emitsInward),
+            portalV1: simd_float3(hitRadius, 0, 0)
         )
     }
 

@@ -1082,9 +1082,24 @@ inline bool sample_infinite_light_emit_uniform(device const GPU_Light *lights, t
 // Analytic sphere lights: PBRT v4 flips the emitting normal under
 // ReverseOrientation (Sphere::Sample, DiffuseAreaLight::L), so a one-sided
 // reversed sphere emits into its interior only. portalV0.z carries the flag.
+// portalV0.z holds two flags: bit 0 for points sampled on the light (Sphere::Sample
+// flips for ReverseOrientation only), bit 1 for the normal at a point a ray hits
+// (Sphere::Intersect also flips under a mirroring transform).
 inline float analytic_sphere_light_normal_sign(GPU_Light light) {
     return (light.type == 6 && light.texIndex < 0 &&
-            (int)round(light.coneAngles.y) == 1 && light.portalV0.z > 0.5f) ? -1.0f : 1.0f;
+            (int)round(light.coneAngles.y) == 1 && (((int)round(light.portalV0.z)) & 1) != 0) ? -1.0f : 1.0f;
+}
+
+// pbrt-v4 Sphere::Sample uses the sphere's "radius" as written, so under a scaling
+// transform the light is sampled with one radius and hit with another. portalV1.x holds
+// the radius rays hit, when it differs.
+inline float analytic_sphere_light_hit_radius(GPU_Light light, float sampleRadius) {
+    return light.portalV1.x > 0.0f ? light.portalV1.x : sampleRadius;
+}
+
+inline float analytic_sphere_light_hit_normal_sign(GPU_Light light) {
+    return (light.type == 6 && light.texIndex < 0 &&
+            (int)round(light.coneAngles.y) == 1 && (((int)round(light.portalV0.z)) & 2) != 0) ? -1.0f : 1.0f;
 }
 
 // True when the reference point sees a sphere light from outside, so its
@@ -2052,11 +2067,11 @@ inline void bdpt_regularize_material_for_path(thread GPU_Material &mat) {
         mat.roughness.y = alphaY;
     }
     if (mat.type == 8) {
-        float alphaX = mat.emission.x;
-        float alphaY = mat.emission.y;
+        float alphaX = mat.conductorParams.x;
+        float alphaY = mat.conductorParams.y;
         regularize_distribution(alphaX, alphaY);
-        mat.emission.x = alphaX;
-        mat.emission.y = alphaY;
+        mat.conductorParams.x = alphaX;
+        mat.conductorParams.y = alphaY;
     }
 }
 
@@ -2652,6 +2667,28 @@ inline bool solve_quadratic(float A, float B, float C, thread float& t0, thread 
     return true;
 }
 
+// pbrt-v4 Sphere/Cylinder::BasicIntersect: B^2 - 4AC loses all its digits when the ray
+// starts far from the shape (both terms are ~|o|^2 while their difference is ~r^2), which
+// moves the hit point off the surface and makes distant shapes shadow themselves. The
+// discriminant is instead built from the distance between the axis/centre and the ray:
+// `closest` is the point of the ray nearest to it, o - (B / 2A) d.
+inline bool solve_quadratic_about_closest_point(float A, float B, float C, float radius, float closestDistance,
+                                                thread float& t0, thread float& t1) {
+    float discrim = 4.0f * A * (radius + closestDistance) * (radius - closestDistance);
+    if (discrim < 0.0f || A == 0.0f) return false;
+    float rootDiscrim = sqrt(discrim);
+    float q = (B < 0.0f) ? -0.5f * (B - rootDiscrim) : -0.5f * (B + rootDiscrim);
+    if (q == 0.0f) return false;
+    t0 = q / A;
+    t1 = C / q;
+    if (t0 > t1) {
+        float temp = t0;
+        t0 = t1;
+        t1 = temp;
+    }
+    return true;
+}
+
 // Octahedral encoding of a unit vector into [-1, 1]^2. Curve hits store their
 // tangent this way (offset by +3 as a validity marker) in the otherwise
 // unused GPU_Intersection.barycentrics of analytic hits.
@@ -2696,6 +2733,30 @@ inline bool analytic_hit_has_curve_tangent(GPU_Intersection hit) {
 
 inline float3 analytic_hit_curve_tangent(GPU_Intersection hit) {
     return decode_unit_vector_oct(hit.barycentrics - (hit.barycentrics.x >= 9.0f ? 11.0f : 3.0f));
+}
+
+// Sphere, cylinder and disk hits also carry the lengths of dpdu and dpdv and the
+// orientation of dpdv, packed into GPU_Intersection.materialOverrideIndex: bits 0-14
+// and 15-29 are log-encoded lengths, bit 30 says dpdv = -cross(n, dpdu).
+inline uint pack_quadric_frame(float lenU, float lenV, bool dpdvFlipped) {
+    float qu = clamp((log2(max(lenU, 1e-7f)) + 24.0f) / 48.0f, 0.0f, 1.0f);
+    float qv = clamp((log2(max(lenV, 1e-7f)) + 24.0f) / 48.0f, 0.0f, 1.0f);
+    return uint(qu * 32767.0f + 0.5f) | (uint(qv * 32767.0f + 0.5f) << 15) | (dpdvFlipped ? (1u << 30) : 0u);
+}
+
+inline bool analytic_hit_is_quadric(GPU_Intersection hit) {
+    return hit.barycentrics.x >= 5.0f && hit.barycentrics.x < 9.0f && hit.materialOverrideIndex > 0;
+}
+
+inline void analytic_hit_quadric_frame(GPU_Intersection hit, thread float3 &dpdu, thread float3 &dpdv) {
+    uint packed = uint(hit.materialOverrideIndex);
+    float lenU = exp2(float(packed & 0x7FFFu) / 32767.0f * 48.0f - 24.0f);
+    float lenV = exp2(float((packed >> 15) & 0x7FFFu) / 32767.0f * 48.0f - 24.0f);
+    float3 dirU = decode_unit_vector_oct(hit.barycentrics - 7.0f);
+    float3 dirV = normalize(cross(hit.n, dirU));
+    if ((packed & (1u << 30)) != 0u) dirV = -dirV;
+    dpdu = dirU * lenU;
+    dpdv = dirV * lenV;
 }
 
 // World-space dpdu of an analytic hit: the curve tangent, or a sphere, cylinder or
@@ -2751,8 +2812,10 @@ inline bool analytic_intersection_eval(raytracing::ray ray,
                                        thread float& tHitOut,
                                        thread float2& uvOut,
                                        thread float3& localNOut,
-                                       thread float3& curveTangentOut) {
+                                       thread float3& curveTangentOut,
+                                       thread uint& quadricFrameOut) {
     curveTangentOut = float3(0.0f);
+    quadricFrameOut = 0u;
     GPU_InstanceData inst = instanceData[userID];
     uint vOffset = inst.vertexOffset;
     if ((vOffset & 0x80000000) == 0) return false; // Not an analytic shape
@@ -2797,7 +2860,9 @@ inline bool analytic_intersection_eval(raytracing::ray ray,
         float c = ox * ox + oy * oy + oz * oz - radius * radius;
         
         float t0, t1;
-        if (!solve_quadratic(a, b, c, t0, t1)) return false;
+        if (a == 0.0f) return false;
+        float3 closest = localOrigin - (b / (2.0f * a)) * localDir;
+        if (!solve_quadratic_about_closest_point(a, b, c, radius, length(closest), t0, t1)) return false;
         if (t0 > maxDistance || t1 <= 0.0f) return false;
         float tShape = t0;
         if (tShape <= 0.0f) {
@@ -2848,7 +2913,9 @@ inline bool analytic_intersection_eval(raytracing::ray ray,
         float c = ox * ox + oy * oy - radius * radius;
         
         float t0, t1;
-        if (!solve_quadratic(a, b, c, t0, t1)) return false;
+        if (a == 0.0f) return false;
+        float2 closest = float2(ox, oy) - (b / (2.0f * a)) * float2(dx, dy);
+        if (!solve_quadratic_about_closest_point(a, b, c, radius, length(closest), t0, t1)) return false;
         if (t0 > maxDistance || t1 <= 0.0f) return false;
         float tShape = t0;
         if (tShape <= 0.0f) {
@@ -2902,8 +2969,13 @@ inline bool analytic_intersection_eval(raytracing::ray ray,
         uv = float2(u, v);
     } else if (shape.type == 3) {
         // --- CUBIC CURVE ---
-        // Native curve records store world-space Bezier control points in
-        // objectToWorld[0..3], with width0/width1 in radius/zMin.
+        // Native curve records store Bezier control points in objectToWorld[0..3] and
+        // width0/width1 in radius/zMin, in the space of the batch they were built in:
+        // world space, or the prototype's space for curves of an object instance. The
+        // ray is taken into that space (pbrt intersects a curve in its object space),
+        // so an instance's transform places and scales its curves.
+        float3 curveRayO = (instWorldToObject * float4(ray.origin, 1.0f)).xyz;
+        float3 curveRayD = (instWorldToObject * float4(ray.direction, 0.0f)).xyz;
         float3 cp0 = shape.objectToWorld[0];
         float3 cp1 = shape.objectToWorld[1];
         float3 cp2 = shape.objectToWorld[2];
@@ -2937,9 +3009,9 @@ inline bool analytic_intersection_eval(raytracing::ray ray,
             // Each of the 12 pieces is a capsule around the chord. The ray is tested
             // against the capsule itself (not a sphere around the closest point), so the
             // tube has no beading and its normal is the true radial one.
-            float rayLen = length(ray.direction);
-            float3 rd = ray.direction / max(rayLen, 1e-20f);
-            float3 oa = ray.origin - prevP;
+            float rayLen = length(curveRayD);
+            float3 rd = curveRayD / max(rayLen, 1e-20f);
+            float3 oa = curveRayO - prevP;
             float baba = segLen2;
             float bard = dot(seg, rd);
             float baoa = dot(seg, oa);
@@ -2983,7 +3055,7 @@ inline bool analytic_intersection_eval(raytracing::ray ray,
                     axisY = y;
                 } else {
                     // Round joints fill the wedge between two pieces.
-                    float3 oc = (y <= 0.0f) ? oa : (ray.origin - nextP);
+                    float3 oc = (y <= 0.0f) ? oa : (curveRayO - nextP);
                     float sb = dot(rd, oc);
                     float sc = dot(oc, oc) - radius * radius;
                     float sh = sb * sb - sc;
@@ -2999,7 +3071,7 @@ inline bool analytic_intersection_eval(raytracing::ray ray,
                 // A point inside a neighbouring piece is not on the surface of the tube;
                 // only a ray travelling inside the fibre reaches it, and pbrt's ribbon
                 // lets such a ray leave without a second hit.
-                float3 entry = ray.origin + rd * tUnit;
+                float3 entry = curveRayO + rd * tUnit;
                 float inner2 = sqr(radius * 0.999f);
                 if (i > 0 && point_segment_distance2(entry, prevPrevP, prevP) < inner2) accept = false;
                 if (accept && i < curveSegments - 1) {
@@ -3024,25 +3096,27 @@ inline bool analytic_intersection_eval(raytracing::ray ray,
 
         if (bestT >= maxDistance) return false;
         tHit = bestT;
-        float3 pHitWorld = ray.origin + ray.direction * bestT;
+        float3 pHitWorld = curveRayO + curveRayD * bestT;
         float3 radial = pHitWorld - bestCenter;
         if (dot(radial, radial) <= 1e-14f) {
             // PBRT v4 evaluates curves in ray space; a centerline hit on a
             // cylinder gets a ray-facing normal from the curve frame rather
             // than an arbitrary world-space helper axis.
-            radial = normalize(-ray.direction);
+            radial = normalize(-curveRayD);
         } else {
             radial = normalize(radial);
         }
         // PBRT v4 Curve: v is the hit's offset across the curve width as seen
         // from the ray (dpdv = ray direction x tangent in ray space), so
         // h = 2v - 1 is the radial normal's component along that axis.
-        float3 widthAxis = cross(normalize(ray.direction), bestTangent);
+        float3 widthAxis = cross(normalize(curveRayD), bestTangent);
         float h = 0.0f;
         if (dot(widthAxis, widthAxis) > 1e-12f) {
             h = clamp(dot(radial, normalize(widthAxis)), -1.0f, 1.0f);
         }
-        localN = radial;
+        // Normal back to world space with the inverse transpose of the instance matrix.
+        float3x3 instW2O3 = float3x3(inst.worldToObject[0], inst.worldToObject[1], inst.worldToObject[2]);
+        localN = transpose(instW2O3) * radial;
         // Shade with the tangent of the Bezier curve itself (pbrt's dpdu), not the
         // direction of the chord that was hit, so the frame turns smoothly.
         {
@@ -3053,6 +3127,8 @@ inline bool analytic_intersection_eval(raytracing::ray ray,
             if (dot(exactTangent, exactTangent) > 1e-16f) bestTangent = normalize(exactTangent);
         }
         // phiMax carries pbrt's curve type: 0 = flat, 1 = cylinder.
+        float3 tangentWorld = float3x3(inst.objectToWorld[0], inst.objectToWorld[1], inst.objectToWorld[2]) * bestTangent;
+        if (dot(tangentWorld, tangentWorld) > 1e-30f) bestTangent = normalize(tangentWorld);
         curveTangentOut = bestTangent * (shape.phiMax > 0.5f ? 3.0f : 1.0f);
         uv = float2(bestU, 0.5f * (h + 1.0f));
     }
@@ -3074,6 +3150,28 @@ inline bool analytic_intersection_eval(raytracing::ray ray,
             if (dpduLen2 > 1e-30f && isfinite(dpduLen2)) curveTangentOut = dpduWorld * (2.0f * rsqrt(dpduLen2));
         }
         if (shape.reverseOrientation) localNOut = -localNOut;
+        if (shape.type != 3) {
+            // pbrt-v4 dpdv of the quadric, for bump and normal mapping at the hit.
+            float3 dpdvObject;
+            if (shape.type == 0) {
+                float zr = sqrt(max(localP.x * localP.x + localP.y * localP.y, 1e-30f));
+                float thetaZMin = acos(clamp(shape.zMin / shape.radius, -1.0f, 1.0f));
+                float thetaZMax = acos(clamp(shape.zMax / shape.radius, -1.0f, 1.0f));
+                dpdvObject = (thetaZMax - thetaZMin) *
+                             float3(localP.z * localP.x / zr, localP.z * localP.y / zr, -zr);
+            } else if (shape.type == 1) {
+                dpdvObject = float3(0.0f, 0.0f, shape.zMax - shape.zMin);
+            } else {
+                float dist = sqrt(max(localP.x * localP.x + localP.y * localP.y, 1e-30f));
+                dpdvObject = float3(localP.x, localP.y, 0.0f) * ((shape.zMin - shape.radius) / dist);
+            }
+            float3x3 shapeM = float3x3(shape.objectToWorld[0], shape.objectToWorld[1], shape.objectToWorld[2]);
+            float3x3 instM = float3x3(inst.objectToWorld[0], inst.objectToWorld[1], inst.objectToWorld[2]);
+            float3 dpduW = instM * (shapeM * (shape.phiMax * float3(-localP.y, localP.x, 0.0f)));
+            float3 dpdvW = instM * (shapeM * dpdvObject);
+            quadricFrameOut = pack_quadric_frame(length(dpduW), length(dpdvW),
+                                                 dot(cross(localNOut, dpduW), dpdvW) < 0.0f);
+        }
         return true;
     }
     
@@ -3090,10 +3188,132 @@ inline bool analytic_intersection_eval(raytracing::ray ray,
                                        float maxDistance,
                                        thread float& tHitOut,
                                        thread float2& uvOut,
+                                       thread float3& localNOut,
+                                       thread float3& curveTangentOut) {
+    uint unusedFrame;
+    return analytic_intersection_eval(ray, userID, primitiveID, instanceData, analyticShapes, numAnalyticShapes,
+                                      minDistance, maxDistance, tHitOut, uvOut, localNOut, curveTangentOut, unusedFrame);
+}
+
+inline bool analytic_intersection_eval(raytracing::ray ray,
+                                       uint userID,
+                                       uint primitiveID,
+                                       device GPU_InstanceData* instanceData,
+                                       device GPU_AnalyticShape* analyticShapes,
+                                       uint numAnalyticShapes,
+                                       float minDistance,
+                                       float maxDistance,
+                                       thread float& tHitOut,
+                                       thread float2& uvOut,
                                        thread float3& localNOut) {
     float3 unusedTangent;
     return analytic_intersection_eval(ray, userID, primitiveID, instanceData, analyticShapes, numAnalyticShapes,
                                       minDistance, maxDistance, tHitOut, uvOut, localNOut, unusedTangent);
+}
+
+// Analytic intersection with pbrt-v4's stochastic alpha test (GeometricPrimitive::
+// Intersect). A hit the test rejects is skipped and the ray continues from just past
+// it, so the far side of the same shape can still be hit.
+// pbrt-v4 never uses o + t d as the hit point: its error grows with the length of the ray,
+// so a surface seen from far away would end up behind itself and shadow itself. A triangle's
+// point comes from its vertices and the barycentrics (Triangle::InteractionFromIntersection).
+inline float3 triangle_hit_point(GPU_InstanceData inst,
+                                 device uint *indices,
+                                 device packed_float3 *vertices,
+                                 uint primitiveIndex,
+                                 float2 barycentrics,
+                                 float3 fallback) {
+    uint i0 = indices[inst.indexOffset + primitiveIndex * 3];
+    uint i1 = indices[inst.indexOffset + primitiveIndex * 3 + 1];
+    uint i2 = indices[inst.indexOffset + primitiveIndex * 3 + 2];
+    float3 p0 = float3(vertices[inst.vertexOffset + i0]);
+    float3 p1 = float3(vertices[inst.vertexOffset + i1]);
+    float3 p2 = float3(vertices[inst.vertexOffset + i2]);
+    float3 pObject = (1.0f - barycentrics.x - barycentrics.y) * p0 + barycentrics.x * p1 + barycentrics.y * p2;
+    float3 pWorld = (inst.objectToWorld * float4(pObject, 1.0f)).xyz;
+    return all(isfinite(pWorld)) ? pWorld : fallback;
+}
+
+// A sphere, cylinder or disk hit is moved back onto the shape (pbrt's "refine intersection
+// point" steps) before it is used. `pWorld` is the o + t d estimate.
+inline float3 analytic_refined_hit_point(float3 pWorld,
+                                         uint userID,
+                                         uint primitiveID,
+                                         device GPU_InstanceData* instanceData,
+                                         device GPU_AnalyticShape* analyticShapes,
+                                         uint numAnalyticShapes) {
+    GPU_InstanceData inst = instanceData[userID];
+    if ((inst.vertexOffset & 0x80000000) == 0) return pWorld;
+    uint shapeIndex = (inst.vertexOffset & 0x7FFFFFFF) + primitiveID;
+    if (shapeIndex >= numAnalyticShapes) return pWorld;
+    device GPU_AnalyticShape& shape = analyticShapes[shapeIndex];
+    if (shape.type > 2) return pWorld;
+    float3 pInstance = inst.worldToObject * float4(pWorld, 1.0f);
+    float3 p = shape.worldToObject * float4(pInstance, 1.0f);
+    if (shape.type == 0) {
+        float len = length(p);
+        if (!(len > 0.0f)) return pWorld;
+        p *= shape.radius / len;
+    } else if (shape.type == 1) {
+        float len = length(p.xy);
+        if (!(len > 0.0f)) return pWorld;
+        p.xy *= shape.radius / len;
+    } else {
+        p.z = shape.zMax; // the disk's height
+    }
+    float3 refined = inst.objectToWorld * float4(shape.objectToWorld * float4(p, 1.0f), 1.0f);
+    return all(isfinite(refined)) ? refined : pWorld;
+}
+
+inline bool analytic_intersection_alpha(raytracing::ray ray,
+                                        uint userID,
+                                        uint primitiveID,
+                                        device GPU_InstanceData* instanceData,
+                                        device GPU_AnalyticShape* analyticShapes,
+                                        uint numAnalyticShapes,
+                                        device GPU_Material* materials,
+                                        array<texture2d<float>, 127> textures,
+                                        float minDistance,
+                                        float maxDistance,
+                                        thread float& tHitOut,
+                                        thread float2& uvOut,
+                                        thread float3& localNOut,
+                                        thread float3& curveTangentOut,
+                                        thread uint& quadricFrameOut) {
+    if (!analytic_intersection_eval(ray, userID, primitiveID, instanceData, analyticShapes, numAnalyticShapes,
+                                    minDistance, maxDistance, tHitOut, uvOut, localNOut, curveTangentOut,
+                                    quadricFrameOut)) {
+        return false;
+    }
+    int matIdx = instanceData[userID].materialIndex;
+    if (matIdx < 0) return true;
+    int alphaTex = materials[matIdx].alphaTexIndex;
+    if (alphaTex < 0 || alphaTex >= 127) return true;
+    float3 origin = ray.origin;
+    float tBase = 0.0f;
+    float minD = minDistance;
+    for (int attempt = 0; attempt < 3; attempt++) {
+        float alphaVal = material_alpha_value(materials[matIdx], textures, 127, uvOut, origin + ray.direction * tHitOut);
+        if (!alpha_test_rejects(alphaVal, origin, ray.direction)) {
+            tHitOut += tBase;
+            return true;
+        }
+        if (attempt == 2) break;
+        // Continue from just past the rejected hit, as pbrt's SpawnRay does.
+        float tStep = tHitOut + max(1e-5f, 1e-4f * abs(tBase + tHitOut));
+        tBase += tStep;
+        origin = ray.origin + ray.direction * tBase;
+        if (tBase >= maxDistance) break;
+        raytracing::ray next = ray;
+        next.origin = origin;
+        minD = 0.0f;
+        if (!analytic_intersection_eval(next, userID, primitiveID, instanceData, analyticShapes, numAnalyticShapes,
+                                        minD, maxDistance - tBase, tHitOut, uvOut, localNOut, curveTangentOut,
+                                        quadricFrameOut)) {
+            break;
+        }
+    }
+    return false;
 }
 
 inline bool shadow_ray_unoccluded_alpha(
@@ -3128,7 +3348,7 @@ inline bool shadow_ray_unoccluded_alpha(
                     apply_default_triangle_uv(uv0, uv1, uv2);
                     float b_w = 1.0f - bary.x - bary.y;
                     float2 hitUV = b_w * uv0 + bary.x * uv1 + bary.y * uv2;
-                    float alphaVal = sample_texture_wrap(textures[mat.alphaTexIndex], texture_uv_transform(hitUV, mat.alphaTexTransform), mat.alphaWrapMode).x;
+                    float alphaVal = material_alpha_value(mat, textures, 127, hitUV, shadowRay.origin + shadowRay.direction * q.get_candidate_triangle_distance());
                     if (alpha_test_rejects(alphaVal, shadowRay.origin, shadowRay.direction)) continue;
                 }
             }
@@ -3188,7 +3408,7 @@ inline bool sppm_shadow_unoccluded_alpha_glass(
                         apply_default_triangle_uv(uv0, uv1, uv2);
                         float b_w = 1.0f - bary.x - bary.y;
                         float2 hitUV = b_w * uv0 + bary.x * uv1 + bary.y * uv2;
-                        float alphaVal = sample_texture_wrap(textures[mat.alphaTexIndex], texture_uv_transform(hitUV, mat.alphaTexTransform), mat.alphaWrapMode).x;
+                        float alphaVal = material_alpha_value(mat, textures, 119, hitUV, shadowRay.origin + shadowRay.direction * q.get_candidate_triangle_distance());
                         if (alpha_test_rejects(alphaVal, shadowRay.origin, shadowRay.direction)) continue;
                     }
                 }

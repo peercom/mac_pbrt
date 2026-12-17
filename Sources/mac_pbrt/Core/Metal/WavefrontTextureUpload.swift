@@ -401,24 +401,16 @@ extension WavefrontIntegrator {
         var b: [Float]
     }
 
+    /// pbrt-v4's named sensor response curves (util/spectrum.cpp), compiled into the app.
     static func loadPBRTNamedSensorCurves(sensorName: String) -> NamedSensorCurves? {
-        let sourceRoot = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent() // WavefrontIntegrator.swift → Metal/
-            .deletingLastPathComponent() // Metal → Core/
-            .deletingLastPathComponent() // Core → mac_pbrt/
-            .deletingLastPathComponent() // mac_pbrt → Sources/
-            .deletingLastPathComponent() // Sources → project root
-        let pbrtSpectrumPath = sourceRoot
-            .appendingPathComponent("pbrt-v4/src/pbrt/util/spectrum.cpp")
-            .path
-        guard let content = try? String(contentsOfFile: pbrtSpectrumPath, encoding: .utf8) else {
-            return nil
-        }
-
         let prefix = sensorName.lowercased()
-        guard let rPairs = extractInterleavedSpectrum(named: "\(prefix)_r", in: content),
-              let gPairs = extractInterleavedSpectrum(named: "\(prefix)_g", in: content),
-              let bPairs = extractInterleavedSpectrum(named: "\(prefix)_b", in: content) else {
+        func pairs(_ channel: String) -> [(wavelength: Float, value: Float)]? {
+            guard let data = Spectra.sensorCurves["\(prefix)_\(channel)"], data.count >= 4, data.count % 2 == 0 else {
+                return nil
+            }
+            return stride(from: 0, to: data.count, by: 2).map { (wavelength: data[$0], value: data[$0 + 1]) }
+        }
+        guard let rPairs = pairs("r"), let gPairs = pairs("g"), let bPairs = pairs("b") else {
             return nil
         }
 
@@ -427,54 +419,6 @@ extension WavefrontIntegrator {
             g: resamplePairsTo360830(pairs: gPairs),
             b: resamplePairsTo360830(pairs: bPairs)
         )
-    }
-
-    static func extractInterleavedSpectrum(named arrayName: String,
-                                                   in source: String) -> [(wavelength: Float, value: Float)]? {
-        let pattern = #"const\s+Float\s+"# + NSRegularExpression.escapedPattern(for: arrayName) + #"\[\]\s*=\s*\{([^}]*)\}\s*;"#
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.dotMatchesLineSeparators]) else {
-            return nil
-        }
-        let nsSource = source as NSString
-        let allRange = NSRange(location: 0, length: nsSource.length)
-        guard let match = regex.firstMatch(in: source, options: [], range: allRange),
-              match.numberOfRanges >= 2 else {
-            return nil
-        }
-
-        let valuesText = nsSource.substring(with: match.range(at: 1))
-        let numberPattern = #"[+-]?(?:\d+\.\d*|\d*\.\d+|\d+)(?:[eE][+-]?\d+)?"#
-        guard let numberRegex = try? NSRegularExpression(pattern: numberPattern) else {
-            return nil
-        }
-        let valuesNSString = valuesText as NSString
-        let valueRange = NSRange(location: 0, length: valuesNSString.length)
-        let matches = numberRegex.matches(in: valuesText, options: [], range: valueRange)
-        if matches.count < 2 {
-            return nil
-        }
-
-        var numbers: [Float] = []
-        numbers.reserveCapacity(matches.count)
-        for m in matches {
-            let token = valuesNSString.substring(with: m.range)
-            if let v = Float(token) {
-                numbers.append(v)
-            }
-        }
-        if numbers.count < 2 || numbers.count % 2 != 0 {
-            return nil
-        }
-
-        var pairs: [(Float, Float)] = []
-        pairs.reserveCapacity(numbers.count / 2)
-        var i = 0
-        while i + 1 < numbers.count {
-            pairs.append((numbers[i], numbers[i + 1]))
-            i += 2
-        }
-        pairs.sort { $0.0 < $1.0 }
-        return pairs
     }
 
     static func resamplePairsTo360830(pairs: [(wavelength: Float, value: Float)]) -> [Float] {
@@ -661,9 +605,17 @@ extension WavefrontIntegrator {
     func isPlainGPUTexture<T: MIPMapSample>(_ tex: Texture<T>) -> Bool {
         if tex is ConstantTexture<T> || tex is ImageTexture<T> { return true }
         if let scale = tex as? ScaleTexture<T>,
-           scale.tex is ImageTexture<T>, scale.scale is ConstantTexture<T> {
+           scale.tex is ImageTexture<T>, isConstantValuedTexture(scale.scale) {
             return true
         }
+        return false
+    }
+
+    /// A constant, including a constant float texture used where a spectrum is expected
+    /// (`"texture scale" "k"` with `k` a float `constant`).
+    func isConstantValuedTexture<T: MIPMapSample>(_ tex: Texture<T>) -> Bool {
+        if tex is ConstantTexture<T> { return true }
+        if let wrapped = tex as? FloatToSpectrumTexture { return wrapped.tex is ConstantTexture<Float> }
         return false
     }
 
@@ -980,7 +932,10 @@ extension WavefrontIntegrator {
 
         // Extract RGB scale from a ScaleTexture wrapped around a raw image. Any
         // other tree is baked (or compiled) with its scale already applied.
-        if let scaleTex = tex as? ScaleTexture<Spectrumf>,
+        // A compiled program already contains the scale; applying it here as well would
+        // square it.
+        if program == nil,
+           let scaleTex = tex as? ScaleTexture<Spectrumf>,
            let scaledImage = scaleTex.tex as? ImageTexture<Spectrumf>,
            !scaledImage.mipmap.disableImageTextures {
             let dummySI = SurfaceInteraction(p: Point3f(0,0,0), n: Normal3f(0,1,0), wo: Vector3f(0,1,0), uv: (0.5, 0.5), dpdu: Vector3f(0,0,1), dpdv: Vector3f(1,0,0), dndu: Normal3f(0,0,0), dndv: Normal3f(0,0,0), time: 0)
@@ -1039,6 +994,22 @@ extension WavefrontIntegrator {
 
     /// Downscale a texture if it exceeds maxTextureSize via MPS bilinear scale.
     /// Returns the optimized texture (may be the original if no changes needed).
+    /// pbrt-v4 MIPMap: a one-channel image used as a colour is RGB(v, v, v). Metal would
+    /// sample it as (v, 0, 0), so the colour path reads it through a swizzled view.
+    func replicatingSingleChannel(_ texture: MTLTexture) -> MTLTexture {
+        switch texture.pixelFormat {
+        case .r8Unorm, .r8Unorm_srgb, .r16Unorm, .r16Float, .r32Float:
+            let swizzle = MTLTextureSwizzleChannels(red: .red, green: .red, blue: .red, alpha: .one)
+            return texture.makeTextureView(pixelFormat: texture.pixelFormat,
+                                           textureType: texture.textureType,
+                                           levels: 0..<texture.mipmapLevelCount,
+                                           slices: 0..<max(1, texture.arrayLength),
+                                           swizzle: swizzle) ?? texture
+        default:
+            return texture
+        }
+    }
+
     func optimizeTexture(_ texture: MTLTexture, srgb: Bool) -> MTLTexture {
         let maxDim = Self.maxTextureSize
         guard maxDim > 0 && (texture.width > maxDim || texture.height > maxDim) else {
@@ -1230,6 +1201,40 @@ extension WavefrontIntegrator {
         } else {
             let url = URL(fileURLWithPath: filename)
             let useSRGB = imgTex.mipmap.encoding.usesSRGBTextureSampling
+            // pbrt-v4 GammaColorEncoding ("encoding" "gamma x"): linear = value^x. The GPU
+            // only decodes sRGB itself, so the pixels are re-encoded from gamma to sRGB.
+            if case .gamma(let gamma) = imgTex.mipmap.encoding {
+                if let decoded = decodeImageRGBA(url: url) {
+                    var recode = [UInt8](repeating: 0, count: 256)
+                    for i in 0..<256 {
+                        let linear = pow(Float(i) / 255.0, gamma)
+                        let encoded = linear <= 0.0031308 ? 12.92 * linear : 1.055 * pow(linear, 1.0 / 2.4) - 0.055
+                        recode[i] = UInt8(min(max(encoded, 0), 1) * 255 + 0.5)
+                    }
+                    var bytes = decoded.data
+                    for y in 0..<decoded.height {
+                        let row = y * decoded.bytesPerRow
+                        for x in 0..<decoded.width {
+                            let o = row + x * 4
+                            bytes[o] = recode[Int(bytes[o])]
+                            bytes[o + 1] = recode[Int(bytes[o + 1])]
+                            bytes[o + 2] = recode[Int(bytes[o + 2])]
+                        }
+                    }
+                    let recoded = DecodedImageRGBA(width: decoded.width, height: decoded.height,
+                                                   bytesPerRow: decoded.bytesPerRow, data: bytes)
+                    if let texMetal = makeRGBA8TextureFromDecodedImage(recoded, srgb: true, label: filename) {
+                        GlobalMetalTextureCache.shared.insert(texMetal, forKey: textureCacheKey)
+                        let albedoTexIndex = Int32(textures.count)
+                        textures.append(texMetal)
+                        textureMap[textureCacheKey] = albedoTexIndex
+                        MemoryTracker.shared.track("MTLTexture.image", bytes: texMetal.width * texMetal.height * 4)
+                        return albedoTexIndex
+                    }
+                }
+                recordTextureUploadIssue(.imageTextureLoad(filename: filename, reason: "could not decode gamma-encoded image"))
+                return -1
+            }
             do {
                 let options: [MTKTextureLoader.Option: Any] = [
                     .generateMipmaps: true,
@@ -1237,7 +1242,7 @@ extension WavefrontIntegrator {
                     .origin: MTKTextureLoader.Origin.bottomLeft
                 ]
                 let rawTex = try textureLoader.newTexture(URL: url, options: options)
-                let texMetal = optimizeTexture(rawTex, srgb: useSRGB)
+                let texMetal = replicatingSingleChannel(optimizeTexture(rawTex, srgb: useSRGB))
                 GlobalMetalTextureCache.shared.insert(texMetal, forKey: textureCacheKey)
                 let albedoTexIndex = Int32(textures.count)
                 textures.append(texMetal)
@@ -1438,7 +1443,11 @@ extension WavefrontIntegrator {
                     diagnostics.log(.debug, "GPU Alpha Texture loaded: \(imgTex.filename)")
                     return idx
                 }
-                if imgTex.channelHint == .average,
+                var decodesOnCPU = imgTex.channelHint == .average
+                // The texture loader only knows linear and sRGB; a gamma-encoded image
+                // (greyscale ones included) is decoded here.
+                if case .gamma = imgTex.mipmap.encoding { decodesOnCPU = true }
+                if decodesOnCPU,
                    let averaged = makeChannelAverageTexture(url: url, encoding: imgTex.mipmap.encoding) {
                     // Coloured image used as a float texture: pbrt-v4 uses the mean of the
                     // linear R, G and B values, while the shaders read the first channel.

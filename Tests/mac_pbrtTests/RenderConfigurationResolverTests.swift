@@ -81,9 +81,12 @@ final class RenderConfigurationResolverTests: XCTestCase {
 
         XCTAssertTrue(RenderConfigurationResolver.setupWarnings(camera: camera,
                                                                 integratorName: "simplepath").isEmpty)
+        // The path tracers trace the lens on the GPU.
+        XCTAssertTrue(RenderConfigurationResolver.setupWarnings(camera: camera,
+                                                                integratorName: "path").isEmpty)
 
         let warnings = RenderConfigurationResolver.setupWarnings(camera: camera,
-                                                                 integratorName: "path")
+                                                                 integratorName: "bdpt")
         XCTAssertEqual(warnings.count, 1)
         XCTAssertEqual(warnings.first?.kind, .cameraApproximation)
         XCTAssertTrue(warnings.first?.logMessage.contains("[Camera Warning]") == true)

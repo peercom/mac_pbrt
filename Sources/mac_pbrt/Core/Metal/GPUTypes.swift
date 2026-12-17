@@ -127,13 +127,123 @@ public struct GPU_FilterConfig {
     }
 }
 
+/// Mirror of GPU_ShadeFrame in ShaderTypes.h.
+public struct GPU_ShadeFrame {
+    public var emissiveNEESamples: UInt32 = 1
+    public var footprintMode: Int32 = 0
+    public var differentialScale: Float = 1
+    public var focalDistance: Float = 0
+    public var tangentBase: UInt32 = 0
+    public var shadeFramePad0: UInt32 = 0
+    public var shadeFramePad1: UInt32 = 0
+    public var shadeFramePad2: UInt32 = 0
+    public var cameraPosition: simd_float3 = .zero
+    public var cameraRight: simd_float3 = .zero
+    public var cameraUp: simd_float3 = .zero
+    public var cameraForward: simd_float3 = .zero
+    public var pixelDx: simd_float3 = .zero
+    public var pixelDy: simd_float3 = .zero
+    public var minPosDifferentialX: simd_float3 = .zero
+    public var minPosDifferentialY: simd_float3 = .zero
+    public var minDirDifferentialX: simd_float3 = .zero
+    public var minDirDifferentialY: simd_float3 = .zero
+
+    public init() {}
+
+    /// The footprint data of a perspective or orthographic camera, following pbrt-v4
+    /// CameraBase::FindMinimumDifferentials. Other cameras, and cameras whose transform
+    /// is not a rigid motion, leave the footprint unknown.
+    public init(camera: GPU_Camera, emissiveNEESamples: UInt32, samplesPerPixel: Int) {
+        self.emissiveNEESamples = emissiveNEESamples
+        guard camera.type == 0 || camera.type == 1 else { return }
+        let m = camera.cameraToWorld
+        let right = simd_float3(m.columns.0.x, m.columns.0.y, m.columns.0.z)
+        let up = simd_float3(m.columns.1.x, m.columns.1.y, m.columns.1.z)
+        let forward = simd_float3(m.columns.2.x, m.columns.2.y, m.columns.2.z)
+        let tolerance: Float = 1e-3
+        guard abs(simd_length(right) - 1) < tolerance, abs(simd_length(up) - 1) < tolerance,
+              abs(simd_length(forward) - 1) < tolerance,
+              abs(simd_dot(right, up)) < tolerance, abs(simd_dot(right, forward)) < tolerance,
+              abs(simd_dot(up, forward)) < tolerance else { return }
+
+        func toRender(_ v: simd_float3) -> simd_float3 { v.x * right + v.y * up + v.z * forward }
+        func rasterToCamera(_ x: Float, _ y: Float) -> simd_float3 {
+            let q = camera.rasterToCamera * simd_float4(x, y, 0, 1)
+            return abs(q.w) > 0 ? simd_float3(q.x, q.y, q.z) / q.w : simd_float3(q.x, q.y, q.z)
+        }
+        let perspective = camera.type == 0
+        // Camera-space origin and direction of the ray through a raster point.
+        func cameraRay(_ x: Float, _ y: Float) -> (o: simd_float3, d: simd_float3) {
+            let q = rasterToCamera(x, y)
+            return perspective ? (.zero, simd_normalize(q)) : (q, simd_float3(0, 0, 1))
+        }
+
+        let origin = rasterToCamera(0, 0)
+        if perspective {
+            guard abs(origin.z) > 0 else { return }
+            let depthOne = { (x: Float, y: Float) -> simd_float3 in
+                let q = rasterToCamera(x, y)
+                return q / q.z
+            }
+            pixelDx = toRender(depthOne(1, 0) - depthOne(0, 0))
+            pixelDy = toRender(depthOne(0, 1) - depthOne(0, 0))
+        } else {
+            pixelDx = toRender(rasterToCamera(1, 0) - origin)
+            pixelDy = toRender(rasterToCamera(0, 1) - origin)
+        }
+
+        // pbrt's CoordinateSystem, for Frame::FromZ.
+        func toFrame(_ z: simd_float3, _ v: simd_float3) -> simd_float3 {
+            let sign: Float = z.z < 0 ? -1 : 1
+            let a = -1 / (sign + z.z)
+            let b = z.x * z.y * a
+            let x = simd_float3(1 + sign * z.x * z.x * a, sign * b, -sign * z.x)
+            let y = simd_float3(b, sign + z.y * z.y * a, -z.y)
+            return simd_float3(simd_dot(v, x), simd_dot(v, y), simd_dot(v, z))
+        }
+        var minPosX = simd_float3(repeating: .infinity), minPosY = minPosX
+        var minDirX = minPosX, minDirY = minPosX
+        let count = 512
+        for i in 0..<count {
+            let t = Float(i) / Float(count - 1)
+            let x = t * Float(camera.fullResolution.x), y = t * Float(camera.fullResolution.y)
+            let ray = cameraRay(x, y), rayX = cameraRay(x + 1, y), rayY = cameraRay(x, y + 1)
+            let dox = rayX.o - ray.o, doy = rayY.o - ray.o
+            if simd_length(dox) < simd_length(minPosX) { minPosX = dox }
+            if simd_length(doy) < simd_length(minPosY) { minPosY = doy }
+            // pbrt builds the frame from the render-space direction.
+            let d = simd_normalize(toRender(ray.d))
+            let df = toFrame(d, d)
+            let dxf = simd_normalize(toFrame(d, simd_normalize(toRender(rayX.d))))
+            let dyf = simd_normalize(toFrame(d, simd_normalize(toRender(rayY.d))))
+            if simd_length(dxf - df) < simd_length(minDirX) { minDirX = dxf - df }
+            if simd_length(dyf - df) < simd_length(minDirY) { minDirY = dyf - df }
+        }
+        let all = [minPosX, minPosY, minDirX, minDirY, pixelDx, pixelDy]
+        guard all.allSatisfy({ $0.x.isFinite && $0.y.isFinite && $0.z.isFinite }) else { return }
+
+        cameraPosition = simd_float3(m.columns.3.x, m.columns.3.y, m.columns.3.z)
+        cameraRight = right
+        cameraUp = up
+        cameraForward = forward
+        minPosDifferentialX = minPosX
+        minPosDifferentialY = minPosY
+        minDirDifferentialX = minDirX
+        minDirDifferentialY = minDirY
+        focalDistance = camera.lensRadius > 0 ? camera.focalDistance : 0
+        let jitterDisabled = (camera.renderOptions & 1) != 0
+        differentialScale = jitterDisabled ? 1 : max(0.125, 1 / Float(max(1, samplesPerPixel)).squareRoot())
+        footprintMode = perspective ? 1 : 2
+    }
+}
+
 public struct GPU_Camera {
     public var cameraToWorld: simd_float4x4
     public var rasterToCamera: simd_float4x4
     public var lensRadius: Float
     public var focalDistance: Float
-    public var type: Int32 // 0 perspective, 1 orthographic, 2 spherical equirect, 3 spherical equal-area
-    public var pad0: Int32
+    public var type: Int32 // 0 perspective, 1 orthographic, 2 spherical equirect, 3 spherical equal-area, 4 realistic
+    public var rayWeight: Float // 1 except for the perspective stand-in of a realistic camera
     public var fullResolution: simd_uint2
     public var rasterOffset: simd_uint2
     public var rngSeed: UInt32
@@ -159,7 +269,7 @@ public struct GPU_Camera {
         self.lensRadius = lensRadius
         self.focalDistance = focalDistance
         self.type = type
-        self.pad0 = 0
+        self.rayWeight = 1
         self.fullResolution = fullResolution
         self.rasterOffset = rasterOffset
         self.rngSeed = rngSeed
@@ -424,6 +534,9 @@ public struct GPU_Material {
     public var alphaTexTransform: simd_float4 = simd_float4(1, 1, 0, 0)
     public var normalTexTransform: simd_float4 = simd_float4(1, 1, 0, 0)
     public var transmittanceTexTransform: simd_float4 = simd_float4(1, 1, 0, 0)
+    /// Coated conductor base layer: x, y = conductor roughness (alpha), z = 1 when the
+    /// conductor is given by a textured `reflectance`.
+    public var conductorParams: simd_float4 = .zero
     public var texMappingType: Int32 = 0
     /// Texture program references, packed as in ShaderTypes.h.
     public var texturePrograms: Int32 = 0
@@ -441,6 +554,9 @@ public struct GPU_Material {
     public var normalWrapMode: Int32 = 0
     public var transmittanceWrapMode: Int32 = 0
     public var textureProgramInfo: Int32 = 0
+    /// Further textured parameters, each (target << 16) | program; see ShaderTypes.h.
+    public var paramPrograms0: simd_int4 = .zero
+    public var paramPrograms1: simd_int4 = .zero
 
     public init(albedo: simd_float3, type: Int32, albedoTexIndex: Int32 = -1, roughness: simd_float2 = .zero, eta: simd_float3 = .zero, k: simd_float3 = .zero, emission: simd_float3 = .zero, sigmaA: simd_float3 = .zero, betaM: Float = 0.0, betaN: Float = 0.0, hairEta: Float = 0.0, alpha: Float = 0.0, bumpTexIndex: Int32 = -1, bumpScale: Float = 1.0, alphaTexIndex: Int32 = -1, normalTexIndex: Int32 = -1, texUScale: Float = 1.0, texVScale: Float = 1.0, texUOffset: Float = 0.0, texVOffset: Float = 0.0, bumpTexTransform: simd_float4 = simd_float4(1, 1, 0, 0), alphaTexTransform: simd_float4 = simd_float4(1, 1, 0, 0), normalTexTransform: simd_float4 = simd_float4(1, 1, 0, 0), transmittanceTexTransform: simd_float4 = simd_float4(1, 1, 0, 0), texMappingType: Int32 = 0, textureFromRender: simd_float4x4 = matrix_identity_float4x4, planarS: simd_float4 = simd_float4(1, 0, 0, 0), planarT: simd_float4 = simd_float4(0, 1, 0, 0), texScaleR: Float = 1.0, texScaleG: Float = 1.0, texScaleB: Float = 1.0, albedoWrapMode: Int32 = 0, bumpWrapMode: Int32 = 0, alphaWrapMode: Int32 = 0, normalWrapMode: Int32 = 0, transmittanceWrapMode: Int32 = 0) {
         self.albedo = albedo

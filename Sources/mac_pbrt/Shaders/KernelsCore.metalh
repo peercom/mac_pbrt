@@ -269,12 +269,55 @@ inline float2 tp_texture_st(texture2d<float> program, uint row, int mappingType,
     return float2(dot(pTex, a.xyz) + a.w, dot(pTex, b.xyz) + b.w);
 }
 
+// pbrt-v4 Checkerboard(): the +-1 square wave under a triangle filter of radius r.
+// With at most one edge under the filter (r < 1/2) the integral is written out, because
+// pbrt's difference of antiderivatives cancels badly in single precision for small r.
+inline float tp_checker_d(float x) {
+    float y = x * 0.5f - floor(x * 0.5f) - 0.5f;
+    return x * 0.5f + y * (1.0f - 2.0f * abs(y));
+}
+
+inline float tp_checker_filtered(float x, float r) {
+    float lo = floor(x - r);
+    if (r <= 0.0f || lo == floor(x + r)) return 1.0f - 2.0f * float(int(floor(x)) & 1);
+    if (r >= 0.5f) return (tp_checker_d(x + r) - 2.0f * tp_checker_d(x) + tp_checker_d(x - r)) / (r * r);
+    float left = 1.0f - 2.0f * float(int(lo) & 1);
+    float delta = clamp((lo + 1.0f - x) / r, -1.0f, 1.0f);
+    float right = (delta >= 0.0f) ? 0.5f * (1.0f - delta) * (1.0f - delta)
+                                  : 1.0f - 0.5f * (1.0f + delta) * (1.0f + delta);
+    return left * (1.0f - 2.0f * right);
+}
+
+// Change of (s, t) across one pixel in x and in y. duv = (dudx, dvdx, dudy, dvdy).
+inline void tp_texture_st_differentials(texture2d<float> program, uint row, int mappingType,
+                                        float2 uv, float3 p, float2 st,
+                                        float4 duv, float3 dpdx, float3 dpdy,
+                                        thread float2 &dstdx, thread float2 &dstdy) {
+    if (mappingType == 0) {
+        float2 scale = program.read(uint2(6, row)).xy;
+        dstdx = duv.xy * scale;
+        dstdy = duv.zw * scale;
+        return;
+    }
+    dstdx = tp_texture_st(program, row, mappingType, uv, p + dpdx) - st;
+    dstdy = tp_texture_st(program, row, mappingType, uv, p + dpdy) - st;
+    if (mappingType == 1 || mappingType == 2) {
+        // Across the seam of a spherical or cylindrical mapping the step wraps.
+        dstdx -= round(dstdx);
+        dstdy -= round(dstdy);
+    }
+}
+
 // Evaluates one program. `uv` is the surface parameterisation, `p` the hit
 // point and `n` the geometric normal, all in render space. Float-valued
-// programs return their value in every component.
+// programs return their value in every component. `duv` (dudx, dvdx, dudy, dvdy),
+// `dpdx` and `dpdy` are the pixel footprint at the hit; all zero means unknown, and
+// textures are then evaluated unfiltered.
 template <typename TextureTable>
-inline float3 eval_texture_program(TextureTable textures, int slotLimit, int programInfo, int programRef,
-                                   float2 uv, float3 p, float3 n) {
+inline float3 eval_texture_program_filtered(TextureTable textures, int slotLimit, int programInfo, int programRef,
+                                            float2 uv, float3 p, float3 n,
+                                            float4 duv, float3 dpdx, float3 dpdy) {
+    bool filtered = any(duv != float4(0.0f)) || any(dpdx != float3(0.0f)) || any(dpdy != float3(0.0f));
     int slot = (programInfo >> 8) & 0xFF;
     int count = min(programRef & 31, GPU_TEXTURE_PROGRAM_MAX_NODES);
     uint firstRow = uint((programRef >> 5) & 0x7FF);
@@ -336,12 +379,29 @@ inline float3 eval_texture_program(TextureTable textures, int slotLimit, int pro
                 break;
             case 9: { // 2D checkerboard
                 float2 st = tp_texture_st(program, row, mappingType, uv, p);
-                v = (((int(floor(st.x)) + int(floor(st.y))) & 1) == 0) ? a : b;
+                if (filtered) {
+                    float2 dstdx, dstdy;
+                    tp_texture_st_differentials(program, row, mappingType, uv, p, st, duv, dpdx, dpdy, dstdx, dstdy);
+                    float2 r = 1.5f * max(abs(dstdx), abs(dstdy));
+                    float w = 0.5f - 0.5f * tp_checker_filtered(st.x, r.x) * tp_checker_filtered(st.y, r.y);
+                    v = mix(a, b, w);
+                } else {
+                    v = (((int(floor(st.x)) + int(floor(st.y))) & 1) == 0) ? a : b;
+                }
                 break;
             }
             case 10: { // 3D checkerboard
-                float3 pt = floor(tp_texture_point(program, row, p));
-                v = (((int(pt.x) + int(pt.y) + int(pt.z)) & 1) == 0) ? a : b;
+                float3 pTex = tp_texture_point(program, row, p);
+                if (filtered) {
+                    float3 r = 1.5f * max(abs(tp_texture_point(program, row, p + dpdx) - pTex),
+                                          abs(tp_texture_point(program, row, p + dpdy) - pTex));
+                    float w = 0.5f - 0.5f * tp_checker_filtered(pTex.x, r.x) * tp_checker_filtered(pTex.y, r.y)
+                                          * tp_checker_filtered(pTex.z, r.z);
+                    v = mix(a, b, w);
+                } else {
+                    float3 pt = floor(pTex);
+                    v = (((int(pt.x) + int(pt.y) + int(pt.z)) & 1) == 0) ? a : b;
+                }
                 break;
             }
             case 11: // dots: inside, outside
@@ -366,6 +426,26 @@ inline float3 eval_texture_program(TextureTable textures, int slotLimit, int pro
     return values[count - 1];
 }
 
+template <typename TextureTable>
+inline float3 eval_texture_program(TextureTable textures, int slotLimit, int programInfo, int programRef,
+                                   float2 uv, float3 p, float3 n) {
+    return eval_texture_program_filtered(textures, slotLimit, programInfo, programRef, uv, p, n,
+                                         float4(0.0f), float3(0.0f), float3(0.0f));
+}
+
+// True when a program samples an image.
+template <typename TextureTable>
+inline bool texture_program_has_image(TextureTable textures, int slotLimit, int programInfo, int programRef) {
+    int slot = (programInfo >> 8) & 0xFF;
+    int count = min(programRef & 31, GPU_TEXTURE_PROGRAM_MAX_NODES);
+    uint firstRow = uint((programRef >> 5) & 0x7FF);
+    if (count <= 0 || slot >= slotLimit) return false;
+    for (int i = 0; i < count; ++i) {
+        if (int(textures[slot].read(uint2(0, firstRow + uint(i))).x) == 1) return true;
+    }
+    return false;
+}
+
 inline int material_albedo_program(GPU_Material mat) {
     return mat.texturePrograms & 0xFFFF;
 }
@@ -374,11 +454,68 @@ inline int material_displacement_program(GPU_Material mat) {
     return (mat.texturePrograms >> 16) & 0xFFFF;
 }
 
+// Alpha of a surface at a hit: a texture program evaluated at the hit point when the
+// alpha texture is a tree the uv bake cannot express (pbrt evaluates 3D procedurals at
+// the point), otherwise the alpha texture itself.
+template <typename TextureTable>
+inline float material_alpha_value(GPU_Material mat, TextureTable textures, int slotLimit, float2 uv, float3 p) {
+    int program = (mat.textureProgramInfo >> 16) & 0xFFFF;
+    if (program != 0 && ((mat.textureProgramInfo >> 8) & 0xFF) < slotLimit) {
+        return eval_texture_program(textures, slotLimit, mat.textureProgramInfo, program, uv, p, float3(0.0f, 0.0f, 1.0f)).x;
+    }
+    return sample_texture_wrap(textures[mat.alphaTexIndex], texture_uv_transform(uv, mat.alphaTexTransform), mat.alphaWrapMode).x;
+}
+
 // Replaces the material's constant roughness with per-hit texture values,
 // applying PBRT's roughness-to-alpha remapping where the material asks for it.
+// Other material parameters given by a texture: each entry of paramPrograms is
+// (target << 16) | program. pbrt-v4 evaluates these textures at every hit.
+template <typename TextureTable>
+inline void apply_material_param_programs(thread GPU_Material &mat, TextureTable textures, int slotLimit,
+                                          float2 uv, float3 p, float3 n) {
+    int info = mat.textureProgramInfo;
+    // Hair: the constant melanin concentrations are in k.xy.
+    float eumelanin = mat.k.x, pheomelanin = mat.k.y;
+    bool fromConcentration = false;
+    for (int i = 0; i < 8; ++i) {
+        int entry = (i < 4) ? mat.paramPrograms0[i] : mat.paramPrograms1[i - 4];
+        if (entry == 0) break;
+        float3 v = eval_texture_program(textures, slotLimit, info, entry & 0xFFFF, uv, p, n);
+        switch ((entry >> 16) & 0xFF) {
+            case 1: mat.betaM = max(0.0f, v.x); break;                  // layer thickness
+            case 2: mat.betaN = clamp(v.x, -1.0f, 1.0f); break;         // layer g
+            case 3: mat.sigmaA = clamp(v, float3(0.0f), float3(1.0f)); break; // layer albedo
+            case 4: {                                                   // conductor eta
+                // Under a coating the conductor's eta and k are relative to the interface.
+                if (mat.type == 8) mat.albedo = v / (mat.eta.x == 0.0f ? 1.0f : mat.eta.x);
+                else mat.eta = v;
+                break;
+            }
+            case 5:                                                     // conductor k
+                mat.k = (mat.type == 8) ? v / (mat.eta.x == 0.0f ? 1.0f : mat.eta.x) : v;
+                break;
+            case 6: mat.sigmaA = max(v, float3(0.0f)); mat.conductorParams.x = 0.0f; break; // hair sigma_a
+            case 7: mat.albedo = clamp(v, float3(0.0f), float3(1.0f)); mat.conductorParams.x = 1.0f; break; // hair colour
+            case 8: eumelanin = max(0.0f, v.x); fromConcentration = true; break;
+            case 9: pheomelanin = max(0.0f, v.x); fromConcentration = true; break;
+            case 10: mat.betaM = v.x; break;                            // hair beta_m
+            case 11: mat.betaN = v.x; break;                            // hair beta_n
+            case 12: mat.alpha = v.x; break;                            // hair alpha
+            case 13: mat.hairEta = v.x; break;                          // hair eta
+            default: break;
+        }
+    }
+    if (fromConcentration) {
+        // pbrt-v4 HairBxDF::SigmaAFromConcentration
+        mat.sigmaA = eumelanin * float3(0.419f, 0.697f, 1.37f) + pheomelanin * float3(0.187f, 0.4f, 1.05f);
+        mat.conductorParams.x = 0.0f;
+    }
+}
+
 template <typename TextureTable>
 inline void apply_material_roughness_programs(thread GPU_Material &mat, TextureTable textures, int slotLimit,
                                               float2 uv, float3 p, float3 n) {
+    if (mat.paramPrograms0.x != 0) apply_material_param_programs(mat, textures, slotLimit, uv, p, n);
     if (mat.roughnessPrograms == 0 && mat.conductorRoughnessPrograms == 0) return;
     int info = mat.textureProgramInfo;
     bool remap = (info & 1) != 0;
@@ -398,11 +535,11 @@ inline void apply_material_roughness_programs(thread GPU_Material &mat, TextureT
         int cv = (mat.conductorRoughnessPrograms >> 16) & 0xFFFF;
         if (cu != 0) {
             float r = max(0.0f, eval_texture_program(textures, slotLimit, info, cu, uv, p, n).x);
-            mat.emission.x = remap ? sqrt(r) : r;
+            mat.conductorParams.x = remap ? sqrt(r) : r;
         }
         if (cv != 0) {
             float r = max(0.0f, eval_texture_program(textures, slotLimit, info, cv, uv, p, n).x);
-            mat.emission.y = remap ? sqrt(r) : r;
+            mat.conductorParams.y = remap ? sqrt(r) : r;
         }
     }
 }
@@ -531,9 +668,12 @@ inline bool alpha_test_rejects(float alpha, float3 origin, float3 direction) {
 // such triangles the texture coordinates (0,0), (1,0), (1,1) (Triangle::GetUVs).
 inline void apply_default_triangle_uv(thread float2 &uv0, thread float2 &uv1, thread float2 &uv2) {
     if (uv0.x < -1.0e29f) {
+        // y = -2e30 marks a mesh whose last two vertices ReverseOrientation swapped;
+        // pbrt keeps the file's vertex order, so the coordinates swap back.
+        bool reversed = uv0.y < -1.5e30f;
         uv0 = float2(0.0f, 0.0f);
-        uv1 = float2(1.0f, 0.0f);
-        uv2 = float2(1.0f, 1.0f);
+        uv1 = reversed ? float2(1.0f, 1.0f) : float2(1.0f, 0.0f);
+        uv2 = reversed ? float2(1.0f, 0.0f) : float2(1.0f, 1.0f);
     }
 }
 
@@ -1014,6 +1154,112 @@ inline float3 sensor_rgb_to_output_rgb(float3 sensorRGB,
     rgb.y = m10 * sensorRGB.x + m11 * sensorRGB.y + m12 * sensorRGB.z;
     rgb.z = m20 * sensorRGB.x + m21 * sensorRGB.y + m22 * sensorRGB.z;
     return rgb;
+}
+
+// pbrt-v4 RealisticCamera::GenerateRay.
+// lens[0] = interface count n, lens[1..4] = film extent (pMin.xy, pMax.xy), lens[5] = film
+// diagonal, lens[6] = exit pupil bound count, lens[7] = z of the rear element. Then the n
+// interfaces (curvature radius, thickness, eta, aperture radius) from the scene side to the
+// film side, then the exit pupil bounds (pMin.xy, pMax.xy) by film radius. Lengths in metres.
+// Returns the ray's weight, 0 when the ray does not make it through the lens.
+inline float realistic_camera_generate_ray(device const float *lens,
+                                           GPU_Camera camera,
+                                           float2 pRaster,
+                                           float2 uLens,
+                                           thread float3 &originCamera,
+                                           thread float3 &dirCamera) {
+    int n = int(lens[0]);
+    int boundCount = int(lens[6]);
+    if (n <= 0 || boundCount <= 0) return 0.0f;
+    float2 s = pRaster / float2(float(max(1u, camera.fullResolution.x)),
+                                float(max(1u, camera.fullResolution.y)));
+    float2 pFilm2 = mix(float2(lens[1], lens[2]), float2(lens[3], lens[4]), s);
+    float3 pFilm = float3(-pFilm2.x, pFilm2.y, 0.0f);
+
+    // SampleExitPupil: the bounds are stored for film points on the +x axis.
+    float rFilm = length(pFilm.xy);
+    int rIndex = clamp(int(rFilm / max(1e-12f, 0.5f * lens[5]) * float(boundCount)), 0, boundCount - 1);
+    device const float *bound = lens + 8 + 4 * n + 4 * rIndex;
+    float2 bMin = float2(bound[0], bound[1]);
+    float2 bMax = float2(bound[2], bound[3]);
+    if (!(bMax.x > bMin.x && bMax.y > bMin.y)) return 0.0f;
+    float pupilArea = (bMax.x - bMin.x) * (bMax.y - bMin.y);
+    float2 pLens = mix(bMin, bMax, uLens);
+    float sinTheta = rFilm != 0.0f ? pFilm.y / rFilm : 0.0f;
+    float cosTheta = rFilm != 0.0f ? pFilm.x / rFilm : 1.0f;
+    float lensRearZ = lens[7];
+    float3 pPupil = float3(cosTheta * pLens.x - sinTheta * pLens.y,
+                           sinTheta * pLens.x + cosTheta * pLens.y,
+                           lensRearZ);
+    float3 dFilm = normalize(pPupil - pFilm);
+
+    // TraceLensesFromFilm, in lens space (z negated: the film looks down -z).
+    float3 o = float3(pFilm.x, pFilm.y, -pFilm.z);
+    float3 d = float3(dFilm.x, dFilm.y, -dFilm.z);
+    float elementZ = 0.0f;
+    for (int i = n - 1; i >= 0; --i) {
+        device const float *element = lens + 8 + 4 * i;
+        float radius = element[0];
+        float eta = element[2];
+        float apertureRadius = element[3];
+        elementZ -= element[1];
+        bool isStop = radius == 0.0f;
+        float t;
+        float3 normal = float3(0.0f, 0.0f, 1.0f);
+        if (isStop) {
+            if (d.z >= 0.0f) return 0.0f;
+            t = (elementZ - o.z) / d.z;
+            if (t < 0.0f) return 0.0f;
+        } else {
+            // Sphere centred at (0, 0, elementZ + radius). Written so that neither the
+            // discriminant nor the constant term cancels for a large radius.
+            float dz = o.z - elementZ;
+            float3 f = float3(o.x, o.y, dz - radius);
+            float b = -dot(f, d);
+            float3 perp = f + b * d;
+            float disc = radius * radius - dot(perp, perp);
+            if (disc < 0.0f) return 0.0f;
+            float root = sqrt(disc);
+            float q = b + (b >= 0.0f ? root : -root);
+            float c = o.x * o.x + o.y * o.y + dz * dz - 2.0f * radius * dz;
+            float t0 = q;
+            float t1 = q != 0.0f ? c / q : 0.0f;
+            if (t0 > t1) { float tmp = t0; t0 = t1; t1 = tmp; }
+            bool useCloserT = (d.z > 0.0f) != (radius < 0.0f);
+            t = useCloserT ? t0 : t1;
+            if (t < 0.0f) return 0.0f;
+            normal = normalize(f + t * d);
+            if (dot(normal, -d) < 0.0f) normal = -normal;
+        }
+        float3 pHit = o + t * d;
+        if (pHit.x * pHit.x + pHit.y * pHit.y > apertureRadius * apertureRadius) return 0.0f;
+        o = pHit;
+        if (!isStop) {
+            float etaI = eta;
+            float etaT = 1.0f;
+            if (i > 0) {
+                float previous = lens[8 + 4 * (i - 1) + 2];
+                if (previous != 0.0f) etaT = previous;
+            }
+            // Refract(wo = -d, normal, etaT / etaI)
+            float relEta = etaT / etaI;
+            float3 wo = -d;
+            float cosI = dot(wo, normal);
+            if (cosI < 0.0f) { relEta = 1.0f / relEta; cosI = -cosI; normal = -normal; }
+            float sin2I = max(0.0f, 1.0f - cosI * cosI);
+            float sin2T = sin2I / (relEta * relEta);
+            if (sin2T >= 1.0f) return 0.0f;
+            float cosT = sqrt(max(0.0f, 1.0f - sin2T));
+            d = normalize(-wo / relEta + (cosI / relEta - cosT) * normal);
+        }
+    }
+    originCamera = float3(o.x, o.y, -o.z);
+    dirCamera = normalize(float3(d.x, d.y, -d.z));
+
+    float cos4 = dFilm.z * dFilm.z;
+    cos4 *= cos4;
+    float weight = cos4 * pupilArea / max(1e-20f, lensRearZ * lensRearZ);
+    return (isfinite(weight) && dFilm.z > 0.0f) ? weight : 0.0f;
 }
 
 inline bool project_perspective_camera_raster(GPU_Camera camera,
@@ -1611,6 +1857,27 @@ inline uint gpu_sppm_light_surface_camera_lens_sample_dim_y(uint depth) {
     return gpu_sppm_light_surface_camera_lens_sample_dim_x(depth) + 1u;
 }
 
+// The same conductor Fresnel term from vacuum, for RGB (float3) or per wavelength (float4).
+template <typename S>
+inline S fresnel_conductor_from_vacuum(float cosThetaI, S eta, S etak) {
+    cosThetaI = clamp(cosThetaI, -1.0f, 1.0f);
+    float cosThetaI2 = cosThetaI * cosThetaI;
+    float sinThetaI2 = max(0.0f, 1.0f - cosThetaI2);
+    float sinThetaI4 = sinThetaI2 * sinThetaI2;
+    S eta2 = eta * eta;
+    S etak2 = etak * etak;
+    S t0 = eta2 - etak2 - sinThetaI2;
+    S a2plusb2 = sqrt(max(S(0.0f), t0 * t0 + 4.0f * eta2 * etak2));
+    S t1 = a2plusb2 + cosThetaI2;
+    S a = sqrt(max(S(0.0f), 0.5f * (a2plusb2 + t0)));
+    S t2 = 2.0f * cosThetaI * a;
+    S rs = (t1 - t2) / (t1 + t2);
+    S t3 = cosThetaI2 * a2plusb2 + sinThetaI4;
+    S t4 = t2 * sinThetaI2;
+    S rp = rs * (t3 - t4) / (t3 + t4);
+    return 0.5f * (rp + rs);
+}
+
 inline float3 fresnel_conductor(float cosThetaI, float3 etaI, float3 etaT, float3 k) {
     cosThetaI = clamp(cosThetaI, -1.0f, 1.0f);
     float3 eta = etaT / etaI;
@@ -1988,22 +2255,45 @@ inline float Mp(float cosTheta_i, float cosTheta_o, float sinTheta_i, float sinT
     return mp;
 }
 
+// Hair absorption at the sampled wavelengths. conductorParams.x marks a hair whose
+// colour is given as a reflectance (pbrt-v4 HairBxDF::SigmaAFromReflectance, applied at
+// each wavelength); otherwise sigmaA is an RGB absorption coefficient.
+inline float4 hair_sigma_a_spectral(GPU_Material mat, float beta_n, float4 lambda, device const float *rgb2specData) {
+    if (mat.conductorParams.x > 0.5f) {
+        float4 c = clamp(sample_rgb_spectrum_runtime(clamp(mat.albedo, float3(0.0f), float3(1.0f)), lambda, rgb2specData),
+                         float4(1e-6f), float4(1.0f));
+        float b2 = beta_n * beta_n;
+        float denom = 5.969f - 0.215f * beta_n + 2.532f * b2 - 10.73f * b2 * beta_n
+                    + 5.574f * b2 * b2 + 0.245f * b2 * b2 * beta_n;
+        float4 q = log(c) / denom;
+        return q * q;
+    }
+    return max(float4(0.0f), sample_rgb_unbounded_spectrum_runtime(mat.sigmaA, lambda, rgb2specData));
+}
+
+// The hair functions take the absorption either per wavelength (float4, the path
+// tracer) or as RGB (float3, the photon and bidirectional helpers).
+template <typename V>
 struct HairApData {
-    float3 ap[4];
+    V ap[4];
 };
 
-inline HairApData Ap(float cosTheta_o, float eta, float h, float3 T) {
-    HairApData data;
+inline float hair_average(float3 v) { return (v.x + v.y + v.z) * (1.0f / 3.0f); }
+inline float hair_average(float4 v) { return (v.x + v.y + v.z + v.w) * 0.25f; }
+
+template <typename V>
+inline HairApData<V> Ap(float cosTheta_o, float eta, float h, V T) {
+    HairApData<V> data;
     float cosGamma_o = sqrt(max(0.0f, 1.0f - sqr(h)));
     float cosTheta = cosTheta_o * cosGamma_o;
     float f = fresnel_dielectric(cosTheta, 1.0f, eta);
     
-    data.ap[0] = float3(f);
+    data.ap[0] = V(f);
     data.ap[1] = sqr(1.0f - f) * T;
     data.ap[2] = data.ap[1] * T * f;
     
-    float3 denom = 1.0f - T * f;
-    data.ap[3] = data.ap[2] * f * T / max(float3(1e-5f), denom);
+    V denom = 1.0f - T * f;
+    data.ap[3] = data.ap[2] * f * T / max(V(1e-5f), denom);
     return data;
 }
 
@@ -2071,17 +2361,18 @@ inline void hair_scaled_theta_o(int p,
     cosThetap_o = abs(cosThetap_o);
 }
 
-inline float3 hair_f_eval(float3 wo_l,
+template <typename V>
+inline V hair_f_eval(float3 wo_l,
                           float3 wi_l,
                           float h,
                           float eta,
-                          float3 sigma_a,
+                          V sigma_a,
                           float beta_m,
                           float beta_n,
                           float alpha) {
     float sinTheta_o = clamp(wo_l.x, -1.0f, 1.0f);
     float cosTheta_o = sqrt(max(0.0f, 1.0f - sqr(sinTheta_o)));
-    if (cosTheta_o <= 1e-5f) return float3(0.0f);
+    if (cosTheta_o <= 1e-5f) return V(0.0f);
     float phi_o = atan2(wo_l.z, wo_l.y);
     float gamma_o = asin(clamp(h, -1.0f, 1.0f));
 
@@ -2095,15 +2386,15 @@ inline float3 hair_f_eval(float3 wo_l,
     float sinGamma_t = h / max(etap, 1e-5f);
     float cosGamma_t = sqrt(max(0.0f, 1.0f - sqr(sinGamma_t)));
     float gamma_t = asin(clamp(sinGamma_t, -1.0f, 1.0f));
-    float3 T = exp(-sigma_a * (2.0f * cosGamma_t / max(1e-5f, cosTheta_t)));
-    HairApData ap = Ap(cosTheta_o, eta, h, T);
+    V T = exp(-sigma_a * (2.0f * cosGamma_t / max(1e-5f, cosTheta_t)));
+    HairApData<V> ap = Ap(cosTheta_o, eta, h, T);
 
     float v[4], s;
     float sin2kAlpha[3], cos2kAlpha[3];
     hair_scattering_params(beta_m, beta_n, alpha, v, s, sin2kAlpha, cos2kAlpha);
 
     float phi = phi_i - phi_o;
-    float3 fsum = float3(0.0f);
+    V fsum = V(0.0f);
     for (int p = 0; p < 3; ++p) {
         float sinThetap_o, cosThetap_o;
         hair_scaled_theta_o(p, sinTheta_o, cosTheta_o, sin2kAlpha, cos2kAlpha, sinThetap_o, cosThetap_o);
@@ -2115,7 +2406,8 @@ inline float3 hair_f_eval(float3 wo_l,
     return fsum / absCosWi;
 }
 
-inline HairApPDF CalcApPDF(float cosTheta_o, float eta, float h, float3 sigma_a) {
+template <typename V>
+inline HairApPDF CalcApPDF(float cosTheta_o, float eta, float h, V sigma_a) {
     HairApPDF pdf;
     float sinTheta_o = sqrt(max(0.0f, 1.0f - sqr(cosTheta_o)));
     float sinTheta_t = sinTheta_o / eta;
@@ -2125,13 +2417,14 @@ inline HairApPDF CalcApPDF(float cosTheta_o, float eta, float h, float3 sigma_a)
     float sinGamma_t = h / etap;
     float cosGamma_t = sqrt(max(0.0f, 1.0f - sqr(sinGamma_t)));
     
-    float3 T = exp(-sigma_a * (2.0f * cosGamma_t / max(1e-5f, cosTheta_t)));
-    HairApData ap = Ap(cosTheta_o, eta, h, T);
+    V T = exp(-sigma_a * (2.0f * cosGamma_t / max(1e-5f, cosTheta_t)));
+    HairApData<V> ap = Ap(cosTheta_o, eta, h, T);
     
+    // pbrt-v4 HairBxDF::ApPDF weights each lobe by its average over the wavelengths.
     float sumY = 0.0f;
     float maxAp[4];
     for (int i = 0; i <= 3; ++i) {
-        float max_val = max(max(ap.ap[i].x, ap.ap[i].y), ap.ap[i].z);
+        float max_val = hair_average(ap.ap[i]);
         maxAp[i] = max_val;
         sumY += max_val;
     }
@@ -2142,11 +2435,12 @@ inline HairApPDF CalcApPDF(float cosTheta_o, float eta, float h, float3 sigma_a)
     return pdf;
 }
 
+template <typename V>
 inline float hair_bsdf_pdf(float3 wo_l,
                            float3 wi_l,
                            float h,
                            float eta,
-                           float3 sigma_a,
+                           V sigma_a,
                            float beta_m,
                            float beta_n,
                            float alpha) {
