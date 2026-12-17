@@ -47,8 +47,8 @@ typedef struct {
   simd_float4x4 rasterToCamera;
   float lensRadius;
   float focalDistance;
-  int type; // 0 = Perspective, 1 = Orthographic, 2 = Spherical equirect, 3 = Spherical equal-area
-  int pad0;
+  int type; // 0 = Perspective, 1 = Orthographic, 2 = Spherical equirect, 3 = Spherical equal-area, 4 = Realistic (lens data buffer)
+  float rayWeight; // weight of every camera ray; 1 except for the perspective stand-in of a realistic camera
   simd_uint2 fullResolution;
   simd_uint2 rasterOffset;
   unsigned int rngSeed;
@@ -57,6 +57,31 @@ typedef struct {
   float filterIntegral;
   simd_float4 filterParams; // x/y radius; z/w filter-specific parameters
 } GPU_Camera;
+
+// Constants of one render for the surface shading kernels. The camera fields give
+// the pixel footprint at a hit (pbrt-v4 SurfaceInteraction::ComputeDifferentials and
+// CameraBase::Approximate_dp_dxy), which sizes the bump-map step and filters
+// procedural textures under it.
+typedef struct {
+  unsigned int emissiveNEESamples;
+  int footprintMode;       // 0 unknown, 1 perspective, 2 orthographic
+  float differentialScale; // pbrt: max(1/8, 1/sqrt(spp)), or 1 without pixel jitter
+  float focalDistance;     // > 0 when the camera has a lens
+  unsigned int tangentBase; // index of the first per-vertex "S" tangent in the normals buffer; 0 = none
+  unsigned int shadeFramePad0;
+  unsigned int shadeFramePad1;
+  unsigned int shadeFramePad2;
+  simd_float3 cameraPosition;
+  simd_float3 cameraRight; // camera axes in render space (orthonormal)
+  simd_float3 cameraUp;
+  simd_float3 cameraForward;
+  simd_float3 pixelDx; // render space, per pixel: perspective, the point at depth 1; orthographic, the origin
+  simd_float3 pixelDy;
+  simd_float3 minPosDifferentialX; // pbrt CameraBase::FindMinimumDifferentials
+  simd_float3 minPosDifferentialY;
+  simd_float3 minDirDifferentialX;
+  simd_float3 minDirDifferentialY;
+} GPU_ShadeFrame;
 
 typedef struct {
   unsigned int vertexOffset;
@@ -158,6 +183,9 @@ typedef struct {
   simd_float4 alphaTexTransform;
   simd_float4 normalTexTransform;
   simd_float4 transmittanceTexTransform;
+  // Coated conductor base layer: x, y = conductor roughness (alpha), z = 1 when the
+  // conductor is given by a textured `reflectance`.
+  simd_float4 conductorParams;
   int texMappingType; // 0 uv, 1 spherical, 2 cylindrical, 3 planar
   // Texture programs (see KernelsCore.metalh). A 16-bit reference is
   // (firstRow << 5) | nodeCount; 0 means "no program".
@@ -175,7 +203,13 @@ typedef struct {
   int alphaWrapMode;
   int normalWrapMode;
   int transmittanceWrapMode;
-  int textureProgramInfo; // bit 0: remap roughness to alpha, bits 8-15: program texture slot
+  int textureProgramInfo; // bit 0: remap roughness to alpha, bits 8-15: program texture slot, bits 16-31: alpha program
+  // Up to eight further parameters given by a texture, each (target << 16) | program,
+  // ended by 0. Targets: 1 layer thickness, 2 layer g, 3 layer albedo, 4 conductor eta,
+  // 5 conductor k, 6 hair sigma_a, 7 hair colour, 8 eumelanin, 9 pheomelanin,
+  // 10 hair beta_m, 11 hair beta_n, 12 hair alpha, 13 hair eta.
+  simd_int4 paramPrograms0;
+  simd_int4 paramPrograms1;
 } GPU_Material;
 
 typedef struct {

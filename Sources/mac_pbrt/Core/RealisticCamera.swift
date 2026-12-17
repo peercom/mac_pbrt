@@ -71,7 +71,62 @@ public struct RealisticCamera: Camera {
     public let approximateFOV: Float
 
     public var gpuApproximationWarning: String {
-        "Camera \"realistic\" uses CPU lens tracing only; GPU render paths currently use a perspective approximation based on \(lensFileURL.lastPathComponent)."
+        "Camera \"realistic\": this integrator connects paths to the camera, which pbrt's realistic camera does not support either; it uses a perspective camera matched to \(lensFileURL.lastPathComponent) (same field of view and on-axis exposure, no vignetting or lens distortion)."
+    }
+
+    /// Lens description for the GPU ray generator (`realistic_camera_generate_ray`):
+    /// an 8-float header, the interfaces from the scene side to the film side, then the
+    /// exit pupil bounds.
+    public func gpuLensData() -> [Float] {
+        var data: [Float] = [
+            Float(elementInterfaces.count),
+            physicalExtent.pMin.x, physicalExtent.pMin.y, physicalExtent.pMax.x, physicalExtent.pMax.y,
+            filmDiagonalMM / 1000.0,
+            Float(exitPupilBounds.count),
+            lensRearZ
+        ]
+        data.reserveCapacity(8 + 4 * (elementInterfaces.count + exitPupilBounds.count))
+        for element in elementInterfaces {
+            data.append(contentsOf: [element.curvatureRadius, element.thickness, element.eta, element.apertureRadius])
+        }
+        for bounds in exitPupilBounds {
+            data.append(contentsOf: [bounds.pMin.x, bounds.pMin.y, bounds.pMax.x, bounds.pMax.y])
+        }
+        return data
+    }
+
+    /// Field of view (degrees, across the shorter film axis) and ray weight of the
+    /// perspective camera that best stands in for this lens: where the lens sends rays
+    /// from the edge of the film, and the average weight of rays from its centre.
+    public func perspectiveMatch() -> (fov: Float, weight: Float) {
+        let pixelSamples = 32
+        var weightSum: Float = 0
+        var tanSum: Float = 0
+        var tanCount = 0
+        let shortAxisIsY = fullResolution.y <= fullResolution.x
+        let edge = Point2f(shortAxisIsY ? Float(fullResolution.x) / 2 : 0,
+                           shortAxisIsY ? 0 : Float(fullResolution.y) / 2)
+        let centre = Point2f(Float(fullResolution.x) / 2, Float(fullResolution.y) / 2)
+        let toCamera = cameraToWorld.inverse()
+        for i in 0..<(pixelSamples * pixelSamples) {
+            let lens = (radicalInverse(base: 2, index: UInt64(i)), radicalInverse(base: 3, index: UInt64(i)))
+            let pLens = Point3f(lens.0, lens.1, 0)
+            let atCentre = generateRay(sample: CameraSample(pFilm: Point3f(centre.x, centre.y, 0), pLens: pLens, time: 0))
+            weightSum += atCentre.weight
+            let atEdge = generateRay(sample: CameraSample(pFilm: Point3f(edge.x, edge.y, 0), pLens: pLens, time: 0))
+            if atEdge.weight > 0 {
+                let d = toCamera.apply(atEdge.ray.d)
+                let lateral = shortAxisIsY ? d.y : d.x
+                if d.z > 1e-6 {
+                    tanSum += abs(lateral) / d.z
+                    tanCount += 1
+                }
+            }
+        }
+        let weight = weightSum / Float(pixelSamples * pixelSamples)
+        let fov = tanCount > 0 ? 2 * atan(tanSum / Float(tanCount)) * 180 / Float.pi : approximateFOV
+        return (fov.isFinite && fov > 0 && fov < 179 ? fov : approximateFOV,
+                weight.isFinite && weight > 0 ? weight : 1)
     }
 
     private var physicalExtent: Bounds2f
@@ -135,7 +190,10 @@ public struct RealisticCamera: Camera {
         guard focusedThickness.isFinite, focusedThickness > 0 else { return nil }
         self.elementInterfaces[self.elementInterfaces.count - 1].thickness = focusedThickness
 
-        self.exitPupilBounds = Self.computeExitPupilBounds(camera: self, samples: 64)
+        // pbrt-v4 uses 1024 x 1024 samples per bound. Fewer are enough here because the
+        // bound is widened by the sample spacing, but too few make it so loose that most
+        // rays miss the pupil.
+        self.exitPupilBounds = Self.computeExitPupilBounds(camera: self, samples: 16_384)
     }
 
     public func generateRay(sample: CameraSample) -> (ray: Ray, weight: Float) {
@@ -172,7 +230,7 @@ public struct RealisticCamera: Camera {
                           shutterClose: shutterClose,
                           lensRadius: max(0, apertureDiameterMM / 2000.0),
                           focalDistance: focusDistance,
-                          fov: approximateFOV,
+                          fov: perspectiveMatch().fov,
                           fullResolution: fullResolution,
                           mediumName: mediumName)
     }

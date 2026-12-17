@@ -52,6 +52,7 @@ enum WavefrontRayGenerationBindings {
     static let filterConditionalCDF = 7
     static let filterCellWeights = 8
     static let pixelFilterWeights = 9
+    static let lensData = 10
 }
 
 enum WavefrontFilterMergeBindings {
@@ -83,6 +84,7 @@ enum WavefrontQueuedIntersectionBindings {
     static let materials = 9
     static let indices = 10
     static let uvs = 11
+    static let vertices = 12
 }
 
 enum WavefrontMediumRayCompactionBindings {
@@ -390,7 +392,7 @@ enum WavefrontSurfaceShadingBindings {
     static let emissiveTriangles = 16
     static let emissiveTriangleCount = 17
     static let emissiveTriangleCDF = 18
-    static let emissiveNEESamples = 19
+    static let shadeFrame = 19
     static let pathDepth = 20
     static let surfaceHitIndices = 21
     static let surfaceHitCount = 22

@@ -580,14 +580,12 @@ public class PBRTParser {
             // PBRT uses Material "" for a null interface, most commonly as a
             // medium boundary. It should not create a glass-like BSDF.
             if !type.isEmpty && type != "interface" && type != "none" {
-                let mat = builder.makeMaterial(type: type, params: params)
                 // Each anonymous Material gets its own key. Storing it under the
                 // type name let a later `Material "diffuse"` inside an attribute
                 // block replace the outer one after AttributeEnd, and collided
                 // with MakeNamedMaterial names such as "glass".
-                var key = "\(type)#anon\(builder.namedMaterials.count)"
-                while builder.namedMaterials[key] != nil { key += "_" }
-                builder.namedMaterials[key] = mat
+                let key = builder.anonymousMaterialKey(type: type)
+                builder.defineMaterial(name: key, type: type, params: params)
                 state.graphicsState.currentMaterial = key
             }
         case "Texture":
@@ -616,8 +614,7 @@ public class PBRTParser {
                 builder.namedMaterials.removeValue(forKey: name)
             } else {
                 builder.nullMaterialNames.remove(name)
-                let mat = builder.makeMaterial(type: matType, params: params)
-                builder.namedMaterials[name] = mat
+                builder.defineMaterial(name: name, type: matType, params: params)
             }
         case "NamedMaterial":
             let name = parseString()
@@ -647,19 +644,40 @@ public class PBRTParser {
         case "Include", "Import":
             let isImport = directive == "Import"
             let includePath = parseString()
-            let url: URL
+            // pbrt-v4 resolves every relative path, including those in included files,
+            // against the directory of the main scene file (SetSearchDirectory is only
+            // called for top-level files). A path that is not there is also tried next
+            // to the including file, which earlier versions of this parser used.
+            var url: URL
             if includePath.hasPrefix("/") {
                 url = URL(fileURLWithPath: includePath)
-            } else if let baseURL = lexer.baseURL {
-                url = baseURL.deletingLastPathComponent().appendingPathComponent(includePath)
+            } else if let rootURL = builder.baseURL ?? lexer.baseURL {
+                url = rootURL.deletingLastPathComponent().appendingPathComponent(includePath)
+                if !FileManager.default.fileExists(atPath: url.path), let localBase = lexer.baseURL {
+                    let local = localBase.deletingLastPathComponent().appendingPathComponent(includePath)
+                    if FileManager.default.fileExists(atPath: local.path) { url = local }
+                }
             } else {
                 url = URL(fileURLWithPath: includePath)
             }
             if let includeLexer = try? PBRTLexer(contentsOf: url) {
                 let mediumCountBefore = builder.namedMedia.count
                 let mediumNamesBefore = Set(builder.namedMedia.keys)
+                let rootBaseURL = builder.baseURL
                 let includeParser = PBRTParser(lexer: includeLexer, state: state, builder: builder)
+                // The included file must not become the base for later relative paths.
+                if rootBaseURL != nil { builder.baseURL = rootBaseURL }
+                // pbrt-v4 Import parses the file with a copy of the graphics state
+                // (BasicSceneBuilder::CopyForImport): the transform, material, media and
+                // other attributes it sets do not carry back into the importing file.
+                let attributeDepthBeforeImport = state.graphicsStateStack.count
+                if isImport { state.attributeBegin() }
                 includeParser.parseWorld()
+                if isImport {
+                    while state.graphicsStateStack.count > attributeDepthBeforeImport {
+                        state.attributeEnd()
+                    }
+                }
                 hadParseError = hadParseError || includeParser.hadParseError
                 // PBRT Include is textual insertion: trailing params after Include
                 // belong to the last directive in the included file. Handle the common
@@ -1009,11 +1027,21 @@ public class PBRTParser {
         }
     }
 
-    private func makeRGBSpectrum(_ r: Float, _ g: Float, _ b: Float) -> Spectrumf {
+    /// `illuminant` is true for emission parameters (pbrt-v4 SpectrumType::Illuminant:
+    /// "L", "I", "Le"). Their colour is absolute, so it goes through XYZ unchanged; the
+    /// GPU then multiplies by D65, which reproduces the colour of pbrt's
+    /// RGBIlluminantSpectrum. Everything else is a reflectance or a medium coefficient,
+    /// relative to the colour space's white.
+    private func makeRGBSpectrum(_ r: Float, _ g: Float, _ b: Float, illuminant: Bool) -> Spectrumf {
         let colorSpace = state.graphicsState.colorSpaceName
-        let rgb = colorSpace == "srgb"
-            ? simd_float3(r, g, b)
-            : RGBColorSpaceConversion.convertRGB(simd_float3(r, g, b), from: colorSpace, to: "srgb")
+        let rgb: simd_float3
+        if colorSpace == "srgb" {
+            rgb = simd_float3(r, g, b)
+        } else if illuminant {
+            rgb = RGBColorSpaceConversion.convertRGB(simd_float3(r, g, b), from: colorSpace, to: "srgb")
+        } else {
+            rgb = RGBColorSpaceConversion.convertReflectanceRGB(simd_float3(r, g, b), from: colorSpace, to: "srgb")
+        }
         return Spectrumf(values: [rgb.x, rgb.y, rgb.z, 1.0])
     }
     
@@ -1033,7 +1061,9 @@ public class PBRTParser {
             }
             
             // Param decl is "type name", e.g. "float radius"
-            let parts = paramDecl.split(separator: " ", maxSplits: 1)
+            // pbrt-v4 skips any run of blanks (spaces, tabs, newlines) around the type
+            // and the name.
+            let parts = paramDecl.split(whereSeparator: { $0 == " " || $0 == "\t" || $0 == "\n" || $0 == "\r" })
             if parts.count != 2 { continue }
             
             let type = String(parts[0])
@@ -1097,14 +1127,14 @@ public class PBRTParser {
                         let r = parseFloat()
                         let g = parseFloat()
                         let b = parseFloat()
-                        vals.append(makeRGBSpectrum(r, g, b))
+                        vals.append(makeRGBSpectrum(r, g, b, illuminant: name == "L" || name == "I" || name == "Le"))
                     }
                     params[name] = vals.count == 1 ? vals[0] : vals
                 } else {
                     let r = parseFloat()
                     let g = parseFloat()
                     let b = parseFloat()
-                    params[name] = makeRGBSpectrum(r, g, b)
+                    params[name] = makeRGBSpectrum(r, g, b, illuminant: name == "L" || name == "I" || name == "Le")
                 }
             case "point", "point3": // Point3
                 if isArray {

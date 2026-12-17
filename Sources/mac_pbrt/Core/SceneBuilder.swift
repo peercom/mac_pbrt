@@ -38,6 +38,13 @@ public class SceneBuilder {
     // We need to keep track of defined materials and textures
     public var namedMaterials: [String: Material] = [:]
     public var nullMaterialNames: Set<String> = []
+    /// Materials whose textures (or mix sub-materials) were not defined yet when the
+    /// directive was read. pbrt-v4 creates every material after the whole file is parsed
+    /// (ParsedScene::CreateMaterials), so these are built in `build()`, in file order.
+    private var pendingMaterials: [(name: String, type: String, params: [String: Any])] = []
+    private var pendingMaterialNames: Set<String> = []
+    private var unresolvedMaterialReferences = 0
+    private var anonymousMaterialCounter = 0
     public var namedSpectrumTextures: [String: Texture<Spectrumf>] = [:]
     public var namedFloatTextures: [String: Texture<Float>] = [:]
     public var namedMedia: [String: Medium] = [:]
@@ -305,6 +312,43 @@ public class SceneBuilder {
         return clone
     }
 
+    /// Key for the material of a `Material` directive; never collides with a user name.
+    public func anonymousMaterialKey(type: String) -> String {
+        anonymousMaterialCounter += 1
+        var key = "\(type)#anon\(anonymousMaterialCounter)"
+        while namedMaterials[key] != nil || pendingMaterialNames.contains(key) { key += "_" }
+        return key
+    }
+
+    /// Creates the material for `Material` and `MakeNamedMaterial`. One that refers to a
+    /// texture or material that does not exist yet is created at the end of the file
+    /// instead; shapes reach it through `DeferredNamedMaterial` in the meantime.
+    public func defineMaterial(name: String, type: String, params: [String: Any]) {
+        let unresolvedBefore = unresolvedMaterialReferences
+        let material = makeMaterial(type: type, params: params)
+        if pendingMaterialNames.remove(name) != nil {
+            pendingMaterials.removeAll { $0.name == name }
+        }
+        if unresolvedMaterialReferences > unresolvedBefore {
+            namedMaterials.removeValue(forKey: name)
+            pendingMaterials.append((name: name, type: type, params: params))
+            pendingMaterialNames.insert(name)
+        } else {
+            namedMaterials[name] = material
+        }
+    }
+
+    private func createPendingMaterials() {
+        let pending = pendingMaterials
+        pendingMaterials.removeAll()
+        pendingMaterialNames.removeAll()
+        for definition in pending {
+            namedMaterials[definition.name] = makeMaterial(type: definition.type, params: definition.params)
+        }
+    }
+
+    private var builtInDefaultMaterials: [String: Material] = [:]
+
     private func currentMaterialForShape(params: [String: Any]) -> Material? {
         let matName = state.graphicsState.currentMaterial
         if isNullMaterialName(matName) {
@@ -312,8 +356,14 @@ public class SceneBuilder {
         }
         let material: Material = {
             if let m = namedMaterials[matName] { return m }
-            if isBuiltInMaterialType(matName) {
-                return makeMaterial(type: matName, params: [:])
+            if !pendingMaterialNames.contains(matName), isBuiltInMaterialType(matName) {
+                // A bare type name is that type's default material, unless the file
+                // defines a named material of that name further down (pbrt resolves
+                // NamedMaterial after parsing), so the choice is made in build().
+                let key = matName.lowercased()
+                let fallback = builtInDefaultMaterials[key] ?? makeMaterial(type: matName, params: [:])
+                builtInDefaultMaterials[key] = fallback
+                return DeferredNamedMaterial(name: matName, fallback: fallback)
             }
             return DeferredNamedMaterial(name: matName, fallback: defaultFallbackMaterial())
         }()
@@ -1040,36 +1090,22 @@ public class SceneBuilder {
                 }
             }
 
-            // Conductor base roughness
-            var condUR: Texture<Float>
-            var condVR: Texture<Float>
-            if paramValue("conductor.uroughness", params: params) != nil || paramValue("conductor.vroughness", params: params) != nil {
-                condUR = getFloatTexture(name: "conductor.uroughness", params: params, defaultVal: 0.0)
-                condVR = getFloatTexture(name: "conductor.vroughness", params: params, defaultVal: 0.0)
-            } else if paramValue("conductor.roughness", params: params) != nil {
-                condUR = getFloatTexture(name: "conductor.roughness", params: params, defaultVal: 0.0)
-                condVR = condUR
-            } else if paramValue("roughness", params: params) != nil {
-                condUR = getFloatTexture(name: "roughness", params: params, defaultVal: 0.0)
-                condVR = condUR
-            } else {
-                condUR = getFloatTexture(name: "conductor.roughness", params: params, defaultVal: 0.0)
-                condVR = condUR
+            // pbrt-v4 CoatedConductorMaterial::Create: each of "<layer>.uroughness" and
+            // "<layer>.vroughness" falls back on its own to "<layer>.roughness" (default 0).
+            // A bare "roughness" for the conductor is accepted as before.
+            func layerRoughness(_ layer: String, _ axis: String, legacyName: String?) -> Texture<Float> {
+                for name in ["\(layer).\(axis)roughness", "\(layer).roughness"] where paramValue(name, params: params) != nil {
+                    return getFloatTexture(name: name, params: params, defaultVal: 0.0)
+                }
+                if let legacyName, paramValue(legacyName, params: params) != nil {
+                    return getFloatTexture(name: legacyName, params: params, defaultVal: 0.0)
+                }
+                return ConstantTexture(value: 0.0)
             }
-
-            // Interface (coating) roughness
-            var intUR: Texture<Float>
-            var intVR: Texture<Float>
-            if paramValue("interface.uroughness", params: params) != nil || paramValue("interface.vroughness", params: params) != nil {
-                intUR = getFloatTexture(name: "interface.uroughness", params: params, defaultVal: 0.0)
-                intVR = getFloatTexture(name: "interface.vroughness", params: params, defaultVal: 0.0)
-            } else if paramValue("interface.roughness", params: params) != nil {
-                intUR = getFloatTexture(name: "interface.roughness", params: params, defaultVal: 0.0)
-                intVR = intUR
-            } else {
-                intUR = getFloatTexture(name: "interface.roughness", params: params, defaultVal: 0.0)
-                intVR = intUR
-            }
+            let condUR = layerRoughness("conductor", "u", legacyName: "roughness")
+            let condVR = layerRoughness("conductor", "v", legacyName: "roughness")
+            let intUR = layerRoughness("interface", "u", legacyName: nil)
+            let intVR = layerRoughness("interface", "v", legacyName: nil)
 
             let thickness = getFloatTexture(name: "thickness", params: params, defaultVal: 0.01)
             let intEta = getFloatTexture(name: "interface.eta", params: params, defaultVal: 1.5)
@@ -1156,6 +1192,8 @@ public class SceneBuilder {
                     let m2name = matNames[1]
 
                     let fallbackMat = MatteMaterial(kd: ConstantTexture(value: Spectrumf(constant: 0.5)), sigma: ConstantTexture(value: 0.0))
+                    if namedMaterials[m1name] == nil { unresolvedMaterialReferences += 1 }
+                    if namedMaterials[m2name] == nil { unresolvedMaterialReferences += 1 }
                     let m1 = namedMaterials[m1name] ?? fallbackMat
                     let m2 = namedMaterials[m2name] ?? fallbackMat
 
@@ -1334,6 +1372,7 @@ public class SceneBuilder {
             if let texName = roughnessRaw as? String, let tex = namedFloatTextures[texName] { return tex }
             if let val = roughnessRaw as? Float { return ConstantTexture(value: val) }
         }
+        if texNameRaw is String { unresolvedMaterialReferences += 1 }
         return ConstantTexture(value: defaultVal)
     }
 
@@ -1363,6 +1402,7 @@ public class SceneBuilder {
             if let spec = Spectrumf.loadSPDSpectrum(from: resolvedPath) {
                 return ConstantTexture(value: spec)
             }
+            unresolvedMaterialReferences += 1
             diagnostics.log("[WARNING] getSpectrumTexture: '\(texName)' not found in namedSpectrumTextures, named spectra, or SPD files (param '\(name)'); falling back to default \(defaultVal)")
         } else if let val = paramValue(name, params: params) as? Spectrumf {
             return ConstantTexture(value: val)
@@ -1386,6 +1426,11 @@ public class SceneBuilder {
         }
     }
     
+    /// pbrt-v4 imagemap "filter" "point": the nearest texel, with no interpolation.
+    private static func usesPointFilter(_ params: [String: Any]) -> Bool {
+        (params["filter"] as? String)?.lowercased() == "point"
+    }
+
     private func makeSpectrumTexture(texClass: String, params: [String: Any]) -> Texture<Spectrumf> {
         let mapping = textureMapping2D(from: params)
         let wrapMode = imageWrapMode(from: params)
@@ -1400,7 +1445,7 @@ public class SceneBuilder {
                     url = URL(fileURLWithPath: filename)
                 }
                 let encoding = ImageTextureEncoding.parse(params["encoding"], filename: url.path)
-                var tex: Texture<Spectrumf> = ImageTexture<Spectrumf>(mapping: mapping, filename: url.path, wrapMode: wrapMode, disableFiltering: disableTextureFiltering, disableImageTextures: disableImageTextures, encoding: encoding) { spec in spec }
+                var tex: Texture<Spectrumf> = ImageTexture<Spectrumf>(mapping: mapping, filename: url.path, wrapMode: wrapMode, disableFiltering: disableTextureFiltering || Self.usesPointFilter(params), disableImageTextures: disableImageTextures, encoding: encoding) { spec in spec }
                 if let scale = params["scale"] as? Float, scale != 1.0 {
                     tex = ScaleTexture<Spectrumf>(tex: tex, scale: ConstantTexture(value: Spectrumf(constant: scale)), multiply: { a, b in a * b })
                 } else if let scaleSpec = params["scale"] as? Spectrumf {
@@ -1412,9 +1457,15 @@ public class SceneBuilder {
                 return tex
             }
         } else if texClass == "constant" {
+            // pbrt-v4 SpectrumConstantTexture::Create: "value" may be any spectrum,
+            // a named one included, and defaults to a constant 1.
             if let value = params["value"] as? Spectrumf {
                 return ConstantTexture(value: value)
             }
+            if params["value"] is String {
+                return getSpectrumTexture(name: "value", params: params, defaultVal: Spectrumf(constant: 1.0))
+            }
+            return ConstantTexture(value: Spectrumf(constant: 1.0))
         } else if texClass == "scale" {
             let tex = getSpectrumTexture(name: "tex", params: params, defaultVal: Spectrumf(constant: 1.0))
             let scale = getSpectrumTexture(name: "scale", params: params, defaultVal: Spectrumf(constant: 1.0))
@@ -1501,7 +1552,7 @@ public class SceneBuilder {
                     channelHint = .average
                 }
                 let encoding: ImageTextureEncoding = (channelHint == .alpha && !alphaUsesImageEncoding) ? .linear : ImageTextureEncoding.parse(params["encoding"], filename: url.path)
-                var tex: Texture<Float> = ImageTexture<Float>(mapping: mapping, filename: url.path, wrapMode: wrapMode, channelHint: channelHint, disableFiltering: disableTextureFiltering, disableImageTextures: disableImageTextures, encoding: encoding) { spec in
+                var tex: Texture<Float> = ImageTexture<Float>(mapping: mapping, filename: url.path, wrapMode: wrapMode, channelHint: channelHint, disableFiltering: disableTextureFiltering || Self.usesPointFilter(params), disableImageTextures: disableImageTextures, encoding: encoding) { spec in
                     switch channelHint {
                     case .alpha: return spec.values[3]
                     case .average: return (spec.values[0] + spec.values[1] + spec.values[2]) / 3
@@ -1517,9 +1568,8 @@ public class SceneBuilder {
                 return tex
             }
         } else if texClass == "constant" {
-            if let value = params["value"] as? Float {
-                return ConstantTexture(value: value)
-            }
+            // pbrt-v4 FloatConstantTexture::Create: "value" defaults to 1.
+            return ConstantTexture(value: (params["value"] as? Float) ?? 1.0)
         } else if texClass == "scale" {
             let tex = getFloatTexture(name: "tex", params: params, defaultVal: 1.0)
             let scale = getFloatTexture(name: "scale", params: params, defaultVal: 1.0)
@@ -1741,12 +1791,27 @@ public class SceneBuilder {
                             reverseOrientation: reverseOrientation)
     }
 
-    public func addShape(type: String, params: [String: Any]) {
+    public func addShape(type: String, params suppliedParams: [String: Any]) {
+        var params = suppliedParams
+        // pbrt-v4 Shape::Create "trianglemesh": without "indices", three points are one
+        // triangle.
+        if type == "trianglemesh", params["indices"] == nil,
+           let points = params["P"] as? [Point3f], points.count == 3 {
+            params["indices"] = [0, 1, 2]
+        }
         // pbrt-v4 BasicSceneBuilder::Shape: "Area lights not supported with object
         // instancing". Shapes inside ObjectBegin/ObjectEnd are plain geometry.
-        let instancedAreaLight = activeInstanceName != nil ? state.graphicsState.currentAreaLight : nil
+        // The same function also drops the light of a shape whose material is "interface":
+        // "Ignoring area light specification for shape with \"interface\" material."
+        let interfaceAreaLight = isNullMaterialName(state.graphicsState.currentMaterial)
+        let instancedAreaLight = (activeInstanceName != nil || interfaceAreaLight)
+            ? state.graphicsState.currentAreaLight : nil
         if instancedAreaLight != nil {
-            warnUnimplemented("AreaLightSource inside ObjectBegin (pbrt ignores it; the shape will not emit)")
+            if activeInstanceName != nil {
+                warnUnimplemented("AreaLightSource inside ObjectBegin (pbrt ignores it; the shape will not emit)")
+            } else {
+                diagnostics.log("Warning: ignoring area light on a shape with \"interface\" material (as pbrt does)")
+            }
             state.graphicsState.currentAreaLight = nil
         }
         defer {
@@ -1868,65 +1933,25 @@ public class SceneBuilder {
                 return
             }
             
+            guard validIndices.allSatisfy({ $0 >= 0 && $0 < points.count }) else {
+                diagnostics.log("Error: Bilinear mesh has a vertex index outside its 'P' array.")
+                return
+            }
+
+            // pbrt-v4 BilinearPatch: each patch is the bilinear surface through its four
+            // corners, shaded with the surface's own normal (or the interpolated "N") and
+            // textured with the interpolated "uv", or the patch's own (u, v) without one.
             var triIndices: [Int] = []
-            triIndices.reserveCapacity((validIndices.count / 4) * 6)
-            
-            for i in stride(from: 0, to: validIndices.count, by: 4) {
-                let v00 = validIndices[i]
-                let v10 = validIndices[i+1]
-                let v01 = validIndices[i+2]
-                let v11 = validIndices[i+3]
-                
-                // Triangle 1: (0,0) -> (1,0) -> (1,1) == v00, v10, v11
-                triIndices.append(v00)
-                triIndices.append(v10)
-                triIndices.append(v11)
-                
-                // Triangle 2: (0,0) -> (1,1) -> (0,1) == v00, v11, v01
-                triIndices.append(v00)
-                triIndices.append(v11)
-                triIndices.append(v01)
-            }
-            
-            let uv = textureCoordinates(from: params)
             var patchNormals = params["N"] as? [Normal3f]
-            var triUVs: [(u: Float, v: Float)]? = nil
-            let patchCount = validIndices.count / 4
-            if uv == nil, patchCount <= 65_536,
-               validIndices.allSatisfy({ $0 >= 0 && $0 < points.count }) {
-                // pbrt-v4 BilinearPatch: without "uv" the texture coordinates are the patch's
-                // own (u, v). Give every patch its own four vertices so each corner can carry
-                // (0,0), (1,0), (0,1), (1,1). Very large meshes keep shared vertices and fall
-                // back to the per-triangle default.
-                let sourcePoints = points
-                let sourceNormals = patchNormals
-                let hasNormals = sourceNormals?.count == sourcePoints.count
-                var newPoints: [Point3f] = []
-                var newNormals: [Normal3f] = []
-                var newUVs: [(u: Float, v: Float)] = []
-                newPoints.reserveCapacity(patchCount * 4)
-                newUVs.reserveCapacity(patchCount * 4)
-                triIndices.removeAll(keepingCapacity: true)
-                let cornerUVs: [(u: Float, v: Float)] = [(0, 0), (1, 0), (0, 1), (1, 1)]
-                for patch in 0..<patchCount {
-                    let base = patch * 4
-                    for corner in 0..<4 {
-                        let src = validIndices[base + corner]
-                        newPoints.append(sourcePoints[src])
-                        if hasNormals, let sourceNormals { newNormals.append(sourceNormals[src]) }
-                        newUVs.append(cornerUVs[corner])
-                    }
-                    triIndices.append(contentsOf: [base, base + 1, base + 3, base, base + 3, base + 2])
-                }
-                points = newPoints
-                patchNormals = hasNormals ? newNormals : nil
-                triUVs = newUVs
-            }
-            if uv != nil {
-                // Since bilinearmesh is implicitly generated out of discrete sub-patches, we just pass the raw input UV stream downward. TriangleMesh currently doesn't re-index UVs per-face, it binds them per-vertex.
-                triUVs = uv
-            }
-            
+            if patchNormals?.count != points.count { patchNormals = nil }
+            var triUVs = textureCoordinates(from: params)
+            if triUVs?.count != points.count { triUVs = nil }
+            BilinearPatchTessellation.append(quadIndices: validIndices,
+                                             p: &points,
+                                             n: &patchNormals,
+                                             uv: &triUVs,
+                                             triIndices: &triIndices)
+
             let nTriangles = triIndices.count / 3
             let mesh = TriangleMesh(
                 nTriangles: nTriangles,
@@ -2092,6 +2117,9 @@ public class SceneBuilder {
                     uv: textureCoordinates(from: params),
                     reverseOrientation: state.graphicsState.reverseOrientation
                 )
+                if let tangents = params["S"] as? [Vector3f], tangents.count == points.count {
+                    mesh.s = tangents
+                }
                 
                 let material = currentMaterialForShape(params: params)
                 
@@ -2163,17 +2191,21 @@ public class SceneBuilder {
             if paramValue("displacement", params: params) != nil && plyDisplacement == nil {
                 diagnostics.log("[Shape] plymesh displacement texture not found; mesh left undisplaced.")
             }
-            guard var mesh = PLYParser.parse(url: url,
-                                             reverseOrientation: plyDisplacement == nil && state.graphicsState.reverseOrientation) else {
+            guard let parsedPLY = PLYParser.parseWithFaces(url: url,
+                                                           reverseOrientation: plyDisplacement == nil && state.graphicsState.reverseOrientation,
+                                                           quadsAsPatches: plyDisplacement == nil) else {
                 recordAssetError("Failed to read PLY mesh at \(url.path).")
                 return
             }
+            var mesh = parsedPLY.mesh
+            var trianglesPerFace = parsedPLY.trianglesPerFace
             if let plyDisplacement {
                 let edgeLength = (params["edgelength"] as? Float) ?? 1.0
                 if let displaced = Self.displacedMesh(mesh, displacement: plyDisplacement, edgeLength: edgeLength,
                                                       objectToWorld: currentTransform,
                                                       reverseOrientation: state.graphicsState.reverseOrientation) {
                     mesh = displaced
+                    trianglesPerFace = [Int](repeating: 1, count: displaced.nTriangles)
                 } else {
                     diagnostics.log("[Shape] plymesh displacement needs vertex uvs (as in pbrt); mesh left undisplaced.")
                     if state.graphicsState.reverseOrientation {
@@ -2187,43 +2219,62 @@ public class SceneBuilder {
             let material = currentMaterialForShape(params: params)
             if verboseParseLogging { diagnostics.log(.debug, "Binding PLYMesh to material: \(state.graphicsState.currentMaterial) -> \(String(describing: material)), alpha=\(material?.alphaTexture != nil)") }
 
-            var areaEmission: Spectrumf? = nil
-            var areaTwoSided = false
-            var areaEmissionInfo: AreaLightEmissionInfo? = nil
-            if let lightParams = state.graphicsState.currentAreaLight {
-                let area = (lightParams["power"] != nil) ? meshArea(mesh, transform: currentTransform) : Float(0)
-                areaEmissionInfo = areaLightEmission(params: lightParams, shapeArea: area)
-                areaEmission = areaEmissionInfo?.L
-                areaTwoSided = areaEmissionInfo?.twoSided ?? false
+            // pbrt-v4 makes every triangle and every quad of the file a shape with an area
+            // light of its own, so "power" is emitted by each face, not by the mesh.
+            var emitterMeshes = [mesh]
+            if state.graphicsState.currentAreaLight?["power"] != nil, trianglesPerFace.count > 1,
+               trianglesPerFace.reduce(0, +) == mesh.nTriangles {
+                if trianglesPerFace.count <= 4096 {
+                    emitterMeshes.removeAll(keepingCapacity: true)
+                    var firstTriangle = 0
+                    for count in trianglesPerFace {
+                        emitterMeshes.append(mesh.subMesh(firstTriangle: firstTriangle, triangleCount: count))
+                        firstTriangle += count
+                    }
+                } else {
+                    diagnostics.log("Warning: area light \"power\" on a PLY mesh of \(trianglesPerFace.count) faces is normalised by the whole mesh's area; pbrt-v4 normalises per face.")
+                }
             }
-            let meshPrim = MeshPrimitive(mesh: mesh,
-                                         material: material,
-                                         objectToWorld: currentTransform,
-                                         worldToObject: currentTransform.inverse(),
-                                         insideMedium: state.graphicsState.currentInsideMedium,
-                                         outsideMedium: state.graphicsState.currentOutsideMedium,
-                                         areaLightEmission: areaEmission,
-                                         areaLightTwoSided: areaTwoSided,
-                                         areaLightEmissionImage: areaEmissionInfo?.image,
-                                         areaLightImageScale: areaEmissionInfo?.imageScale,
-                                         areaLightBlackbodyTemperature: areaEmissionInfo?.blackbodyTemperature ?? 0,
-                                         areaLightBlackbodyScale: areaEmissionInfo?.blackbodyScale ?? 0)
-            if activeInstanceName == nil {
-                appendTriangleAreaLights(for: mesh,
-                                         objectToWorld: currentTransform,
-                                         worldToObject: currentTransform.inverse(),
-                                         emission: areaEmission,
-                                         twoSided: areaTwoSided,
-                                         emissionImage: areaEmissionInfo?.image,
-                                         imageScale: areaEmissionInfo?.imageScale)
-            }
+            for mesh in emitterMeshes {
+                var areaEmission: Spectrumf? = nil
+                var areaTwoSided = false
+                var areaEmissionInfo: AreaLightEmissionInfo? = nil
+                if let lightParams = state.graphicsState.currentAreaLight {
+                    let area = (lightParams["power"] != nil) ? meshArea(mesh, transform: currentTransform) : Float(0)
+                    areaEmissionInfo = areaLightEmission(params: lightParams, shapeArea: area)
+                    areaEmission = areaEmissionInfo?.L
+                    areaTwoSided = areaEmissionInfo?.twoSided ?? false
+                }
+                let meshPrim = MeshPrimitive(mesh: mesh,
+                                             material: material,
+                                             objectToWorld: currentTransform,
+                                             worldToObject: currentTransform.inverse(),
+                                             insideMedium: state.graphicsState.currentInsideMedium,
+                                             outsideMedium: state.graphicsState.currentOutsideMedium,
+                                             areaLightEmission: areaEmission,
+                                             areaLightTwoSided: areaTwoSided,
+                                             areaLightEmissionImage: areaEmissionInfo?.image,
+                                             areaLightImageScale: areaEmissionInfo?.imageScale,
+                                             areaLightBlackbodyTemperature: areaEmissionInfo?.blackbodyTemperature ?? 0,
+                                             areaLightBlackbodyScale: areaEmissionInfo?.blackbodyScale ?? 0)
+                if activeInstanceName == nil {
+                    appendTriangleAreaLights(for: mesh,
+                                             objectToWorld: currentTransform,
+                                             worldToObject: currentTransform.inverse(),
+                                             emission: areaEmission,
+                                             twoSided: areaTwoSided,
+                                             emissionImage: areaEmissionInfo?.image,
+                                             imageScale: areaEmissionInfo?.imageScale)
+                }
             
-            if let activeInstance = activeInstanceName {
-                instancedPrimitives[activeInstance, default: []].append(meshPrim)
-            } else {
-                primitives.append(meshPrim)
-            }
+                if let activeInstance = activeInstanceName {
+                    instancedPrimitives[activeInstance, default: []].append(meshPrim)
+                } else {
+                    primitives.append(meshPrim)
+                }
             
+            }
+
             if primitives.count % 100_000 == 0 {
                 diagnostics.log(.debug, "[Memory Tracker] SceneBuilder holds \(primitives.count) primitives so far...")
             }
@@ -3374,7 +3425,14 @@ public class SceneBuilder {
         guard let deferred = material as? DeferredNamedMaterial else {
             return material
         }
-        guard let resolved = namedMaterials[deferred.name] else {
+        let builtInDefault = namedMaterials[deferred.name] == nil
+            && !isNullMaterialName(deferred.name) && isBuiltInMaterialType(deferred.name)
+        if builtInDefault, deferred.alphaTexture == nil, deferred.displacement == nil {
+            // The type's default material, shared by every shape that uses it.
+            deferred.resolved = deferred.fallback
+            return deferred.fallback
+        }
+        guard let resolved = namedMaterials[deferred.name] ?? (builtInDefault ? deferred.fallback : nil) else {
             if isNullMaterialName(deferred.name) {
                 deferred.resolved = nil
                 return nil
@@ -3396,6 +3454,7 @@ public class SceneBuilder {
     }
     
     public func build() -> PBRTScene {
+        createPendingMaterials()
         resolveDeferredNamedMaterials()
         let aggregate: Primitive
         if primitives.count > 1 {

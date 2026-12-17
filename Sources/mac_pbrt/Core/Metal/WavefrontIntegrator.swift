@@ -258,6 +258,11 @@ public class WavefrontIntegrator: Integrator {
     var hasMeasuredMaterials: Bool = false
     var spectralConductorBuffer: MTLBuffer?
     var spectralConductorData: [Float] = []
+    /// Per-vertex "S" tangents of the meshes that have them, by first vertex in the
+    /// shared vertex buffer. They are uploaded behind the normals.
+    var pendingMeshTangents: [(vertexStart: Int, tangents: [Vector3f])] = []
+    /// Index of the first tangent in the normals buffer; 0 when no mesh has tangents.
+    var meshTangentBase: UInt32 = 0
     public var analyticShapeBuffer: MTLBuffer?
     public var gpuAnalyticShapeCount: UInt32 = 0
     let tessellateSpheres: Bool

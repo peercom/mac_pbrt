@@ -293,6 +293,18 @@ enum RenderConfigurationResolver {
         }
     }
 
+    /// The path tracers trace a realistic camera's lens on the GPU; the integrators that
+    /// connect paths to the camera (BDPT, SPPM and those mapped onto them) use a matched
+    /// perspective camera instead.
+    static func usesPerspectiveStandInForRealisticCamera(integratorName: String) -> Bool {
+        switch integratorName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "bdpt", "sppm", "mlt", "lightpath":
+            return true
+        default:
+            return false
+        }
+    }
+
     static func setupWarnings(camera: Camera,
                               filmSettings: FilmSettings? = nil,
                               sampler: Sampler? = nil,
@@ -303,7 +315,7 @@ enum RenderConfigurationResolver {
                                                message: filmWarning))
         }
         if let realisticCamera = camera as? RealisticCamera,
-           usesGPUCameraApproximation(integratorName: integratorName) {
+           usesPerspectiveStandInForRealisticCamera(integratorName: integratorName) {
             warnings.append(RenderSetupWarning(kind: .cameraApproximation,
                                                message: realisticCamera.gpuApproximationWarning))
         }
