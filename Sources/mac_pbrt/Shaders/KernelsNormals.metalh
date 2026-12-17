@@ -108,8 +108,58 @@ inline float3 normal_map_normal(int normalTexIndex,
     return mapped;
 }
 
+// Bump mapping from a displacement texture program (PBRT v4 BumpMap): the
+// displacement is evaluated at the hit point and at points shifted along dpdu
+// and dpdv, so 3D procedurals such as fbm and wrinkled work.
+inline float3 bump_normal_program(GPU_Material mat,
+                                  float2 hit_uv, float3 pHit,
+                                  float3 p0, float3 p1, float3 p2,
+                                  float2 uv0, float2 uv1, float2 uv2,
+                                  float3 n, float3 geom_n,
+                                  array<texture2d<float>, 127> textures) {
+    float2 duv02 = uv0 - uv2;
+    float2 duv12 = uv1 - uv2;
+    float3 dp02 = p0 - p2;
+    float3 dp12 = p1 - p2;
+    float det = duv02.x * duv12.y - duv02.y * duv12.x;
+    float3 dpdu, dpdv;
+    if (abs(det) < 1e-8f) {
+        float3 t1;
+        if (abs(n.x) > abs(n.y)) {
+            float inv = 1.0f / sqrt(max(1e-12f, n.x * n.x + n.z * n.z));
+            t1 = float3(-n.z * inv, 0.0f, n.x * inv);
+        } else {
+            float inv = 1.0f / sqrt(max(1e-12f, n.y * n.y + n.z * n.z));
+            t1 = float3(0.0f, n.z * inv, -n.y * inv);
+        }
+        dpdu = t1;
+        dpdv = cross(n, t1);
+    } else {
+        float invDet = 1.0f / det;
+        dpdu = ( duv12.y * dp02 - duv02.y * dp12) * invDet;
+        dpdv = (-duv12.x * dp02 + duv02.x * dp12) * invDet;
+    }
+
+    const float du = 0.0005f;
+    const float dv = 0.0005f;
+    // The program contains any ScaleTexture, so mat.bumpScale is not applied.
+    int program = material_displacement_program(mat);
+    int info = mat.textureProgramInfo;
+    float h0 = eval_texture_program(textures, 127, info, program, hit_uv, pHit, geom_n).x;
+    float hu = eval_texture_program(textures, 127, info, program, hit_uv + float2(du, 0.0f), pHit + du * dpdu, geom_n).x;
+    float hv = eval_texture_program(textures, 127, info, program, hit_uv + float2(0.0f, dv), pHit + dv * dpdv, geom_n).x;
+
+    float3 bumpedDpdu = dpdu + ((hu - h0) / du) * n;
+    float3 bumpedDpdv = dpdv + ((hv - h0) / dv) * n;
+    float3 bumped = normalize(cross(bumpedDpdu, bumpedDpdv));
+    if (length(bumped) < 0.1f || isnan(bumped.x)) return n;
+    if (dot(bumped, n) < 0.0f) bumped = -bumped;
+    return bumped;
+}
+
 inline float3 material_shading_normal(GPU_Material mat,
                                       float2 hit_uv,
+                                      float3 pHit,
                                       float3 p0, float3 p1, float3 p2,
                                       float2 uv0, float2 uv1, float2 uv2,
                                       float3 n,
@@ -118,7 +168,9 @@ inline float3 material_shading_normal(GPU_Material mat,
     if (mat.normalTexIndex >= 0 && mat.normalTexIndex < 127) {
         n = normal_map_normal(mat.normalTexIndex, mat.normalWrapMode, mat.normalTexTransform, hit_uv, p0, p1, p2, uv0, uv1, uv2, n, geom_n, textures);
     }
-    if (mat.bumpTexIndex >= 0 && mat.bumpTexIndex < 127) {
+    if (material_displacement_program(mat) != 0) {
+        n = bump_normal_program(mat, hit_uv, pHit, p0, p1, p2, uv0, uv1, uv2, n, geom_n, textures);
+    } else if (mat.bumpTexIndex >= 0 && mat.bumpTexIndex < 127) {
         n = bump_normal(mat.bumpTexIndex, mat.bumpScale, mat.bumpWrapMode, mat.bumpTexTransform, hit_uv, p0, p1, p2, uv0, uv1, uv2, n, textures);
     }
     return n;

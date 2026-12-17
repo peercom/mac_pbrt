@@ -31,12 +31,21 @@ public enum ImageTextureEncoding: Equatable, CustomStringConvertible {
         return false
     }
 
+    /// File types PBRT v4 reads as floating-point, linear data (util/image.cpp).
+    private static let linearFloatExtensions: Set<String> = ["exr", "pfm", "hdr"]
+
+    /// PBRT v4 defaults image textures to sRGB; only float formats are linear.
     public static func `default`(for filename: String) -> ImageTextureEncoding {
-        URL(fileURLWithPath: filename).pathExtension.lowercased() == "png" ? .sRGB : .linear
+        let ext = URL(fileURLWithPath: filename).pathExtension.lowercased()
+        return linearFloatExtensions.contains(ext) ? .linear : .sRGB
     }
 
     public static func parse(_ value: Any?, filename: String) -> ImageTextureEncoding {
-        guard let raw = value as? String else {
+        // PBRT v4 only honours "encoding" for PNG. Float formats are always
+        // linear and every other 8-bit format (JPG, TGA, BMP, ...) is always
+        // decoded as sRGB.
+        let ext = URL(fileURLWithPath: filename).pathExtension.lowercased()
+        guard ext == "png", let raw = value as? String else {
             return .default(for: filename)
         }
         let lowered = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()

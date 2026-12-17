@@ -160,9 +160,11 @@ public class WavefrontIntegrator: Integrator {
         let options: UInt16
         let compact: MTLComputePipelineState
         let process: MTLComputePipelineState
+        let shadowTransmittance: MTLComputePipelineState
 
         init(context: MetalContext, options: UInt16) throws {
             self.options = options
+            shadowTransmittance = try context.makeComputePipelineState(functionName: WavefrontKernelNames.applyShadowMediumTransmittanceQueued)
             compact = try context.makeComputePipelineState(functionName: WavefrontKernelNames.compactMediumRays)
             process = try context.makeComputePipelineState(functionName: WavefrontKernelNames.processMediumRaysQueued,
                                                           constants: WavefrontIntegrator.transportConstants(options: options))
@@ -172,7 +174,18 @@ public class WavefrontIntegrator: Integrator {
     var mediumPipelines: MediumPipelines?
     var renderPipelines: WavefrontRenderPipelines?
     var shadingPipelines: [String: MTLComputePipelineState] = [:]
+
+    // Texture programs: PBRT texture trees evaluated per hit by the shade
+    // kernels (see compileTextureProgram and KernelsCore.metalh).
+    var textureProgramTexture: MTLTexture?
+    var textureProgramRowCount = 0
+    var textureProgramCache: [ObjectIdentifier: Int32] = [:]
+    static let textureProgramNodeTexels = 10
+    static let textureProgramMaxRows = 1024
+    static let textureProgramMaxNodes = 16
     var shadeSurfaceMeasuredPipeline: MTLComputePipelineState?
+
+    lazy var mergeFilterWeightedSamplePipeline = try? context.makeComputePipelineState(functionName: WavefrontKernelNames.mergeFilterWeightedSample)
 
     // Denoiser pipelines
     lazy var capturePrimaryAOVPipeline = try? context.makeComputePipelineState(functionName: WavefrontKernelNames.capturePrimaryAOV)

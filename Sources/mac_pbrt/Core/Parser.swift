@@ -439,6 +439,10 @@ public class PBRTParser {
             }
             if let medium = cameraParams["medium"] as? String {
                 state.cameraMediumName = medium
+            } else if !state.graphicsState.currentOutsideMedium.isEmpty {
+                // PBRT v4: the camera sits in the outside medium that is current
+                // at the Camera directive (MediumInterface "" "name" before it).
+                state.cameraMediumName = state.graphicsState.currentOutsideMedium
             }
             if let open = cameraParams["shutteropen"] as? Float {
                 state.shutterOpen = open
@@ -575,7 +579,14 @@ public class PBRTParser {
             // medium boundary. It should not create a glass-like BSDF.
             if !type.isEmpty && type != "interface" && type != "none" {
                 let mat = builder.makeMaterial(type: type, params: params)
-                builder.namedMaterials[type] = mat
+                // Each anonymous Material gets its own key. Storing it under the
+                // type name let a later `Material "diffuse"` inside an attribute
+                // block replace the outer one after AttributeEnd, and collided
+                // with MakeNamedMaterial names such as "glass".
+                var key = "\(type)#anon\(builder.namedMaterials.count)"
+                while builder.namedMaterials[key] != nil { key += "_" }
+                builder.namedMaterials[key] = mat
+                state.graphicsState.currentMaterial = key
             }
         case "Texture":
             let name = parseString()
@@ -692,8 +703,9 @@ public class PBRTParser {
                                 builder.namedMedia[lastKey] = updated
                                 diagnostics.log(.debug, "Merged trailing params into grid medium '\(lastKey)': sigma_a=\(sigma_a), sigma_s=\(sigma_s)")
                             } else if let lastKey, let hm = builder.namedMedia[lastKey] as? HomogeneousMedium {
-                                let sigma_a = (trailingParams["sigma_a"] as? Spectrumf) ?? hm.sigma_a
-                                let sigma_s = (trailingParams["sigma_s"] as? Spectrumf) ?? hm.sigma_s
+                                let trailingScale = (trailingParams["scale"] as? Float) ?? 1.0
+                                let sigma_a = MediumScatteringPresets.scaled((trailingParams["sigma_a"] as? Spectrumf) ?? hm.sigma_a, by: trailingScale)
+                                let sigma_s = MediumScatteringPresets.scaled((trailingParams["sigma_s"] as? Spectrumf) ?? hm.sigma_s, by: trailingScale)
                                 let g = (trailingParams["g"] as? Float) ?? hm.g
                                 let le = (trailingParams["Le"] as? Spectrumf) ?? (trailingParams["le"] as? Spectrumf) ?? hm.le
                                 let leScale = (trailingParams["Lescale"] as? Float) ?? (trailingParams["lescale"] as? Float) ?? hm.leScale

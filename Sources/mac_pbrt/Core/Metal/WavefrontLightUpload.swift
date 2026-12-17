@@ -366,7 +366,13 @@ extension WavefrontIntegrator {
                 return GPU_Light(color: gonio.I.toSIMD3(), position: gonio.pLight.toSIMD3(), direction: simd_float3(0, 0, 0), type: 4, worldToLight: worldToLight, texIndex: mapIndex)
             } else if let proj = light as? ProjectionLight {
                 let mapIndex = appendLightTextureIfPresent(path: proj.texMapName, textureLoader: textureLoader, textures: &gatheredTextures, label: "Projection")
-                let boundsScale = simd_float2(tan(proj.fov * Float.pi / 180.0 * 0.5), 0)
+                // y carries the image aspect so the shader can build PBRT's screen window.
+                var projectionAspect: Float = 1
+                if mapIndex >= 0, Int(mapIndex) < gatheredTextures.count {
+                    let map = gatheredTextures[Int(mapIndex)]
+                    if map.height > 0 { projectionAspect = Float(map.width) / Float(map.height) }
+                }
+                let boundsScale = simd_float2(tan(proj.fov * Float.pi / 180.0 * 0.5), projectionAspect)
                 return GPU_Light(color: proj.I.toSIMD3(), position: proj.pLight.toSIMD3(), direction: simd_float3(0, 0, 0), type: 5, worldToLight: proj.worldToLightMatrix(), coneAngles: boundsScale, texIndex: mapIndex)
             } else if let area = light as? DiffuseAreaLight {
                 return buildAnalyticAreaLight(area)
@@ -591,10 +597,23 @@ extension WavefrontIntegrator {
         }
     }
 
+    /// A disk the GPU light sampler can represent exactly (no hole, full sweep).
+    static func isFullDisk(_ disk: Disk) -> Bool {
+        disk.innerRadius <= 0 && disk.phiMax >= 2 * Float.pi - 1e-4
+    }
+
     private func buildAnalyticAreaLight(_ area: DiffuseAreaLight) -> GPU_Light? {
         // Mesh area lights are represented by emissive triangles. Analytic
         // area lights, notably sphere lights, still need a separate GPU_Light.
-        if emissiveTriangleCount > 0 && !(area.shape is Sphere) {
+        // Only shapes that stay analytic on the GPU (spheres, and full disks
+        // when disk tessellation is off) are skipped by the emissive-triangle
+        // builder; everything else is already sampled through its triangles.
+        let isAnalyticEmitter: Bool = {
+            if area.shape is Sphere { return true }
+            if let disk = area.shape as? Disk { return !tessellateDisks && Self.isFullDisk(disk) }
+            return false
+        }()
+        if emissiveTriangleCount > 0 && !isAnalyticEmitter {
             return nil
         }
 
@@ -608,6 +627,8 @@ extension WavefrontIntegrator {
         let normal = sampleIt.n.toVector().toSIMD3()
         let areaValue = max(0.0, area.shape.area())
         let fallbackShapeType: Float = (area.shape is Sphere) ? 1.0 : 0.0
+        // PBRT v4: ReverseOrientation makes a one-sided sphere emit inward.
+        let emitsInward: Float = ((area.shape as? Sphere)?.reverseOrientation ?? false) ? 1.0 : 0.0
 
         return GPU_Light(
             color: area.Lemit.toSIMD3(),
@@ -621,7 +642,7 @@ extension WavefrontIntegrator {
             cosTheta_o: 0,
             cosTheta_e: 0,
             twoSided: area.twoSided,
-            portalV0: simd_float3(area.blackbodyTemperature, area.blackbodyScale, 0)
+            portalV0: simd_float3(area.blackbodyTemperature, area.blackbodyScale, emitsInward)
         )
     }
 
@@ -695,7 +716,10 @@ extension WavefrontIntegrator {
                 light.cosTheta_e = 0.0
             case 5: // Projection light (cone-like approximation)
                 let t = max(0.0, light.coneAngles.x)
-                let cosTheta = 1.0 / sqrt(max(1e-6, 1.0 + 2.0 * t * t))
+                let aspect = light.coneAngles.y > 0 ? light.coneAngles.y : 1
+                let hx = aspect > 1 ? t * aspect : t
+                let hy = aspect > 1 ? t : t / aspect
+                let cosTheta = 1.0 / sqrt(max(1e-6, 1.0 + hx * hx + hy * hy))
                 let solidAngleApprox = max(1e-4, 2.0 * pi * (1.0 - cosTheta))
                 power = solidAngleApprox * avg
                 light.cosTheta_o = cosTheta

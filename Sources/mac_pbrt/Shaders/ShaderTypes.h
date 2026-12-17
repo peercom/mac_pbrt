@@ -146,9 +146,11 @@ typedef struct {
   simd_float4 normalTexTransform;
   simd_float4 transmittanceTexTransform;
   int texMappingType; // 0 uv, 1 spherical, 2 cylindrical, 3 planar
-  int texMappingPad0;
-  int texMappingPad1;
-  int texMappingPad2;
+  // Texture programs (see KernelsCore.metalh). A 16-bit reference is
+  // (firstRow << 5) | nodeCount; 0 means "no program".
+  int texturePrograms;          // low 16 bits: albedo, high 16 bits: displacement
+  int roughnessPrograms;        // low 16 bits: u roughness, high 16 bits: v roughness
+  int conductorRoughnessPrograms; // coated conductor base layer, same packing
   simd_float4x4 textureFromRender;
   simd_float4 planarS; // xyz axis, w offset
   simd_float4 planarT;
@@ -160,7 +162,7 @@ typedef struct {
   int alphaWrapMode;
   int normalWrapMode;
   int transmittanceWrapMode;
-  int padding2;
+  int textureProgramInfo; // bit 0: remap roughness to alpha, bits 8-15: program texture slot
 } GPU_Material;
 
 typedef struct {
@@ -227,7 +229,9 @@ typedef struct {
   simd_float3 direction;
   float maxDistance;
   unsigned int pixelIndex;
-  simd_float3 contribution;
+  // Wavelength packet at `lambda` (converted to RGB when accumulated).
+  simd_float4 contribution;
+  // Medium the ray starts in.
   int mediumIndex;
   simd_float4 r_u;
   simd_float4 r_l;

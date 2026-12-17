@@ -99,6 +99,314 @@ inline float2 texture_uv_transform(float2 uv, float4 transform) {
     return uv * transform.xy + transform.zw;
 }
 
+// ---------------------------------------------------------------------------
+// Texture programs: per-hit evaluation of PBRT texture trees.
+//
+// A program is a list of nodes in evaluation order; each node may read the
+// results of earlier nodes, and the last node is the program's value. Nodes
+// live in one RGBA32Float "program texture" in the material texture table:
+// one row per node, GPU_TEXTURE_PROGRAM_NODE_TEXELS texels wide.
+//   texel 0: node type, input 0, input 1, input 2 (node indices within the
+//            program, -1 when unused)
+//   texel 1: parameters p0..p3
+//   texel 2: parameters p4..p6, 2D mapping type (0 uv, 1 spherical,
+//            2 cylindrical, 3 planar)
+//   texels 3-5: rows of the 3x4 texture-from-render matrix
+//   texel 6: uv mapping (su, sv, du, dv) or planar S axis + offset
+//   texel 7: planar T axis + offset
+//   texels 8-9: extra parameters
+// The encoder is WavefrontIntegrator.compileTextureProgram (Swift).
+constant int GPU_TEXTURE_PROGRAM_MAX_NODES = 16;
+
+constant uchar GPU_NOISE_PERM[512] = {
+    151, 160, 137, 91, 90, 15, 131, 13, 201, 95, 96, 53, 194, 233, 7, 225,
+    140, 36, 103, 30, 69, 142, 8, 99, 37, 240, 21, 10, 23, 190, 6, 148,
+    247, 120, 234, 75, 0, 26, 197, 62, 94, 252, 219, 203, 117, 35, 11, 32,
+    57, 177, 33, 88, 237, 149, 56, 87, 174, 20, 125, 136, 171, 168, 68, 175,
+    74, 165, 71, 134, 139, 48, 27, 166, 77, 146, 158, 231, 83, 111, 229, 122,
+    60, 211, 133, 230, 220, 105, 92, 41, 55, 46, 245, 40, 244, 102, 143, 54,
+    65, 25, 63, 161, 1, 216, 80, 73, 209, 76, 132, 187, 208, 89, 18, 169,
+    200, 196, 135, 130, 116, 188, 159, 86, 164, 100, 109, 198, 173, 186, 3, 64,
+    52, 217, 226, 250, 124, 123, 5, 202, 38, 147, 118, 126, 255, 82, 85, 212,
+    207, 206, 59, 227, 47, 16, 58, 17, 182, 189, 28, 42, 223, 183, 170, 213,
+    119, 248, 152, 2, 44, 154, 163, 70, 221, 153, 101, 155, 167, 43, 172, 9,
+    129, 22, 39, 253, 19, 98, 108, 110, 79, 113, 224, 232, 178, 185, 112, 104,
+    218, 246, 97, 228, 251, 34, 242, 193, 238, 210, 144, 12, 191, 179, 162, 241,
+    81, 51, 145, 235, 249, 14, 239, 107, 49, 192, 214, 31, 181, 199, 106, 157,
+    184, 84, 204, 176, 115, 121, 50, 45, 127, 4, 150, 254, 138, 236, 205, 93,
+    222, 114, 67, 29, 24, 72, 243, 141, 128, 195, 78, 66, 215, 61, 156, 180,
+    151, 160, 137, 91, 90, 15, 131, 13, 201, 95, 96, 53, 194, 233, 7, 225,
+    140, 36, 103, 30, 69, 142, 8, 99, 37, 240, 21, 10, 23, 190, 6, 148,
+    247, 120, 234, 75, 0, 26, 197, 62, 94, 252, 219, 203, 117, 35, 11, 32,
+    57, 177, 33, 88, 237, 149, 56, 87, 174, 20, 125, 136, 171, 168, 68, 175,
+    74, 165, 71, 134, 139, 48, 27, 166, 77, 146, 158, 231, 83, 111, 229, 122,
+    60, 211, 133, 230, 220, 105, 92, 41, 55, 46, 245, 40, 244, 102, 143, 54,
+    65, 25, 63, 161, 1, 216, 80, 73, 209, 76, 132, 187, 208, 89, 18, 169,
+    200, 196, 135, 130, 116, 188, 159, 86, 164, 100, 109, 198, 173, 186, 3, 64,
+    52, 217, 226, 250, 124, 123, 5, 202, 38, 147, 118, 126, 255, 82, 85, 212,
+    207, 206, 59, 227, 47, 16, 58, 17, 182, 189, 28, 42, 223, 183, 170, 213,
+    119, 248, 152, 2, 44, 154, 163, 70, 221, 153, 101, 155, 167, 43, 172, 9,
+    129, 22, 39, 253, 19, 98, 108, 110, 79, 113, 224, 232, 178, 185, 112, 104,
+    218, 246, 97, 228, 251, 34, 242, 193, 238, 210, 144, 12, 191, 179, 162, 241,
+    81, 51, 145, 235, 249, 14, 239, 107, 49, 192, 214, 31, 181, 199, 106, 157,
+    184, 84, 204, 176, 115, 121, 50, 45, 127, 4, 150, 254, 138, 236, 205, 93,
+    222, 114, 67, 29, 24, 72, 243, 141, 128, 195, 78, 66, 215, 61, 156, 180
+};
+
+inline float tp_noise_weight(float t) {
+    float t3 = t * t * t;
+    float t4 = t3 * t;
+    return 6.0f * t4 * t - 15.0f * t4 + 10.0f * t3;
+}
+
+inline float tp_noise_grad(int x, int y, int z, float dx, float dy, float dz) {
+    int h = int(GPU_NOISE_PERM[int(GPU_NOISE_PERM[int(GPU_NOISE_PERM[x]) + y]) + z]) & 15;
+    float u = (h < 8 || h == 12 || h == 13) ? dx : dy;
+    float v = (h < 4 || h == 12 || h == 13) ? dy : dz;
+    return ((h & 1) != 0 ? -u : u) + ((h & 2) != 0 ? -v : v);
+}
+
+// PBRT v4 Noise() (Perlin gradient noise).
+inline float tp_noise(float3 p) {
+    float3 cell = floor(p);
+    float3 d = p - cell;
+    int ix = int(cell.x) & 255;
+    int iy = int(cell.y) & 255;
+    int iz = int(cell.z) & 255;
+    float w000 = tp_noise_grad(ix, iy, iz, d.x, d.y, d.z);
+    float w100 = tp_noise_grad(ix + 1, iy, iz, d.x - 1.0f, d.y, d.z);
+    float w010 = tp_noise_grad(ix, iy + 1, iz, d.x, d.y - 1.0f, d.z);
+    float w110 = tp_noise_grad(ix + 1, iy + 1, iz, d.x - 1.0f, d.y - 1.0f, d.z);
+    float w001 = tp_noise_grad(ix, iy, iz + 1, d.x, d.y, d.z - 1.0f);
+    float w101 = tp_noise_grad(ix + 1, iy, iz + 1, d.x - 1.0f, d.y, d.z - 1.0f);
+    float w011 = tp_noise_grad(ix, iy + 1, iz + 1, d.x, d.y - 1.0f, d.z - 1.0f);
+    float w111 = tp_noise_grad(ix + 1, iy + 1, iz + 1, d.x - 1.0f, d.y - 1.0f, d.z - 1.0f);
+    float wx = tp_noise_weight(d.x);
+    float wy = tp_noise_weight(d.y);
+    float wz = tp_noise_weight(d.z);
+    float x00 = mix(w000, w100, wx);
+    float x10 = mix(w010, w110, wx);
+    float x01 = mix(w001, w101, wx);
+    float x11 = mix(w011, w111, wx);
+    return mix(mix(x00, x10, wy), mix(x01, x11, wy), wz);
+}
+
+// PBRT v4 FBm() and Turbulence() without ray differentials: every octave is
+// fully resolved.
+inline float tp_fbm(float3 p, float omega, int octaves) {
+    float sum = 0.0f, lambda = 1.0f, o = 1.0f;
+    int n = clamp(octaves, 0, 16);
+    for (int i = 0; i < n; ++i) {
+        sum += o * tp_noise(lambda * p);
+        lambda *= 1.99f;
+        o *= omega;
+    }
+    return sum;
+}
+
+inline float tp_turbulence(float3 p, float omega, int octaves) {
+    float sum = 0.0f, lambda = 1.0f, o = 1.0f;
+    int n = clamp(octaves, 0, 16);
+    for (int i = 0; i < n; ++i) {
+        sum += o * abs(tp_noise(lambda * p));
+        lambda *= 1.99f;
+        o *= omega;
+    }
+    return sum;
+}
+
+inline float3 tp_marble_color(int index) {
+    if (index == 3) return float3(0.50f, 0.50f, 0.50f);
+    if (index == 4) return float3(0.60f, 0.59f, 0.58f);
+    if (index == 7) return float3(0.20f, 0.20f, 0.33f);
+    return float3(0.58f, 0.58f, 0.60f);
+}
+
+// PBRT v4 MarbleTexture: a spline through nine colours, driven by FBm.
+inline float3 tp_marble(float3 p, float omega, int octaves, float variation) {
+    float marble = p.y + variation * tp_fbm(p, omega, octaves);
+    float t = 0.5f + 0.5f * sin(marble);
+    const int segmentCount = 6;
+    int first = min(int(floor(t * float(segmentCount))), segmentCount - 1);
+    t = t * float(segmentCount) - float(first);
+    float u = 1.0f - t;
+    float3 c = tp_marble_color(first) * (u * u * u)
+             + tp_marble_color(first + 1) * (3.0f * u * u * t)
+             + tp_marble_color(first + 2) * (3.0f * u * t * t)
+             + tp_marble_color(first + 3) * (t * t * t);
+    return 1.5f * c;
+}
+
+// PBRT v4 InsidePolkaDot().
+inline bool tp_inside_polka_dot(float2 st) {
+    float sCell = floor(st.x + 0.5f);
+    float tCell = floor(st.y + 0.5f);
+    if (tp_noise(float3(sCell + 0.5f, tCell + 0.5f, 0.5f)) > 0.0f) {
+        const float radius = 0.35f;
+        const float maxShift = 0.5f - radius;
+        float sCenter = sCell + maxShift * tp_noise(float3(sCell + 1.5f, tCell + 2.8f, 0.5f));
+        float tCenter = tCell + maxShift * tp_noise(float3(sCell + 4.5f, tCell + 9.8f, 0.5f));
+        float2 d = st - float2(sCenter, tCenter);
+        return dot(d, d) < radius * radius;
+    }
+    return false;
+}
+
+inline float3 tp_texture_point(texture2d<float> program, uint row, float3 p) {
+    float4 ph = float4(p, 1.0f);
+    return float3(dot(program.read(uint2(3, row)), ph),
+                  dot(program.read(uint2(4, row)), ph),
+                  dot(program.read(uint2(5, row)), ph));
+}
+
+inline float2 tp_texture_st(texture2d<float> program, uint row, int mappingType, float2 uv, float3 p) {
+    float4 a = program.read(uint2(6, row));
+    if (mappingType == 0) return uv * a.xy + a.zw;
+    float3 pTex = tp_texture_point(program, row, p);
+    if (mappingType == 1) return spherical_texture_uv(pTex);
+    if (mappingType == 2) return cylindrical_texture_uv(pTex);
+    float4 b = program.read(uint2(7, row));
+    return float2(dot(pTex, a.xyz) + a.w, dot(pTex, b.xyz) + b.w);
+}
+
+// Evaluates one program. `uv` is the surface parameterisation, `p` the hit
+// point and `n` the geometric normal, all in render space. Float-valued
+// programs return their value in every component.
+template <typename TextureTable>
+inline float3 eval_texture_program(TextureTable textures, int slotLimit, int programInfo, int programRef,
+                                   float2 uv, float3 p, float3 n) {
+    int slot = (programInfo >> 8) & 0xFF;
+    int count = min(programRef & 31, GPU_TEXTURE_PROGRAM_MAX_NODES);
+    uint firstRow = uint((programRef >> 5) & 0x7FF);
+    if (count <= 0 || slot >= slotLimit) return float3(0.0f);
+
+    texture2d<float> program = textures[slot];
+    float3 values[16];
+    for (int i = 0; i < count; ++i) {
+        uint row = firstRow + uint(i);
+        float4 head = program.read(uint2(0, row));
+        float4 pa = program.read(uint2(1, row));
+        float4 pb = program.read(uint2(2, row));
+        int type = int(head.x);
+        int ia = int(head.y), ib = int(head.z), ic = int(head.w);
+        float3 a = (ia >= 0 && ia < i) ? values[ia] : float3(0.0f);
+        float3 b = (ib >= 0 && ib < i) ? values[ib] : float3(0.0f);
+        float3 c = (ic >= 0 && ic < i) ? values[ic] : float3(0.0f);
+        int mappingType = int(pb.w);
+        float3 v = float3(0.0f);
+        switch (type) {
+            case 0: // constant
+                v = pa.xyz;
+                break;
+            case 1: { // image: p0 texture slot, p1 wrap mode, p2 != 0 for a float image
+                int texIndex = int(pa.x);
+                if (texIndex >= 0 && texIndex < slotLimit) {
+                    float2 st = tp_texture_st(program, row, mappingType, uv, p);
+                    float4 texel = sample_texture_wrap(textures[texIndex], st, int(pa.y));
+                    v = (pa.z != 0.0f) ? float3(texel.r) : texel.rgb;
+                }
+                break;
+            }
+            case 2: // scale
+                v = a * b;
+                break;
+            case 3: // mix: (1 - amount) * tex1 + amount * tex2
+                v = (1.0f - c.x) * a + c.x * b;
+                break;
+            case 4: { // directionmix: amount = |n . dir|, amount * tex1 + (1 - amount) * tex2
+                float amount = abs(dot(n, pa.xyz));
+                v = amount * a + (1.0f - amount) * b;
+                break;
+            }
+            case 5: // fbm: p0 octaves, p1 omega
+                v = float3(tp_fbm(tp_texture_point(program, row, p), pa.y, int(pa.x)));
+                break;
+            case 6: // wrinkled
+                v = float3(tp_turbulence(tp_texture_point(program, row, p), pa.y, int(pa.x)));
+                break;
+            case 7: { // windy
+                float3 pt = tp_texture_point(program, row, p);
+                float windStrength = tp_fbm(0.1f * pt, 0.5f, 3);
+                float waveHeight = tp_fbm(pt, 0.5f, 6);
+                v = float3(abs(windStrength) * waveHeight);
+                break;
+            }
+            case 8: // marble: p0 octaves, p1 omega, p2 scale, p3 variation
+                v = tp_marble(pa.z * tp_texture_point(program, row, p), pa.y, int(pa.x), pa.w);
+                break;
+            case 9: { // 2D checkerboard
+                float2 st = tp_texture_st(program, row, mappingType, uv, p);
+                v = (((int(floor(st.x)) + int(floor(st.y))) & 1) == 0) ? a : b;
+                break;
+            }
+            case 10: { // 3D checkerboard
+                float3 pt = floor(tp_texture_point(program, row, p));
+                v = (((int(pt.x) + int(pt.y) + int(pt.z)) & 1) == 0) ? a : b;
+                break;
+            }
+            case 11: // dots: inside, outside
+                v = tp_inside_polka_dot(tp_texture_st(program, row, mappingType, uv, p)) ? a : b;
+                break;
+            case 12: { // bilerp: v00 (p0-2), v01 (p4-6), v10 and v11 in texels 8 and 9
+                float2 st = tp_texture_st(program, row, mappingType, uv, p);
+                float3 v10 = program.read(uint2(8, row)).xyz;
+                float3 v11 = program.read(uint2(9, row)).xyz;
+                v = (1.0f - st.x) * (1.0f - st.y) * pa.xyz + st.x * (1.0f - st.y) * v10
+                  + (1.0f - st.x) * st.y * pb.xyz + st.x * st.y * v11;
+                break;
+            }
+            case 13: // invert
+                v = max(float3(0.0f), 1.0f - a);
+                break;
+            default:
+                break;
+        }
+        values[i] = v;
+    }
+    return values[count - 1];
+}
+
+inline int material_albedo_program(GPU_Material mat) {
+    return mat.texturePrograms & 0xFFFF;
+}
+
+inline int material_displacement_program(GPU_Material mat) {
+    return (mat.texturePrograms >> 16) & 0xFFFF;
+}
+
+// Replaces the material's constant roughness with per-hit texture values,
+// applying PBRT's roughness-to-alpha remapping where the material asks for it.
+template <typename TextureTable>
+inline void apply_material_roughness_programs(thread GPU_Material &mat, TextureTable textures, int slotLimit,
+                                              float2 uv, float3 p, float3 n) {
+    if (mat.roughnessPrograms == 0 && mat.conductorRoughnessPrograms == 0) return;
+    int info = mat.textureProgramInfo;
+    bool remap = (info & 1) != 0;
+    int ru = mat.roughnessPrograms & 0xFFFF;
+    int rv = (mat.roughnessPrograms >> 16) & 0xFFFF;
+    if (ru != 0) {
+        float r = max(0.0f, eval_texture_program(textures, slotLimit, info, ru, uv, p, n).x);
+        mat.roughness.x = remap ? sqrt(r) : r;
+    }
+    if (rv != 0) {
+        float r = max(0.0f, eval_texture_program(textures, slotLimit, info, rv, uv, p, n).x);
+        mat.roughness.y = remap ? sqrt(r) : r;
+    }
+    if (mat.type == 8) {
+        // Coated conductor: the base layer's alpha lives in emission.xy.
+        int cu = mat.conductorRoughnessPrograms & 0xFFFF;
+        int cv = (mat.conductorRoughnessPrograms >> 16) & 0xFFFF;
+        if (cu != 0) {
+            float r = max(0.0f, eval_texture_program(textures, slotLimit, info, cu, uv, p, n).x);
+            mat.emission.x = remap ? sqrt(r) : r;
+        }
+        if (cv != 0) {
+            float r = max(0.0f, eval_texture_program(textures, slotLimit, info, cv, uv, p, n).x);
+            mat.emission.y = remap ? sqrt(r) : r;
+        }
+    }
+}
+
 inline float mix_material_amount(GPU_Material mat, float2 uv,
                                  array<texture2d<float>, 127> textures) {
     float amount = mat.roughness.x;
@@ -957,6 +1265,22 @@ inline float3 spectral_direct_estimate_spectral_f(float4 throughputLambda,
     return spectral_packet_to_rgb(L, lambda, lambdaPDF, rgb2specData);
 }
 
+// Spectral form of spectral_direct_estimate_spectral_f: queued shadow rays
+// carry the wavelength packet so medium transmittance can be applied per
+// wavelength before the conversion to RGB.
+inline float4 spectral_direct_packet_spectral_f(float4 throughputLambda,
+                                                float4 lambda,
+                                                float3 Li,
+                                                float4 fCosWeightedSpectral,
+                                                device const float *rgb2specData) {
+    float4 L;
+    L.x = throughputLambda.x * sample_rgb_illuminant_spectrum_runtime(Li, lambda.x, rgb2specData) * fCosWeightedSpectral.x;
+    L.y = throughputLambda.y * sample_rgb_illuminant_spectrum_runtime(Li, lambda.y, rgb2specData) * fCosWeightedSpectral.y;
+    L.z = throughputLambda.z * sample_rgb_illuminant_spectrum_runtime(Li, lambda.z, rgb2specData) * fCosWeightedSpectral.z;
+    L.w = throughputLambda.w * sample_rgb_illuminant_spectrum_runtime(Li, lambda.w, rgb2specData) * fCosWeightedSpectral.w;
+    return L;
+}
+
 // Standard PCG32 Generator State
 struct RNG {
     uint64_t state;
@@ -1000,47 +1324,106 @@ inline void init_rng(thread RNG* rng, uint64_t initstate, uint64_t initseq) {
     pcg32_random_r(rng);
 }
 
-inline uint bdpt_ld_prime(uint dimension) {
-    switch (dimension % 16u) {
-        case 0u: return 2u;
-        case 1u: return 3u;
-        case 2u: return 5u;
-        case 3u: return 7u;
-        case 4u: return 11u;
-        case 5u: return 13u;
-        case 6u: return 17u;
-        case 7u: return 19u;
-        case 8u: return 23u;
-        case 9u: return 29u;
-        case 10u: return 31u;
-        case 11u: return 37u;
-        case 12u: return 41u;
-        case 13u: return 43u;
-        case 14u: return 47u;
-        default: return 53u;
-    }
+// One Halton base per sample dimension, as in PBRT v4 (which only wraps after
+// 1000 primes). Reusing bases across dimensions locks those dimensions onto a
+// line of the unit square, so dimensions past the table fall back to hashed
+// random numbers instead of wrapping.
+constant uint GPU_LD_PRIME_TABLE_SIZE = 256u;
+constant uint GPU_LD_PRIMES[256] = {
+    2u, 3u, 5u, 7u, 11u, 13u, 17u, 19u, 23u, 29u, 31u, 37u, 41u, 43u, 47u, 53u,
+    59u, 61u, 67u, 71u, 73u, 79u, 83u, 89u, 97u, 101u, 103u, 107u, 109u, 113u, 127u, 131u,
+    137u, 139u, 149u, 151u, 157u, 163u, 167u, 173u, 179u, 181u, 191u, 193u, 197u, 199u, 211u, 223u,
+    227u, 229u, 233u, 239u, 241u, 251u, 257u, 263u, 269u, 271u, 277u, 281u, 283u, 293u, 307u, 311u,
+    313u, 317u, 331u, 337u, 347u, 349u, 353u, 359u, 367u, 373u, 379u, 383u, 389u, 397u, 401u, 409u,
+    419u, 421u, 431u, 433u, 439u, 443u, 449u, 457u, 461u, 463u, 467u, 479u, 487u, 491u, 499u, 503u,
+    509u, 521u, 523u, 541u, 547u, 557u, 563u, 569u, 571u, 577u, 587u, 593u, 599u, 601u, 607u, 613u,
+    617u, 619u, 631u, 641u, 643u, 647u, 653u, 659u, 661u, 673u, 677u, 683u, 691u, 701u, 709u, 719u,
+    727u, 733u, 739u, 743u, 751u, 757u, 761u, 769u, 773u, 787u, 797u, 809u, 811u, 821u, 823u, 827u,
+    829u, 839u, 853u, 857u, 859u, 863u, 877u, 881u, 883u, 887u, 907u, 911u, 919u, 929u, 937u, 941u,
+    947u, 953u, 967u, 971u, 977u, 983u, 991u, 997u, 1009u, 1013u, 1019u, 1021u, 1031u, 1033u, 1039u, 1049u,
+    1051u, 1061u, 1063u, 1069u, 1087u, 1091u, 1093u, 1097u, 1103u, 1109u, 1117u, 1123u, 1129u, 1151u, 1153u, 1163u,
+    1171u, 1181u, 1187u, 1193u, 1201u, 1213u, 1217u, 1223u, 1229u, 1231u, 1237u, 1249u, 1259u, 1277u, 1279u, 1283u,
+    1289u, 1291u, 1297u, 1301u, 1303u, 1307u, 1319u, 1321u, 1327u, 1361u, 1367u, 1373u, 1381u, 1399u, 1409u, 1423u,
+    1427u, 1429u, 1433u, 1439u, 1447u, 1451u, 1453u, 1459u, 1471u, 1481u, 1483u, 1487u, 1489u, 1493u, 1499u, 1511u,
+    1523u, 1531u, 1543u, 1549u, 1553u, 1559u, 1567u, 1571u, 1579u, 1583u, 1597u, 1601u, 1607u, 1609u, 1613u, 1619u
+};
+
+// PBRT v4 util/math.h PermutationElement: element i of a hashed permutation
+// of [0, l).
+inline uint ld_permutation_element(uint i, uint l, uint p) {
+    uint w = l - 1u;
+    w |= w >> 1u;
+    w |= w >> 2u;
+    w |= w >> 4u;
+    w |= w >> 8u;
+    w |= w >> 16u;
+    do {
+        i ^= p;
+        i *= 0xe170893du;
+        i ^= p >> 16u;
+        i ^= (i & w) >> 4u;
+        i ^= p >> 8u;
+        i *= 0x0929eb3fu;
+        i ^= p >> 23u;
+        i ^= (i & w) >> 1u;
+        i *= 1u | p >> 27u;
+        i *= 0x6935fa69u;
+        i ^= (i & w) >> 11u;
+        i *= 0x74dcb303u;
+        i ^= (i & w) >> 2u;
+        i *= 0x9e501cc3u;
+        i ^= (i & w) >> 2u;
+        i *= 0xc860a3dfu;
+        i &= w;
+        i ^= i >> 5u;
+    } while (i >= l);
+    return (i + p) % l;
 }
 
-inline float radical_inverse_base(uint index, uint base) {
+// PBRT v4 util/hash.h MixBits.
+inline uint64_t ld_mix_bits(uint64_t v) {
+    v ^= (v >> 31u);
+    v *= 0x7fb5d329728ea185ULL;
+    v ^= (v >> 27u);
+    v *= 0x81dadef4bc2dd44dULL;
+    v ^= (v >> 33u);
+    return v;
+}
+
+// PBRT v4 util/lowdiscrepancy.h OwenScrambledRadicalInverse. Each digit is
+// permuted with a permutation that depends on the preceding digits, which
+// removes the correlation between large neighbouring bases.
+inline float owen_scrambled_radical_inverse(uint base, uint64_t a, uint hash) {
+    uint64_t limit = ~0ULL / uint64_t(base) - uint64_t(base);
     float invBase = 1.0f / float(base);
-    float invBi = invBase;
-    float value = 0.0f;
-    while (index > 0u) {
-        uint digit = index % base;
-        value += float(digit) * invBi;
-        index /= base;
-        invBi *= invBase;
+    float invBaseM = 1.0f;
+    uint64_t reversedDigits = 0ULL;
+    for (uint digitIndex = 0u; digitIndex < 64u; ++digitIndex) {
+        if (!(1.0f - invBaseM < 1.0f) || reversedDigits >= limit) break;
+        uint64_t next = a / uint64_t(base);
+        uint digitValue = uint(a - next * uint64_t(base));
+        uint digitHash = uint(ld_mix_bits(uint64_t(hash) ^ reversedDigits));
+        digitValue = ld_permutation_element(digitValue, base, digitHash);
+        reversedDigits = reversedDigits * uint64_t(base) + uint64_t(digitValue);
+        invBaseM *= invBase;
+        a = next;
     }
-    return value;
+    return min(invBaseM * float(reversedDigits), 0.99999994f);
 }
 
 inline float bdpt_ld_sample(uint iterationIndex, uint streamIndex, uint dimension, uint rngSeed) {
-    uint base = bdpt_ld_prime(dimension);
-    float u = radical_inverse_base(iterationIndex + 1u, base);
+    // Per-pixel, per-dimension scramble seed: every pixel gets its own
+    // Owen-scrambled copy of the sequence, so pixels are decorrelated while
+    // each pixel's samples stay stratified.
     uint64_t h = mix_rng_seed(uint64_t(streamIndex) * 0x9E3779B185EBCA87ULL ^
                               uint64_t(dimension + 1u) * 0xC2B2AE3D27D4EB4FULL ^
                               uint64_t(rngSeed));
-    u = fract(u + uint_to_float01(uint(h >> 32u)));
+    float u;
+    if (dimension < GPU_LD_PRIME_TABLE_SIZE) {
+        u = owen_scrambled_radical_inverse(GPU_LD_PRIMES[dimension], uint64_t(iterationIndex), uint(h >> 32u));
+    } else {
+        u = uint_to_float01(uint(mix_rng_seed(h ^ uint64_t(iterationIndex) * 0xD6E8FEB86659FD93ULL) >> 32u));
+    }
     return clamp(u, 1.0e-7f, 0.9999999f);
 }
 

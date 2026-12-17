@@ -314,11 +314,12 @@ private func insidePolkaDot(s: Float, t: Float) -> Bool {
     let sCell = floor(s + 0.5)
     let tCell = floor(t + 0.5)
 
-    if perlinNoise(sCell + 0.5, tCell + 0.5, 0) > 0 {
+    // PBRT v4 Noise(x, y) defaults z to 0.5.
+    if perlinNoise(sCell + 0.5, tCell + 0.5, 0.5) > 0 {
         let radius: Float = 0.35
         let maxShift = 0.5 - radius
-        let sCenter = sCell + maxShift * perlinNoise(sCell + 1.5, tCell + 2.8, 0)
-        let tCenter = tCell + maxShift * perlinNoise(sCell + 4.5, tCell + 9.8, 0)
+        let sCenter = sCell + maxShift * perlinNoise(sCell + 1.5, tCell + 2.8, 0.5)
+        let tCenter = tCell + maxShift * perlinNoise(sCell + 4.5, tCell + 9.8, 0.5)
         let ds = s - sCenter
         let dt = t - tCenter
         return ds * ds + dt * dt < radius * radius

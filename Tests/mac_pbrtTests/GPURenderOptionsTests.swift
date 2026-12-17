@@ -69,7 +69,8 @@ final class GPURenderOptionsTests: XCTestCase {
     func testWavefrontShaderUsesNamedSampleDimensionHelpers() throws {
         let source = try ShaderSourceTestSupport.shaderSource(relativePath: "Sources/mac_pbrt/Shaders/Kernels.metal")
 
-        XCTAssertTrue(source.contains("gpu_compact_path_light_sample_base_dim(pathDepth)"))
+        // The medium kernel masks the final-segment flag out of pathDepth first.
+        XCTAssertTrue(source.contains("gpu_compact_path_light_sample_base_dim(segmentDepth)"))
         XCTAssertTrue(source.contains("gpu_sppm_camera_medium_light_sample_base_dim(depth)"))
         XCTAssertTrue(source.contains("gpu_sppm_camera_phase_sample_dim_x(depth)"))
         XCTAssertTrue(source.contains("gpu_sppm_camera_phase_sample_dim_y(depth)"))

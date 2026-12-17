@@ -41,7 +41,10 @@ inline float hg_p_layered(float3 wo, float3 wi, float g) {
 }
 
 inline float3 hg_sample_p_layered(float3 wo, float g, float2 u, thread float *pdf) {
-    float cosT = sample_hg_cosine(g, u.x);
+    // sample_hg_cosine peaks at +1 for g > 0, while hg_p_layered follows
+    // PBRT's convention (wo points away, so forward scattering peaks at
+    // dot(wo, wi) = -1). Negate so the sampled lobe matches the pdf.
+    float cosT = -sample_hg_cosine(g, u.x);
     float sinT = sqrt(max(0.0f, 1.0f - cosT * cosT));
     float phi = 2.0f * M_PI_F * u.y;
     float3 v1 = (abs(wo.x) > 0.1f) ? normalize(cross(wo, float3(0, 1, 0))) : normalize(cross(wo, float3(1, 0, 0)));
@@ -62,6 +65,12 @@ struct BSDFSampleLayered {
 };
 
 // Top Interface (Rough Dielectric)
+// Matches the smooth-interface test in top_sample_f: the dielectric coat is a
+// delta (specular) interface, for which PBRT v4's LayeredBxDF skips MIS.
+inline bool layered_top_is_specular(float eta, float alphax, float alphay) {
+    return eta == 1.0f || max(alphax, alphay) <= 1.0e-3f;
+}
+
 inline float3 top_f(float3 wo, float3 wi, float eta, float alphax, float alphay) {
     bool reflect = (wo.z * wi.z >= 0.0f);
     if (reflect) {
@@ -404,12 +413,22 @@ inline float layered_bxdf_pdf(float3 wo, float3 wi, float thickness, float3 albe
                 rs = top_sample_f(-wos.wi, rand_float(rng), float2(rand_float(rng), rand_float(rng)), eta, alphax, alphay);
                 rPDF = top_pdf(-wos.wi, -wis.wi, eta, alphax, alphay);
             }
-            if (rs.valid && rs.isReflection) {
-                float wt1 = power_heuristic_layered(wis.pdf, rPDF);
-                pdfSum += wt1 * rPDF;
+            // PBRT v4 LayeredBxDF::PDF: no MIS when either interface is specular.
+            bool topSpecularPdf = layered_top_is_specular(eta, alphax, alphay);
+            bool tSpecular = enteredTop && topSpecularPdf;
+            bool rSpecular = !enteredTop && topSpecularPdf;
+            if (tSpecular) {
+                pdfSum += rPDF;
+            } else if (rs.valid && rs.isReflection) {
                 float tPDF = enteredTop ? top_pdf(-rs.wi, wi, eta, alphax, alphay) : bottom_pdf(-rs.wi, wi);
-                float wt2 = power_heuristic_layered(rs.pdf, tPDF);
-                pdfSum += wt2 * tPDF;
+                if (rSpecular) {
+                    pdfSum += tPDF;
+                } else {
+                    float wt1 = power_heuristic_layered(wis.pdf, rPDF);
+                    pdfSum += wt1 * rPDF;
+                    float wt2 = power_heuristic_layered(rs.pdf, tPDF);
+                    pdfSum += wt2 * tPDF;
+                }
             }
         } else {
             // TT (Transmission - Transmission)
@@ -534,6 +553,9 @@ inline float3 layered_bxdf_f(float3 wo, float3 wi, float thickness, float3 albed
     bool enteredTop = true;
     bool sameHemi = (wo.z * wi.z > 0.0f);
     float exitZ = (sameHemi ^ enteredTop) ? 0.0f : thickness;
+    // The bottom layer (diffuse / conductor) is never specular here.
+    bool topSpecular = layered_top_is_specular(eta, alphax, alphay);
+    bool exitSpecular = (exitZ != 0.0f) && topSpecular;
     bool hasAlbedo = (albedo.x > 0.0f || albedo.y > 0.0f || albedo.z > 0.0f);
 
     if (sameHemi && !hasAlbedo && max(alphax, alphay) <= 1.0e-3f) {
@@ -578,7 +600,7 @@ inline float3 layered_bxdf_f(float3 wo, float3 wi, float thickness, float3 albed
                 if (zp == z) continue;
                 
                 if (0.0f < zp && zp < thickness) {
-                    float wt = power_heuristic_layered(wis.pdf, hg_p_layered(-w, -wis.wi, g));
+                    float wt = exitSpecular ? 1.0f : power_heuristic_layered(wis.pdf, hg_p_layered(-w, -wis.wi, g));
                     f += beta * albedo * hg_p_layered(-w, -wis.wi, g) * wt * tr_layer(zp - exitZ, wis.wi) * wis.f / max(1e-8f, wis.pdf);
                     
                     float p_phase;
@@ -587,7 +609,7 @@ inline float3 layered_bxdf_f(float3 wo, float3 wi, float thickness, float3 albed
                     beta *= albedo * p_phase / p_phase; // Which cancels out basically
                     w = wi_phase;
                     z = zp;
-                    if (((z < exitZ && w.z > 0.0f) || (z > exitZ && w.z < 0.0f))) {
+                    if (((z < exitZ && w.z > 0.0f) || (z > exitZ && w.z < 0.0f)) && !exitSpecular) {
                         float3 fExit = (exitZ == 0.0f) ? bottom_f(-w, wi, diffuseR) : top_f(-w, wi, eta, alphax, alphay);
                         float exitPDF = (exitZ == 0.0f) ? bottom_pdf(-w, wi) : top_pdf(-w, wi, eta, alphax, alphay);
                         float wtExit = power_heuristic_layered(p_phase, exitPDF);
@@ -610,8 +632,9 @@ inline float3 layered_bxdf_f(float3 wo, float3 wi, float thickness, float3 albed
                 // Bounce off non-exit interface and accumulate NEE to exit
                 float3 fNonExit = (z == 0.0f) ? bottom_f(-w, -wis.wi, diffuseR) : top_f(-w, -wis.wi, eta, alphax, alphay);
                 float pdfNonExit = (z == 0.0f) ? bottom_pdf(-w, -wis.wi) : top_pdf(-w, -wis.wi, eta, alphax, alphay);
-                float wt = power_heuristic_layered(wis.pdf, pdfNonExit);
-                f += beta * fNonExit * abs(wis.wi.z) * wt * tr_layer(thickness, wis.wi) * wis.f / max(1e-8f, wis.pdf);
+                bool nonExitSpecular = (z != 0.0f) && topSpecular;
+                float wt = exitSpecular ? 1.0f : power_heuristic_layered(wis.pdf, pdfNonExit);
+                if (!nonExitSpecular) f += beta * fNonExit * abs(wis.wi.z) * wt * tr_layer(thickness, wis.wi) * wis.f / max(1e-8f, wis.pdf);
 
                 // Reflection-only sampling at non-exit interface (pbrt-v4 BxDFReflTransFlags::Reflection)
                 BSDFSampleLayered bs;
@@ -623,8 +646,8 @@ inline float3 layered_bxdf_f(float3 wo, float3 wi, float thickness, float3 albed
 
                 float3 fExit = (exitZ == 0.0f) ? bottom_f(-w, wi, diffuseR) : top_f(-w, wi, eta, alphax, alphay);
                 float exitPDF = (exitZ == 0.0f) ? bottom_pdf(-w, wi) : top_pdf(-w, wi, eta, alphax, alphay);
-                wt = power_heuristic_layered(bs.pdf, exitPDF);
-                f += beta * tr_layer(thickness, bs.wi) * fExit * wt;
+                wt = nonExitSpecular ? 1.0f : power_heuristic_layered(bs.pdf, exitPDF);
+                if (!exitSpecular) f += beta * tr_layer(thickness, bs.wi) * fExit * wt;
             }
         }
     }
@@ -647,6 +670,9 @@ inline float4 layered_bxdf_f_spectral(float3 wo, float3 wi, float thickness, flo
     bool enteredTop = true;
     bool sameHemi = (wo.z * wi.z > 0.0f);
     float exitZ = (sameHemi ^ enteredTop) ? 0.0f : thickness;
+    // The bottom layer (diffuse / conductor) is never specular here.
+    bool topSpecular = layered_top_is_specular(eta, alphax, alphay);
+    bool exitSpecular = (exitZ != 0.0f) && topSpecular;
     bool hasAlbedo = any(coatAlb_s > 0.0f);
 
     if (sameHemi && !hasAlbedo && max(alphax, alphay) <= 1.0e-3f) {
@@ -703,7 +729,7 @@ inline float4 layered_bxdf_f_spectral(float3 wo, float3 wi, float thickness, flo
                 if (zp == z) continue;
 
                 if (0.0f < zp && zp < thickness) {
-                    float wt = power_heuristic_layered(wis.pdf, hg_p_layered(-w, -wis.wi, g));
+                    float wt = exitSpecular ? 1.0f : power_heuristic_layered(wis.pdf, hg_p_layered(-w, -wis.wi, g));
                     f += beta * coatAlb_s * hg_p_layered(-w, -wis.wi, g) * wt * tr_layer(zp - exitZ, wis.wi) * wis_f_s / max(1e-8f, wis.pdf);
 
                     float p_phase;
@@ -712,7 +738,7 @@ inline float4 layered_bxdf_f_spectral(float3 wo, float3 wi, float thickness, flo
                     beta *= coatAlb_s;
                     w = wi_phase;
                     z = zp;
-                    if (((z < exitZ && w.z > 0.0f) || (z > exitZ && w.z < 0.0f))) {
+                    if (((z < exitZ && w.z > 0.0f) || (z > exitZ && w.z < 0.0f)) && !exitSpecular) {
                         float4 fExit = (exitZ == 0.0f) ? diffuseR_s * (1.0f / M_PI_F) : float4(top_f(-w, wi, eta, alphax, alphay).x);
                         float exitPDF = (exitZ == 0.0f) ? bottom_pdf(-w, wi) : top_pdf(-w, wi, eta, alphax, alphay);
                         float wtExit = power_heuristic_layered(p_phase, exitPDF);
@@ -739,8 +765,9 @@ inline float4 layered_bxdf_f_spectral(float3 wo, float3 wi, float thickness, flo
             } else {
                 float4 fNonExit = (z == 0.0f) ? diffuseR_s * (1.0f / M_PI_F) : float4(top_f(-w, -wis.wi, eta, alphax, alphay).x);
                 float pdfNonExit = (z == 0.0f) ? bottom_pdf(-w, -wis.wi) : top_pdf(-w, -wis.wi, eta, alphax, alphay);
-                float wt = power_heuristic_layered(wis.pdf, pdfNonExit);
-                f += beta * fNonExit * abs(wis.wi.z) * wt * tr_layer(thickness, wis.wi) * wis_f_s / max(1e-8f, wis.pdf);
+                bool nonExitSpecular = (z != 0.0f) && topSpecular;
+                float wt = exitSpecular ? 1.0f : power_heuristic_layered(wis.pdf, pdfNonExit);
+                if (!nonExitSpecular) f += beta * fNonExit * abs(wis.wi.z) * wt * tr_layer(thickness, wis.wi) * wis_f_s / max(1e-8f, wis.pdf);
 
                 BSDFSampleLayered bs;
                 float4 bs_f_s;
@@ -756,8 +783,8 @@ inline float4 layered_bxdf_f_spectral(float3 wo, float3 wi, float thickness, flo
                 w = bs.wi;
 
                 float4 fExit = (exitZ == 0.0f) ? diffuseR_s * (1.0f / M_PI_F) : float4(top_f(-w, wi, eta, alphax, alphay).x);
-                wt = power_heuristic_layered(bs.pdf, (exitZ == 0.0f) ? bottom_pdf(-w, wi) : top_pdf(-w, wi, eta, alphax, alphay));
-                f += beta * tr_layer(thickness, bs.wi) * fExit * wt;
+                wt = nonExitSpecular ? 1.0f : power_heuristic_layered(bs.pdf, (exitZ == 0.0f) ? bottom_pdf(-w, wi) : top_pdf(-w, wi, eta, alphax, alphay));
+                if (!exitSpecular) f += beta * tr_layer(thickness, bs.wi) * fExit * wt;
             }
         }
     }
@@ -896,12 +923,22 @@ inline float layered_bxdf_pdf_conductor(float3 wo, float3 wi, float thickness, f
                 rs = top_sample_f(-wos.wi, rand_float(rng), float2(rand_float(rng), rand_float(rng)), eta, alphax, alphay);
                 rPDF = top_pdf(-wos.wi, -wis.wi, eta, alphax, alphay);
             }
-            if (rs.valid && rs.isReflection) {
-                float wt1 = power_heuristic_layered(wis.pdf, rPDF);
-                pdfSum += wt1 * rPDF;
+            // PBRT v4 LayeredBxDF::PDF: no MIS when either interface is specular.
+            bool topSpecularPdf = layered_top_is_specular(eta, alphax, alphay);
+            bool tSpecular = enteredTop && topSpecularPdf;
+            bool rSpecular = !enteredTop && topSpecularPdf;
+            if (tSpecular) {
+                pdfSum += rPDF;
+            } else if (rs.valid && rs.isReflection) {
                 float tPDF = enteredTop ? top_pdf(-rs.wi, wi, eta, alphax, alphay) : bottom_conductor_pdf(-rs.wi, wi, condAlphax, condAlphay);
-                float wt2 = power_heuristic_layered(rs.pdf, tPDF);
-                pdfSum += wt2 * tPDF;
+                if (rSpecular) {
+                    pdfSum += tPDF;
+                } else {
+                    float wt1 = power_heuristic_layered(wis.pdf, rPDF);
+                    pdfSum += wt1 * rPDF;
+                    float wt2 = power_heuristic_layered(rs.pdf, tPDF);
+                    pdfSum += wt2 * tPDF;
+                }
             }
         } else {
             BSDFSampleLayered wos, wis;
@@ -1017,6 +1054,9 @@ inline float3 layered_bxdf_f_conductor(float3 wo, float3 wi, float thickness, fl
     bool enteredTop = true;
     bool sameHemi = (wo.z * wi.z > 0.0f);
     float exitZ = (sameHemi ^ enteredTop) ? 0.0f : thickness;
+    // The bottom layer (diffuse / conductor) is never specular here.
+    bool topSpecular = layered_top_is_specular(eta, alphax, alphay);
+    bool exitSpecular = (exitZ != 0.0f) && topSpecular;
 
     if (sameHemi) {
         if (enteredTop) f = float(nSamples) * top_f(wo, wi, eta, alphax, alphay);
@@ -1058,7 +1098,7 @@ inline float3 layered_bxdf_f_conductor(float3 wo, float3 wi, float thickness, fl
                 if (zp == z) continue;
 
                 if (0.0f < zp && zp < thickness) {
-                    float wt = power_heuristic_layered(wis.pdf, hg_p_layered(-w, -wis.wi, g));
+                    float wt = exitSpecular ? 1.0f : power_heuristic_layered(wis.pdf, hg_p_layered(-w, -wis.wi, g));
                     f += beta * albedo * hg_p_layered(-w, -wis.wi, g) * wt * tr_layer(zp - exitZ, wis.wi) * wis.f / max(1e-8f, wis.pdf);
 
                     float p_phase;
@@ -1067,7 +1107,7 @@ inline float3 layered_bxdf_f_conductor(float3 wo, float3 wi, float thickness, fl
                     beta *= albedo * p_phase / p_phase;
                     w = wi_phase;
                     z = zp;
-                    if (((z < exitZ && w.z > 0.0f) || (z > exitZ && w.z < 0.0f))) {
+                    if (((z < exitZ && w.z > 0.0f) || (z > exitZ && w.z < 0.0f)) && !exitSpecular) {
                         float3 fExit = (exitZ == 0.0f) ? bottom_conductor_f(-w, wi, cEta, cK, condAlphax, condAlphay) : top_f(-w, wi, eta, alphax, alphay);
                         float exitPDF = (exitZ == 0.0f) ? bottom_conductor_pdf(-w, wi, condAlphax, condAlphay) : top_pdf(-w, wi, eta, alphax, alphay);
                         float wtExit = power_heuristic_layered(p_phase, exitPDF);
@@ -1089,8 +1129,9 @@ inline float3 layered_bxdf_f_conductor(float3 wo, float3 wi, float thickness, fl
             } else {
                 float3 fNonExit = (z == 0.0f) ? bottom_conductor_f(-w, -wis.wi, cEta, cK, condAlphax, condAlphay) : top_f(-w, -wis.wi, eta, alphax, alphay);
                 float pdfNonExit = (z == 0.0f) ? bottom_conductor_pdf(-w, -wis.wi, condAlphax, condAlphay) : top_pdf(-w, -wis.wi, eta, alphax, alphay);
-                float wt = power_heuristic_layered(wis.pdf, pdfNonExit);
-                f += beta * fNonExit * abs(wis.wi.z) * wt * tr_layer(thickness, wis.wi) * wis.f / max(1e-8f, wis.pdf);
+                bool nonExitSpecular = (z != 0.0f) && topSpecular;
+                float wt = exitSpecular ? 1.0f : power_heuristic_layered(wis.pdf, pdfNonExit);
+                if (!nonExitSpecular) f += beta * fNonExit * abs(wis.wi.z) * wt * tr_layer(thickness, wis.wi) * wis.f / max(1e-8f, wis.pdf);
 
                 // Reflection-only sampling at non-exit interface (pbrt-v4 BxDFReflTransFlags::Reflection)
                 BSDFSampleLayered bs;
@@ -1102,8 +1143,8 @@ inline float3 layered_bxdf_f_conductor(float3 wo, float3 wi, float thickness, fl
 
                 float3 fExit = (exitZ == 0.0f) ? bottom_conductor_f(-w, wi, cEta, cK, condAlphax, condAlphay) : top_f(-w, wi, eta, alphax, alphay);
                 float exitPDF = (exitZ == 0.0f) ? bottom_conductor_pdf(-w, wi, condAlphax, condAlphay) : top_pdf(-w, wi, eta, alphax, alphay);
-                wt = power_heuristic_layered(bs.pdf, exitPDF);
-                f += beta * tr_layer(thickness, bs.wi) * fExit * wt;
+                wt = nonExitSpecular ? 1.0f : power_heuristic_layered(bs.pdf, exitPDF);
+                if (!exitSpecular) f += beta * tr_layer(thickness, bs.wi) * fExit * wt;
             }
         }
     }

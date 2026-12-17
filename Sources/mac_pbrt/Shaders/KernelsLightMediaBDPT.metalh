@@ -532,6 +532,17 @@ inline float3 spectral_direct_estimate_light_spectral_f(float4 throughputLambda,
     return spectral_packet_to_rgb(L, lambda, lambdaPDF, rgb2specData);
 }
 
+// Spectral form of spectral_direct_estimate_light_spectral_f (see
+// spectral_direct_packet_spectral_f).
+inline float4 spectral_direct_packet_light_spectral_f(float4 throughputLambda,
+                                                      float4 lambda,
+                                                      GPU_Light light,
+                                                      float3 Li,
+                                                      float4 fCosWeightedSpectral,
+                                                      device const float *rgb2specData) {
+    return throughputLambda * sample_light_Li_spectrum(light, Li, lambda, rgb2specData) * fCosWeightedSpectral;
+}
+
 inline float4 sample_emissive_triangle_Le_spectral(GPU_EmissiveTriangle tri,
                                                    float3 emissionRGB,
                                                    float4 lambda,
@@ -554,6 +565,12 @@ inline float4 sample_medium_Le_spectral(GPU_Medium medium,
         float leScale = medium.leScale;
         if (medium.leTexIndex >= 0) {
             leScale *= max(0.0f, sample_medium_texture(medium, medium.leTexIndex, uvw, mediumTextures).r);
+        } else {
+            // PBRT v4 GridMedium::Create: without "Lescale" the emission scale is
+            // a single-voxel grid, and its trilinear lookup (zero outside the
+            // grid) fades the emission from the centre toward the bounds.
+            float3 fade = max(float3(0.0f), 1.0f - abs(uvw - 0.5f));
+            leScale *= fade.x * fade.y * fade.z;
         }
         if (medium.temperatureTexIndex >= 0) {
             constexpr sampler temperatureSampler(coord::normalized, filter::linear, address::clamp_to_zero);
@@ -682,6 +699,29 @@ inline float2 equal_area_sphere_to_square(float3 dIn) {
     u = copysign(u, d.x);
     v = copysign(v, d.y);
     return float2(0.5f * (u + 1.0f), 0.5f * (v + 1.0f));
+}
+
+// PBRT v4 GoniometricLight::I: the intensity map is an equal-area octahedral
+// image indexed by the light-space direction. Light maps are loaded with a
+// bottom-left origin, so v is flipped to address PBRT's top-left image rows.
+inline float2 goniometric_light_uv(float3 localDir) {
+    float2 uv = equal_area_sphere_to_square(localDir);
+    return float2(uv.x, 1.0f - uv.y);
+}
+
+// PBRT v4 reduces an RGB goniometric image to one channel by averaging.
+inline float goniometric_light_scale(float4 texel) {
+    return (texel.x + texel.y + texel.z) * (1.0f / 3.0f);
+}
+
+// PBRT v4 ProjectionLight screen window: the shorter image axis spans
+// [-1, 1] and the longer one [-aspect, aspect] (lights.cpp), scaled here by
+// tan(fov / 2). coneAngles = (tan(fov / 2), image aspect).
+inline float2 projection_light_half_extent(GPU_Light light) {
+    float tanHalfFov = light.coneAngles.x;
+    float aspect = light.coneAngles.y > 0.0f ? light.coneAngles.y : 1.0f;
+    return aspect > 1.0f ? float2(tanHalfFov * aspect, tanHalfFov)
+                         : float2(tanHalfFov, tanHalfFov / aspect);
 }
 
 inline float3 light_to_world_dir(GPU_Light light, float3 wLight) {
@@ -1007,6 +1047,22 @@ inline bool sample_infinite_light_emit_uniform(device const GPU_Light *lights, t
     return !any(isnan(power)) && !any(isinf(power)) && any(power > float3(0.0f));
 }
 
+// Analytic sphere lights: PBRT v4 flips the emitting normal under
+// ReverseOrientation (Sphere::Sample, DiffuseAreaLight::L), so a one-sided
+// reversed sphere emits into its interior only. portalV0.z carries the flag.
+inline float analytic_sphere_light_normal_sign(GPU_Light light) {
+    return (light.type == 6 && light.texIndex < 0 &&
+            (int)round(light.coneAngles.y) == 1 && light.portalV0.z > 0.5f) ? -1.0f : 1.0f;
+}
+
+// True when the reference point sees a sphere light from outside, so its
+// visible cap can be cone-sampled. Points on the sphere itself (a dome lit by
+// its own interior) count as inside; sampling and the MIS pdf must agree, and
+// they are evaluated at slightly different points (offset ray origin vs hit).
+inline bool sphere_light_seen_from_outside(float distCenter2, float radius2) {
+    return distCenter2 > radius2 * 1.001f;
+}
+
 inline void sample_area_light_with_uv(thread RNG* rng,
                                       float3 hitP,
                                       GPU_Light light,
@@ -1039,7 +1095,7 @@ inline void sample_area_light_with_uv(thread RNG* rng,
         float radius = sqrt(max(1e-8f, area) * (1.0f / (4.0f * M_PI_F)));
         float3 toCenter = light.position - hitP;
         float distCenter2 = max(dot(toCenter, toCenter), 1e-12f);
-        if (distCenter2 > radius * radius) {
+        if (sphere_light_seen_from_outside(distCenter2, radius * radius)) {
             float distCenter = sqrt(distCenter2);
             float sinThetaMax = radius / distCenter;
             float sin2ThetaMax = sinThetaMax * sinThetaMax;
@@ -1066,7 +1122,8 @@ inline void sample_area_light_with_uv(thread RNG* rng,
             float3 b = cross(wc, t);
             nLight = normalize(-(wLocal.x * t + wLocal.y * b + wLocal.z * wc));
             pLight = light.position + radius * nLight;
-            nLightOut = nLight;
+            float outsideSign = analytic_sphere_light_normal_sign(light);
+            nLightOut = nLight * outsideSign;
             pLightOut = pLight;
             float3 toLight = pLight - hitP;
             dist = length(toLight);
@@ -1077,6 +1134,12 @@ inline void sample_area_light_with_uv(thread RNG* rng,
                 return;
             }
             L = toLight / dist;
+            if (outsideSign < 0.0f && !light.twoSided) {
+                // Inward-emitting sphere seen from outside: no emission.
+                Li = float3(0.0f);
+                p_light = 0.0f;
+                return;
+            }
             Li = light.color;
             p_light = 1.0f / max(2.0f * M_PI_F * oneMinusCosThetaMax, 1e-8f);
             return;
@@ -1088,8 +1151,8 @@ inline void sample_area_light_with_uv(thread RNG* rng,
         float r = sqrt(max(0.0f, 1.0f - z * z));
         float phi = 2.0f * M_PI_F * u2;
         float3 d = float3(r * cos(phi), r * sin(phi), z);
-        nLight = normalize(d);
         pLight = light.position + radius * d;
+        nLight = normalize(d) * analytic_sphere_light_normal_sign(light);
     } else {
         // Generic fallback: approximate emitter as a disk with matching area.
         nLight = normalize(light.direction);
@@ -2204,6 +2267,184 @@ inline float bdpt_infinite_light_origin_pdf(float3 wWorld,
     return pdf;
 }
 
+// ---------------------------------------------------------------------------------------------------------
+// Shadow-ray medium transmittance (PBRT v4 TraceTransmittance)
+// ---------------------------------------------------------------------------------------------------------
+// Tr is the transmittance estimate; rU and rL are the factors PBRT applies to
+// the unidirectional and light-sampling path pdfs along the way.
+
+// Ratio tracking over [segStart, segEnd) where sigmaMaj bounds the medium.
+inline void medium_ratio_track_interval(GPU_Medium medium,
+                                        float3 origin,
+                                        float3 dir,
+                                        float segStart,
+                                        float segEnd,
+                                        float4 sigmaMaj,
+                                        float4 lambda,
+                                        device const float *rgb2specData,
+                                        array<texture3d<float>, 8> mediumTextures,
+                                        device const float *spectralMediumData,
+                                        thread RNG *rng,
+                                        thread float4 &Tr,
+                                        thread float4 &rU,
+                                        thread float4 &rL) {
+    if (segEnd <= segStart) return;
+    sigmaMaj = max(sigmaMaj, float4(0.0f));
+    float maj0 = sigmaMaj[0];
+    if (maj0 <= 1e-8f) {
+        // No events can be sampled from the first wavelength; the others still attenuate.
+        float4 T = exp(-(segEnd - segStart) * sigmaMaj);
+        Tr *= T;
+        rU *= T;
+        rL *= T;
+        return;
+    }
+    float t = segStart;
+    float tMajStart = segStart;
+    for (int iter = 0; iter < 65536; iter++) {
+        t += -log(max(1e-8f, 1.0f - rand_float(rng))) / maj0;
+        if (t >= segEnd) break;
+        float dtMaj = max(0.0f, t - tMajStart);
+        float4 Tmaj = exp(-dtMaj * sigmaMaj);
+        float Tmaj0 = max(exp(-dtMaj * maj0), 1e-30f);
+        float4 TmajRatio = Tmaj / Tmaj0;
+        float3 uvw = (medium.worldToMedium * float4(origin + dir * t, 1.0f)).xyz;
+        float4 sigmaT = sample_medium_sigma_a_spectral(medium, uvw, lambda, rgb2specData,
+                                                       mediumTextures, spectralMediumData) +
+                        sample_medium_sigma_s_spectral(medium, uvw, lambda, rgb2specData,
+                                                       mediumTextures, spectralMediumData);
+        float4 sigmaN = max(float4(0.0f), sigmaMaj - sigmaT);
+        // Events are sampled from the first wavelength's majorant, so the
+        // null-collision weight divides by sigma_maj[0].
+        float4 nullWeight = TmajRatio * sigmaN / maj0;
+        Tr *= nullWeight;
+        rU *= nullWeight;
+        rL *= TmajRatio * sigmaMaj / maj0;
+        tMajStart = t;
+        // Russian roulette on low transmittance, as in TraceTransmittance.
+        float pdfAverage = 0.125f * (rU.x + rU.y + rU.z + rU.w + rL.x + rL.y + rL.z + rL.w);
+        float4 TrRelative = Tr / max(pdfAverage, 1e-30f);
+        if (max(max(TrRelative.x, TrRelative.y), max(TrRelative.z, TrRelative.w)) < 0.05f) {
+            if (rand_float(rng) < 0.75f) {
+                Tr = float4(0.0f);
+            } else {
+                Tr /= 0.25f;
+            }
+        }
+        if (all(Tr <= float4(0.0f))) return;
+    }
+    float dtEnd = max(0.0f, segEnd - tMajStart);
+    float4 TmajEnd = exp(-dtEnd * sigmaMaj);
+    float TmajEnd0 = max(exp(-dtEnd * maj0), 1e-30f);
+    float4 endRatio = TmajEnd / TmajEnd0;
+    Tr *= endRatio;
+    rU *= endRatio;
+    rL *= endRatio;
+}
+
+// Transmittance of one medium along origin + dir * [t0, t1].
+inline void medium_segment_transmittance(GPU_Medium medium,
+                                         float3 origin,
+                                         float3 dir,
+                                         float t0,
+                                         float t1,
+                                         float4 lambda,
+                                         device const float *rgb2specData,
+                                         array<texture3d<float>, 8> mediumTextures,
+                                         device const float *spectralMediumData,
+                                         device const float *majorantGridData,
+                                         thread RNG *rng,
+                                         thread float4 &Tr,
+                                         thread float4 &rU,
+                                         thread float4 &rL) {
+    if (t1 <= t0) return;
+    float4 sigmaT = max(float4(0.0f),
+                        sample_medium_sigma_a_coefficient_spectral(medium, lambda, rgb2specData, spectralMediumData) +
+                        sample_medium_sigma_s_coefficient_spectral(medium, lambda, rgb2specData, spectralMediumData));
+    if (medium.type == 0) {
+        // Homogeneous: the expected value of PBRT's estimator (which passes
+        // with probability T[0] and then weights by T / T[0]).
+        float4 T = exp(-sigmaT * (t1 - t0));
+        float4 ratio = T / max(T[0], 1e-8f);
+        Tr *= T;
+        rU *= ratio;
+        rL *= ratio;
+        return;
+    }
+    if (medium.type != 1 && medium.type != 2) return;
+
+    // Grid media: density (or RGB coefficients) times the per-voxel majorant.
+    bool rgbGridMedium = (medium.type == 2);
+    float4 sigmaScale = rgbGridMedium ? float4(1.0f) : sigmaT;
+    if (medium.maxDensity * sigmaScale[0] <= 1e-8f) return;
+
+    float3 oMed = (medium.worldToMedium * float4(origin, 1.0f)).xyz;
+    float3 dMed = (medium.worldToMedium * float4(dir, 0.0f)).xyz;
+    float tMin = t0;
+    float tMax = t1;
+    for (int ax = 0; ax < 3; ax++) {
+        if (abs(dMed[ax]) > 1e-12f) {
+            float invD = 1.0f / dMed[ax];
+            float tA = (0.0f - oMed[ax]) * invD;
+            float tB = (1.0f - oMed[ax]) * invD;
+            if (tA > tB) { float tmp = tA; tA = tB; tB = tmp; }
+            tMin = max(tMin, tA);
+            tMax = min(tMax, tB);
+        } else if (oMed[ax] < 0.0f || oMed[ax] > 1.0f) {
+            return;
+        }
+    }
+    if (tMin >= tMax) return;
+
+    int3 mRes = medium.majorantRes;
+    bool hasMajorantGrid = (medium.majorantGridBufferOffset >= 0 && mRes.x > 0 && mRes.y > 0 && mRes.z > 0);
+    if (!hasMajorantGrid) {
+        medium_ratio_track_interval(medium, origin, dir, tMin, tMax, medium.maxDensity * sigmaScale,
+                                    lambda, rgb2specData, mediumTextures, spectralMediumData, rng, Tr, rU, rL);
+        return;
+    }
+
+    // DDA through the majorant grid.
+    int majOffset4 = medium.majorantGridBufferOffset / 4;
+    float3 fRes = float3(mRes);
+    float3 pEntry = oMed + dMed * tMin;
+    int3 voxel = clamp(int3(pEntry * fRes), int3(0), mRes - 1);
+    int3 step = int3(sign(dMed));
+    float3 tDelta;
+    float3 tNext;
+    for (int ax = 0; ax < 3; ax++) {
+        if (abs(dMed[ax]) > 1e-12f) {
+            tDelta[ax] = abs(1.0f / (dMed[ax] * fRes[ax]));
+            float boundary = (step[ax] > 0) ? float(voxel[ax] + 1) / fRes[ax]
+                                             : float(voxel[ax]) / fRes[ax];
+            tNext[ax] = (boundary - oMed[ax]) / dMed[ax];
+        } else {
+            tDelta[ax] = 1e30f;
+            tNext[ax] = 1e30f;
+        }
+    }
+    float segStart = tMin;
+    for (int iter = 0; iter < 4096; iter++) {
+        if (any(voxel < int3(0)) || any(voxel >= mRes)) break;
+        float segEnd = min(min(tNext.x, min(tNext.y, tNext.z)), tMax);
+        if (segEnd > segStart) {
+            float densityMaj = majorantGridData[majOffset4 + voxel.x + mRes.x * (voxel.y + mRes.y * voxel.z)];
+            medium_ratio_track_interval(medium, origin, dir, segStart, segEnd, densityMaj * sigmaScale,
+                                        lambda, rgb2specData, mediumTextures, spectralMediumData, rng, Tr, rU, rL);
+            if (all(Tr <= float4(0.0f))) return;
+            segStart = segEnd;
+        }
+        if (segEnd >= tMax) break;
+        if (tNext.x <= tNext.y && tNext.x <= tNext.z) {
+            voxel.x += step.x; tNext.x += tDelta.x;
+        } else if (tNext.y <= tNext.z) {
+            voxel.y += step.y; tNext.y += tDelta.y;
+        } else {
+            voxel.z += step.z; tNext.z += tDelta.z;
+        }
+    }
+}
+
 inline int resolve_transmitted_medium(bool entering, int currentMediumIndex, int insideMediumIndex, int outsideMediumIndex) {
     int target = entering ? insideMediumIndex : outsideMediumIndex;
     if (target >= 0) return target;
@@ -2306,6 +2547,28 @@ inline bool solve_quadratic(float A, float B, float C, thread float& t0, thread 
     return true;
 }
 
+// Octahedral encoding of a unit vector into [-1, 1]^2. Curve hits store their
+// tangent this way (offset by +3 as a validity marker) in the otherwise
+// unused GPU_Intersection.barycentrics of analytic hits.
+inline float2 encode_unit_vector_oct(float3 v) {
+    float3 a = abs(v);
+    float2 p = v.xy / max(a.x + a.y + a.z, 1e-12f);
+    if (v.z < 0.0f) {
+        float2 s = float2(p.x >= 0.0f ? 1.0f : -1.0f, p.y >= 0.0f ? 1.0f : -1.0f);
+        p = (1.0f - abs(p.yx)) * s;
+    }
+    return p;
+}
+
+inline float3 decode_unit_vector_oct(float2 p) {
+    float3 v = float3(p.x, p.y, 1.0f - abs(p.x) - abs(p.y));
+    if (v.z < 0.0f) {
+        float2 s = float2(v.x >= 0.0f ? 1.0f : -1.0f, v.y >= 0.0f ? 1.0f : -1.0f);
+        v.xy = (1.0f - abs(v.yx)) * s;
+    }
+    return normalize(v);
+}
+
 inline bool analytic_intersection_eval(raytracing::ray ray,
                                        uint userID,
                                        uint primitiveID,
@@ -2316,7 +2579,9 @@ inline bool analytic_intersection_eval(raytracing::ray ray,
                                        float maxDistance,
                                        thread float& tHitOut,
                                        thread float2& uvOut,
-                                       thread float3& localNOut) {
+                                       thread float3& localNOut,
+                                       thread float3& curveTangentOut) {
+    curveTangentOut = float3(0.0f);
     GPU_InstanceData inst = instanceData[userID];
     uint vOffset = inst.vertexOffset;
     if ((vOffset & 0x80000000) == 0) return false; // Not an analytic shape
@@ -2435,7 +2700,7 @@ inline bool analytic_intersection_eval(raytracing::ray ray,
         tHit = tShape;
         localN = normalize(float3(localP.x, localP.y, 0.0f));
         float u = phi / phiMax;
-        float v = (zMax - localP.z) / (zMax - zMin);
+        float v = (localP.z - zMin) / (zMax - zMin); // PBRT v4 Cylinder: v runs zMin -> zMax
         uv = float2(u, v);
         
     } else if (shape.type == 2) {
@@ -2556,10 +2821,16 @@ inline bool analytic_intersection_eval(raytracing::ray ray,
         } else {
             radial = normalize(radial);
         }
-        float3 helper = abs(bestTangent.y) < 0.99f ? float3(0.0f, 1.0f, 0.0f) : float3(1.0f, 0.0f, 0.0f);
-        float3 refNormal = normalize(cross(bestTangent, helper));
-        float h = clamp(dot(radial, refNormal), -1.0f, 1.0f);
+        // PBRT v4 Curve: v is the hit's offset across the curve width as seen
+        // from the ray (dpdv = ray direction x tangent in ray space), so
+        // h = 2v - 1 is the radial normal's component along that axis.
+        float3 widthAxis = cross(normalize(ray.direction), bestTangent);
+        float h = 0.0f;
+        if (dot(widthAxis, widthAxis) > 1e-12f) {
+            h = clamp(dot(radial, normalize(widthAxis)), -1.0f, 1.0f);
+        }
         localN = radial;
+        curveTangentOut = bestTangent;
         uv = float2(bestU, 0.5f * (h + 1.0f));
     }
     
@@ -2577,6 +2848,22 @@ inline bool analytic_intersection_eval(raytracing::ray ray,
     }
     
     return false;
+}
+
+inline bool analytic_intersection_eval(raytracing::ray ray,
+                                       uint userID,
+                                       uint primitiveID,
+                                       device GPU_InstanceData* instanceData,
+                                       device GPU_AnalyticShape* analyticShapes,
+                                       uint numAnalyticShapes,
+                                       float minDistance,
+                                       float maxDistance,
+                                       thread float& tHitOut,
+                                       thread float2& uvOut,
+                                       thread float3& localNOut) {
+    float3 unusedTangent;
+    return analytic_intersection_eval(ray, userID, primitiveID, instanceData, analyticShapes, numAnalyticShapes,
+                                      minDistance, maxDistance, tHitOut, uvOut, localNOut, unusedTangent);
 }
 
 inline bool shadow_ray_unoccluded_alpha(

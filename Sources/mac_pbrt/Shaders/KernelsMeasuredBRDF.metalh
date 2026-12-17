@@ -678,15 +678,19 @@ kernel void shade_surface_measured(
         float3 n2 = normals[inst.vertexOffset + i2];
         float3 n_obj = b_w * n0 + b_u * n1 + b_v * n2;
         float len_n = length(n_obj);
-        if (len_n > 0) n_obj /= len_n; else n_obj = float3(0,1,0);
+        if (len_n > 0) n_obj /= len_n;
         n = transform_instance_normal(inst, n_obj);
-        if (length(n) < 0.1f || isnan(n.x)) n = geom_n;
-        if (dot(n, geom_n) < 0) n = -n;
+        if (len_n <= 0 || length(n) < 0.1f || isnan(n.x)) n = geom_n;
+        // PBRT v4 Triangle: the stored normal decides the surface orientation.
+        if (dot(n, geom_n) < 0) geom_n = -geom_n;
         if (dot(geom_n, ray.direction) > 0) { geom_n = -geom_n; n = -n; }
 
         GPU_Material mat_tmp = materials[matIdx];
-        n = material_shading_normal(mat_tmp, hit_uv, p0, p1, p2, uv0, uv1, uv2, n, geom_n, textures);
+        n = material_shading_normal(mat_tmp, hit_uv, hit.p, p0, p1, p2, uv0, uv1, uv2, n, geom_n, textures);
     }
+    // PBRT v4 MeasuredBxDF::f mirrors wo and wi when wo lies below the
+    // shading plane, which is the same as shading on that side.
+    if (dot(n, ray.direction) > 0.0f) { n = -n; }
     rays[index].prevSurfacePoint = hit.p;
     rays[index].prevSurfaceNormal = geom_n;
 
@@ -764,13 +768,13 @@ kernel void shade_surface_measured(
             float3 localDir = normalize((light.worldToLight * float4(-L, 0)).xyz);
             float theta_g = acos(clamp(localDir.z, -1.0f, 1.0f));
             float phi_g = atan2(localDir.y, localDir.x); if (phi_g < 0) phi_g += 2*M_PI_F;
-            float2 uv_g = float2(phi_g / (2*M_PI_F), theta_g / M_PI_F);
+            float2 uv_g = goniometric_light_uv(localDir);
             float4 texColor = float4(1);
             if (light.texIndex >= 0 && light.texIndex < 127) {
                 constexpr sampler s(coord::normalized, address::clamp_to_edge, filter::linear);
                 texColor = textures[light.texIndex].sample(s, uv_g);
             }
-            Li = (light.color * texColor.xyz) / (dist * dist);
+            Li = (light.color * float3(goniometric_light_scale(texColor))) / (dist * dist);
             lightPoint = light.position; lightNormal = -L; hasLightEndpoint = true;
         } else if (light.type == 5) {
             float3 toLight = light.position - lightCtxP; dist = length(toLight); L = toLight / dist;
@@ -780,12 +784,12 @@ kernel void shade_surface_measured(
             } else {
                 float x = localDir.x / localDir.z;
                 float y = localDir.y / localDir.z;
-                float tanHalfFov = light.coneAngles.x;
-                if (abs(x) > tanHalfFov || abs(y) > tanHalfFov) {
+                float2 projExtent = projection_light_half_extent(light);
+                if (abs(x) > projExtent.x || abs(y) > projExtent.y) {
                     Li = float3(0.0f);
                 } else {
-                    float2 uv_p = float2(x / (2.0f * tanHalfFov) + 0.5f,
-                                         y / (2.0f * tanHalfFov) + 0.5f);
+                    float2 uv_p = float2(x / (2.0f * projExtent.x) + 0.5f,
+                                         y / (2.0f * projExtent.y) + 0.5f);
                     float4 texColor = float4(1);
                     if (light.texIndex >= 0 && light.texIndex < 127) {
                         constexpr sampler s(coord::normalized, address::clamp_to_edge, filter::linear);
@@ -819,7 +823,7 @@ kernel void shade_surface_measured(
         float4 r_l_shadow = prevRUForShadow * lightPDFForMIS;
         float directDenomMIS = max(1e-8f, spectrum_average(r_u_shadow + r_l_shadow));
 
-        float3 unoccluded = spectral_direct_estimate_light_spectral_f(ray.throughput.values, ray.lambda.lambda, ray.lambda.pdf, light, Li, fCosSpectral, rgb2specData);
+        float4 unoccludedPacket = spectral_direct_packet_light_spectral_f(ray.throughput.values, ray.lambda.lambda, light, Li, fCosSpectral, rgb2specData);
 
         float3 shadowOrigin, shadowDirection; float shadowMaxDistance;
         setup_shadow_segment(hit.p, geom_n, n, L, dist, hasLightEndpoint, lightPoint, lightNormal,
@@ -831,7 +835,9 @@ kernel void shade_surface_measured(
                 GPU_ShadowRay s;
                 s.origin = shadowOrigin; s.direction = shadowDirection;
                 s.maxDistance = shadowMaxDistance; s.pixelIndex = index;
-                s.contribution = unoccluded; s.mediumIndex = ray.mediumIndex;
+                s.contribution = unoccludedPacket;
+                s.lambda.lambda = ray.lambda.lambda;
+                s.lambda.pdf = ray.lambda.pdf; s.mediumIndex = ray.mediumIndex;
                 s.r_u = r_u_shadow; s.r_l = r_l_shadow;
                 shadowRays[out] = s;
             } else {
@@ -841,7 +847,7 @@ kernel void shade_surface_measured(
                 sRay.min_distance = 0; sRay.max_distance = shadowMaxDistance;
                 if (shadow_ray_unoccluded_alpha(sRay, accel, instanceData, materials, indices, uvs, textures, 0xFF)) {
                     float denomMIS = directDenomMIS;
-                    radiance += unoccluded / denomMIS;
+                    radiance += spectral_packet_to_rgb(unoccludedPacket, ray.lambda.lambda, ray.lambda.pdf, rgb2specData) / denomMIS;
                 }
             }
         } else {
@@ -850,7 +856,7 @@ kernel void shade_surface_measured(
             sRay.min_distance = 0; sRay.max_distance = shadowMaxDistance;
             if (shadow_ray_unoccluded_alpha(sRay, accel, instanceData, materials, indices, uvs, textures, 0xFF)) {
                 float denomMIS = directDenomMIS;
-                radiance += unoccluded / denomMIS;
+                radiance += spectral_packet_to_rgb(unoccludedPacket, ray.lambda.lambda, ray.lambda.pdf, rgb2specData) / denomMIS;
             }
         }
     }
