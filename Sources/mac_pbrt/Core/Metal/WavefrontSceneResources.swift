@@ -170,15 +170,30 @@ extension WavefrontIntegrator {
         return max(sx, max(sy, sz))
     }
 
-    func makeCurveAnalyticShape(_ curve: Curve, instanceTransform: Transform) -> (shape: GPU_AnalyticShape, bounds: Bounds3f) {
+    /// One analytic record per cubic Bezier segment of the curve's control
+    /// point chain; the width is interpolated along the whole curve as in
+    /// PBRT v4's Curve::Create.
+    func makeCurveAnalyticShapes(_ curve: Curve, instanceTransform: Transform) -> [(shape: GPU_AnalyticShape, bounds: Bounds3f)] {
+        let segmentCount = max(0, (curve.p.count - 1) / 3)
+        return (0..<segmentCount).map {
+            makeCurveAnalyticShape(curve, segment: $0, segmentCount: segmentCount, instanceTransform: instanceTransform)
+        }
+    }
+
+    func makeCurveAnalyticShape(_ curve: Curve, segment: Int, segmentCount: Int, instanceTransform: Transform) -> (shape: GPU_AnalyticShape, bounds: Bounds3f) {
         let curveToWorld = instanceTransform * curve.objectToWorld
-        let p0 = curveToWorld.apply(curve.p[0])
-        let p1 = curveToWorld.apply(curve.p[1])
-        let p2 = curveToWorld.apply(curve.p[2])
-        let p3 = curveToWorld.apply(curve.p[3])
+        let base = segment * 3
+        let p0 = curveToWorld.apply(curve.p[base])
+        let p1 = curveToWorld.apply(curve.p[base + 1])
+        let p2 = curveToWorld.apply(curve.p[base + 2])
+        let p3 = curveToWorld.apply(curve.p[base + 3])
         let widthScale = transformScaleForCurveWidth(curveToWorld)
-        let width0 = (curve.width.first ?? 0.05) * widthScale
-        let width1 = (curve.width.count > 1 ? (curve.width.last ?? 0.05) : (curve.width.first ?? 0.05)) * widthScale
+        let curveWidth0 = curve.width.first ?? 0.05
+        let curveWidth1 = curve.width.count > 1 ? (curve.width.last ?? 0.05) : curveWidth0
+        let t0 = Float(segment) / Float(max(1, segmentCount))
+        let t1 = Float(segment + 1) / Float(max(1, segmentCount))
+        let width0 = (curveWidth0 + (curveWidth1 - curveWidth0) * t0) * widthScale
+        let width1 = (curveWidth0 + (curveWidth1 - curveWidth0) * t1) * widthScale
         let maxWidth = max(width0, width1)
 
         var bounds = Bounds3f(p0)
@@ -226,11 +241,17 @@ extension WavefrontIntegrator {
         bounds.reserveCapacity(batch.count)
         for geo in batch {
             guard let curve = geo.shape as? Curve else { continue }
-            let curveData = makeCurveAnalyticShape(curve, instanceTransform: instanceTransform)
-            gpuAnalyticShapes.append(curveData.shape)
-            bounds.append(curveData.bounds)
+            for curveData in makeCurveAnalyticShapes(curve, instanceTransform: instanceTransform) {
+                gpuAnalyticShapes.append(curveData.shape)
+                bounds.append(curveData.bounds)
+            }
         }
 
+        guard !bounds.isEmpty else {
+            batch.removeAll(keepingCapacity: true)
+            key = nil
+            return
+        }
         guard let buildResult = asBuilder.buildBoundingBoxAccelerationStructure(bounds: bounds) else {
             recordRenderSetupFailure(.geometryBuild)
             batch.removeAll(keepingCapacity: true)
@@ -457,8 +478,13 @@ extension WavefrontIntegrator {
             
             let useAnalytic: Bool = {
                 if geo.shape is Sphere { return !tessellateSpheres }
-                if geo.shape is Cylinder { return !tessellateCylinders }
-                if geo.shape is Disk { return !tessellateDisks }
+                // Emissive cylinders and partial disks have no analytic light
+                // sampler, so tessellate them and light them as emissive triangles.
+                let isEmitter = geo.areaLight is DiffuseAreaLight
+                if geo.shape is Cylinder { return !tessellateCylinders && !isEmitter }
+                if let disk = geo.shape as? Disk {
+                    return !tessellateDisks && (!isEmitter || Self.isFullDisk(disk))
+                }
                 return false
             }()
 

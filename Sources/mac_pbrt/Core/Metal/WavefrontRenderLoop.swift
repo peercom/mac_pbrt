@@ -37,14 +37,25 @@ extension WavefrontIntegrator {
     }
 
     func buildFilterCDF(filter: Filter, N: Int)
-        -> (marginal: [Float], conditional: [Float], config: GPU_FilterConfig) {
+        -> (marginal: [Float], conditional: [Float], config: GPU_FilterConfig,
+            cellWeights: [Float], hasNegativeLobes: Bool) {
         let rx = filter.radius.x, ry = filter.radius.y
         var grid = [[Float]](repeating: [Float](repeating: 0, count: N), count: N)
+        var signedGrid = [Float](repeating: 0, count: N * N)
+        var signedSum: Double = 0
+        var absSum: Double = 0
+        var hasNegativeLobes = false
         for j in 0..<N {
             for i in 0..<N {
                 let px = rx * (2 * (Float(i) + 0.5) / Float(N) - 1)
                 let py = ry * (2 * (Float(j) + 0.5) / Float(N) - 1)
-                grid[j][i] = max(0, filter.evaluate(p: simd_float2(px, py)))
+                // PBRT v4 FilterSampler samples |f| and weights by f / pdf.
+                let f = filter.evaluate(p: simd_float2(px, py))
+                grid[j][i] = abs(f)
+                signedGrid[j * N + i] = f
+                signedSum += Double(f)
+                absSum += Double(abs(f))
+                if f < 0 { hasNegativeLobes = true }
             }
         }
         var conditionalFlat = [Float]()
@@ -62,7 +73,19 @@ extension WavefrontIntegrator {
         let normM = marginal[N] > 0 ? 1.0 / marginal[N] : 1.0
         for k in 0...N { marginal[k] *= normM }
         let config = GPU_FilterConfig(radiusX: rx, radiusY: ry, gridN: Int32(N))
-        return (marginal, conditionalFlat, config)
+        // The film divides by the sample count rather than by the weight sum,
+        // so the per-sample weight f / pdf is normalised by the filter integral:
+        // sign(f) * sum|f| / sum f.
+        var cellWeights = [Float](repeating: 1, count: N * N)
+        if hasNegativeLobes && signedSum > 0 {
+            let magnitude = Float(absSum / signedSum)
+            for k in 0..<(N * N) {
+                cellWeights[k] = signedGrid[k] < 0 ? -magnitude : magnitude
+            }
+        } else {
+            hasNegativeLobes = false
+        }
+        return (marginal, conditionalFlat, config, cellWeights, hasNegativeLobes)
     }
 
     public func render(scene: PBRTScene, progress: ((Double) -> Void)?, shouldCancel: (() -> Bool)? = nil) {
@@ -302,6 +325,9 @@ extension WavefrontIntegrator {
         let compactMediumThreadsPerThreadgroupWidth = activeMediumPipelines.map { threadgroupWidth1D(for: $0.compact) } ?? 1
         let processMediumThreadsPerThreadgroupWidth = activeMediumPipelines.map { threadgroupWidth1D(for: $0.process) } ?? 1
         let nullBoundaryThreadsPerThreadgroupWidth = threadgroupWidth1D(for: pipelines.continueNullBoundaryHitsPipeline)
+        // Extra intersect/medium/null passes per bounce for rays crossing null
+        // interfaces (enter + exit of two nested shells fits in four).
+        let maxNullBoundaryPassesPerBounce = 4
         let compactHitsThreadsPerThreadgroupWidth = threadgroupWidth1D(for: pipelines.compactSurfaceHitsPipeline)
         let escapedThreadsPerThreadgroupWidth = threadgroupWidth1D(for: pipelines.handleEscapedRaysPipeline)
         let emissiveThreadsPerThreadgroupWidth = threadgroupWidth1D(for: pipelines.handleEmissiveHitsPipeline)
@@ -340,6 +366,11 @@ extension WavefrontIntegrator {
               let mediumRayIndexBuffer = pooledBuffer(length: gpuMedia.isEmpty ? counterSize : queueIndexSize, options: .storageModePrivate),
               let mediumRayCountBuffer = pooledBuffer(length: counterSize, options: .storageModeShared),
               let mediumDebugCountBuffer = pooledBuffer(length: 16 * counterSize, options: .storageModeShared),
+              let nullQueueIndexBufferA = pooledBuffer(length: hasNullBoundaries ? queueIndexSize : counterSize, options: .storageModePrivate),
+              let nullQueueIndexBufferB = pooledBuffer(length: hasNullBoundaries ? queueIndexSize : counterSize, options: .storageModePrivate),
+              let nullQueueCountBufferA = pooledBuffer(length: counterSize, options: .storageModeShared),
+              let nullQueueCountBufferB = pooledBuffer(length: counterSize, options: .storageModeShared),
+              let nullPassMediumCountBuffer = pooledBuffer(length: counterSize, options: .storageModeShared),
               let shadowRayBuffer = pooledBuffer(length: shadowQueueCapacity * shadowRayStride, options: .storageModePrivate),
               let shadowVisibilityBuffer = pooledBuffer(length: shadowQueueCapacity * MemoryLayout<UInt32>.stride, options: .storageModePrivate),
               let shadowRayCountBuffer = pooledBuffer(length: counterSize, options: .storageModeShared),
@@ -386,7 +417,31 @@ extension WavefrontIntegrator {
         
         // Build filter CDF buffers for GPU importance-sampled sub-pixel jitter
         let gpuFilter: Filter = scene.pixelFilter ?? GaussianFilter(radius: simd_float2(1.5, 1.5), sigma: 0.5)
-        let (filterMarginal, filterConditional, filterConfig) = buildFilterCDF(filter: gpuFilter, N: 32)
+        let (filterMarginal, filterConditional, filterConfig, filterCellWeights, filterHasNegativeLobes) = buildFilterCDF(filter: gpuFilter, N: 32)
+        let mergeFilterPipeline = filterHasNegativeLobes ? mergeFilterWeightedSamplePipeline : nil
+        if filterHasNegativeLobes && mergeFilterPipeline == nil {
+            diagnostics.log("[WavefrontIntegrator] Signed pixel-filter weights unavailable; negative filter lobes are ignored.")
+        }
+        // With signed filter weights each sample is staged separately and
+        // folded into the film with its weight once its bounces are complete.
+        let stagingPixelBuffer: MTLBuffer? = (mergeFilterPipeline != nil)
+            ? context.device.makeBuffer(length: pixelBufferSize, options: .storageModePrivate)
+            : nil
+        let usesSignedFilterWeights = mergeFilterPipeline != nil && stagingPixelBuffer != nil
+        let accumulationPixelBuffer: MTLBuffer = usesSignedFilterWeights ? stagingPixelBuffer! : pixelBuffer
+        if let stagingPixelBuffer {
+            guard let clearCommandBuffer = makeCommandBuffer(label: "staging clear"),
+                  let clearEncoder = makeBlitEncoder(clearCommandBuffer, label: "staging clear") else {
+                return
+            }
+            clearEncoder.fill(buffer: stagingPixelBuffer, range: 0..<pixelBufferSize, value: 0)
+            clearEncoder.endEncoding()
+            clearCommandBuffer.commit()
+            if let failure = clearCommandBuffer.executionFailureAfterWaiting() {
+                recordRenderSetupFailure(failure)
+                return
+            }
+        }
         var mutableFilterConfig = filterConfig
         guard let filterConfigBuffer = context.device.makeBuffer(
                 bytes: &mutableFilterConfig,
@@ -399,7 +454,14 @@ extension WavefrontIntegrator {
               let filterConditionalBuffer = context.device.makeBuffer(
                 bytes: filterConditional,
                 length: filterConditional.count * MemoryLayout<Float>.stride,
-                options: .storageModeShared) else {
+                options: .storageModeShared),
+              let filterCellWeightBuffer = context.device.makeBuffer(
+                bytes: filterCellWeights,
+                length: filterCellWeights.count * MemoryLayout<Float>.stride,
+                options: .storageModeShared),
+              let pixelFilterWeightBuffer = context.device.makeBuffer(
+                length: max(1, nPixels) * MemoryLayout<Float>.stride,
+                options: .storageModePrivate) else {
             recordRenderSetupFailure(.bufferAllocation("filter CDF buffers"))
             return
         }
@@ -530,12 +592,19 @@ extension WavefrontIntegrator {
                 genEncoder.setBuffer(filterConfigBuffer, offset: 0, index: WavefrontRayGenerationBindings.filterConfig)
                 genEncoder.setBuffer(filterMarginalBuffer, offset: 0, index: WavefrontRayGenerationBindings.filterMarginalCDF)
                 genEncoder.setBuffer(filterConditionalBuffer, offset: 0, index: WavefrontRayGenerationBindings.filterConditionalCDF)
+                genEncoder.setBuffer(filterCellWeightBuffer, offset: 0, index: WavefrontRayGenerationBindings.filterCellWeights)
+                genEncoder.setBuffer(pixelFilterWeightBuffer, offset: 0, index: WavefrontRayGenerationBindings.pixelFilterWeights)
 
                 genEncoder.dispatchThreads(threadsPerGrid, threadsPerThreadgroup: generateThreadsPerThreadgroup)
                 genEncoder.endEncoding()
-                if maxDepth == 0 { primaryCommandBuffer.commit() }
-
-                for bounce in 0..<maxDepth {
+                // PBRT v4 PathIntegrator traces maxdepth + 1 path segments: surface
+                // and environment emission is collected at depths 0...maxdepth,
+                // while light sampling and scattering stop at maxdepth - 1. The
+                // last iteration therefore only intersects and gathers emission;
+                // without it the BSDF-sampled half of the final vertex's direct
+                // lighting is lost.
+                for bounce in 0...maxDepth {
+                    let emissionOnlyPass = bounce == maxDepth
                     if shouldCancel?() == true { return }
                     guard let commandBuffer = bounce == 0 ? primaryCommandBuffer : makeCommandBuffer(label: "bounce \(bounce)") else { return }
                     guard let prepassBlit = makeBlitEncoder(commandBuffer, label: "bounce \(bounce) prepass") else { return }
@@ -556,46 +625,54 @@ extension WavefrontIntegrator {
                     compactEncoder.dispatchThreads(threadsPerGrid, threadsPerThreadgroup: compactThreadsPerThreadgroup)
                     compactEncoder.endEncoding()
 
-                    // Kernel B1: Ray-Surface Intersection (Hardware RT) over compacted active-ray queue.
-                    guard let intersectEncoder = makeComputeEncoder(commandBuffer, label: "ray intersection") else { return }
-                    intersectEncoder.setComputePipelineState(pipelines.intersectRaysPipeline)
-                    intersectEncoder.setBuffer(rayBuffer, offset: 0, index: WavefrontQueuedIntersectionBindings.rays)
-                    intersectEncoder.setBuffer(hitBuffer, offset: 0, index: WavefrontQueuedIntersectionBindings.hits)
-                    intersectEncoder.setBuffer(activeRayIndexBuffer, offset: 0, index: WavefrontQueuedIntersectionBindings.activeRayIndices)
-                    intersectEncoder.setBuffer(activeRayCountBuffer, offset: 0, index: WavefrontQueuedIntersectionBindings.activeRayCount)
                     var activeRayQueueCapacity = UInt32(nPixels)
-                    intersectEncoder.setBytes(&activeRayQueueCapacity, length: MemoryLayout<UInt32>.size, index: WavefrontQueuedIntersectionBindings.activeRayQueueCapacity)
-                    intersectEncoder.setAccelerationStructure(accel, bufferIndex: WavefrontQueuedIntersectionBindings.accelerationStructure)
+                    // The intersect / medium / null-boundary stages are parameterised by
+                    // the ray queue they run over so that rays crossing a null interface
+                    // can be re-traced within the same bounce (PBRT v4 skips such
+                    // intersections without incrementing the path depth).
+                    func encodeIntersection(queueIndices: MTLBuffer, queueCount: MTLBuffer) -> Bool {
+                        // Kernel B1: Ray-Surface Intersection (Hardware RT) over compacted active-ray queue.
+                        guard let intersectEncoder = makeComputeEncoder(commandBuffer, label: "ray intersection") else { return false }
+                        intersectEncoder.setComputePipelineState(pipelines.intersectRaysPipeline)
+                        intersectEncoder.setBuffer(rayBuffer, offset: 0, index: WavefrontQueuedIntersectionBindings.rays)
+                        intersectEncoder.setBuffer(hitBuffer, offset: 0, index: WavefrontQueuedIntersectionBindings.hits)
+                        intersectEncoder.setBuffer(queueIndices, offset: 0, index: WavefrontQueuedIntersectionBindings.activeRayIndices)
+                        intersectEncoder.setBuffer(queueCount, offset: 0, index: WavefrontQueuedIntersectionBindings.activeRayCount)
+                        intersectEncoder.setBytes(&activeRayQueueCapacity, length: MemoryLayout<UInt32>.size, index: WavefrontQueuedIntersectionBindings.activeRayQueueCapacity)
+                        intersectEncoder.setAccelerationStructure(accel, bufferIndex: WavefrontQueuedIntersectionBindings.accelerationStructure)
                     
-                    if #available(macOS 13.0, iOS 16.0, *) {
-                        intersectEncoder.useResources(self.primitiveAccelerationStructures, usage: .read)
-                    } else {
-                        for pas in self.primitiveAccelerationStructures {
-                            intersectEncoder.useResource(pas, usage: .read)
+                        if #available(macOS 13.0, iOS 16.0, *) {
+                            intersectEncoder.useResources(self.primitiveAccelerationStructures, usage: .read)
+                        } else {
+                            for pas in self.primitiveAccelerationStructures {
+                                intersectEncoder.useResource(pas, usage: .read)
+                            }
                         }
-                    }
-                    if let descBuf = self.iasDescriptorBuffer {
-                        intersectEncoder.useResource(descBuf, usage: .read)
-                    }
+                        if let descBuf = self.iasDescriptorBuffer {
+                            intersectEncoder.useResource(descBuf, usage: .read)
+                        }
                     
-                    if let analyticBuf = self.analyticShapeBuffer {
-                        intersectEncoder.setBuffer(analyticBuf, offset: 0, index: WavefrontQueuedIntersectionBindings.analyticShapes)
-                        var count = self.gpuAnalyticShapeCount
-                        intersectEncoder.setBytes(&count, length: MemoryLayout<UInt32>.size, index: WavefrontQueuedIntersectionBindings.analyticShapeCount)
-                    }
-                    intersectEncoder.setBuffer(instBuf, offset: 0, index: WavefrontQueuedIntersectionBindings.instanceData)
-                    intersectEncoder.setBuffer(matBuf, offset: 0, index: WavefrontQueuedIntersectionBindings.materials)
-                    intersectEncoder.setBuffer(iBuf, offset: 0, index: WavefrontQueuedIntersectionBindings.indices)
-                    intersectEncoder.setBuffer(uvBuf, offset: 0, index: WavefrontQueuedIntersectionBindings.uvs)
-                    if !self.textures.isEmpty {
-                        intersectEncoder.setTextures(self.textures, range: 0..<min(self.textures.count, 127))
-                    }
+                        if let analyticBuf = self.analyticShapeBuffer {
+                            intersectEncoder.setBuffer(analyticBuf, offset: 0, index: WavefrontQueuedIntersectionBindings.analyticShapes)
+                            var count = self.gpuAnalyticShapeCount
+                            intersectEncoder.setBytes(&count, length: MemoryLayout<UInt32>.size, index: WavefrontQueuedIntersectionBindings.analyticShapeCount)
+                        }
+                        intersectEncoder.setBuffer(instBuf, offset: 0, index: WavefrontQueuedIntersectionBindings.instanceData)
+                        intersectEncoder.setBuffer(matBuf, offset: 0, index: WavefrontQueuedIntersectionBindings.materials)
+                        intersectEncoder.setBuffer(iBuf, offset: 0, index: WavefrontQueuedIntersectionBindings.indices)
+                        intersectEncoder.setBuffer(uvBuf, offset: 0, index: WavefrontQueuedIntersectionBindings.uvs)
+                        if !self.textures.isEmpty {
+                            intersectEncoder.setTextures(self.textures, range: 0..<min(self.textures.count, 127))
+                        }
 
-                    let intersectThreads = MTLSize(width: nPixels, height: 1, depth: 1)
-                    let intersectTgWidth = max(1, min(intersectThreadsPerThreadgroupWidth, nPixels))
-                    let intersectThreadgroup = MTLSize(width: intersectTgWidth, height: 1, depth: 1)
-                    intersectEncoder.dispatchThreads(intersectThreads, threadsPerThreadgroup: intersectThreadgroup)
-                    intersectEncoder.endEncoding()
+                        let intersectThreads = MTLSize(width: nPixels, height: 1, depth: 1)
+                        let intersectTgWidth = max(1, min(intersectThreadsPerThreadgroupWidth, nPixels))
+                        let intersectThreadgroup = MTLSize(width: intersectTgWidth, height: 1, depth: 1)
+                        intersectEncoder.dispatchThreads(intersectThreads, threadsPerThreadgroup: intersectThreadgroup)
+                        intersectEncoder.endEncoding()
+                        return true
+                    }
+                    guard encodeIntersection(queueIndices: activeRayIndexBuffer, queueCount: activeRayCountBuffer) else { return }
 
                     // Capture primary depth AOV for MetalFX denoiser (bounce 0 only)
                     if bounce == 0, let dnsr = denoiser, let aovPipeline = capturePrimaryAOVPipeline {
@@ -608,100 +685,135 @@ extension WavefrontIntegrator {
                         aovEncoder.endEncoding()
                     }
 
-                    // Kernel B1.5: Medium queue pass applies transmittance along the intersected segment.
-                    if let mediumPipelines = activeMediumPipelines {
-                        guard let compactMediumEncoder = makeComputeEncoder(commandBuffer, label: "medium ray compaction") else { return }
-                        compactMediumEncoder.setComputePipelineState(mediumPipelines.compact)
-                        compactMediumEncoder.setBuffer(rayBuffer, offset: 0, index: WavefrontMediumRayCompactionBindings.rays)
-                        compactMediumEncoder.setBuffer(activeRayIndexBuffer, offset: 0, index: WavefrontMediumRayCompactionBindings.activeRayIndices)
-                        compactMediumEncoder.setBuffer(activeRayCountBuffer, offset: 0, index: WavefrontMediumRayCompactionBindings.activeRayCount)
-                        compactMediumEncoder.setBuffer(mediumRayIndexBuffer, offset: 0, index: WavefrontMediumRayCompactionBindings.mediumRayIndices)
-                        compactMediumEncoder.setBuffer(mediumRayCountBuffer, offset: 0, index: WavefrontMediumRayCompactionBindings.mediumRayCount)
-                        compactMediumEncoder.setBytes(&activeRayQueueCapacity, length: MemoryLayout<UInt32>.size, index: WavefrontMediumRayCompactionBindings.activeRayQueueCapacity)
-                        let compactMediumThreads = MTLSize(width: nPixels, height: 1, depth: 1)
-                        let compactMediumTgWidth = max(1, min(compactMediumThreadsPerThreadgroupWidth, nPixels))
-                        let compactMediumThreadgroup = MTLSize(width: compactMediumTgWidth, height: 1, depth: 1)
-                        compactMediumEncoder.dispatchThreads(compactMediumThreads, threadsPerThreadgroup: compactMediumThreadgroup)
-                        compactMediumEncoder.endEncoding()
+                    func encodeMediumPass(queueIndices: MTLBuffer, queueCount: MTLBuffer, mediumCount: MTLBuffer, nullPass: Int) -> Bool {
+                        // Kernel B1.5: Medium queue pass applies transmittance along the intersected segment.
+                        if let mediumPipelines = activeMediumPipelines {
+                            guard let compactMediumEncoder = makeComputeEncoder(commandBuffer, label: "medium ray compaction") else { return false }
+                            compactMediumEncoder.setComputePipelineState(mediumPipelines.compact)
+                            compactMediumEncoder.setBuffer(rayBuffer, offset: 0, index: WavefrontMediumRayCompactionBindings.rays)
+                            compactMediumEncoder.setBuffer(queueIndices, offset: 0, index: WavefrontMediumRayCompactionBindings.activeRayIndices)
+                            compactMediumEncoder.setBuffer(queueCount, offset: 0, index: WavefrontMediumRayCompactionBindings.activeRayCount)
+                            compactMediumEncoder.setBuffer(mediumRayIndexBuffer, offset: 0, index: WavefrontMediumRayCompactionBindings.mediumRayIndices)
+                            compactMediumEncoder.setBuffer(mediumCount, offset: 0, index: WavefrontMediumRayCompactionBindings.mediumRayCount)
+                            compactMediumEncoder.setBytes(&activeRayQueueCapacity, length: MemoryLayout<UInt32>.size, index: WavefrontMediumRayCompactionBindings.activeRayQueueCapacity)
+                            let compactMediumThreads = MTLSize(width: nPixels, height: 1, depth: 1)
+                            let compactMediumTgWidth = max(1, min(compactMediumThreadsPerThreadgroupWidth, nPixels))
+                            let compactMediumThreadgroup = MTLSize(width: compactMediumTgWidth, height: 1, depth: 1)
+                            compactMediumEncoder.dispatchThreads(compactMediumThreads, threadsPerThreadgroup: compactMediumThreadgroup)
+                            compactMediumEncoder.endEncoding()
 
-                        guard let processMediumEncoder = makeComputeEncoder(commandBuffer, label: "medium processing") else { return }
-                        processMediumEncoder.setComputePipelineState(mediumPipelines.process)
-                        processMediumEncoder.setBuffer(rayBuffer, offset: 0, index: WavefrontMediumProcessingBindings.rays)
-                        processMediumEncoder.setBuffer(hitBuffer, offset: 0, index: WavefrontMediumProcessingBindings.hits)
-                        processMediumEncoder.setBuffer(mediumRayIndexBuffer, offset: 0, index: WavefrontMediumProcessingBindings.mediumRayIndices)
-                        processMediumEncoder.setBuffer(mediumRayCountBuffer, offset: 0, index: WavefrontMediumProcessingBindings.mediumRayCount)
-                        var mediumQueueCapacity = UInt32(nPixels)
-                        processMediumEncoder.setBytes(&mediumQueueCapacity, length: MemoryLayout<UInt32>.size, index: WavefrontMediumProcessingBindings.mediumQueueCapacity)
-                        processMediumEncoder.setBuffer(mediumBuffer, offset: 0, index: WavefrontMediumProcessingBindings.media)
-                        processMediumEncoder.setBytes(&mediumSlotCount, length: MemoryLayout<UInt32>.size, index: WavefrontMediumProcessingBindings.mediumSlotCount)
-                        processMediumEncoder.setBuffer(mediumDebugCountBuffer, offset: 0, index: WavefrontMediumProcessingBindings.mediumDebugCounters)
-                        processMediumEncoder.setBuffer(self.rgb2specDataBuffer, offset: 0, index: WavefrontMediumProcessingBindings.rgb2specData)
-                        processMediumEncoder.setBuffer(requiredLightBuffer, offset: 0, index: WavefrontMediumProcessingBindings.lights)
-                        var lightCountMedium = self.gpuLightCount
-                        processMediumEncoder.setBytes(&lightCountMedium, length: MemoryLayout<UInt32>.size, index: WavefrontMediumProcessingBindings.lightCount)
-                        processMediumEncoder.setBuffer(self.lightPMFBuffer ?? requiredLightBuffer, offset: 0, index: WavefrontMediumProcessingBindings.lightPMF)
-                        processMediumEncoder.setBuffer(self.lightBVHNodeBuffer, offset: 0, index: WavefrontMediumProcessingBindings.lightBVHNodes)
-                        processMediumEncoder.setBuffer(self.lightToBVHIndexBuffer, offset: 0, index: WavefrontMediumProcessingBindings.lightToBVHIndex)
-                        processMediumEncoder.setBuffer(shadowRayBuffer, offset: 0, index: WavefrontMediumProcessingBindings.shadowRays)
-                        processMediumEncoder.setBuffer(shadowRayCountBuffer, offset: 0, index: WavefrontMediumProcessingBindings.shadowRayCount)
-                        var shadowQueueCapacityMedium = UInt32(nPixels)
-                        processMediumEncoder.setBytes(&shadowQueueCapacityMedium, length: MemoryLayout<UInt32>.size, index: WavefrontMediumProcessingBindings.shadowQueueCapacity)
-                        var pathDepthMedium = UInt32(bounce)
-                        processMediumEncoder.setBytes(&pathDepthMedium, length: MemoryLayout<UInt32>.size, index: WavefrontMediumProcessingBindings.pathDepth)
-                        processMediumEncoder.setBuffer(emissiveTriBuf, offset: 0, index: WavefrontMediumProcessingBindings.emissiveTriangles)
-                        processMediumEncoder.setBuffer(emissiveCDFBuf, offset: 0, index: WavefrontMediumProcessingBindings.emissiveTriangleCDF)
-                        processMediumEncoder.setBuffer(emissivePrimMapBuf, offset: 0, index: WavefrontMediumProcessingBindings.emissivePrimitiveToLightIndex)
-                        var emissiveTriCountMedium = self.emissiveTriangleCount
-                        processMediumEncoder.setBytes(&emissiveTriCountMedium, length: MemoryLayout<UInt32>.size, index: WavefrontMediumProcessingBindings.emissiveTriangleCount)
-                        var rngSeedMedium = UInt32(truncatingIfNeeded: UInt32(bounce * 3521))
-                        processMediumEncoder.setBytes(&rngSeedMedium, length: MemoryLayout<UInt32>.size, index: WavefrontMediumProcessingBindings.rngSeedBase)
-                        processMediumEncoder.setBytes(&activeRayQueueCapacity, length: MemoryLayout<UInt32>.size, index: WavefrontMediumProcessingBindings.activeRayQueueCapacity)
-                        processMediumEncoder.setBuffer(activeRayCountBuffer, offset: 0, index: WavefrontMediumProcessingBindings.activeRayCount)
-                        // Bind 3D medium grids: density, rgbgrid sigma, Lescale, and temperature.
-                        for i in 0..<WavefrontMediumProcessingBindings.mediumTextureCount {
-                            if i < densityTextures.count {
-                                processMediumEncoder.setTexture(densityTextures[i], index: WavefrontMediumProcessingBindings.mediumTextureStart + i)
-                            } else {
-                                processMediumEncoder.setTexture(dummyDensityTexture, index: WavefrontMediumProcessingBindings.mediumTextureStart + i)
+                            guard let processMediumEncoder = makeComputeEncoder(commandBuffer, label: "medium processing") else { return false }
+                            processMediumEncoder.setComputePipelineState(mediumPipelines.process)
+                            processMediumEncoder.setBuffer(rayBuffer, offset: 0, index: WavefrontMediumProcessingBindings.rays)
+                            processMediumEncoder.setBuffer(hitBuffer, offset: 0, index: WavefrontMediumProcessingBindings.hits)
+                            processMediumEncoder.setBuffer(mediumRayIndexBuffer, offset: 0, index: WavefrontMediumProcessingBindings.mediumRayIndices)
+                            processMediumEncoder.setBuffer(mediumCount, offset: 0, index: WavefrontMediumProcessingBindings.mediumRayCount)
+                            var mediumQueueCapacity = UInt32(nPixels)
+                            processMediumEncoder.setBytes(&mediumQueueCapacity, length: MemoryLayout<UInt32>.size, index: WavefrontMediumProcessingBindings.mediumQueueCapacity)
+                            processMediumEncoder.setBuffer(mediumBuffer, offset: 0, index: WavefrontMediumProcessingBindings.media)
+                            processMediumEncoder.setBytes(&mediumSlotCount, length: MemoryLayout<UInt32>.size, index: WavefrontMediumProcessingBindings.mediumSlotCount)
+                            processMediumEncoder.setBuffer(mediumDebugCountBuffer, offset: 0, index: WavefrontMediumProcessingBindings.mediumDebugCounters)
+                            processMediumEncoder.setBuffer(self.rgb2specDataBuffer, offset: 0, index: WavefrontMediumProcessingBindings.rgb2specData)
+                            processMediumEncoder.setBuffer(requiredLightBuffer, offset: 0, index: WavefrontMediumProcessingBindings.lights)
+                            var lightCountMedium = self.gpuLightCount
+                            processMediumEncoder.setBytes(&lightCountMedium, length: MemoryLayout<UInt32>.size, index: WavefrontMediumProcessingBindings.lightCount)
+                            processMediumEncoder.setBuffer(self.lightPMFBuffer ?? requiredLightBuffer, offset: 0, index: WavefrontMediumProcessingBindings.lightPMF)
+                            processMediumEncoder.setBuffer(self.lightBVHNodeBuffer, offset: 0, index: WavefrontMediumProcessingBindings.lightBVHNodes)
+                            processMediumEncoder.setBuffer(self.lightToBVHIndexBuffer, offset: 0, index: WavefrontMediumProcessingBindings.lightToBVHIndex)
+                            processMediumEncoder.setBuffer(shadowRayBuffer, offset: 0, index: WavefrontMediumProcessingBindings.shadowRays)
+                            processMediumEncoder.setBuffer(shadowRayCountBuffer, offset: 0, index: WavefrontMediumProcessingBindings.shadowRayCount)
+                            var shadowQueueCapacityMedium = UInt32(nPixels)
+                            processMediumEncoder.setBytes(&shadowQueueCapacityMedium, length: MemoryLayout<UInt32>.size, index: WavefrontMediumProcessingBindings.shadowQueueCapacity)
+                            var pathDepthMedium = UInt32(bounce) | (emissionOnlyPass ? 0x8000_0000 : 0)
+                            processMediumEncoder.setBytes(&pathDepthMedium, length: MemoryLayout<UInt32>.size, index: WavefrontMediumProcessingBindings.pathDepth)
+                            processMediumEncoder.setBuffer(emissiveTriBuf, offset: 0, index: WavefrontMediumProcessingBindings.emissiveTriangles)
+                            processMediumEncoder.setBuffer(emissiveCDFBuf, offset: 0, index: WavefrontMediumProcessingBindings.emissiveTriangleCDF)
+                            processMediumEncoder.setBuffer(emissivePrimMapBuf, offset: 0, index: WavefrontMediumProcessingBindings.emissivePrimitiveToLightIndex)
+                            var emissiveTriCountMedium = self.emissiveTriangleCount
+                            processMediumEncoder.setBytes(&emissiveTriCountMedium, length: MemoryLayout<UInt32>.size, index: WavefrontMediumProcessingBindings.emissiveTriangleCount)
+                            var rngSeedMedium = UInt32(truncatingIfNeeded: bounce * 3521 + nullPass * 7919)
+                            processMediumEncoder.setBytes(&rngSeedMedium, length: MemoryLayout<UInt32>.size, index: WavefrontMediumProcessingBindings.rngSeedBase)
+                            processMediumEncoder.setBytes(&activeRayQueueCapacity, length: MemoryLayout<UInt32>.size, index: WavefrontMediumProcessingBindings.activeRayQueueCapacity)
+                            processMediumEncoder.setBuffer(queueCount, offset: 0, index: WavefrontMediumProcessingBindings.activeRayCount)
+                            // Bind 3D medium grids: density, rgbgrid sigma, Lescale, and temperature.
+                            for i in 0..<WavefrontMediumProcessingBindings.mediumTextureCount {
+                                if i < densityTextures.count {
+                                    processMediumEncoder.setTexture(densityTextures[i], index: WavefrontMediumProcessingBindings.mediumTextureStart + i)
+                                } else {
+                                    processMediumEncoder.setTexture(dummyDensityTexture, index: WavefrontMediumProcessingBindings.mediumTextureStart + i)
+                                }
                             }
-                        }
-                        // Bind environment map and CDF buffers for medium NEE
-                        bindEnvironment(to: processMediumEncoder, primary: environmentMap, index: WavefrontMediumProcessingBindings.environmentMapTexture)
-                        if !self.textures.isEmpty {
-                            let textureCount = min(self.textures.count, WavefrontMediumProcessingBindings.materialTextureCount)
-                            processMediumEncoder.setTextures(self.textures, range: WavefrontMediumProcessingBindings.materialTextureStart..<(WavefrontMediumProcessingBindings.materialTextureStart + textureCount))
-                        }
-                        processMediumEncoder.setBuffer((self.envMapCompensatedMarginalCDF ?? self.envMapMarginalCDF) ?? requiredLightBuffer, offset: 0, index: WavefrontMediumProcessingBindings.envMapMarginalCDF)
-                        processMediumEncoder.setBuffer((self.envMapCompensatedConditionalCDF ?? self.envMapConditionalCDF) ?? requiredLightBuffer, offset: 0, index: WavefrontMediumProcessingBindings.envMapConditionalCDF)
-                        processMediumEncoder.setBuffer(majorantGridBuffer, offset: 0, index: WavefrontMediumProcessingBindings.majorantGridData)
-                        processMediumEncoder.setBuffer(pixelBuffer, offset: 0, index: WavefrontMediumProcessingBindings.pixels)
-                        processMediumEncoder.setBytes(&sampleIdx, length: MemoryLayout<UInt32>.size, index: WavefrontMediumProcessingBindings.sampleIndex)
-                        processMediumEncoder.setBuffer(self.spectralConductorBuffer ?? mediumDebugCountBuffer, offset: 0, index: WavefrontMediumProcessingBindings.spectralMediumData)
+                            // Bind environment map and CDF buffers for medium NEE
+                            bindEnvironment(to: processMediumEncoder, primary: environmentMap, index: WavefrontMediumProcessingBindings.environmentMapTexture)
+                            if !self.textures.isEmpty {
+                                let textureCount = min(self.textures.count, WavefrontMediumProcessingBindings.materialTextureCount)
+                                processMediumEncoder.setTextures(self.textures, range: WavefrontMediumProcessingBindings.materialTextureStart..<(WavefrontMediumProcessingBindings.materialTextureStart + textureCount))
+                            }
+                            processMediumEncoder.setBuffer((self.envMapCompensatedMarginalCDF ?? self.envMapMarginalCDF) ?? requiredLightBuffer, offset: 0, index: WavefrontMediumProcessingBindings.envMapMarginalCDF)
+                            processMediumEncoder.setBuffer((self.envMapCompensatedConditionalCDF ?? self.envMapConditionalCDF) ?? requiredLightBuffer, offset: 0, index: WavefrontMediumProcessingBindings.envMapConditionalCDF)
+                            processMediumEncoder.setBuffer(majorantGridBuffer, offset: 0, index: WavefrontMediumProcessingBindings.majorantGridData)
+                            processMediumEncoder.setBuffer(accumulationPixelBuffer, offset: 0, index: WavefrontMediumProcessingBindings.pixels)
+                            processMediumEncoder.setBytes(&sampleIdx, length: MemoryLayout<UInt32>.size, index: WavefrontMediumProcessingBindings.sampleIndex)
+                            processMediumEncoder.setBuffer(self.spectralConductorBuffer ?? mediumDebugCountBuffer, offset: 0, index: WavefrontMediumProcessingBindings.spectralMediumData)
 
-                        let mediumThreads = MTLSize(width: nPixels, height: 1, depth: 1)
-                        let mediumTgWidth = max(1, min(processMediumThreadsPerThreadgroupWidth, nPixels))
-                        let mediumThreadgroup = MTLSize(width: mediumTgWidth, height: 1, depth: 1)
-                        processMediumEncoder.dispatchThreads(mediumThreads, threadsPerThreadgroup: mediumThreadgroup)
-                        processMediumEncoder.endEncoding()
+                            let mediumThreads = MTLSize(width: nPixels, height: 1, depth: 1)
+                            let mediumTgWidth = max(1, min(processMediumThreadsPerThreadgroupWidth, nPixels))
+                            let mediumThreadgroup = MTLSize(width: mediumTgWidth, height: 1, depth: 1)
+                            processMediumEncoder.dispatchThreads(mediumThreads, threadsPerThreadgroup: mediumThreadgroup)
+                            processMediumEncoder.endEncoding()
+                        }
+                        return true
                     }
+                    guard encodeMediumPass(queueIndices: activeRayIndexBuffer, queueCount: activeRayCountBuffer,
+                                           mediumCount: mediumRayCountBuffer, nullPass: 0) else { return }
 
-                    if hasNullBoundaries {
-                        guard let nullBoundaryEncoder = makeComputeEncoder(commandBuffer, label: "null-boundary continuation") else { return }
+                    func encodeNullBoundaryPass(queueIndices: MTLBuffer, queueCount: MTLBuffer,
+                                                continuedIndices: MTLBuffer, continuedCount: MTLBuffer) -> Bool {
+                        guard let nullBoundaryEncoder = makeComputeEncoder(commandBuffer, label: "null-boundary continuation") else { return false }
                         nullBoundaryEncoder.setComputePipelineState(pipelines.continueNullBoundaryHitsPipeline)
                         nullBoundaryEncoder.setBuffer(rayBuffer, offset: 0, index: WavefrontNullBoundaryContinuationBindings.rays)
                         nullBoundaryEncoder.setBuffer(hitBuffer, offset: 0, index: WavefrontNullBoundaryContinuationBindings.hits)
-                        nullBoundaryEncoder.setBuffer(activeRayIndexBuffer, offset: 0, index: WavefrontNullBoundaryContinuationBindings.activeRayIndices)
-                        nullBoundaryEncoder.setBuffer(activeRayCountBuffer, offset: 0, index: WavefrontNullBoundaryContinuationBindings.activeRayCount)
+                        nullBoundaryEncoder.setBuffer(queueIndices, offset: 0, index: WavefrontNullBoundaryContinuationBindings.activeRayIndices)
+                        nullBoundaryEncoder.setBuffer(queueCount, offset: 0, index: WavefrontNullBoundaryContinuationBindings.activeRayCount)
                         nullBoundaryEncoder.setBytes(&activeRayQueueCapacity, length: MemoryLayout<UInt32>.size, index: WavefrontNullBoundaryContinuationBindings.activeRayQueueCapacity)
                         nullBoundaryEncoder.setBuffer(instBuf, offset: 0, index: WavefrontNullBoundaryContinuationBindings.instanceData)
                         nullBoundaryEncoder.setBuffer(vBuf, offset: 0, index: WavefrontNullBoundaryContinuationBindings.vertices)
                         nullBoundaryEncoder.setBuffer(iBuf, offset: 0, index: WavefrontNullBoundaryContinuationBindings.indices)
                         nullBoundaryEncoder.setBuffer(mediumRayCountBuffer, offset: 0, index: WavefrontNullBoundaryContinuationBindings.nullContinuationCount)
+                        nullBoundaryEncoder.setBuffer(continuedIndices, offset: 0, index: WavefrontNullBoundaryContinuationBindings.continuedRayIndices)
+                        nullBoundaryEncoder.setBuffer(continuedCount, offset: 0, index: WavefrontNullBoundaryContinuationBindings.continuedRayCount)
                         let nullBoundaryThreads = MTLSize(width: nPixels, height: 1, depth: 1)
                         let nullBoundaryTgWidth = max(1, min(nullBoundaryThreadsPerThreadgroupWidth, nPixels))
                         let nullBoundaryThreadgroup = MTLSize(width: nullBoundaryTgWidth, height: 1, depth: 1)
                         nullBoundaryEncoder.dispatchThreads(nullBoundaryThreads, threadsPerThreadgroup: nullBoundaryThreadgroup)
                         nullBoundaryEncoder.endEncoding()
+                        return true
+                    }
+                    if hasNullBoundaries {
+                        // Pass 0 runs over every active ray; each further pass re-traces only
+                        // the rays that just crossed a null interface. Rays still crossing
+                        // interfaces after the last pass continue in the next bounce.
+                        var inputIndices: MTLBuffer = activeRayIndexBuffer
+                        var inputCount: MTLBuffer = activeRayCountBuffer
+                        for nullPass in 0...maxNullBoundaryPassesPerBounce {
+                            let outputIndices = nullPass % 2 == 0 ? nullQueueIndexBufferA : nullQueueIndexBufferB
+                            let outputCount = nullPass % 2 == 0 ? nullQueueCountBufferA : nullQueueCountBufferB
+                            guard let nullPrepassBlit = makeBlitEncoder(commandBuffer, label: "null-boundary pass \(nullPass) prepass") else { return }
+                            nullPrepassBlit.fill(buffer: outputCount, range: 0..<MemoryLayout<UInt32>.stride, value: 0)
+                            if nullPass > 0 {
+                                nullPrepassBlit.fill(buffer: nullPassMediumCountBuffer, range: 0..<MemoryLayout<UInt32>.stride, value: 0)
+                            }
+                            nullPrepassBlit.endEncoding()
+                            if nullPass > 0 {
+                                guard encodeIntersection(queueIndices: inputIndices, queueCount: inputCount) else { return }
+                                guard encodeMediumPass(queueIndices: inputIndices, queueCount: inputCount,
+                                                       mediumCount: nullPassMediumCountBuffer, nullPass: nullPass) else { return }
+                            }
+                            guard encodeNullBoundaryPass(queueIndices: inputIndices, queueCount: inputCount,
+                                                         continuedIndices: outputIndices, continuedCount: outputCount) else { return }
+                            inputIndices = outputIndices
+                            inputCount = outputCount
+                        }
                     }
 
                     // Kernel B2: Escaped-ray handling in a dedicated stage.
@@ -709,7 +821,7 @@ extension WavefrontIntegrator {
                     escapedEncoder.setComputePipelineState(pipelines.handleEscapedRaysPipeline)
                     escapedEncoder.setBuffer(rayBuffer, offset: 0, index: WavefrontEscapedRayBindings.rays)
                     escapedEncoder.setBuffer(hitBuffer, offset: 0, index: WavefrontEscapedRayBindings.hits)
-                    escapedEncoder.setBuffer(pixelBuffer, offset: 0, index: WavefrontEscapedRayBindings.pixels)
+                    escapedEncoder.setBuffer(accumulationPixelBuffer, offset: 0, index: WavefrontEscapedRayBindings.pixels)
                     escapedEncoder.setBuffer(activeRayIndexBuffer, offset: 0, index: WavefrontEscapedRayBindings.activeRayIndices)
                     escapedEncoder.setBuffer(activeRayCountBuffer, offset: 0, index: WavefrontEscapedRayBindings.activeRayCount)
                     escapedEncoder.setBuffer(requiredLightBuffer, offset: 0, index: WavefrontEscapedRayBindings.lights)
@@ -738,7 +850,7 @@ extension WavefrontIntegrator {
                         emissiveEncoder.setComputePipelineState(pipelines.handleEmissiveHitsPipeline)
                         emissiveEncoder.setBuffer(rayBuffer, offset: 0, index: WavefrontEmissiveHitBindings.rays)
                         emissiveEncoder.setBuffer(hitBuffer, offset: 0, index: WavefrontEmissiveHitBindings.hits)
-                        emissiveEncoder.setBuffer(pixelBuffer, offset: 0, index: WavefrontEmissiveHitBindings.pixels)
+                        emissiveEncoder.setBuffer(accumulationPixelBuffer, offset: 0, index: WavefrontEmissiveHitBindings.pixels)
                         emissiveEncoder.setBuffer(activeRayIndexBuffer, offset: 0, index: WavefrontEmissiveHitBindings.activeRayIndices)
                         emissiveEncoder.setBuffer(activeRayCountBuffer, offset: 0, index: WavefrontEmissiveHitBindings.activeRayCount)
                         emissiveEncoder.setBuffer(matBuf, offset: 0, index: WavefrontEmissiveHitBindings.materials)
@@ -766,6 +878,17 @@ extension WavefrontIntegrator {
                         let emissiveThreadgroup = MTLSize(width: emissiveTgWidth, height: 1, depth: 1)
                         emissiveEncoder.dispatchThreads(emissiveThreads, threadsPerThreadgroup: emissiveThreadgroup)
                         emissiveEncoder.endEncoding()
+                    }
+
+                    if emissionOnlyPass {
+                        // No shading, light sampling or shadow rays at depth == maxdepth.
+                        // Shadow rays the medium stage queued for this segment are dropped.
+                        commandBuffer.commit()
+                        if let failure = commandBuffer.executionFailureAfterWaiting() {
+                            recordRenderSetupFailure(failure)
+                            return
+                        }
+                        break
                     }
 
                     // Kernel B4: Compact only true surface hits for queued shading.
@@ -821,7 +944,7 @@ extension WavefrontIntegrator {
                         shadeEncoder.setComputePipelineState(shadePipeline)
                         shadeEncoder.setBuffer(rayBuffer, offset: 0, index: WavefrontSurfaceShadingBindings.rays)
                         shadeEncoder.setBuffer(hitBuffer, offset: 0, index: WavefrontSurfaceShadingBindings.hits)
-                        shadeEncoder.setBuffer(pixelBuffer, offset: 0, index: WavefrontSurfaceShadingBindings.pixels)
+                        shadeEncoder.setBuffer(accumulationPixelBuffer, offset: 0, index: WavefrontSurfaceShadingBindings.pixels)
                         shadeEncoder.setBuffer(self.lightPMFBuffer ?? requiredLightBuffer, offset: 0, index: WavefrontSurfaceShadingBindings.lightPMF)
                         shadeEncoder.setBuffer(vBuf, offset: 0, index: WavefrontSurfaceShadingBindings.vertices)
                         shadeEncoder.setBuffer(iBuf, offset: 0, index: WavefrontSurfaceShadingBindings.indices)
@@ -895,7 +1018,7 @@ extension WavefrontIntegrator {
                         mEncoder.setComputePipelineState(measuredPipeline)
                         mEncoder.setBuffer(rayBuffer, offset: 0, index: WavefrontSurfaceShadingBindings.rays)
                         mEncoder.setBuffer(hitBuffer, offset: 0, index: WavefrontSurfaceShadingBindings.hits)
-                        mEncoder.setBuffer(pixelBuffer, offset: 0, index: WavefrontSurfaceShadingBindings.pixels)
+                        mEncoder.setBuffer(accumulationPixelBuffer, offset: 0, index: WavefrontSurfaceShadingBindings.pixels)
                         mEncoder.setBuffer(self.lightPMFBuffer ?? requiredLightBuffer, offset: 0, index: WavefrontSurfaceShadingBindings.lightPMF)
                         mEncoder.setBuffer(vBuf, offset: 0, index: WavefrontSurfaceShadingBindings.vertices)
                         mEncoder.setBuffer(iBuf, offset: 0, index: WavefrontSurfaceShadingBindings.indices)
@@ -980,16 +1103,47 @@ extension WavefrontIntegrator {
                     traceEncoder.dispatchThreads(shadowThreads, threadsPerThreadgroup: shadowThreadgroup)
                     traceEncoder.endEncoding()
 
+                    // PBRT v4 TraceTransmittance: attenuate the unblocked shadow rays by
+                    // every medium they cross on the way to the light.
+                    if let mediumPipelines = activeMediumPipelines {
+                        guard let transmittanceEncoder = makeComputeEncoder(commandBuffer, label: "shadow medium transmittance") else { return }
+                        transmittanceEncoder.setComputePipelineState(mediumPipelines.shadowTransmittance)
+                        transmittanceEncoder.setBuffer(shadowRayBuffer, offset: 0, index: WavefrontShadowMediumTransmittanceBindings.shadowRays)
+                        transmittanceEncoder.setBuffer(shadowVisibilityBuffer, offset: 0, index: WavefrontShadowMediumTransmittanceBindings.shadowVisibility)
+                        transmittanceEncoder.setBuffer(shadowRayCountBuffer, offset: 0, index: WavefrontShadowMediumTransmittanceBindings.shadowRayCount)
+                        transmittanceEncoder.setBytes(&shadowCapacityValue, length: MemoryLayout<UInt32>.size, index: WavefrontShadowMediumTransmittanceBindings.shadowQueueCapacity)
+                        transmittanceEncoder.setAccelerationStructure(accel, bufferIndex: WavefrontShadowMediumTransmittanceBindings.accelerationStructure)
+                        if let analyticBuf = self.analyticShapeBuffer {
+                            transmittanceEncoder.setBuffer(analyticBuf, offset: 0, index: WavefrontShadowMediumTransmittanceBindings.analyticShapes)
+                            var count = self.gpuAnalyticShapeCount
+                            transmittanceEncoder.setBytes(&count, length: MemoryLayout<UInt32>.size, index: WavefrontShadowMediumTransmittanceBindings.analyticShapeCount)
+                        }
+                        transmittanceEncoder.setBuffer(instBuf, offset: 0, index: WavefrontShadowMediumTransmittanceBindings.instanceData)
+                        transmittanceEncoder.setBuffer(vBuf, offset: 0, index: WavefrontShadowMediumTransmittanceBindings.vertices)
+                        transmittanceEncoder.setBuffer(iBuf, offset: 0, index: WavefrontShadowMediumTransmittanceBindings.indices)
+                        transmittanceEncoder.setBuffer(mediumBuffer, offset: 0, index: WavefrontShadowMediumTransmittanceBindings.media)
+                        transmittanceEncoder.setBytes(&mediumSlotCount, length: MemoryLayout<UInt32>.size, index: WavefrontShadowMediumTransmittanceBindings.mediumSlotCount)
+                        transmittanceEncoder.setBuffer(self.rgb2specDataBuffer, offset: 0, index: WavefrontShadowMediumTransmittanceBindings.rgb2specData)
+                        transmittanceEncoder.setBuffer(majorantGridBuffer, offset: 0, index: WavefrontShadowMediumTransmittanceBindings.majorantGridData)
+                        transmittanceEncoder.setBuffer(self.spectralConductorBuffer ?? mediumDebugCountBuffer, offset: 0, index: WavefrontShadowMediumTransmittanceBindings.spectralMediumData)
+                        var shadowTransmittanceSeed = UInt32(truncatingIfNeeded: Int(sampleIdx) &* 2_654_435_761 &+ bounce &* 7919 &+ 17)
+                        transmittanceEncoder.setBytes(&shadowTransmittanceSeed, length: MemoryLayout<UInt32>.size, index: WavefrontShadowMediumTransmittanceBindings.rngSeedBase)
+                        for i in 0..<WavefrontShadowMediumTransmittanceBindings.mediumTextureCount {
+                            let texture = i < densityTextures.count ? densityTextures[i] : dummyDensityTexture
+                            transmittanceEncoder.setTexture(texture, index: WavefrontShadowMediumTransmittanceBindings.mediumTextureStart + i)
+                        }
+                        transmittanceEncoder.dispatchThreads(shadowThreads, threadsPerThreadgroup: shadowThreadgroup)
+                        transmittanceEncoder.endEncoding()
+                    }
+
                     guard let accumulateEncoder = makeComputeEncoder(commandBuffer, label: "shadow accumulation") else { return }
                     accumulateEncoder.setComputePipelineState(pipelines.accumulateShadowContributionsPipeline)
                     accumulateEncoder.setBuffer(shadowRayBuffer, offset: 0, index: WavefrontShadowAccumulationBindings.shadowRays)
                     accumulateEncoder.setBuffer(shadowVisibilityBuffer, offset: 0, index: WavefrontShadowAccumulationBindings.shadowVisibility)
                     accumulateEncoder.setBuffer(shadowRayCountBuffer, offset: 0, index: WavefrontShadowAccumulationBindings.shadowRayCount)
                     accumulateEncoder.setBytes(&shadowCapacityValue, length: MemoryLayout<UInt32>.size, index: WavefrontShadowAccumulationBindings.shadowQueueCapacity)
-                    accumulateEncoder.setBuffer(pixelBuffer, offset: 0, index: WavefrontShadowAccumulationBindings.pixels)
+                    accumulateEncoder.setBuffer(accumulationPixelBuffer, offset: 0, index: WavefrontShadowAccumulationBindings.pixels)
                     accumulateEncoder.setBuffer(self.rgb2specDataBuffer, offset: 0, index: WavefrontShadowAccumulationBindings.rgb2specData)
-                    accumulateEncoder.setBuffer(mediumBuffer, offset: 0, index: WavefrontShadowAccumulationBindings.media)
-                    accumulateEncoder.setBytes(&mediumSlotCount, length: MemoryLayout<UInt32>.size, index: WavefrontShadowAccumulationBindings.mediumSlotCount)
                     let accumulateTgWidth = max(1, min(accumulateShadowThreadsPerThreadgroupWidth, shadowQueueCapacity))
                     let accumulateThreadgroup = MTLSize(width: accumulateTgWidth, height: 1, depth: 1)
                     accumulateEncoder.dispatchThreads(shadowThreads, threadsPerThreadgroup: accumulateThreadgroup)
@@ -1071,6 +1225,26 @@ extension WavefrontIntegrator {
                     let mediumRayCount = mediumRayCountBuffer.contents().load(as: UInt32.self)
                     if surfaceHitCount == 0 && mediumRayCount == 0 {
                         break
+                    }
+                }
+
+                if usesSignedFilterWeights, let mergePipeline = mergeFilterPipeline {
+                    guard let mergeCommandBuffer = makeCommandBuffer(label: "filter weight merge"),
+                          let mergeEncoder = makeComputeEncoder(mergeCommandBuffer, label: "filter weight merge") else { return }
+                    var pixelCountValue = UInt32(nPixels)
+                    mergeEncoder.setComputePipelineState(mergePipeline)
+                    mergeEncoder.setBuffer(accumulationPixelBuffer, offset: 0, index: WavefrontFilterMergeBindings.samplePixels)
+                    mergeEncoder.setBuffer(pixelBuffer, offset: 0, index: WavefrontFilterMergeBindings.pixels)
+                    mergeEncoder.setBuffer(pixelFilterWeightBuffer, offset: 0, index: WavefrontFilterMergeBindings.pixelFilterWeights)
+                    mergeEncoder.setBytes(&pixelCountValue, length: MemoryLayout<UInt32>.size, index: WavefrontFilterMergeBindings.pixelCount)
+                    let mergeWidth = threadgroupWidth1D(for: mergePipeline)
+                    mergeEncoder.dispatchThreads(MTLSize(width: nPixels, height: 1, depth: 1),
+                                                 threadsPerThreadgroup: MTLSize(width: mergeWidth, height: 1, depth: 1))
+                    mergeEncoder.endEncoding()
+                    mergeCommandBuffer.commit()
+                    if let failure = mergeCommandBuffer.executionFailureAfterWaiting() {
+                        recordRenderSetupFailure(failure)
+                        return
                     }
                 }
 
@@ -1159,6 +1333,11 @@ extension WavefrontIntegrator {
         returnToPool(measuredHitCountBuffer, options: .storageModeShared)
         returnToPool(mediumRayIndexBuffer, options: .storageModePrivate)
         returnToPool(mediumRayCountBuffer, options: .storageModeShared)
+        returnToPool(nullQueueIndexBufferA, options: .storageModePrivate)
+        returnToPool(nullQueueIndexBufferB, options: .storageModePrivate)
+        returnToPool(nullQueueCountBufferA, options: .storageModeShared)
+        returnToPool(nullQueueCountBufferB, options: .storageModeShared)
+        returnToPool(nullPassMediumCountBuffer, options: .storageModeShared)
         returnToPool(shadowRayBuffer, options: .storageModePrivate)
         returnToPool(shadowVisibilityBuffer, options: .storageModePrivate)
         returnToPool(shadowRayCountBuffer, options: .storageModeShared)

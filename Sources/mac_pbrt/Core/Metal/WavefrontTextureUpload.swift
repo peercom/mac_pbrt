@@ -623,6 +623,260 @@ extension WavefrontIntegrator {
         var textureFromRender = matrix_identity_float4x4
         var planarS = simd_float4(1, 0, 0, 0)
         var planarT = simd_float4(0, 1, 0, 0)
+        /// Texture program reference (0 = none) and the slot of the program texture.
+        var program: Int32 = 0
+        var programSlot: Int32 = -1
+    }
+
+    // MARK: - Texture programs
+
+    /// Texture trees the plain texture-slot path already renders exactly:
+    /// a constant, an image, or an image times a constant.
+    func isPlainGPUTexture<T: MIPMapSample>(_ tex: Texture<T>) -> Bool {
+        if tex is ConstantTexture<T> || tex is ImageTexture<T> { return true }
+        if let scale = tex as? ScaleTexture<T>,
+           scale.tex is ImageTexture<T>, scale.scale is ConstantTexture<T> {
+            return true
+        }
+        return false
+    }
+
+    /// Compiles a texture tree into a GPU texture program so the shade kernels
+    /// can evaluate it at the hit point (3D procedurals, direction mixes,
+    /// nested mixes and scales, image-mapped roughness).
+    /// Returns nil when the tree contains a node the GPU evaluator lacks or
+    /// the program does not fit; callers then keep their existing behaviour.
+    func compileTextureProgram<T: MIPMapSample>(_ tex: Texture<T>,
+                                                textures: inout [MTLTexture],
+                                                textureMap: inout [String: Int32],
+                                                textureLoader: MTKTextureLoader) -> (ref: Int32, slot: Int32)? {
+        // Programs belong to one texture table; start over for a new one.
+        if let programTexture = textureProgramTexture,
+           !textures.contains(where: { $0 === programTexture }) {
+            textureProgramTexture = nil
+        }
+        if textureProgramTexture == nil {
+            textureProgramRowCount = 0
+            textureProgramCache.removeAll(keepingCapacity: true)
+        }
+
+        let key = ObjectIdentifier(tex)
+        if let cached = textureProgramCache[key] {
+            guard cached != 0, let programTexture = textureProgramTexture,
+                  let slot = textures.firstIndex(where: { $0 === programTexture }) else { return nil }
+            return (cached, Int32(slot))
+        }
+
+        var nodes: [[Float]] = []
+        let root = emitTextureProgramNode(tex, nodes: &nodes, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
+        guard root != nil, !nodes.isEmpty,
+              textureProgramRowCount + nodes.count <= Self.textureProgramMaxRows else {
+            if root != nil {
+                diagnostics.log(.debug, "[TextureProgram] Program table full; \(type(of: tex)) keeps its baked fallback.")
+            }
+            textureProgramCache[key] = 0
+            return nil
+        }
+
+        let texelsPerNode = Self.textureProgramNodeTexels
+        if textureProgramTexture == nil {
+            guard textures.count < Self.maxMaterialTextureSlots else {
+                recordTextureUploadIssue(.materialTextureTableFull(kind: "texture program", filename: String(describing: type(of: tex))))
+                return nil
+            }
+            let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba32Float,
+                                                                width: texelsPerNode,
+                                                                height: Self.textureProgramMaxRows,
+                                                                mipmapped: false)
+            desc.usage = .shaderRead
+            desc.storageMode = .shared
+            guard let programTexture = context.device.makeTexture(descriptor: desc) else {
+                recordTextureUploadIssue(.textureAllocation("texture program table"))
+                return nil
+            }
+            programTexture.label = "texture programs"
+            textureProgramTexture = programTexture
+            textures.append(programTexture)
+            MemoryTracker.shared.track("MTLTexture.texturePrograms",
+                                       bytes: texelsPerNode * Self.textureProgramMaxRows * 4 * MemoryLayout<Float>.stride)
+        }
+        guard let programTexture = textureProgramTexture,
+              let slot = textures.firstIndex(where: { $0 === programTexture }) else { return nil }
+
+        let firstRow = textureProgramRowCount
+        let flat = nodes.flatMap { $0 }
+        flat.withUnsafeBytes { bytes in
+            guard let base = bytes.baseAddress else { return }
+            programTexture.replace(region: MTLRegionMake2D(0, firstRow, texelsPerNode, nodes.count),
+                                   mipmapLevel: 0,
+                                   withBytes: base,
+                                   bytesPerRow: texelsPerNode * 4 * MemoryLayout<Float>.stride)
+        }
+        textureProgramRowCount += nodes.count
+
+        let ref = Int32((firstRow << 5) | nodes.count)
+        textureProgramCache[key] = ref
+        diagnostics.log(.debug, "[TextureProgram] \(type(of: tex)): \(nodes.count) node(s) at row \(firstRow)")
+        return (ref, Int32(slot))
+    }
+
+    /// Appends the nodes for `tex` (children first) and returns the index of
+    /// its own node, or nil if the tree cannot be expressed.
+    /// The node layout is documented in KernelsCore.metalh.
+    private func emitTextureProgramNode<T: MIPMapSample>(_ tex: Texture<T>,
+                                                         nodes: inout [[Float]],
+                                                         textures: inout [MTLTexture],
+                                                         textureMap: inout [String: Int32],
+                                                         textureLoader: MTKTextureLoader) -> Int? {
+        var node = [Float](repeating: 0, count: Self.textureProgramNodeTexels * 4)
+        node[1] = -1; node[2] = -1; node[3] = -1   // inputs
+        node[24] = 1; node[25] = 1                 // identity uv mapping
+
+        func rgb<V>(_ value: V) -> simd_float3 {
+            if let f = value as? Float { return simd_float3(repeating: f) }
+            if let s = value as? Spectrumf { return s.toSIMD3() }
+            return .zero
+        }
+        func setParams(_ c: simd_float3, at offset: Int) {
+            node[offset] = c.x; node[offset + 1] = c.y; node[offset + 2] = c.z
+        }
+        func setMatrix(_ m: simd_float4x4) {
+            for row in 0..<3 {
+                for column in 0..<4 { node[12 + row * 4 + column] = m[column][row] }
+            }
+        }
+        func setMapping2D(_ mapping: TextureMapping2D) {
+            var info = GPUTextureResult(index: -1)
+            applyGPUMapping(mapping, to: &info, textureDescription: String(describing: type(of: tex)))
+            node[11] = Float(info.mappingType)
+            setMatrix(info.textureFromRender)
+            if info.mappingType == 3 {
+                for i in 0..<4 { node[24 + i] = info.planarS[i]; node[28 + i] = info.planarT[i] }
+            } else {
+                node[24] = info.uScale; node[25] = info.vScale; node[26] = info.uOffset; node[27] = info.vOffset
+            }
+        }
+        func setMapping3D(textureToWorld: Transform) {
+            setMatrix(textureToWorld.inverse().m.toSIMD4x4())
+        }
+        func emit<V: MIPMapSample>(_ child: Texture<V>) -> Int? {
+            emitTextureProgramNode(child, nodes: &nodes, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
+        }
+        func finish(_ type: Int) -> Int? {
+            guard nodes.count < Self.textureProgramMaxNodes else { return nil }
+            node[0] = Float(type)
+            nodes.append(node)
+            return nodes.count - 1
+        }
+        func setInputs(_ a: Int, _ b: Int = -1, _ c: Int = -1) {
+            node[1] = Float(a); node[2] = Float(b); node[3] = Float(c)
+        }
+        let dummySI = SurfaceInteraction(p: Point3f(0,0,0), n: Normal3f(0,0,1), wo: Vector3f(1,0,0), uv: (0.5,0.5), dpdu: Vector3f(1,0,0), dpdv: Vector3f(0,1,0), dndu: Normal3f(0,0,0), dndv: Normal3f(0,0,0), time: 0)
+        let object: AnyObject = tex
+
+        if let constant = tex as? ConstantTexture<T> {
+            setParams(rgb(constant.value), at: 4)
+            return finish(0)
+        }
+        if let image = object as? ImageTexture<Spectrumf> {
+            if image.mipmap.disableImageTextures {
+                setParams(image.evaluate(si: dummySI).toSIMD3(), at: 4)
+                return finish(0)
+            }
+            let index = loadGPUTexture(tex: image, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
+            guard index >= 0 else { return nil }
+            node[4] = Float(index); node[5] = Float(gpuWrapMode(for: image)); node[6] = 0
+            setMapping2D(image.mapping)
+            return finish(1)
+        }
+        if let image = object as? ImageTexture<Float> {
+            if image.mipmap.disableImageTextures {
+                setParams(simd_float3(repeating: image.evaluate(si: dummySI)), at: 4)
+                return finish(0)
+            }
+            let index = loadGPUFloatTexture(tex: image, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
+            guard index >= 0 else { return nil }
+            node[4] = Float(index); node[5] = Float(gpuWrapMode(for: image)); node[6] = 1
+            setMapping2D(image.mapping)
+            return finish(1)
+        }
+        if let scale = tex as? ScaleTexture<T> {
+            guard let a = emit(scale.tex), let b = emit(scale.scale) else { return nil }
+            setInputs(a, b)
+            return finish(2)
+        }
+        if let mix = tex as? MixTexture<T> {
+            guard let a = emit(mix.tex1), let b = emit(mix.tex2), let c = emit(mix.amount) else { return nil }
+            setInputs(a, b, c)
+            return finish(3)
+        }
+        if let directionMix = tex as? DirectionMixTexture<T> {
+            guard let a = emit(directionMix.tex1), let b = emit(directionMix.tex2) else { return nil }
+            setInputs(a, b)
+            node[4] = directionMix.dir.x; node[5] = directionMix.dir.y; node[6] = directionMix.dir.z
+            return finish(4)
+        }
+        if let fbm = object as? FBmTexture {
+            node[4] = Float(fbm.octaves); node[5] = fbm.omega
+            setMapping3D(textureToWorld: fbm.textureToWorld)
+            return finish(5)
+        }
+        if let wrinkled = object as? WrinkledTexture {
+            node[4] = Float(wrinkled.octaves); node[5] = wrinkled.omega
+            setMapping3D(textureToWorld: wrinkled.textureToWorld)
+            return finish(6)
+        }
+        if let windy = object as? WindyTexture {
+            setMapping3D(textureToWorld: windy.textureToWorld)
+            return finish(7)
+        }
+        if let marble = object as? MarbleTexture {
+            node[4] = Float(marble.octaves); node[5] = marble.omega
+            node[6] = marble.scale; node[7] = marble.variation
+            setMapping3D(textureToWorld: marble.textureToWorld)
+            return finish(8)
+        }
+        if let checker = tex as? CheckerboardTexture<T> {
+            guard let a = emit(checker.tex1), let b = emit(checker.tex2) else { return nil }
+            setInputs(a, b)
+            setMapping2D(checker.mapping)
+            return finish(9)
+        }
+        if let checker = tex as? Checkerboard3DTexture<T> {
+            guard let a = emit(checker.tex1), let b = emit(checker.tex2) else { return nil }
+            setInputs(a, b)
+            setMapping3D(textureToWorld: checker.textureToWorld)
+            return finish(10)
+        }
+        if let dots = tex as? DotsTexture<T> {
+            guard let a = emit(dots.inside), let b = emit(dots.outside) else { return nil }
+            setInputs(a, b)
+            setMapping2D(dots.mapping)
+            return finish(11)
+        }
+        if let bilerp = tex as? BilerpTexture<T> {
+            setParams(rgb(bilerp.v00), at: 4)
+            setParams(rgb(bilerp.v01), at: 8)
+            setParams(rgb(bilerp.v10), at: 32)
+            setParams(rgb(bilerp.v11), at: 36)
+            setMapping2D(bilerp.mapping)
+            return finish(12)
+        }
+        if let invert = object as? InvertFloatTexture {
+            guard let a = emit(invert.tex) else { return nil }
+            setInputs(a)
+            return finish(13)
+        }
+        if let invert = object as? InvertSpectrumTexture {
+            guard let a = emit(invert.tex) else { return nil }
+            setInputs(a)
+            return finish(13)
+        }
+        if let lifted = object as? FloatToSpectrumTexture {
+            return emit(lifted.tex)
+        }
+        diagnostics.log(.debug, "[TextureProgram] \(type(of: tex)) has no GPU node; using the baked fallback.")
+        return nil
     }
 
     func gpuTextureTransform(_ info: GPUTextureResult) -> simd_float4 {
@@ -673,8 +927,18 @@ extension WavefrontIntegrator {
     }
 
     func loadGPUTextureWithInfo(tex: Texture<Spectrumf>, textures: inout [MTLTexture], textureMap: inout [String: Int32], textureLoader: MTKTextureLoader) -> GPUTextureResult {
+        // Trees beyond "image times constant" are compiled to a texture program
+        // that the shade kernels evaluate per hit. The baked texture below stays
+        // as the fallback for kernels without program support.
+        let program = isPlainGPUTexture(tex)
+            ? nil
+            : compileTextureProgram(tex, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
         let plain = loadGPUTexture(tex: tex, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
         var result = GPUTextureResult(index: plain)
+        if let program {
+            result.program = program.ref
+            result.programSlot = program.slot
+        }
 
         // Extract UV scale from the ImageTexture's UVMapping2D
         var imgTex: ImageTexture<Spectrumf>? = nil
@@ -688,8 +952,11 @@ extension WavefrontIntegrator {
         }
         result.wrapMode = gpuWrapMode(for: tex)
 
-        // Extract RGB scale from ScaleTexture wrapper
-        if let scaleTex = tex as? ScaleTexture<Spectrumf> {
+        // Extract RGB scale from a ScaleTexture wrapped around a raw image. Any
+        // other tree is baked (or compiled) with its scale already applied.
+        if let scaleTex = tex as? ScaleTexture<Spectrumf>,
+           let scaledImage = scaleTex.tex as? ImageTexture<Spectrumf>,
+           !scaledImage.mipmap.disableImageTextures {
             let dummySI = SurfaceInteraction(p: Point3f(0,0,0), n: Normal3f(0,1,0), wo: Vector3f(0,1,0), uv: (0.5, 0.5), dpdu: Vector3f(0,0,1), dpdv: Vector3f(1,0,0), dndu: Normal3f(0,0,0), dndv: Normal3f(0,0,0), time: 0)
             let scaleVal = evaluateOrDefault(scaleTex.scale, si: dummySI)
             result.rgbScale = scaleVal
@@ -721,7 +988,9 @@ extension WavefrontIntegrator {
         }
         result.wrapMode = gpuWrapMode(for: tex)
 
-        if let scaleTex = tex as? ScaleTexture<Float> {
+        if let scaleTex = tex as? ScaleTexture<Float>,
+           let scaledImage = scaleTex.tex as? ImageTexture<Float>,
+           !scaledImage.mipmap.disableImageTextures {
             let dummySI = SurfaceInteraction(p: Point3f(0,0,0), n: Normal3f(0,1,0), wo: Vector3f(0,1,0), uv: (0.5, 0.5), dpdu: Vector3f(0,0,1), dpdv: Vector3f(1,0,0), dndu: Normal3f(0,0,0), dndv: Normal3f(0,0,0), time: 0)
             result.rgbScale = simd_float3(evaluateFloatOrDefault(scaleTex.scale, si: dummySI, defaultValue: 1.0), 1, 1)
         }

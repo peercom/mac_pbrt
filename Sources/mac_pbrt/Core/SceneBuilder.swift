@@ -452,8 +452,22 @@ public class SceneBuilder {
     public func makeNamedMedium(name: String, params: [String: Any]) {
         let type = params["type"] as? String ?? ""
         if type == "homogeneous" {
-            let sigma_a = (params["sigma_a"] as? Spectrumf) ?? Spectrumf(constant: 0.0011)
-            let sigma_s = (params["sigma_s"] as? Spectrumf) ?? Spectrumf(constant: 0.255)
+            // PBRT v4 HomogeneousMedium::Create: a preset wins over explicit
+            // coefficients, both default to 1, and "scale" multiplies them.
+            var presetCoefficients: (sigmaA: Spectrumf, sigmaS: Spectrumf)? = nil
+            if let preset = params["preset"] as? String, !preset.isEmpty {
+                presetCoefficients = MediumScatteringPresets.lookup(preset)
+                if presetCoefficients == nil {
+                    diagnostics.log("Warning: Medium preset '\(preset)' not found.")
+                }
+            }
+            let sigmaScale = (params["scale"] as? Float) ?? 1.0
+            let sigma_a = MediumScatteringPresets.scaled(
+                presetCoefficients?.sigmaA ?? (params["sigma_a"] as? Spectrumf) ?? Spectrumf(constant: 1.0),
+                by: sigmaScale)
+            let sigma_s = MediumScatteringPresets.scaled(
+                presetCoefficients?.sigmaS ?? (params["sigma_s"] as? Spectrumf) ?? Spectrumf(constant: 1.0),
+                by: sigmaScale)
             let le = (params["Le"] as? Spectrumf) ?? (params["le"] as? Spectrumf) ?? Spectrumf(constant: 0.0)
             let leScale = (params["Lescale"] as? Float) ?? (params["lescale"] as? Float) ?? 1.0
             let g = (params["g"] as? Float) ?? 0.0
@@ -462,8 +476,9 @@ public class SceneBuilder {
             namedMedia[name] = medium
             diagnostics.log(.debug, "Registered Medium: '\(name)' of type '\(type)'")
         } else if type == "uniformgrid" {
-            let sigma_a = (params["sigma_a"] as? Spectrumf) ?? Spectrumf(constant: 0.0011)
-            let sigma_s = (params["sigma_s"] as? Spectrumf) ?? Spectrumf(constant: 0.255)
+            // PBRT v4 GridMedium::Create defaults both coefficients to 1.
+            let sigma_a = (params["sigma_a"] as? Spectrumf) ?? Spectrumf(constant: 1.0)
+            let sigma_s = (params["sigma_s"] as? Spectrumf) ?? Spectrumf(constant: 1.0)
             let g = (params["g"] as? Float) ?? 0.0
             let scale = (params["scale"] as? Float) ?? 1.0
             let le = (params["Le"] as? Spectrumf) ?? (params["le"] as? Spectrumf) ?? Spectrumf(constant: 0.0)
@@ -989,8 +1004,11 @@ public class SceneBuilder {
             if paramValue("sigma_a", params: params) != nil {
                 sigmaA = getSpectrumTexture(name: "sigma_a", params: params, defaultVal: Spectrumf(constant: 0.0))
             }
+            // PBRT v4 reads "reflectance" first and falls back to "color".
             var color: Texture<Spectrumf>? = nil
-            if paramValue("color", params: params) != nil {
+            if paramValue("reflectance", params: params) != nil {
+                color = getSpectrumTexture(name: "reflectance", params: params, defaultVal: Spectrumf(constant: 0.0))
+            } else if paramValue("color", params: params) != nil {
                 color = getSpectrumTexture(name: "color", params: params, defaultVal: Spectrumf(constant: 0.0))
             }
             var eumelanin: Texture<Float>? = nil
@@ -1000,6 +1018,10 @@ public class SceneBuilder {
             var pheomelanin: Texture<Float>? = nil
             if paramValue("pheomelanin", params: params) != nil {
                 pheomelanin = getFloatTexture(name: "pheomelanin", params: params, defaultVal: 0.0)
+            }
+            if sigmaA == nil && color == nil && eumelanin == nil && pheomelanin == nil {
+                // PBRT v4 default: SigmaAFromConcentration(1.3, 0), i.e. brown hair.
+                eumelanin = getFloatTexture(name: "eumelanin", params: params, defaultVal: 1.3)
             }
 
             let eta = getFloatTexture(name: "eta", params: params, defaultVal: 1.55)
@@ -1290,7 +1312,10 @@ public class SceneBuilder {
         } else if texClass == "dots" {
             let inside = getSpectrumTexture(name: "inside", params: params, defaultVal: Spectrumf(constant: 1.0))
             let outside = getSpectrumTexture(name: "outside", params: params, defaultVal: Spectrumf(constant: 0.0))
-            return DotsTexture<Spectrumf>(mapping: mapping, inside: inside, outside: outside)
+            // PBRT v4's Create() passes ("inside", "outside") to a constructor
+            // declared (outsideDot, insideDot), so the "inside" value is what
+            // it renders outside the dots. Match what pbrt actually renders.
+            return DotsTexture<Spectrumf>(mapping: mapping, inside: outside, outside: inside)
         } else if texClass == "bilerp" {
             let v00 = (params["v00"] as? Spectrumf) ?? Spectrumf(constant: 0.0)
             let v01 = (params["v01"] as? Spectrumf) ?? Spectrumf(constant: 1.0)
@@ -1314,9 +1339,11 @@ public class SceneBuilder {
         } else if texClass == "directionmix" {
             let tex1 = getSpectrumTexture(name: "tex1", params: params, defaultVal: Spectrumf(constant: 0.0))
             let tex2 = getSpectrumTexture(name: "tex2", params: params, defaultVal: Spectrumf(constant: 1.0))
-            let dir = (params["dir"] as? Vector3f) ?? Vector3f(0, 1, 0)
+            // PBRT v4: the direction is given in texture space (the CTM).
+            let dir = state.graphicsState.currentTransform.apply((params["dir"] as? Vector3f) ?? Vector3f(0, 1, 0))
             return DirectionMixTexture<Spectrumf>(tex1: tex1, tex2: tex2, dir: dir, lerp: { t1, t2, a in
-                t1 * (1.0 - a) + t2 * a
+                // PBRT v4 DirectionMixTexture: amt * tex1 + (1 - amt) * tex2
+                t1 * a + t2 * (1.0 - a)
             })
         } else if texClass == "marble" {
             let octaves = (params["octaves"] as? Int) ?? 8
@@ -1373,7 +1400,10 @@ public class SceneBuilder {
         } else if texClass == "dots" {
             let inside = getFloatTexture(name: "inside", params: params, defaultVal: 1.0)
             let outside = getFloatTexture(name: "outside", params: params, defaultVal: 0.0)
-            return DotsTexture<Float>(mapping: mapping, inside: inside, outside: outside)
+            // PBRT v4's Create() passes ("inside", "outside") to a constructor
+            // declared (outsideDot, insideDot), so the "inside" value is what
+            // it renders outside the dots. Match what pbrt actually renders.
+            return DotsTexture<Float>(mapping: mapping, inside: outside, outside: inside)
         } else if texClass == "bilerp" {
             let v00 = (params["v00"] as? Float) ?? 0.0
             let v01 = (params["v01"] as? Float) ?? 1.0
@@ -1397,9 +1427,11 @@ public class SceneBuilder {
         } else if texClass == "directionmix" {
             let tex1 = getFloatTexture(name: "tex1", params: params, defaultVal: 0.0)
             let tex2 = getFloatTexture(name: "tex2", params: params, defaultVal: 1.0)
-            let dir = (params["dir"] as? Vector3f) ?? Vector3f(0, 1, 0)
+            // PBRT v4: the direction is given in texture space (the CTM).
+            let dir = state.graphicsState.currentTransform.apply((params["dir"] as? Vector3f) ?? Vector3f(0, 1, 0))
             return DirectionMixTexture<Float>(tex1: tex1, tex2: tex2, dir: dir, lerp: { t1, t2, a in
-                t1 * (1.0 - a) + t2 * a
+                // PBRT v4 DirectionMixTexture: amt * tex1 + (1 - amt) * tex2
+                t1 * a + t2 * (1.0 - a)
             })
         } else if texClass == "wrinkled" {
             let octaves = (params["octaves"] as? Int) ?? 8
@@ -1633,28 +1665,87 @@ public class SceneBuilder {
             if verboseParseLogging { diagnostics.log(.debug, "Parsing curve") }
             let curveType = (params["type"] as? String) ?? "flat"
             let basis = (params["basis"] as? String) ?? "bezier"
-            guard let P = params["P"] as? [Point3f] else {
+            guard let rawP = params["P"] as? [Point3f] else {
                 diagnostics.log("Warning: Missing 'P' array in curve")
                 return
             }
-            
-            var widthArray: [Float] = []
-            if let w = params["width"] as? [Float] {
-                widthArray = w
-            } else if let w0 = params["width0"] as? Float, let w1 = params["width1"] as? Float {
-                widthArray = [w0, w1]
-            } else if let w = params["width"] as? Float {
-                widthArray = [w]
-            } else {
-                widthArray = [1.0] // fallback
+
+            // PBRT v4 Curve::Create: "width" (default 1) is the default for
+            // both "width0" and "width1".
+            func curveFloat(_ name: String) -> Float? {
+                if let v = params[name] as? Float { return v }
+                if let v = params[name] as? [Float], let first = v.first { return first }
+                return nil
             }
-            
+            let baseWidth = curveFloat("width") ?? 1.0
+            let widthArray: [Float] = [curveFloat("width0") ?? baseWidth,
+                                       curveFloat("width1") ?? baseWidth]
+
+            let degree: Int
+            if let d = params["degree"] as? Int {
+                degree = d
+            } else if let d = params["degree"] as? [Int], let first = d.first {
+                degree = first
+            } else {
+                degree = 3
+            }
+            guard degree == 2 || degree == 3 else {
+                diagnostics.log("Error: Invalid curve degree \(degree): only degree 2 and 3 curves are supported.")
+                return
+            }
+            guard basis == "bezier" || basis == "bspline" else {
+                diagnostics.log("Error: Invalid curve basis \"\(basis)\": only \"bezier\" and \"bspline\" are supported.")
+                return
+            }
+
+            // Convert every segment to cubic Bezier control points, as PBRT v4
+            // does, and store them as one chain of 3n+1 points.
+            func mix(_ t: Float, _ a: Point3f, _ b: Point3f) -> Point3f {
+                return Point3f(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t)
+            }
+            func elevate(_ c: [Point3f]) -> [Point3f] {
+                return [c[0], mix(2.0 / 3.0, c[0], c[1]), mix(1.0 / 3.0, c[1], c[2]), c[2]]
+            }
+            var segments: [[Point3f]] = []
+            if basis == "bezier" {
+                guard rawP.count >= degree + 1, (rawP.count - 1 - degree) % degree == 0 else {
+                    diagnostics.log("Error: Invalid number of curve control points \(rawP.count) for the degree \(degree) Bezier basis.")
+                    return
+                }
+                let nSegments = (rawP.count - 1) / degree
+                for seg in 0..<nSegments {
+                    let o = seg * degree
+                    segments.append(degree == 2 ? elevate(Array(rawP[o..<(o + 3)])) : Array(rawP[o..<(o + 4)]))
+                }
+            } else {
+                guard rawP.count >= degree + 1 else {
+                    diagnostics.log("Error: Invalid number of curve control points \(rawP.count) for the degree \(degree) b-spline basis.")
+                    return
+                }
+                for o in 0..<(rawP.count - degree) {
+                    if degree == 2 {
+                        segments.append(elevate([mix(0.5, rawP[o], rawP[o + 1]), rawP[o + 1], mix(0.5, rawP[o + 1], rawP[o + 2])]))
+                    } else {
+                        let p122 = mix(2.0 / 3.0, rawP[o], rawP[o + 1])
+                        let p223 = mix(1.0 / 3.0, rawP[o + 1], rawP[o + 2])
+                        let p233 = mix(2.0 / 3.0, rawP[o + 1], rawP[o + 2])
+                        let p334 = mix(1.0 / 3.0, rawP[o + 2], rawP[o + 3])
+                        segments.append([mix(0.5, p122, p223), p223, p233, mix(0.5, p233, p334)])
+                    }
+                }
+            }
+            var P: [Point3f] = []
+            P.reserveCapacity(segments.count * 3 + 1)
+            for (i, seg) in segments.enumerated() {
+                P.append(contentsOf: i == 0 ? seg : Array(seg.dropFirst()))
+            }
+
             shape = Curve(
                 objectToWorld: currentTransform,
                 worldToObject: currentTransform.inverse(),
                 reverseOrientation: state.graphicsState.reverseOrientation,
                 type: curveType,
-                basis: basis,
+                basis: "bezier",
                 p: P,
                 width: widthArray
             )

@@ -14,6 +14,10 @@ fileprivate func RadicalInverse(baseIndex: Int,
     var invBaseM = Float(1.0)
     var reversedDigits: UInt64 = 0
     var currentA = a
+    if randomization == .owen {
+        return owenScrambledRadicalInverse(base: base, a: a,
+                                           hash: UInt32(truncatingIfNeeded: haltonMixBits(UInt64(seed) ^ (UInt64(baseIndex) &* 0x9E3779B97F4A7C15))))
+    }
     let randomizeDigits = randomization != .none
     
     while currentA > 0 && reversedDigits < limit {
@@ -35,6 +39,59 @@ fileprivate func RadicalInverse(baseIndex: Int,
     // In pbrt OneMinusEpsilon = 0x1.fffffep-1
     let OneMinusEpsilon: Float = 0.99999994
     return min(Float(reversedDigits) * invBaseM, OneMinusEpsilon)
+}
+
+/// PBRT v4 util/math.h PermutationElement: element `i` of a hashed permutation of [0, l).
+fileprivate func permutationElement(_ iIn: UInt32, _ l: UInt32, _ p: UInt32) -> UInt32 {
+    var i = iIn
+    var w = l &- 1
+    w |= w >> 1; w |= w >> 2; w |= w >> 4; w |= w >> 8; w |= w >> 16
+    repeat {
+        i ^= p
+        i = i &* 0xe170893d
+        i ^= p >> 16
+        i ^= (i & w) >> 4
+        i ^= p >> 8
+        i = i &* 0x0929eb3f
+        i ^= p >> 23
+        i ^= (i & w) >> 1
+        i = i &* (1 | p >> 27)
+        i = i &* 0x6935fa69
+        i ^= (i & w) >> 11
+        i = i &* 0x74dcb303
+        i ^= (i & w) >> 2
+        i = i &* 0x9e501cc3
+        i ^= (i & w) >> 2
+        i = i &* 0xc860a3df
+        i &= w
+        i ^= i >> 5
+    } while i >= l
+    return (i &+ p) % l
+}
+
+/// PBRT v4 util/lowdiscrepancy.h OwenScrambledRadicalInverse. Each digit is
+/// permuted by a true permutation that depends on the digits before it, and
+/// trailing zero digits are scrambled too.
+fileprivate func owenScrambledRadicalInverse(base: UInt64, a: UInt64, hash: UInt32) -> Float {
+    let limit = (~0 as UInt64) / base - base
+    let invBase = Float(1.0) / Float(base)
+    var invBaseM = Float(1.0)
+    var reversedDigits: UInt64 = 0
+    var currentA = a
+    while 1 - invBaseM < 1 && reversedDigits < limit {
+        let next = currentA / base
+        let digit = UInt32(currentA - next * base)
+        // PBRT v4 util/hash.h MixBits
+        var v = UInt64(hash) ^ reversedDigits
+        v ^= v >> 31; v = v &* 0x7fb5d329728ea185
+        v ^= v >> 27; v = v &* 0x81dadef4bc2dd44d
+        v ^= v >> 33
+        let permuted = permutationElement(digit, UInt32(base), UInt32(truncatingIfNeeded: v))
+        reversedDigits = reversedDigits * base + UInt64(permuted)
+        invBaseM *= invBase
+        currentA = next
+    }
+    return min(invBaseM * Float(reversedDigits), 0.99999994)
 }
 
 fileprivate func permuteHaltonDigit(digit: UInt64,

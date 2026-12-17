@@ -399,7 +399,8 @@ final class TextureTests: XCTestCase {
             return
         }
 
-        XCTAssertEqual(texture.evaluate(si: makeSurfaceInteraction(u: 0, v: 0)), 10, accuracy: 1e-6)
+        // PBRT v4: amt = |n . dir|, result = amt * tex1 + (1 - amt) * tex2.
+        XCTAssertEqual(texture.evaluate(si: makeSurfaceInteraction(u: 0, v: 0)), 0, accuracy: 1e-6)
         let grazing = SurfaceInteraction(
             p: Point3f(0, 0, 0),
             n: Normal3f(0, 1, 0),
@@ -411,7 +412,7 @@ final class TextureTests: XCTestCase {
             dndv: Normal3f(0, 0, 0),
             time: 0
         )
-        XCTAssertEqual(texture.evaluate(si: grazing), 0, accuracy: 1e-6)
+        XCTAssertEqual(texture.evaluate(si: grazing), 10, accuracy: 1e-6)
     }
 
     func testSceneBuilderRegistersSpectrumDirectionMixTexture() {
@@ -433,9 +434,10 @@ final class TextureTests: XCTestCase {
         }
 
         let value = texture.evaluate(si: makeSurfaceInteraction(u: 0, v: 0))
-        XCTAssertEqual(value.values[0], 1, accuracy: 1e-6)
+        // Normal aligned with dir selects tex1 (PBRT v4).
+        XCTAssertEqual(value.values[0], 0, accuracy: 1e-6)
         XCTAssertEqual(value.values[1], 0, accuracy: 1e-6)
-        XCTAssertEqual(value.values[2], 0, accuracy: 1e-6)
+        XCTAssertEqual(value.values[2], 1, accuracy: 1e-6)
     }
 
     func testSceneBuilderRegistersFloatDotsTexture() {

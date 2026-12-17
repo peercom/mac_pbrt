@@ -12,6 +12,10 @@ struct WavefrontMediumResources {
 }
 
 extension WavefrontIntegrator {
+    /// InnerProduct(CIE_Y, D65): SpectrumToPhotometric of an RGB illuminant
+    /// spectrum, which is how the GPU reconstructs medium "Le" values.
+    static let mediumLePhotometricD65: Float = 10567.084
+
     /// Convert into a reusable slab so staging never scales with volume depth.
     static func uploadVolumeSlabs<Element>(to texture: MTLTexture, count: Int,
                                            elementAt: (Int) -> Element) -> Bool {
@@ -69,7 +73,8 @@ extension WavefrontIntegrator {
                 m.type = 0
                 m.densityTexIndex = -1
                 m.le = hm.le.toSIMD3()
-                m.leScale = hm.leScale
+                // PBRT v4 HomogeneousMedium::Create: LeScale /= SpectrumToPhotometric(Le).
+                m.leScale = hm.leScale / Self.mediumLePhotometricD65
                 m.pad3 = packMediumSpectralData(sigmaA: hm.sigma_a, sigmaS: hm.sigma_s)
                 m.maxDensity = 0
                 m.scale = 1.0
@@ -181,7 +186,9 @@ extension WavefrontIntegrator {
                 m.sigma_s = gm.sigma_s.toSIMD3()
                 m.pad3 = packMediumSpectralData(sigmaA: gm.sigma_a, sigmaS: gm.sigma_s)
                 m.le = gm.le.toSIMD3()
-                m.leScale = gm.leScale
+                // PBRT v4 GridMedium::Create: an "Le" spectrum is normalized by its
+                // photometric value; blackbody emission from a temperature grid is not.
+                m.leScale = temperatureTexIndex >= 0 ? gm.leScale : gm.leScale / Self.mediumLePhotometricD65
                 m.leTexIndex = leTexIndex
                 m.temperatureTexIndex = temperatureTexIndex
                 m.temperatureScale = gm.temperatureScale

@@ -43,6 +43,7 @@ final class WavefrontBindingIndicesTests: XCTestCase {
             WavefrontKernelNames.shadeSurfaceHair,
             WavefrontKernelNames.shadeSurfaceMeasured,
             WavefrontKernelNames.traceShadowRaysQueued,
+            WavefrontKernelNames.applyShadowMediumTransmittanceQueued,
             WavefrontKernelNames.accumulateShadowContributionsQueued,
             WavefrontKernelNames.prepareDenoiserInput,
             WavefrontKernelNames.writeDenoiserOutput
@@ -135,6 +136,40 @@ final class WavefrontBindingIndicesTests: XCTestCase {
                 ("pixels", WavefrontMediumProcessingBindings.pixels),
                 ("sampleIndex", WavefrontMediumProcessingBindings.sampleIndex),
                 ("spectralMediumData", WavefrontMediumProcessingBindings.spectralMediumData)
+            ]
+        )
+
+        assertBindings(
+            try ShaderSourceTestSupport.argumentBindings(kind: "buffer", kernelName: WavefrontKernelNames.applyShadowMediumTransmittanceQueued, in: kernels),
+            [
+                ("shadowRays", WavefrontShadowMediumTransmittanceBindings.shadowRays),
+                ("shadowVisibility", WavefrontShadowMediumTransmittanceBindings.shadowVisibility),
+                ("shadowRayCount", WavefrontShadowMediumTransmittanceBindings.shadowRayCount),
+                ("shadowQueueCapacity", WavefrontShadowMediumTransmittanceBindings.shadowQueueCapacity),
+                ("accel", WavefrontShadowMediumTransmittanceBindings.accelerationStructure),
+                ("analyticShapes", WavefrontShadowMediumTransmittanceBindings.analyticShapes),
+                ("numAnalyticShapes", WavefrontShadowMediumTransmittanceBindings.analyticShapeCount),
+                ("instanceData", WavefrontShadowMediumTransmittanceBindings.instanceData),
+                ("vertices", WavefrontShadowMediumTransmittanceBindings.vertices),
+                ("indices", WavefrontShadowMediumTransmittanceBindings.indices),
+                ("media", WavefrontShadowMediumTransmittanceBindings.media),
+                ("mediumSlotCount", WavefrontShadowMediumTransmittanceBindings.mediumSlotCount),
+                ("rgb2specData", WavefrontShadowMediumTransmittanceBindings.rgb2specData),
+                ("majorantGridData", WavefrontShadowMediumTransmittanceBindings.majorantGridData),
+                ("spectralMediumData", WavefrontShadowMediumTransmittanceBindings.spectralMediumData),
+                ("rngSeedBase", WavefrontShadowMediumTransmittanceBindings.rngSeedBase)
+            ]
+        )
+
+        assertBindings(
+            try ShaderSourceTestSupport.argumentBindings(kind: "buffer", kernelName: WavefrontKernelNames.accumulateShadowContributionsQueued, in: kernels),
+            [
+                ("shadowRays", WavefrontShadowAccumulationBindings.shadowRays),
+                ("shadowVisibility", WavefrontShadowAccumulationBindings.shadowVisibility),
+                ("shadowRayCount", WavefrontShadowAccumulationBindings.shadowRayCount),
+                ("shadowQueueCapacity", WavefrontShadowAccumulationBindings.shadowQueueCapacity),
+                ("pixels", WavefrontShadowAccumulationBindings.pixels),
+                ("rgb2specData", WavefrontShadowAccumulationBindings.rgb2specData)
             ]
         )
 
@@ -507,8 +542,6 @@ final class WavefrontBindingIndicesTests: XCTestCase {
         XCTAssertEqual(WavefrontShadowAccumulationBindings.shadowQueueCapacity, 3)
         XCTAssertEqual(WavefrontShadowAccumulationBindings.pixels, 4)
         XCTAssertEqual(WavefrontShadowAccumulationBindings.rgb2specData, 5)
-        XCTAssertEqual(WavefrontShadowAccumulationBindings.media, 6)
-        XCTAssertEqual(WavefrontShadowAccumulationBindings.mediumSlotCount, 7)
     }
 
     func testSurfaceHitCompactionBindingIndicesMatchCurrentMetalSignature() {

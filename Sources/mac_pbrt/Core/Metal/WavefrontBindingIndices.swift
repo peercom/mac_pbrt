@@ -3,6 +3,7 @@ enum WavefrontKernelNames {
     static let compactActiveRays = "compact_active_rays"
     static let intersectRaysQueued = "intersect_rays_queued"
     static let capturePrimaryAOV = "capture_primary_aov"
+    static let mergeFilterWeightedSample = "merge_filter_weighted_sample"
     static let compactMediumRays = "compact_medium_rays"
     static let processMediumRaysQueued = "process_medium_rays_queued"
     static let continueNullBoundaryHits = "continue_null_boundary_hits"
@@ -17,6 +18,7 @@ enum WavefrontKernelNames {
     static let shadeSurfaceHair = "shade_surface_hair"
     static let shadeSurfaceMeasured = "shade_surface_measured"
     static let traceShadowRaysQueued = "trace_shadow_rays_queued"
+    static let applyShadowMediumTransmittanceQueued = "apply_shadow_medium_transmittance_queued"
     static let accumulateShadowContributionsQueued = "accumulate_shadow_contributions_queued"
     static let prepareDenoiserInput = "prepare_denoiser_input"
     static let writeDenoiserOutput = "write_denoiser_output"
@@ -48,6 +50,15 @@ enum WavefrontRayGenerationBindings {
     static let filterConfig = 5
     static let filterMarginalCDF = 6
     static let filterConditionalCDF = 7
+    static let filterCellWeights = 8
+    static let pixelFilterWeights = 9
+}
+
+enum WavefrontFilterMergeBindings {
+    static let samplePixels = 0
+    static let pixels = 1
+    static let pixelFilterWeights = 2
+    static let pixelCount = 3
 }
 
 enum WavefrontActiveRayCompactionBindings {
@@ -91,6 +102,8 @@ enum WavefrontNullBoundaryContinuationBindings {
     static let vertices = 6
     static let indices = 7
     static let nullContinuationCount = 8
+    static let continuedRayIndices = 9
+    static let continuedRayCount = 10
 }
 
 enum WavefrontEscapedRayBindings {
@@ -157,8 +170,27 @@ enum WavefrontShadowAccumulationBindings {
     static let shadowQueueCapacity = 3
     static let pixels = 4
     static let rgb2specData = 5
-    static let media = 6
-    static let mediumSlotCount = 7
+}
+
+enum WavefrontShadowMediumTransmittanceBindings {
+    static let shadowRays = 0
+    static let shadowVisibility = 1
+    static let shadowRayCount = 2
+    static let shadowQueueCapacity = 3
+    static let accelerationStructure = 4
+    static let analyticShapes = 5
+    static let analyticShapeCount = 6
+    static let instanceData = 7
+    static let vertices = 8
+    static let indices = 9
+    static let media = 10
+    static let mediumSlotCount = 11
+    static let rgb2specData = 12
+    static let majorantGridData = 13
+    static let spectralMediumData = 14
+    static let rngSeedBase = 15
+    static let mediumTextureStart = 0
+    static let mediumTextureCount = 8
 }
 
 enum WavefrontSurfaceHitCompactionBindings {
