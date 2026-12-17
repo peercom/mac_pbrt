@@ -452,6 +452,91 @@ inline int resolve_mix_material(int startMatIdx, uint pixelIndex, uint sampleIdx
     return resolvedMatIdx;
 }
 
+// Geometric normal of a triangle hit, oriented as in pbrt-v4's
+// Triangle::InteractionFromIntersection: the winding normal (ReverseOrientation is
+// baked into the winding), flipped when the transform swaps handedness, then made to
+// agree with the interpolated stored normal (n = FaceForward(n, ns)). This is the
+// normal that decides which side of a medium interface is "outside".
+inline float3 oriented_triangle_geometric_normal(GPU_InstanceData inst,
+                                                 float3 p0World, float3 p1World, float3 p2World,
+                                                 float3 n0, float3 n1, float3 n2,
+                                                 float2 bary) {
+    float3 ng = normalize(cross(p1World - p0World, p2World - p0World));
+    if (instance_swaps_handedness(inst)) ng = -ng;
+    float3 nObj = (1.0f - bary.x - bary.y) * n0 + bary.x * n1 + bary.y * n2;
+    float lenObj = length(nObj);
+    if (lenObj > 0.0f) {
+        float3 ns = transform_instance_normal(inst, nObj / lenObj);
+        if (all(isfinite(ns)) && length(ns) > 0.1f && dot(ns, ng) < 0.0f) ng = -ng;
+    }
+    return ng;
+}
+
+inline uint alpha_hash_combine(uint h, uint v) {
+    h ^= v;
+    h *= 0x9E3779B1u;
+    h ^= h >> 15;
+    h *= 0x85EBCA77u;
+    h ^= h >> 13;
+    return h;
+}
+
+// pbrt-v4 Triangle::InteractionFromIntersection: dpdu from the uv parameterisation.
+// Zero when the uvs are degenerate, so shading_tangent falls back to an arbitrary frame.
+inline float3 triangle_dpdu(float2 uv0, float2 uv1, float2 uv2, float3 p0, float3 p1, float3 p2) {
+    float2 duv02 = uv0 - uv2;
+    float2 duv12 = uv1 - uv2;
+    float3 dp02 = p0 - p2;
+    float3 dp12 = p1 - p2;
+    float det = duv02.x * duv12.y - duv02.y * duv12.x;
+    if (!(abs(det) >= 1e-12f)) return float3(0.0f);
+    float3 dpdu = (duv12.y * dp02 - duv02.y * dp12) / det;
+    return all(isfinite(dpdu)) ? dpdu : float3(0.0f);
+}
+
+// pbrt-v4 BSDF frame (Frame::FromXZ(dpdus, ns)): x follows the surface's u direction,
+// so anisotropic roughness is aligned with the parameterisation.
+inline float3 shading_tangent(float3 n, float3 dpdu) {
+    float3 t = dpdu - n * dot(n, dpdu);
+    float len2 = dot(t, t);
+    if (len2 > 1e-20f && isfinite(len2)) return t * rsqrt(len2);
+    return (abs(n.x) > 0.1f) ? normalize(cross(n, float3(0, 1, 0))) : normalize(cross(n, float3(1, 0, 0)));
+}
+
+// pbrt-v4 GeometricPrimitive::Intersect: an intersection with alpha < 1 is kept with
+// probability alpha, using a hash of the ray as the random number. Every primitive along
+// one ray therefore sees the same number, exactly as in pbrt, where the BVH tests each
+// primitive against the original ray: two stacked alpha-0.5 layers pass 50% of the rays,
+// not 25%.
+inline bool alpha_test_rejects(float alpha, float3 origin, float3 direction) {
+    if (alpha >= 1.0f) return false;
+    if (!(alpha > 0.0f)) return true;
+    uint h = 0x9747B28Cu;
+    h = alpha_hash_combine(h, as_type<uint>(origin.x));
+    h = alpha_hash_combine(h, as_type<uint>(origin.y));
+    h = alpha_hash_combine(h, as_type<uint>(origin.z));
+    h = alpha_hash_combine(h, as_type<uint>(direction.x));
+    h = alpha_hash_combine(h, as_type<uint>(direction.y));
+    h = alpha_hash_combine(h, as_type<uint>(direction.z));
+    h ^= h >> 16;
+    h *= 0x7FEB352Du;
+    h ^= h >> 15;
+    h *= 0x846CA68Bu;
+    h ^= h >> 16;
+    float u = float(h >> 8) * (1.0f / 16777216.0f);
+    return u > alpha;
+}
+
+// Meshes without a "uv" parameter store this sentinel at every vertex. pbrt-v4 gives
+// such triangles the texture coordinates (0,0), (1,0), (1,1) (Triangle::GetUVs).
+inline void apply_default_triangle_uv(thread float2 &uv0, thread float2 &uv1, thread float2 &uv2) {
+    if (uv0.x < -1.0e29f) {
+        uv0 = float2(0.0f, 0.0f);
+        uv1 = float2(1.0f, 0.0f);
+        uv2 = float2(1.0f, 1.0f);
+    }
+}
+
 inline void apply_conductor_reflectance(thread GPU_Material &mat, float3 reflectance) {
     float3 r = clamp(reflectance, 0.0f, 0.9999f);
     mat.albedo = r;
@@ -1626,6 +1711,16 @@ inline float4 fresnel_conductor_spectral_raw(float cosThetaI, GPU_Material mat,
                                               device const float *rgb2specData) {
     int offset = as_type<int>(mat.sigmaA.x);
     int count = as_type<int>(mat.sigmaA.y);
+    if (count == -2) {
+        // pbrt-v4 ConductorMaterial with `reflectance`: eta = 1 and
+        // k = 2 sqrt(r) / sqrt(1 - r), with r evaluated at each wavelength.
+        float4 result;
+        for (int ch = 0; ch < 4; ch++) {
+            float r = clamp(sample_rgb_albedo_spectrum_runtime(mat.albedo, lambda[ch], rgb2specData), 0.0f, 0.9999f);
+            result[ch] = fresnel_conductor_scalar(cosThetaI, 1.0f, 2.0f * sqrt(r) / sqrt(1.0f - r));
+        }
+        return result;
+    }
     if (offset >= 0 && count > 0 && spectralData != nullptr) {
         float4 result;
         for (int ch = 0; ch < 4; ch++) {
@@ -1640,12 +1735,16 @@ inline float4 fresnel_conductor_spectral_raw(float cosThetaI, GPU_Material mat,
 
 // HG Phase
 inline float hg_p(float3 wo, float3 wi, float g) {
+    // pbrt-v4 HenyeyGreenstein / SampleHenyeyGreenstein clamp g to [-0.99, 0.99].
+    g = clamp(g, -0.99f, 0.99f);
     float cosTheta = dot(wo, wi);
     float denom = 1.0f + g * g + 2.0f * g * cosTheta;
     return (1.0f / (4.0f * M_PI_F)) * (1.0f - g * g) / (denom * sqrt(max(1e-8f, denom)));
 }
 
 inline float3 hg_sample_p(float3 wo, float g, float2 u, thread float *pdf) {
+    // pbrt-v4 HenyeyGreenstein / SampleHenyeyGreenstein clamp g to [-0.99, 0.99].
+    g = clamp(g, -0.99f, 0.99f);
     float cosTheta;
     if (abs(g) < 1e-3f) {
         cosTheta = 1.0f - 2.0f * u.x;

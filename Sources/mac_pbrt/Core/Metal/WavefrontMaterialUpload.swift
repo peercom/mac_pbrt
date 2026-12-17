@@ -22,6 +22,9 @@ extension WavefrontIntegrator {
         }
 
         let matIdx = Int32(gpuMaterials.count)
+        if let constantAlpha = mat.alphaTexture as? ConstantTexture<Float>, constantAlpha.value < 1 {
+            constantAlphaByGPUMaterial[matIdx] = max(0, constantAlpha.value)
+        }
         // Reserve slot to prevent infinite recursion with self-referencing mix
         materialMap[cacheKey] = matIdx
 
@@ -97,6 +100,12 @@ extension WavefrontIntegrator {
             normalTexTransform = gpuTextureTransform(normalTexInfo)
             normalWrapMode = normalTexInfo.wrapMode
             diagnostics.log(.debug, "[GPU] Normal map texture index: \(normalTexIndex)")
+        }
+        if normalTexIndex >= 0 {
+            // pbrt-v4 materials: `if (normalMap) NormalMap(...) else BumpMap(...)`.
+            // A normal map replaces the displacement; the two are never combined.
+            bumpTexIndex = -1
+            displacementProgram = 0
         }
 
         if let mix = mat as? MixMaterial {
@@ -200,6 +209,15 @@ extension WavefrontIntegrator {
             albedoColor = evaluateOrDefault(cc.conductorEta, si: dummySI)
             albedoTexIndex = -1
             k = evaluateOrDefault(cc.conductorK, si: dummySI)
+            // A textured `reflectance` is sampled at the hit; emission.z flags it for the
+            // shader, which then derives the conductor's eta and k from the sample.
+            var conductorReflectanceFlag: Float = 0
+            if let fromReflectance = cc.conductorK as? ConductorKFromReflectanceTexture,
+               !(fromReflectance.reflectance is ConstantTexture<Spectrumf>) {
+                let texInfo = loadGPUTextureWithInfo(tex: fromReflectance.reflectance, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
+                albedoTexIndex = texInfo.index; albedoProgram = texInfo.program; if texInfo.program != 0 { textureProgramSlot = texInfo.programSlot }; texUScale = texInfo.uScale; texVScale = texInfo.vScale; texUOffset = texInfo.uOffset; texVOffset = texInfo.vOffset; texScaleRGB = texInfo.rgbScale; albedoWrapMode = texInfo.wrapMode; texMappingType = texInfo.mappingType; textureFromRender = texInfo.textureFromRender; planarS = texInfo.planarS; planarT = texInfo.planarT
+                conductorReflectanceFlag = 1
+            }
             var iur = evaluateFloatOrDefault(cc.interfaceURoughness, si: dummySI, defaultValue: 0.1)
             var ivr = evaluateFloatOrDefault(cc.interfaceVRoughness, si: dummySI, defaultValue: 0.1)
             if cc.remapRoughness {
@@ -229,7 +247,7 @@ extension WavefrontIntegrator {
                 GPU_Material(
                     albedo: albedoColor, type: type, albedoTexIndex: albedoTexIndex,
                     roughness: roughness, eta: eta, k: k,
-                    emission: simd_float3(cur, cvr, 0.0),
+                    emission: simd_float3(cur, cvr, conductorReflectanceFlag),
                     sigmaA: ccAlb, betaM: ccThick, betaN: ccG,
                     hairEta: ccMD, alpha: ccNS,
                     bumpTexIndex: bumpTexIndex, bumpScale: bumpScale, alphaTexIndex: alphaTexIdx, normalTexIndex: normalTexIndex,
@@ -330,6 +348,13 @@ extension WavefrontIntegrator {
                         spectralConductorData.append(kVal)
                     }
                 }
+            }
+            // pbrt-v4 ConductorMaterial with `reflectance`: k is derived from the reflectance
+            // at each wavelength. A count of -2 tells the shader to do that from the RGB
+            // reflectance in `albedo` instead of upsampling an RGB k.
+            if metal.k is ConductorKFromReflectanceTexture {
+                spectralOffset = -1
+                spectralCount = -2
             }
             // Store spectral data reference in sigmaA (unused for conductors)
             sigmaA = simd_float3(Float(bitPattern: UInt32(bitPattern: spectralOffset)),

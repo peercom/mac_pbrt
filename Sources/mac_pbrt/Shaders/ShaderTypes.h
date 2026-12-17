@@ -117,6 +117,19 @@ typedef struct {
   float blackbodyTemperature;
   float blackbodyScale;
   float cumulativeArea;
+  // Emission image ("filename" on the area light). The linear RGB texels, already
+  // multiplied by the light's scale, are stored as floats in the same buffer after
+  // the triangle array; imageOffset is the float index from the buffer start (-1 = none).
+  int imageOffset;
+  simd_float2 uv0;
+  simd_float2 uv1;
+  simd_float2 uv2;
+  int imageWidth;
+  int imageHeight;
+  // pbrt-v4 DiffuseAreaLight alpha: the fraction of light sample points that emit (a
+  // constant shape alpha). Negative marks an alpha-0 "invisible" emitter, which emits
+  // fully but can only be reached by light sampling.
+  float lightSampleScale;
 } GPU_EmissiveTriangle;
 
 typedef struct {
@@ -203,7 +216,7 @@ typedef struct {
   int majorantGridBufferOffset; // Byte offset into majorant grid buffer (-1 if none)
   simd_int3 majorantRes;        // Coarse majorant grid dimensions (mx, my, mz)
   int pad2; // RGB sigma_s texture index for type 2, otherwise unused
-  int leTexIndex; // RGB Le texture index for emissive rgbgrid, otherwise -1
+  int leTexIndex; // Le / Lescale texture index; -1 = none, -2 = single-voxel Lescale (centre falloff)
   float leScale;  // RGBGrid Lescale
   simd_float2 pad3;
   simd_float3 le; // Constant homogeneous medium Le

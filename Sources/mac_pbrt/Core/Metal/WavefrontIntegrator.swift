@@ -234,6 +234,9 @@ public class WavefrontIntegrator: Integrator {
     var gpuLightCount: UInt32 = 0
     var emissiveTriangleBuffer: MTLBuffer?
     var emissiveTriangleCount: UInt32 = 0
+    /// Constant shape alpha below 1, by GPU material index. Emitters need it: pbrt-v4
+    /// masks the light's sample points with it, and alpha 0 makes an invisible light.
+    var constantAlphaByGPUMaterial: [Int32: Float] = [:]
     var emissiveTriangleCDFBuffer: MTLBuffer?
     var emissiveTriangleToAreaLightIndexBuffer: MTLBuffer?
     var emissivePrimitiveToLightIndexBuffer: MTLBuffer?

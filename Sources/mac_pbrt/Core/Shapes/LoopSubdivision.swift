@@ -482,6 +482,10 @@ func loopSubdivide(nLevels: Int, indices: [Int], points: [Point3f],
         }
     }
 
+    // pbrt-v4 moves every vertex to its limit position before it computes the
+    // tangents, so the one-rings below are rings of limit points.
+    for (i, v) in currentVertices.enumerated() { v.p = pLimit[i] }
+
     // 5. Compute normals from tangent vectors
     var ns = [Normal3f]()
     ns.reserveCapacity(currentVertices.count)
@@ -516,17 +520,23 @@ func loopSubdivide(nLevels: Int, indices: [Int], points: [Point3f],
                 t = Vector3f(ring[1].x - pLimit[idx].x,
                              ring[1].y - pLimit[idx].y,
                              ring[1].z - pLimit[idx].z)
+            } else if valence == 4 {
+                // pbrt-v4 LoopSubdivide, regular boundary vertex.
+                func term(_ w: Float, _ q: Point3f) -> Vector3f { Vector3f(w * q.x, w * q.y, w * q.z) }
+                t = term(-1, ring[0]) + term(2, ring[1]) + term(2, ring[2]) + term(-1, ring[3])
+                    + term(-2, pLimit[idx])
             } else {
-                // General boundary case with sin weights
+                // pbrt-v4 LoopSubdivide, general boundary vertex.
                 let theta = Float.pi / Float(valence - 1)
-                for j in 0..<valence {
-                    let w = sinf(Float(j) * theta)
-                    t = t + Vector3f(w * ring[j].x, w * ring[j].y, w * ring[j].z)
+                let ends = sinf(theta)
+                t = Vector3f(ends * (ring[0].x + ring[valence - 1].x),
+                             ends * (ring[0].y + ring[valence - 1].y),
+                             ends * (ring[0].z + ring[valence - 1].z))
+                for k in 1..<(valence - 1) {
+                    let wt = (2.0 * cosf(theta) - 2.0) * sinf(Float(k) * theta)
+                    t = t + Vector3f(wt * ring[k].x, wt * ring[k].y, wt * ring[k].z)
                 }
-                let wCenter = sinf(0) + sinf(Float(valence - 1) * theta)
-                t = t + Vector3f(-wCenter * pLimit[idx].x,
-                                 -wCenter * pLimit[idx].y,
-                                 -wCenter * pLimit[idx].z)
+                t = Vector3f(-t.x, -t.y, -t.z)
             }
         }
 

@@ -8,6 +8,8 @@ public enum ImageWrapMode {
 public enum ImageTextureChannel: String {
     case red
     case alpha
+    /// Mean of R, G and B: pbrt-v4's float lookup for images without an alpha channel.
+    case average
 }
 
 public enum ImageTextureEncoding: Equatable, CustomStringConvertible {

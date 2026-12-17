@@ -651,9 +651,11 @@ kernel void shade_surface_measured(
     // Compute geometry (same as matte kernel)
     float3 geom_n, n;
     float2 hit_uv;
+    float3 dpdu_w = float3(0.0f);
 
     if ((inst.vertexOffset & 0x80000000) != 0) {
-        geom_n = hit.n; n = hit.n; hit_uv = hit.uv;
+        geom_n = hit.n; n = hit.n; hit_uv = hit.uv; dpdu_w = analytic_hit_dpdu(hit);
+        apply_curve_shading_normal(hit, ray.direction, geom_n, n);
         // Face-forward for analytic shapes
         if (dot(geom_n, ray.direction) > 0.0f) { geom_n = -geom_n; n = -n; }
     } else {
@@ -670,8 +672,10 @@ kernel void shade_surface_measured(
         float2 uv0 = uvs[inst.vertexOffset + i0];
         float2 uv1 = uvs[inst.vertexOffset + i1];
         float2 uv2 = uvs[inst.vertexOffset + i2];
+        apply_default_triangle_uv(uv0, uv1, uv2);
         float b_u = hit.barycentrics.x, b_v = hit.barycentrics.y, b_w = 1.0f - b_u - b_v;
         hit_uv = b_w * uv0 + b_u * uv1 + b_v * uv2;
+        dpdu_w = triangle_dpdu(uv0, uv1, uv2, p0, p1, p2);
 
         float3 n0 = normals[inst.vertexOffset + i0];
         float3 n1 = normals[inst.vertexOffset + i1];
@@ -695,7 +699,7 @@ kernel void shade_surface_measured(
     rays[index].prevSurfaceNormal = geom_n;
 
     // Build local frame from shading normal
-    float3 ss = (abs(n.x) > 0.1f) ? normalize(cross(n, float3(0, 1, 0))) : normalize(cross(n, float3(1, 0, 0)));
+    float3 ss = shading_tangent(n, dpdu_w);
     float3 ts = cross(n, ss);
 
     float3 wo_world = -ray.direction;
@@ -771,7 +775,7 @@ kernel void shade_surface_measured(
             float2 uv_g = goniometric_light_uv(localDir);
             float4 texColor = float4(1);
             if (light.texIndex >= 0 && light.texIndex < 127) {
-                constexpr sampler s(coord::normalized, address::clamp_to_edge, filter::linear);
+                constexpr sampler s(coord::normalized, address::clamp_to_edge, filter::nearest);
                 texColor = textures[light.texIndex].sample(s, uv_g);
             }
             Li = (light.color * float3(goniometric_light_scale(texColor))) / (dist * dist);
@@ -789,10 +793,10 @@ kernel void shade_surface_measured(
                     Li = float3(0.0f);
                 } else {
                     float2 uv_p = float2(x / (2.0f * projExtent.x) + 0.5f,
-                                         y / (2.0f * projExtent.y) + 0.5f);
+                                         0.5f - y / (2.0f * projExtent.y));
                     float4 texColor = float4(1);
                     if (light.texIndex >= 0 && light.texIndex < 127) {
-                        constexpr sampler s(coord::normalized, address::clamp_to_edge, filter::linear);
+                        constexpr sampler s(coord::normalized, address::clamp_to_edge, filter::nearest);
                         texColor = textures[light.texIndex].sample(s, uv_p);
                     }
                     Li = (light.color * texColor.xyz) / (dist * dist);
@@ -810,7 +814,7 @@ kernel void shade_surface_measured(
         float cos_theta = max(0.0f, dot(n, L));
         float4 fCosSpectral = f_eval_spectral * cos_theta;
 
-        bool useMIS = (light.type == 2 || light.type == 6);
+        bool useMIS = light_uses_mis(light);
         float lightPDF_val = lightChoicePMF;
         if (light.type == 2) lightPDF_val = p_light_infinite * lightChoicePMF;
         else if (light.type == 6) lightPDF_val = p_light_area * lightChoicePMF;

@@ -374,6 +374,16 @@ public struct GPU_EmissiveTriangle {
     /// Area prefix within this emitter, including the current triangle.
     public var cumulativeArea: Float = 0
 
+    /// Emission image: float index of its linear RGB texels from the start of the emissive
+    /// triangle buffer (-1 = none), the triangle's texture coordinates and the image size.
+    public var imageOffset: Int32 = -1
+    public var uv0: simd_float2 = .zero
+    public var uv1: simd_float2 = .zero
+    public var uv2: simd_float2 = .zero
+    public var imageWidth: Int32 = 0
+    public var imageHeight: Int32 = 0
+    public var lightSampleScale: Float = 1
+
     public init(p0: simd_float3, p1: simd_float3, p2: simd_float3, normal: simd_float3 = simd_float3(0, 1, 0), emission: simd_float3, area: Float, twoSidedFlag: Float = 0, emitterSlot: Float = 0, outsideMediumIndex: Int32 = -1, blackbodyTemperature: Float = 0, blackbodyScale: Float = 0) {
         self.p0 = p0
         self.p1 = p1

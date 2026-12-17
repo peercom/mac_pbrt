@@ -503,6 +503,9 @@ inline float4 sample_blackbody_spectrum_runtime(float temperature, float4 lambda
 }
 
 inline bool light_has_blackbody_spectrum(GPU_Light light) {
+    // portalV0 carries (temperature, scale) for blackbody lights, and a portal
+    // vertex for portal environment lights.
+    if (light.hasPortal != 0) return false;
     return light.portalV0.x > 100.0f && light.portalV0.y > 0.0f;
 }
 
@@ -565,10 +568,11 @@ inline float4 sample_medium_Le_spectral(GPU_Medium medium,
         float leScale = medium.leScale;
         if (medium.leTexIndex >= 0) {
             leScale *= max(0.0f, sample_medium_texture(medium, medium.leTexIndex, uvw, mediumTextures).r);
-        } else {
+        } else if (medium.leTexIndex == -2) {
             // PBRT v4 GridMedium::Create: without "Lescale" the emission scale is
             // a single-voxel grid, and its trilinear lookup (zero outside the
             // grid) fades the emission from the centre toward the bounds.
+            // NanoVDB media have a plain scalar LeScale and do not fade.
             float3 fade = max(float3(0.0f), 1.0f - abs(uvw - 0.5f));
             leScale *= fade.x * fade.y * fade.z;
         }
@@ -685,7 +689,8 @@ inline float2 equal_area_sphere_to_square(float3 dIn) {
     const float t5 = 0.8817706647753162947f * 1e-1f;
     const float t6 = 0.4190388180291657359f * 1e-1f;
     const float t7 = -0.2513909723434835093f * 1e-1f;
-    float phi = b * (t1 + b * (t2 + b * (t3 + b * (t4 + b * (t5 + b * (t6 + b * t7))))));
+    // pbrt-v4 EvaluatePolynomial(b, t1, ..., t7): t1 is the constant term.
+    float phi = t1 + b * (t2 + b * (t3 + b * (t4 + b * (t5 + b * (t6 + b * t7)))));
     if (x < y) phi = 1.0f - phi;
 
     float v = phi * r;
@@ -704,6 +709,8 @@ inline float2 equal_area_sphere_to_square(float3 dIn) {
 // PBRT v4 GoniometricLight::I: the intensity map is an equal-area octahedral
 // image indexed by the light-space direction. Light maps are loaded with a
 // bottom-left origin, so v is flipped to address PBRT's top-left image rows.
+// pbrt-v4 GoniometricLight::I and ProjectionLight::I take the nearest texel of the light
+// image, so the lookups at the shading sites use a nearest-filter sampler.
 inline float2 goniometric_light_uv(float3 localDir) {
     float2 uv = equal_area_sphere_to_square(localDir);
     return float2(uv.x, 1.0f - uv.y);
@@ -714,6 +721,8 @@ inline float goniometric_light_scale(float4 texel) {
     return (texel.x + texel.y + texel.z) * (1.0f / 3.0f);
 }
 
+// Light images are loaded bottom row first, so the projection lookups use 1 - v to put
+// image row 0 at the bottom of pbrt's screen window, as ProjectionLight::I does.
 // PBRT v4 ProjectionLight screen window: the shorter image axis spans
 // [-1, 1] and the longer one [-aspect, aspect] (lights.cpp), scaled here by
 // tan(fov / 2). coneAngles = (tan(fov / 2), image aspect).
@@ -779,6 +788,23 @@ inline float portal_direction_pdf(float3 hitP, float3 dir, GPU_Light light) {
     return dist2 / (cosTheta * light.portalArea);
 }
 
+// pbrt-v4 PortalImageInfiniteLight::Le / ImageBounds: the environment is only visible
+// along rays that leave through the portal quad, travelling along Cross(p03, p01)
+// (the opposite of portalNormal, which is Cross(p01, p03)). Everywhere else it is black.
+inline bool portal_admits_direction(GPU_Light light, float3 origin, float3 dir) {
+    if (light.hasPortal == 0 || !(light.portalArea > 0.0f)) return true;
+    float denom = dot(dir, light.portalNormal);
+    if (!(denom < -1e-8f)) return false;
+    float t = dot(light.portalV0 - origin, light.portalNormal) / denom;
+    if (!(t > 0.0f)) return false;
+    float3 e1 = light.portalV1 - light.portalV0;
+    float3 e2 = light.portalV3 - light.portalV0;
+    float3 d = origin + t * dir - light.portalV0;
+    float u = dot(d, e1) / dot(e1, e1);
+    float v = dot(d, e2) / dot(e2, e2);
+    return u >= 0.0f && u <= 1.0f && v >= 0.0f && v <= 1.0f;
+}
+
 inline void sample_infinite_light(device const GPU_Light *lights, thread RNG* rng, float3 n, GPU_Light light, texture2d<float> envMap, device float *envMapMarginalCDF, device float *envMapConditionalCDF, float3 hitP, thread float3& L, thread float3& Li, thread float& dist, thread float& p_light) {
     
     if (environmentMode >= 2u && light.envMapSizeIntegral.z > 0.0f && envMapMarginalCDF && envMapConditionalCDF) {
@@ -835,6 +861,9 @@ inline void sample_infinite_light(device const GPU_Light *lights, thread RNG* rn
             if (p_light <= 0.0f || isinf(p_light) || isnan(p_light)) {
                 Li = float3(0.0f);
                 return;
+            }
+            if (!portal_admits_direction(light, hitP, L)) {
+                Li = float3(0.0f);
             }
         } else {
             // No portal: standard env map importance sampling
@@ -928,6 +957,9 @@ inline void sample_infinite_light_with_samples(device const GPU_Light *lights, f
                 float envPdf = sample2D.pdf / (4.0f * M_PI_F);
                 float portalPdf = portal_direction_pdf(hitP, L, light);
                 p_light = 0.5f * portalPdf + 0.5f * envPdf;
+            }
+            if (!portal_admits_direction(light, hitP, L)) {
+                Li = float3(0.0f);
             }
         } else {
             Sample2DResult sample2D = samplePiecewiseConstant2D(envMapMarginalCDF, ny, envMapConditionalCDF, nx, sampleU);
@@ -1222,6 +1254,71 @@ inline void sample_area_light(thread RNG* rng,
     sample_area_light(rng, hitP, light, L, Li, dist, p_light, pLightDummy, nLightDummy);
 }
 
+// Emitted RGB of an emissive triangle at world-space point p on it. With an emission
+// image this is pbrt-v4's DiffuseAreaLight::L lookup: v is flipped and the image is
+// read bilinearly with clamping. Without one it is the triangle's constant emission.
+inline float3 emissive_triangle_image_Le_rgb(GPU_EmissiveTriangle tri,
+                                             device GPU_EmissiveTriangle *emissiveTriangles,
+                                             float3 p);
+
+// pbrt-v4 DiffuseAreaLight::L. With a shape alpha below 1 the light masks its own points
+// (AlphaMasked) on top of the surface's alpha test, so its radiance is scaled by alpha
+// both when sampled and when a ray hits it. An alpha-0 emitter (negative scale) is fully
+// emissive and never hit.
+inline float3 emissive_triangle_Le_rgb(GPU_EmissiveTriangle tri,
+                                       device GPU_EmissiveTriangle *emissiveTriangles,
+                                       float3 p) {
+    return emissive_triangle_image_Le_rgb(tri, emissiveTriangles, p) * abs(tri.lightSampleScale);
+}
+
+inline float3 emissive_triangle_image_Le_rgb(GPU_EmissiveTriangle tri,
+                                             device GPU_EmissiveTriangle *emissiveTriangles,
+                                             float3 p) {
+    if (tri.imageOffset < 0 || tri.imageWidth <= 0 || tri.imageHeight <= 0) {
+        return tri.emission;
+    }
+    float3 e1 = tri.p1 - tri.p0;
+    float3 e2 = tri.p2 - tri.p0;
+    float3 d = p - tri.p0;
+    float d11 = dot(e1, e1);
+    float d12 = dot(e1, e2);
+    float d22 = dot(e2, e2);
+    float det = d11 * d22 - d12 * d12;
+    if (!(abs(det) > 1e-30f)) {
+        return tri.emission;
+    }
+    float dp1 = dot(d, e1);
+    float dp2 = dot(d, e2);
+    float b1 = (d22 * dp1 - d12 * dp2) / det;
+    float b2 = (d11 * dp2 - d12 * dp1) / det;
+    float2 uv = tri.uv0 * (1.0f - b1 - b2) + tri.uv1 * b1 + tri.uv2 * b2;
+    uv.y = 1.0f - uv.y;
+
+    int w = tri.imageWidth;
+    int h = tri.imageHeight;
+    float x = uv.x * float(w) - 0.5f;
+    float y = uv.y * float(h) - 0.5f;
+    float fx = floor(x);
+    float fy = floor(y);
+    float tx = x - fx;
+    float ty = y - fy;
+    int x0 = clamp(int(fx), 0, w - 1);
+    int x1 = clamp(int(fx) + 1, 0, w - 1);
+    int y0 = clamp(int(fy), 0, h - 1);
+    int y1 = clamp(int(fy) + 1, 0, h - 1);
+    device const float *texels = ((device const float *)emissiveTriangles) + tri.imageOffset;
+    device const float *t00 = texels + 3 * (y0 * w + x0);
+    device const float *t10 = texels + 3 * (y0 * w + x1);
+    device const float *t01 = texels + 3 * (y1 * w + x0);
+    device const float *t11 = texels + 3 * (y1 * w + x1);
+    float3 c00 = float3(t00[0], t00[1], t00[2]);
+    float3 c10 = float3(t10[0], t10[1], t10[2]);
+    float3 c01 = float3(t01[0], t01[1], t01[2]);
+    float3 c11 = float3(t11[0], t11[1], t11[2]);
+    float3 c = mix(mix(c00, c10, tx), mix(c01, c11, tx), ty);
+    return max(c, float3(0.0f));
+}
+
 inline float emissive_triangle_cos_theta(GPU_EmissiveTriangle tri, float3 L) {
     float3 nLight = (length_squared(tri.normal) > 1e-12f)
         ? normalize(tri.normal)
@@ -1320,7 +1417,7 @@ inline void sample_emissive_triangle(thread RNG* rng,
     float triPMF = max(0.0f, cdfHi - cdfLo);
     float pA = triPMF * (1.0f / tri.area);
     p_light = max(0.0f, pA * dist * dist / max(cosThetaLight, 1e-8f));
-    Li = tri.emission;
+    Li = emissive_triangle_Le_rgb(tri, emissiveTriangles, pLightOut);
 }
 
 inline void sample_emissive_triangle(thread RNG* rng,
@@ -1444,7 +1541,7 @@ inline void sample_emissive_triangle_for_light_with_metadata(thread RNG* rng,
     float conditionalPMF = max(1e-8f, (cdfHi - cdfLo) / max(cdfEnd - cdfStart, 1e-8f));
     float pA = conditionalPMF / max(tri.area, 1e-8f);
     p_light = max(0.0f, pA * dist * dist / max(cosThetaLight, 1e-8f));
-    Li = tri.emission;
+    Li = emissive_triangle_Le_rgb(tri, emissiveTriangles, pLightOut);
 }
 
 inline void sample_emissive_triangle_for_light(thread RNG* rng,
@@ -1763,7 +1860,7 @@ inline void sample_emissive_triangle_for_light_area(thread RNG* rng,
 
     float pA = 1.0f / max(totalArea, 1e-8f);
     p_light = max(0.0f, pA * dist * dist / max(cosThetaLight, 1e-8f));
-    Li = tri.emission;
+    Li = emissive_triangle_Le_rgb(tri, emissiveTriangles, pLightOut);
 }
 
 inline void sample_emissive_triangle_for_light_area_with_metadata(thread RNG* rng,
@@ -1868,7 +1965,7 @@ inline void sample_emissive_triangle_for_light_area_with_metadata(thread RNG* rn
         float pA = 1.0f / max(totalArea, 1e-8f);
         p_light = max(0.0f, pA * dist * dist / max(cosThetaLight, 1e-8f));
     }
-    Li = tri.emission;
+    Li = emissive_triangle_Le_rgb(tri, emissiveTriangles, pLightOut);
 }
 
 inline void sample_emissive_triangle_for_light_area(thread RNG* rng,
@@ -2022,6 +2119,16 @@ inline float power_heuristic(float pA, float pB) {
     float b2 = pB * pB;
     float denom = a2 + b2;
     return (denom > 0.0f) ? (a2 / denom) : 1.0f;
+}
+
+// pbrt-v4 uses MIS for infinite and area lights, but not for an area light with constant
+// zero alpha: no ray can hit it, so light sampling is the only strategy. Mesh emitters
+// (texIndex >= 0) carry that flag in portalV0.z; analytic spheres use the field for
+// their own orientation flag.
+inline bool light_uses_mis(GPU_Light light) {
+    if (light.type == 2) return true;
+    if (light.type != 6) return false;
+    return !(light.texIndex >= 0 && light.portalV0.z > 0.5f);
 }
 
 inline float pbrt_direct_lighting_denominator(float lightPDF, float bsdfPDF, bool useMIS) {
@@ -2445,16 +2552,14 @@ inline void medium_segment_transmittance(GPU_Medium medium,
     }
 }
 
+// pbrt-v4 Interaction::GetMedium: a surface whose inside and outside media differ puts the
+// ray into the medium on the side it leaves toward, and an unnamed side is vacuum. A
+// surface without a medium transition leaves the ray's medium unchanged.
 inline int resolve_transmitted_medium(bool entering, int currentMediumIndex, int insideMediumIndex, int outsideMediumIndex) {
-    int target = entering ? insideMediumIndex : outsideMediumIndex;
-    if (target >= 0) return target;
-
-    int otherSide = entering ? outsideMediumIndex : insideMediumIndex;
-    if (otherSide >= 0) {
-        return (currentMediumIndex == otherSide) ? -1 : otherSide;
+    if (insideMediumIndex < 0 && outsideMediumIndex < 0) {
+        return currentMediumIndex;
     }
-
-    return currentMediumIndex;
+    return entering ? insideMediumIndex : outsideMediumIndex;
 }
 
 inline int bdpt_surface_ray_medium_index(float3 w,
@@ -2567,6 +2672,72 @@ inline float3 decode_unit_vector_oct(float2 p) {
         v.xy = (1.0f - abs(v.yx)) * s;
     }
     return normalize(v);
+}
+
+// Analytic hits carry a direction in GPU_Intersection.barycentrics: a curve's tangent
+// (offset +3 for pbrt's "flat" curves, +11 for "cylinder" curves) or a quadric's dpdu
+// (offset +7). `tangent` is what analytic_intersection_eval returned: unit length for
+// flat curves, length 3 for cylinder curves, length 2 for quadrics.
+inline float2 encode_analytic_hit_tangent(float3 tangent, float2 uv) {
+    float len2 = dot(tangent, tangent);
+    if (len2 > 6.5f) return encode_unit_vector_oct(tangent * rsqrt(len2)) + 11.0f;
+    if (len2 > 3.0f) return encode_unit_vector_oct(tangent * rsqrt(len2)) + 7.0f;
+    if (len2 > 0.5f) return encode_unit_vector_oct(tangent) + 3.0f;
+    return uv;
+}
+
+inline bool analytic_hit_is_flat_curve(GPU_Intersection hit) {
+    return hit.barycentrics.x >= 2.0f && hit.barycentrics.x < 5.0f;
+}
+
+inline bool analytic_hit_has_curve_tangent(GPU_Intersection hit) {
+    return analytic_hit_is_flat_curve(hit) || hit.barycentrics.x >= 9.0f;
+}
+
+inline float3 analytic_hit_curve_tangent(GPU_Intersection hit) {
+    return decode_unit_vector_oct(hit.barycentrics - (hit.barycentrics.x >= 9.0f ? 11.0f : 3.0f));
+}
+
+// World-space dpdu of an analytic hit: the curve tangent, or a sphere, cylinder or
+// disk's dpdu; zero when the hit carries none.
+inline float3 analytic_hit_dpdu(GPU_Intersection hit) {
+    if (analytic_hit_has_curve_tangent(hit)) return analytic_hit_curve_tangent(hit);
+    if (hit.barycentrics.x >= 5.0f) return decode_unit_vector_oct(hit.barycentrics - 7.0f);
+    return float3(0.0f);
+}
+
+// pbrt-v4 Curve shading normals. A "flat" curve (the default) is a ribbon that always
+// faces the ray, so its normal is the ray direction with the tangent component
+// removed. A "cylinder" curve rotates that normal about the tangent by an angle that
+// is linear in v, from -90 to +90 degrees across the width. pbrt's rotation tilts the
+// normal towards the opposite edge (Rotate(-theta, dpdu) on dpdv), which is kept here
+// so both renderers shade the curve the same way.
+inline void apply_curve_shading_normal(GPU_Intersection hit, float3 rayDirection,
+                                       thread float3 &geomN, thread float3 &shadingN) {
+    if (!analytic_hit_has_curve_tangent(hit)) return;
+    float3 t = analytic_hit_curve_tangent(hit);
+    float3 facing = -rayDirection - t * dot(-rayDirection, t);
+    if (dot(facing, facing) <= 1e-10f) return;
+    facing = normalize(facing);
+    if (analytic_hit_is_flat_curve(hit)) {
+        geomN = facing;
+        shadingN = facing;
+        return;
+    }
+    float3 widthAxis = cross(normalize(rayDirection), t);
+    if (dot(widthAxis, widthAxis) <= 1e-12f) return;
+    float theta = clamp(2.0f * hit.uv.y - 1.0f, -1.0f, 1.0f) * (0.5f * M_PI_F);
+    shadingN = normalize(cos(theta) * facing - sin(theta) * normalize(widthAxis));
+    // pbrt derives the geometric normal of a curve from the same dpdu and dpdv.
+    geomN = shadingN;
+}
+
+inline float point_segment_distance2(float3 pt, float3 a, float3 b) {
+    float3 ab = b - a;
+    float len2 = dot(ab, ab);
+    float t = (len2 > 1e-20f) ? clamp(dot(pt - a, ab) / len2, 0.0f, 1.0f) : 0.0f;
+    float3 d = pt - (a + ab * t);
+    return dot(d, d);
 }
 
 inline bool analytic_intersection_eval(raytracing::ray ray,
@@ -2747,6 +2918,7 @@ inline bool analytic_intersection_eval(raytracing::ray ray,
         constexpr int curveSegments = 12;
 
         float3 prevP = cp0;
+        float3 prevPrevP = cp0;
         for (int i = 0; i < curveSegments; ++i) {
             float u0 = float(i) / float(curveSegments);
             float u1 = float(i + 1) / float(curveSegments);
@@ -2758,55 +2930,96 @@ inline bool analytic_intersection_eval(raytracing::ray ray,
             float3 seg = nextP - prevP;
             float segLen2 = dot(seg, seg);
             if (segLen2 <= 1e-14f) {
-                prevP = nextP;
+                prevPrevP = prevP; prevP = nextP;
                 continue;
             }
 
-            float3 d1 = ray.direction;
-            float3 r0 = ray.origin - prevP;
-            float a = max(dot(d1, d1), 1e-8f);
-            float b = dot(d1, seg);
-            float c = dot(d1, r0);
-            float e = segLen2;
-            float f = dot(seg, r0);
-            float denom = a * e - b * b;
-            float segU = 0.0f;
-            if (abs(denom) > 1e-10f) {
-                segU = clamp((b * c - a * f) / denom, 0.0f, 1.0f);
+            // Each of the 12 pieces is a capsule around the chord. The ray is tested
+            // against the capsule itself (not a sphere around the closest point), so the
+            // tube has no beading and its normal is the true radial one.
+            float rayLen = length(ray.direction);
+            float3 rd = ray.direction / max(rayLen, 1e-20f);
+            float3 oa = ray.origin - prevP;
+            float baba = segLen2;
+            float bard = dot(seg, rd);
+            float baoa = dot(seg, oa);
+            float rdoa = dot(rd, oa);
+            float oaoa = dot(oa, oa);
+            // Radius at the point of the chord nearest the ray.
+            float denomU = baba - bard * bard;
+            float segURaw = (denomU > 1e-12f * baba) ? (baoa - bard * rdoa) / denomU : 0.5f;
+            // pbrt cuts a curve's two ends with a line across the ribbon as the ray
+            // sees it: the ray must pass the axis between the end points.
+            bool startPiece = (i == 0);
+            bool finishPiece = (i == curveSegments - 1);
+            if ((startPiece && segURaw < 0.0f) || (finishPiece && segURaw > 1.0f)) {
+                prevPrevP = prevP; prevP = nextP;
+                continue;
             }
-
-            float3 center = prevP + seg * segU;
-            float tRay = dot(center - ray.origin, d1) / a;
-            if (tRay > minDistance && tRay < bestT) {
-                float curveU = mix(u0, u1, segU);
-                float radius = 0.5f * mix(width0, width1, curveU);
-                float3 pRay = ray.origin + d1 * tRay;
-                float3 delta = pRay - center;
-                float dist2 = dot(delta, delta);
-                float radius2 = radius * radius;
-                if (dist2 <= radius2) {
-                    // PBRT v4 returns a centerline ray parameter but carries a
-                    // width-sized pError that offsets spawned rays off the
-                    // curve.  The GPU hit record has no pError channel, so
-                    // commit the nearest visible cylinder surface point instead
-                    // to avoid self-occluding direct-light shadow rays.
-                    float rayLength = sqrt(a);
-                    float halfChord = sqrt(max(radius2 - dist2, 0.0f)) / max(rayLength, 1e-8f);
-                    float tSurface = tRay - halfChord;
-                    if (tSurface <= minDistance) {
-                        tSurface = tRay + halfChord;
+            float segUNear = clamp(segURaw, 0.0f, 1.0f);
+            float radius = 0.5f * mix(width0, width1, mix(u0, u1, segUNear));
+            // A ray that starts on or inside this capsule never hits it: pbrt's ribbon
+            // has no back side, so scattered and shadow rays leave the fibre freely.
+            float originU = clamp(baoa / baba, 0.0f, 1.0f);
+            float3 originOff = oa - seg * originU;
+            float guard = radius * 1.002f + 1e-6f;
+            if (dot(originOff, originOff) <= guard * guard) {
+                prevPrevP = prevP; prevP = nextP;
+                continue;
+            }
+            float qa = baba - bard * bard;
+            float qb = baba * rdoa - baoa * bard;
+            float qc = baba * oaoa - baoa * baoa - radius * radius * baba;
+            float disc = qb * qb - qa * qc;
+            float tUnit = -1.0f;
+            float axisY = 0.0f;
+            if (disc >= 0.0f && qa > 1e-20f) {
+                float tBody = (-qb - sqrt(disc)) / qa;
+                float y = baoa + tBody * bard;
+                bool recordEnd = (y <= 0.0f) ? startPiece : (y >= baba ? finishPiece : false);
+                if ((y > 0.0f && y < baba) || recordEnd) {
+                    // At an end of the record the tube simply continues up to the cut.
+                    tUnit = tBody;
+                    axisY = y;
+                } else {
+                    // Round joints fill the wedge between two pieces.
+                    float3 oc = (y <= 0.0f) ? oa : (ray.origin - nextP);
+                    float sb = dot(rd, oc);
+                    float sc = dot(oc, oc) - radius * radius;
+                    float sh = sb * sb - sc;
+                    if (sh > 0.0f) {
+                        tUnit = -sb - sqrt(sh);
+                        axisY = (y <= 0.0f) ? 0.0f : baba;
                     }
-                    if (tSurface <= minDistance || tSurface >= bestT || tSurface > maxDistance) {
-                        prevP = nextP;
-                        continue;
-                    }
-                    bestT = tSurface;
-                    bestU = curveU;
-                    bestCenter = center;
-                    bestTangent = normalize(seg);
                 }
             }
-            prevP = nextP;
+            float tSurface = tUnit / max(rayLen, 1e-20f);
+            bool accept = tUnit > 0.0f && tSurface > minDistance && tSurface < bestT && tSurface <= maxDistance;
+            if (accept) {
+                // A point inside a neighbouring piece is not on the surface of the tube;
+                // only a ray travelling inside the fibre reaches it, and pbrt's ribbon
+                // lets such a ray leave without a second hit.
+                float3 entry = ray.origin + rd * tUnit;
+                float inner2 = sqr(radius * 0.999f);
+                if (i > 0 && point_segment_distance2(entry, prevPrevP, prevP) < inner2) accept = false;
+                if (accept && i < curveSegments - 1) {
+                    float u2 = float(i + 2) / float(curveSegments);
+                    float omt2 = 1.0f - u2;
+                    float3 nextNextP = omt2 * omt2 * omt2 * cp0 +
+                                       3.0f * omt2 * omt2 * u2 * cp1 +
+                                       3.0f * omt2 * u2 * u2 * cp2 +
+                                       u2 * u2 * u2 * cp3;
+                    if (point_segment_distance2(entry, nextP, nextNextP) < inner2) accept = false;
+                }
+            }
+            if (accept) {
+                float segU = axisY / baba;
+                bestT = tSurface;
+                bestU = clamp(mix(u0, u1, segU), 0.0f, 1.0f);
+                bestCenter = prevP + seg * segU;
+                bestTangent = normalize(seg);
+            }
+            prevPrevP = prevP; prevP = nextP;
         }
 
         if (bestT >= maxDistance) return false;
@@ -2830,7 +3043,17 @@ inline bool analytic_intersection_eval(raytracing::ray ray,
             h = clamp(dot(radial, normalize(widthAxis)), -1.0f, 1.0f);
         }
         localN = radial;
-        curveTangentOut = bestTangent;
+        // Shade with the tangent of the Bezier curve itself (pbrt's dpdu), not the
+        // direction of the chord that was hit, so the frame turns smoothly.
+        {
+            float omtU = 1.0f - bestU;
+            float3 exactTangent = omtU * omtU * (cp1 - cp0) +
+                                  2.0f * omtU * bestU * (cp2 - cp1) +
+                                  bestU * bestU * (cp3 - cp2);
+            if (dot(exactTangent, exactTangent) > 1e-16f) bestTangent = normalize(exactTangent);
+        }
+        // phiMax carries pbrt's curve type: 0 = flat, 1 = cylinder.
+        curveTangentOut = bestTangent * (shape.phiMax > 0.5f ? 3.0f : 1.0f);
         uv = float2(bestU, 0.5f * (h + 1.0f));
     }
     
@@ -2842,6 +3065,13 @@ inline bool analytic_intersection_eval(raytracing::ray ray,
         } else {
             float3x3 w2o3x3 = float3x3(worldToObject[0].xyz, worldToObject[1].xyz, worldToObject[2].xyz);
             localNOut = normalize(transpose(w2o3x3) * localN);
+            // pbrt-v4 spheres, cylinders and disks: dpdu = (-phiMax y, phiMax x, 0).
+            // Returned with length 2 so callers can tell it from a curve's unit tangent.
+            float3 dpduObject = float3(-localP.y, localP.x, 0.0f);
+            float3 dpduShape = float3x3(shape.objectToWorld[0], shape.objectToWorld[1], shape.objectToWorld[2]) * dpduObject;
+            float3 dpduWorld = float3x3(inst.objectToWorld[0], inst.objectToWorld[1], inst.objectToWorld[2]) * dpduShape;
+            float dpduLen2 = dot(dpduWorld, dpduWorld);
+            if (dpduLen2 > 1e-30f && isfinite(dpduLen2)) curveTangentOut = dpduWorld * (2.0f * rsqrt(dpduLen2));
         }
         if (shape.reverseOrientation) localNOut = -localNOut;
         return true;
@@ -2895,10 +3125,11 @@ inline bool shadow_ray_unoccluded_alpha(
                     float2 uv0 = uvs[inst.vertexOffset + i0];
                     float2 uv1 = uvs[inst.vertexOffset + i1];
                     float2 uv2 = uvs[inst.vertexOffset + i2];
+                    apply_default_triangle_uv(uv0, uv1, uv2);
                     float b_w = 1.0f - bary.x - bary.y;
                     float2 hitUV = b_w * uv0 + bary.x * uv1 + bary.y * uv2;
                     float alphaVal = sample_texture_wrap(textures[mat.alphaTexIndex], texture_uv_transform(hitUV, mat.alphaTexTransform), mat.alphaWrapMode).x;
-                    if (alphaVal < 0.5f) continue;
+                    if (alpha_test_rejects(alphaVal, shadowRay.origin, shadowRay.direction)) continue;
                 }
             }
             q.commit_triangle_intersection();
@@ -2954,10 +3185,11 @@ inline bool sppm_shadow_unoccluded_alpha_glass(
                         float2 uv0 = uvs[inst.vertexOffset + i0];
                         float2 uv1 = uvs[inst.vertexOffset + i1];
                         float2 uv2 = uvs[inst.vertexOffset + i2];
+                        apply_default_triangle_uv(uv0, uv1, uv2);
                         float b_w = 1.0f - bary.x - bary.y;
                         float2 hitUV = b_w * uv0 + bary.x * uv1 + bary.y * uv2;
                         float alphaVal = sample_texture_wrap(textures[mat.alphaTexIndex], texture_uv_transform(hitUV, mat.alphaTexTransform), mat.alphaWrapMode).x;
-                        if (alphaVal < 0.5f) continue;
+                        if (alpha_test_rejects(alphaVal, shadowRay.origin, shadowRay.direction)) continue;
                     }
                 }
                 q.commit_triangle_intersection();

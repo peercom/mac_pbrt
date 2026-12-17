@@ -167,6 +167,24 @@ public struct RGBGridMedium: Medium {
         let mx = (nx + blockSize - 1) / blockSize
         let my = (ny + blockSize - 1) / blockSize
         let mz = (nz + blockSize - 1) / blockSize
+        // pbrt-v4 RGBGridMedium: the majorant of a cell is the largest value the
+        // sigma_a spectrum takes plus the largest value the sigma_s spectrum takes.
+        // An RGBUnboundedSpectrum can reach up to twice its largest RGB component at
+        // some wavelength, so the RGB maximum alone is not a bound.
+        func spectrumMax(_ rgb: SIMD3<Float>) -> Float {
+            let m = max(rgb.x, max(rgb.y, rgb.z))
+            if m <= 0 { return 0 }
+            if rgb.x == rgb.y && rgb.y == rgb.z { return m }
+            let unitScale = 2 * m
+            return unitScale * RGBToSpectrumTable.shared(rgb / unitScale).maxValue()
+        }
+        let voxelCount = nx * ny * nz
+        var voxelMaxA = [Float](repeating: 0, count: voxelCount)
+        var voxelMaxS = [Float](repeating: 0, count: voxelCount)
+        for i in 0..<min(voxelCount, min(sigmaAGrid.count, sigmaSGrid.count)) {
+            voxelMaxA[i] = spectrumMax(sigmaAGrid[i].toSIMD3())
+            voxelMaxS[i] = spectrumMax(sigmaSGrid[i].toSIMD3())
+        }
         var maxSigmaT: Float = 0
         var grid = [Float](repeating: 0, count: mx * my * mz)
         for bz in 0..<mz {
@@ -181,20 +199,19 @@ public struct RGBGridMedium: Medium {
                     let xRange = majorantVoxelRange(cell: bx, cellCount: mx, voxelCount: nx)
                     let x0 = xRange.lowerBound
                     let x1 = xRange.upperBound
-                    var blockMax: Float = 0
+                    var blockMaxA: Float = 0
+                    var blockMaxS: Float = 0
                     for z in z0..<z1 {
                         for y in y0..<y1 {
                             for x in x0..<x1 {
                                 let i = x + nx * (y + ny * z)
-                                let a = sigmaAGrid[i].toSIMD3()
-                                let s = sigmaSGrid[i].toSIMD3()
-                                let t = a + s
-                                let m = max(t.x, max(t.y, t.z)) * scale
-                                blockMax = max(blockMax, m)
-                                maxSigmaT = max(maxSigmaT, m)
+                                blockMaxA = max(blockMaxA, voxelMaxA[i])
+                                blockMaxS = max(blockMaxS, voxelMaxS[i])
                             }
                         }
                     }
+                    let blockMax = (blockMaxA + blockMaxS) * scale
+                    maxSigmaT = max(maxSigmaT, blockMax)
                     grid[bx + mx * (by + my * bz)] = blockMax
                 }
             }

@@ -39,7 +39,8 @@ private func equalAreaSphereToSquare(_ dIn: simd_float3) -> simd_float2 {
     let t6: Float = 0.419038818029165735901852432784e-1
     let t7: Float = -0.251390972343483509333252996350e-1
 
-    var phi = b * (t1 + b * (t2 + b * (t3 + b * (t4 + b * (t5 + b * (t6 + b * t7))))))
+    // pbrt-v4 EvaluatePolynomial(b, t1, ..., t7): t1 is the constant term.
+    var phi = t1 + b * (t2 + b * (t3 + b * (t4 + b * (t5 + b * (t6 + b * t7)))))
     if x < y { phi = 1.0 - phi }
 
     var v = phi * r

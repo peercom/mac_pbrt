@@ -35,12 +35,16 @@ inline Spectrum smooth_coated_diffuse_f(float3 wo, float3 wi, float thickness, f
 }
 
 inline float hg_p_layered(float3 wo, float3 wi, float g) {
+    // pbrt-v4 HenyeyGreenstein / SampleHenyeyGreenstein clamp g to [-0.99, 0.99].
+    g = clamp(g, -0.99f, 0.99f);
     float cosT = dot(wo, wi);
     float denom = 1.0f + g * g + 2.0f * g * cosT;
     return (1.0f / (4.0f * M_PI_F)) * (1.0f - g * g) / max(1e-8f, denom * sqrt(abs(denom)));
 }
 
 inline float3 hg_sample_p_layered(float3 wo, float g, float2 u, thread float *pdf) {
+    // pbrt-v4 HenyeyGreenstein / SampleHenyeyGreenstein clamp g to [-0.99, 0.99].
+    g = clamp(g, -0.99f, 0.99f);
     // sample_hg_cosine peaks at +1 for g > 0, while hg_p_layered follows
     // PBRT's convention (wo points away, so forward scattering peaks at
     // dot(wo, wi) = -1). Negate so the sampled lobe matches the pdf.

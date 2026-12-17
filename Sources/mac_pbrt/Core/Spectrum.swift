@@ -325,12 +325,21 @@ extension SampledSpectrum where T == Float {
         return pairs[pairs.count - 1].v
     }
 
-    public static func fromInterleavedSpectrum(_ values: [Float]) -> Spectrumf {
-        if values.isEmpty { return Spectrumf(constant: 0) }
-        if values.count == 1 { return Spectrumf(constant: values[0]) }
-        if values.count == 3 { return Spectrumf(values: [values[0], values[1], values[2], 1.0]) }
-        guard values.count % 2 == 0 else { return Spectrumf(constant: values[0]) }
+    /// D65 sampled at 1 nm over 360...830 nm, from the embedded pbrt-v4 table.
+    private static let d65Samples: [Float] = {
+        let data = Spectra.namedSpectra["stdillum-D65"] ?? []
+        var pairs: [(w: Float, v: Float)] = []
+        pairs.reserveCapacity(data.count / 2)
+        var i = 0
+        while i + 1 < data.count {
+            pairs.append((w: data[i], v: data[i + 1]))
+            i += 2
+        }
+        guard !pairs.isEmpty else { return [Float](repeating: 1, count: 471) }
+        return (360...830).map { interpolatePairs(pairs, wavelength: Float($0)) }
+    }()
 
+    private static func sortedPairs(_ values: [Float]) -> [(w: Float, v: Float)] {
         var pairs: [(w: Float, v: Float)] = []
         pairs.reserveCapacity(values.count / 2)
         var i = 0
@@ -339,22 +348,39 @@ extension SampledSpectrum where T == Float {
             i += 2
         }
         pairs.sort { $0.w < $1.w }
+        return pairs
+    }
+
+    /// Converts a tabulated reflectance or unbounded spectrum ([wavelength, value] pairs) to
+    /// linear sRGB. The spectrum is weighted by D65, the white point of the sRGB matrix and
+    /// of the RGB-to-spectrum tables, so a flat spectrum of value c becomes (c, c, c) and the
+    /// GPU's RGB upsampling reproduces the colour the spectrum has under D65.
+    public static func fromInterleavedSpectrum(_ values: [Float]) -> Spectrumf {
+        if values.isEmpty { return Spectrumf(constant: 0) }
+        if values.count == 1 { return Spectrumf(constant: values[0]) }
+        if values.count == 3 { return Spectrumf(values: [values[0], values[1], values[2], 1.0]) }
+        guard values.count % 2 == 0 else { return Spectrumf(constant: values[0]) }
+
+        let pairs = sortedPairs(values)
 
         // Store sorted spectral pairs for later GPU use (conductor eta/k)
         let sortedInterleaved: [Float] = pairs.flatMap { [$0.w, $0.v] }
 
         if let cie = cieTables, cie.x.count >= 471 {
+            let d65 = d65Samples
             var X: Float = 0
             var Y: Float = 0
             var Z: Float = 0
+            var whiteY: Float = 0
             for lambda in 360...830 {
-                let s = max(0, interpolatePairs(pairs, wavelength: Float(lambda)))
                 let idx = lambda - 360
+                let s = max(0, interpolatePairs(pairs, wavelength: Float(lambda))) * d65[idx]
                 X += s * cie.x[idx]
                 Y += s * cie.y[idx]
                 Z += s * cie.z[idx]
+                whiteY += d65[idx] * cie.y[idx]
             }
-            let xyz = simd_float3(X, Y, Z) * (1.0 / cie.yIntegral)
+            let xyz = simd_float3(X, Y, Z) * (1.0 / max(whiteY, 1e-12))
             let rgb = rgbFromXYZ_sRGB * xyz
             var result = Spectrumf(values: [max(0, rgb.x), max(0, rgb.y), max(0, rgb.z), 1.0])
             result.spectralPairs = sortedInterleaved
@@ -368,6 +394,57 @@ extension SampledSpectrum where T == Float {
         var result = Spectrumf(values: [max(0, r), max(0, g), max(0, b), 1.0])
         result.spectralPairs = sortedInterleaved
         return result
+    }
+
+    /// Converts a tabulated emission spectrum to the RGB of an RGB illuminant spectrum with
+    /// unit luminance. pbrt-v4 divides a light's scale by SpectrumToPhotometric(spectrum), so
+    /// only the chromaticity of the tabulated spectrum matters; its luminance is then set by
+    /// the light's own scale, exactly as for "rgb L [1 1 1]".
+    public static func illuminantFromInterleavedSpectrum(_ values: [Float]) -> Spectrumf {
+        guard values.count >= 4, values.count % 2 == 0 else {
+            return fromInterleavedSpectrum(values)
+        }
+        let pairs = sortedPairs(values)
+        let sortedInterleaved: [Float] = pairs.flatMap { [$0.w, $0.v] }
+        var rgb: simd_float3
+        if let cie = cieTables, cie.x.count >= 471 {
+            var X: Float = 0
+            var Y: Float = 0
+            var Z: Float = 0
+            for lambda in 360...830 {
+                // pbrt's PiecewiseLinearSpectrum is zero outside its tabulated range.
+                let w = Float(lambda)
+                guard w >= pairs[0].w, w <= pairs[pairs.count - 1].w else { continue }
+                let s = max(0, interpolatePairs(pairs, wavelength: w))
+                let idx = lambda - 360
+                X += s * cie.x[idx]
+                Y += s * cie.y[idx]
+                Z += s * cie.z[idx]
+            }
+            guard Y > 1e-20 else { return Spectrumf(constant: 0) }
+            rgb = rgbFromXYZ_sRGB * (simd_float3(X, Y, Z) * (1.0 / Y))
+        } else {
+            rgb = simd_float3(interpolatePairs(pairs, wavelength: 650),
+                              interpolatePairs(pairs, wavelength: 550),
+                              interpolatePairs(pairs, wavelength: 450))
+            let y = 0.2126 * rgb.x + 0.7152 * rgb.y + 0.0722 * rgb.z
+            guard y > 1e-20 else { return Spectrumf(constant: 0) }
+            rgb *= 1.0 / y
+        }
+        // Out-of-gamut illuminants: clip, then restore unit luminance.
+        rgb = simd_max(rgb, simd_float3(repeating: 0))
+        let y = 0.2126 * rgb.x + 0.7152 * rgb.y + 0.0722 * rgb.z
+        if y > 1e-20 { rgb *= 1.0 / y }
+        var result = Spectrumf(values: [rgb.x, rgb.y, rgb.z, 1.0])
+        result.spectralPairs = sortedInterleaved
+        return result
+    }
+
+    /// Named emission spectrum (for example "stdillum-A") as a unit-luminance RGB illuminant.
+    public static func getNamedIlluminant(_ name: String) -> Spectrumf? {
+        let key = canonicalNamedSpectrumKey(name)
+        guard let data = Spectra.namedSpectra[key] else { return nil }
+        return illuminantFromInterleavedSpectrum(data)
     }
 
     public static func getNamedSpectrum(_ name: String) -> Spectrumf? {
@@ -389,6 +466,8 @@ extension SampledSpectrum where T == Float {
             "glass-fk51a": "metal-GlassFK51A-eta",
             "glass-lasf9": "metal-GlassLASF9-eta",
             "glass-sf5": "metal-GlassSF5-eta",
+            "glass-f5": "metal-GlassSF5-eta",
+            "glass-f10": "metal-GlassSF10-eta",
             "glass-sf10": "metal-GlassSF10-eta",
             "glass-sf11": "metal-GlassSF11-eta",
             "glass-f11": "metal-GlassSF11-eta"

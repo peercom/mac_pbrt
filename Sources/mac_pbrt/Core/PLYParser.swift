@@ -208,7 +208,7 @@ public class PLYParser {
         if let vertexElement = elements.first(where: { $0.name == "vertex" }) {
             vertices.reserveCapacity(vertexElement.count)
             let hasNormals = vertexElement.properties.contains { ["nx", "ny", "nz"].contains($0.name) }
-            let hasUVs = vertexElement.properties.contains { ["u", "s", "texture_u", "v", "t", "texture_v"].contains($0.name) }
+            let hasUVs = vertexElement.properties.contains { ["u", "s", "texture_u", "texture_s", "v", "t", "texture_v", "texture_t"].contains($0.name) }
             if hasNormals {
                 normals = []
                 normals?.reserveCapacity(vertexElement.count)
@@ -246,8 +246,8 @@ public class PLYParser {
                             case "nx": nx = val; hasNormal = true
                             case "ny": ny = val
                             case "nz": nz = val
-                            case "u", "s", "texture_u": u = val; hasUV = true
-                            case "v", "t", "texture_v": v = val
+                            case "u", "s", "texture_u", "texture_s": u = val; hasUV = true
+                            case "v", "t", "texture_v", "texture_t": v = val
                             default: break
                             }
                         }
@@ -358,7 +358,8 @@ public class PLYParser {
                         let uvIndex = hasNormals ? 6 : 3
                         let uvNames = names.dropFirst(uvIndex)
                         let hasUVs = uvNames.elementsEqual(["u", "v"]) || uvNames.elementsEqual(["s", "t"]) ||
-                                     uvNames.elementsEqual(["texture_u", "texture_v"])
+                                     uvNames.elementsEqual(["texture_u", "texture_v"]) ||
+                                     uvNames.elementsEqual(["texture_s", "texture_t"])
                         if isLittle, names.starts(with: ["x", "y", "z"]),
                            names.count == uvIndex + (hasUVs ? 2 : 0),
                            element.properties.allSatisfy({ !$0.isList && ($0.type == .float || $0.type == .float32) }) {
@@ -393,8 +394,8 @@ public class PLYParser {
                                 case "nx": nx = val; hasNormal = true
                                 case "ny": ny = val
                                 case "nz": nz = val
-                                case "u", "s", "texture_u": u = val; hasUV = true
-                                case "v", "t", "texture_v": v = val
+                                case "u", "s", "texture_u", "texture_s": u = val; hasUV = true
+                                case "v", "t", "texture_v", "texture_t": v = val
                                 default: break
                                 }
                             }

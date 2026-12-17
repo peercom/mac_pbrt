@@ -8,7 +8,7 @@ public class ProjectionLight: Light {
     public let I: Spectrumf
     public let pLight: Point3f
     public let texMapName: String
-    private let wLight: Vector3f
+    let wLight: Vector3f
     public let fov: Float
     private let pObjToWorld: Transform
     public let pWorldToObj: Transform

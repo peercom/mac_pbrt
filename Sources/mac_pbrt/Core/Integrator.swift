@@ -1451,6 +1451,13 @@ public final class BDPTIntegrator: Integrator {
         guard !medium.leScaleGrid.isEmpty else { return 1 }
         let uvw = mediumUVW(medium.worldToMedium, point)
         guard insideUnitCube(uvw) else { return 0 }
+        if medium.leScaleGrid.count == 1 {
+            // Single-voxel Lescale grid: trilinear lookup with zero outside.
+            let fx = max(0, 1 - abs(uvw.x - 0.5))
+            let fy = max(0, 1 - abs(uvw.y - 0.5))
+            let fz = max(0, 1 - abs(uvw.z - 0.5))
+            return max(0, medium.leScaleGrid[0]) * fx * fy * fz
+        }
         let ix = min(max(Int(uvw.x * Float(medium.nx)), 0), medium.nx - 1)
         let iy = min(max(Int(uvw.y * Float(medium.ny)), 0), medium.ny - 1)
         let iz = min(max(Int(uvw.z * Float(medium.nz)), 0), medium.nz - 1)
