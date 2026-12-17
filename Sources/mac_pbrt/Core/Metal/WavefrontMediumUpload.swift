@@ -45,7 +45,7 @@ extension WavefrontIntegrator {
         let required = scene.namedMedia.values.reduce(0) { count, medium in
             if let grid = medium as? GridMedium {
                 let separateTemperature = !grid.temperatureUsesDensityGrid && !grid.temperatureGrid.isEmpty && grid.temperatureMapping != nil
-                return count + 1 + (grid.leScaleGrid.isEmpty ? 0 : 1) + (separateTemperature ? 1 : 0)
+                return count + 1 + (grid.leScaleGrid.count > 1 ? 1 : 0) + (separateTemperature ? 1 : 0)
             }
             if let rgb = medium as? RGBGridMedium {
                 return count + 2 + (!rgb.leGrid.isEmpty && rgb.leScale > 0 ? 1 : 0)
@@ -159,7 +159,13 @@ extension WavefrontIntegrator {
                     MemoryTracker.shared.track("MTLTexture.grid.\(label)3D", bytes: values.count * MemoryLayout<Float>.stride)
                     return leTex
                 }
-                if !gm.leScaleGrid.isEmpty {
+                var singleVoxelLeScale: Float = 1
+                if gm.leScaleGrid.count == 1 {
+                    // A 1x1x1 Lescale grid (pbrt's default for uniformgrid) is
+                    // evaluated analytically in the shader.
+                    leTexIndex = -2
+                    singleVoxelLeScale = max(0, gm.leScaleGrid[0])
+                } else if !gm.leScaleGrid.isEmpty {
                     guard let leTex = makeGridFloatTexture(gm.leScaleGrid, label: "LeScale") else {
                         return nil
                     }
@@ -188,7 +194,7 @@ extension WavefrontIntegrator {
                 m.le = gm.le.toSIMD3()
                 // PBRT v4 GridMedium::Create: an "Le" spectrum is normalized by its
                 // photometric value; blackbody emission from a temperature grid is not.
-                m.leScale = temperatureTexIndex >= 0 ? gm.leScale : gm.leScale / Self.mediumLePhotometricD65
+                m.leScale = (temperatureTexIndex >= 0 ? gm.leScale : gm.leScale / Self.mediumLePhotometricD65) * singleVoxelLeScale
                 m.leTexIndex = leTexIndex
                 m.temperatureTexIndex = temperatureTexIndex
                 m.temperatureScale = gm.temperatureScale
@@ -265,7 +271,11 @@ extension WavefrontIntegrator {
                 m.densityTexIndex = sigmaATexIndex
                 m.pad2 = sigmaSTexIndex
                 m.leTexIndex = leTexIndex
-                m.leScale = rgm.leScale
+                // pbrt-v4 RGBGridMedium uses Lescale as given and evaluates each voxel as
+                // an RGBIlluminantSpectrum over the colour space's illuminant, which is
+                // normalised to luminance 1. The GPU multiplies by the unnormalised D65
+                // table instead, so take that table's luminance back out here.
+                m.leScale = rgm.leScale * (106.856895 / Self.mediumLePhotometricD65)
                 m.maxDensity = rgm.maxSigmaT
                 m.scale = rgm.scale
                 m.worldToMedium = rgm.worldToMedium

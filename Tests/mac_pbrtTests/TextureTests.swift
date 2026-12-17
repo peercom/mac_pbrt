@@ -2752,4 +2752,35 @@ final class TextureTests: XCTestCase {
         XCTAssertEqual(t.values[1], 0.4, accuracy: 1e-6)
         XCTAssertEqual(t.values[2], 0.6, accuracy: 1e-6)
     }
+
+    // pbrt-v4 reflectances are relative to the D65 white of the RGB colour space, so a
+    // flat spectrum must become a neutral grey of the same value.
+    func testFlatSpectrumReflectanceConvertsToNeutralGrey() {
+        let rgb = Spectrumf.fromInterleavedSpectrum([300, 0.5, 800, 0.5])
+        XCTAssertEqual(rgb.values[0], 0.5, accuracy: 0.01)
+        XCTAssertEqual(rgb.values[1], 0.5, accuracy: 0.01)
+        XCTAssertEqual(rgb.values[2], 0.5, accuracy: 0.01)
+    }
+
+    // pbrt-v4 divides a light's spectrum by its own photometric value, so only the
+    // chromaticity survives: the RGB we hand to the GPU has unit luminance at any scale.
+    func testSpectrumIlluminantHasUnitLuminanceRegardlessOfMagnitude() {
+        let small = Spectrumf.illuminantFromInterleavedSpectrum([400, 0, 500, 8, 600, 15.6, 700, 18.4])
+        let large = Spectrumf.illuminantFromInterleavedSpectrum([400, 0, 500, 800, 600, 1560, 700, 1840])
+        func luminance(_ s: Spectrumf) -> Float {
+            0.2126 * s.values[0] + 0.7152 * s.values[1] + 0.0722 * s.values[2]
+        }
+        XCTAssertEqual(luminance(small), 1.0, accuracy: 0.01)
+        XCTAssertEqual(luminance(large), 1.0, accuracy: 0.01)
+        XCTAssertEqual(small.values[0], large.values[0], accuracy: 1e-3)
+        XCTAssertGreaterThan(small.values[0], small.values[2])
+
+        guard let d65 = Spectrumf.getNamedIlluminant("stdillum-D65") else {
+            XCTFail("stdillum-D65 should be a known illuminant")
+            return
+        }
+        XCTAssertEqual(d65.values[0], 1.0, accuracy: 0.02)
+        XCTAssertEqual(d65.values[1], 1.0, accuracy: 0.02)
+        XCTAssertEqual(d65.values[2], 1.0, accuracy: 0.02)
+    }
 }

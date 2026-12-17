@@ -40,6 +40,9 @@ extension WavefrontIntegrator {
         var triangles: [GPU_EmissiveTriangle] = []
         triangles.reserveCapacity(1024)
         var primitiveToLightIndex = [Int32](repeating: -1, count: allIndices.count / 3)
+        // Emission images, stored once each as linear RGB floats after the triangle array.
+        var emissionImageFloats: [Float] = []
+        var emissionImageEntries: [EmissionImageKey: EmissionImageEntry] = [:]
         var emitterSlotForInstance = [Int32](repeating: -1, count: gatheredInstances.count)
 
         for (instIndex, inst) in gatheredInstances.enumerated() {
@@ -75,6 +78,9 @@ extension WavefrontIntegrator {
                 let area = 0.5 * length(faceCross)
                 if area > 1e-8 {
                     var lightNormal = normalize(faceCross)
+                    // pbrt-v4 Triangle: the normal follows the stored normals when the mesh
+                    // has them, otherwise the winding, flipped under a mirroring transform.
+                    var storedNormal: Normal3f? = nil
                     if allNormals.indices.contains(vOffset + i0),
                        allNormals.indices.contains(vOffset + i1),
                        allNormals.indices.contains(vOffset + i2) {
@@ -84,7 +90,12 @@ extension WavefrontIntegrator {
                         let nObj = Normal3f((n0.x + n1.x + n2.x) / 3.0,
                                             (n0.y + n1.y + n2.y) / 3.0,
                                             (n0.z + n1.z + n2.z) / 3.0)
-                        let nWorld = inst.transform.apply(nObj).normalized()
+                        if nObj.x * nObj.x + nObj.y * nObj.y + nObj.z * nObj.z > 1e-16 {
+                            storedNormal = nObj
+                        }
+                    }
+                    if let storedNormal {
+                        let nWorld = inst.transform.apply(storedNormal).normalized()
                         let ns = nWorld.toVector().toSIMD3()
                         if length(ns) > 1e-8 && dot(lightNormal, ns) < 0 {
                             lightNormal = -lightNormal
@@ -94,16 +105,28 @@ extension WavefrontIntegrator {
                     }
 
                     var emission = baseEmission
-                    if let payload = inst.areaLightImage {
-                        let uv0 = allUVs.indices.contains(vOffset + i0) ? allUVs[vOffset + i0] : simd_float2.zero
-                        let uv1 = allUVs.indices.contains(vOffset + i1) ? allUVs[vOffset + i1] : simd_float2.zero
-                        let uv2 = allUVs.indices.contains(vOffset + i2) ? allUVs[vOffset + i2] : simd_float2.zero
-                        let uvC = (uv0 + uv1 + uv2) * (1.0 / 3.0)
-                        let s0 = payload.image.sample(uv: (uv0.x, uv0.y)).toSIMD3()
-                        let s1 = payload.image.sample(uv: (uv1.x, uv1.y)).toSIMD3()
-                        let s2 = payload.image.sample(uv: (uv2.x, uv2.y)).toSIMD3()
-                        let sc = payload.image.sample(uv: (uvC.x, uvC.y)).toSIMD3()
-                        emission = ((s0 + s1 + s2 + sc) * 0.25) * payload.imageScale.toSIMD3()
+                    var imageEntry: EmissionImageEntry?
+                    var triUV0 = simd_float2.zero
+                    var triUV1 = simd_float2.zero
+                    var triUV2 = simd_float2.zero
+                    if let payload = inst.areaLightImage, payload.image.width > 0, payload.image.height > 0 {
+                        triUV0 = allUVs.indices.contains(vOffset + i0) ? allUVs[vOffset + i0] : simd_float2.zero
+                        triUV1 = allUVs.indices.contains(vOffset + i1) ? allUVs[vOffset + i1] : simd_float2.zero
+                        triUV2 = allUVs.indices.contains(vOffset + i2) ? allUVs[vOffset + i2] : simd_float2.zero
+                        if triUV0.x < -1.0e29 {
+                            // Mesh without "uv": pbrt-v4's per-triangle default.
+                            triUV0 = simd_float2(0, 0)
+                            triUV1 = simd_float2(1, 0)
+                            triUV2 = simd_float2(1, 1)
+                        }
+                        let entry = Self.emissionImageEntry(for: payload,
+                                                            entries: &emissionImageEntries,
+                                                            floats: &emissionImageFloats)
+                        imageEntry = entry
+                        // The per-triangle value is the image's mean over the triangle. It only
+                        // drives light selection and photon power; shading reads the image itself.
+                        emission = Self.meanEmission(of: entry, in: emissionImageFloats,
+                                                     uv0: triUV0, uv1: triUV1, uv2: triUV2)
                     }
 
                     var slot = emitterSlotForInstance[instIndex]
@@ -129,6 +152,18 @@ extension WavefrontIntegrator {
                     let twoSidedFlag: Float = inst.areaLightTwoSided ? 1.0 : 0.0
                     triangles.append(GPU_EmissiveTriangle(p0: p0, p1: p1, p2: p2, normal: lightNormal, emission: emission, area: area, twoSidedFlag: twoSidedFlag, emitterSlot: Float(slot), outsideMediumIndex: inst.outsideMediumIndex, blackbodyTemperature: inst.areaLightBlackbodyTemperature, blackbodyScale: inst.areaLightBlackbodyScale))
                     triangleEmitterSlots.append(slot)
+                    if let alpha = constantAlphaByGPUMaterial[inst.materialIndex] {
+                        triangles[Int(emissiveIndex)].lightSampleScale = alpha > 0 ? alpha : -1
+                    }
+                    if let imageEntry {
+                        // Relative to the image block for now; rebased once the triangle count is known.
+                        triangles[Int(emissiveIndex)].imageOffset = Int32(imageEntry.floatOffset)
+                        triangles[Int(emissiveIndex)].imageWidth = Int32(imageEntry.width)
+                        triangles[Int(emissiveIndex)].imageHeight = Int32(imageEntry.height)
+                        triangles[Int(emissiveIndex)].uv0 = triUV0
+                        triangles[Int(emissiveIndex)].uv1 = triUV1
+                        triangles[Int(emissiveIndex)].uv2 = triUV2
+                    }
 
                     let slotIndex = Int(slot)
                     if emitterRangeStart[slotIndex] < 0 {
@@ -166,7 +201,14 @@ extension WavefrontIntegrator {
             }
         }
 
-        uploadEmissiveTriangleBuffers(triangles: triangles, primitiveToLightIndex: primitiveToLightIndex)
+        if !emissionImageFloats.isEmpty {
+            let imageBlockStart = Int32(triangles.count * MemoryLayout<GPU_EmissiveTriangle>.stride / MemoryLayout<Float>.stride)
+            for i in triangles.indices where triangles[i].imageOffset >= 0 {
+                triangles[i].imageOffset += imageBlockStart
+            }
+        }
+        uploadEmissiveTriangleBuffers(triangles: triangles, primitiveToLightIndex: primitiveToLightIndex,
+                                      emissionImageFloats: emissionImageFloats)
 
         return WavefrontEmissiveTriangleResources(
             triangles: triangles,
@@ -184,7 +226,108 @@ extension WavefrontIntegrator {
         )
     }
 
-    private func uploadEmissiveTriangleBuffers(triangles: [GPU_EmissiveTriangle], primitiveToLightIndex: [Int32]) {
+    struct EmissionImageKey: Hashable {
+        let storage: UnsafeRawPointer?
+        let width: Int
+        let height: Int
+        let scale: SIMD3<Float>
+    }
+
+    struct EmissionImageEntry {
+        let floatOffset: Int
+        let width: Int
+        let height: Int
+    }
+
+    /// Longest side of an emission image on the GPU; larger images are box-filtered down.
+    static let maxEmissionImageSide = 1024
+
+    /// Appends an area light's emission image (times its scale) to `floats` once and returns
+    /// where it lives. Rows are stored top-down, as in the source image.
+    static func emissionImageEntry(for payload: AreaLightImagePayload,
+                                   entries: inout [EmissionImageKey: EmissionImageEntry],
+                                   floats: inout [Float]) -> EmissionImageEntry {
+        let image = payload.image
+        let scale = payload.imageScale.toSIMD3()
+        let storage = image.pixels.withUnsafeBufferPointer { UnsafeRawPointer($0.baseAddress) }
+        let key = EmissionImageKey(storage: storage, width: image.width, height: image.height, scale: scale)
+        if let existing = entries[key] {
+            return existing
+        }
+        let factor = max(1, Int((Float(max(image.width, image.height)) / Float(maxEmissionImageSide)).rounded(.up)))
+        let width = max(1, image.width / factor)
+        let height = max(1, image.height / factor)
+        let offset = floats.count
+        floats.reserveCapacity(offset + width * height * 3)
+        for y in 0..<height {
+            for x in 0..<width {
+                var sum = simd_float3.zero
+                var count: Float = 0
+                for sy in (y * factor)..<min(image.height, (y + 1) * factor) {
+                    for sx in (x * factor)..<min(image.width, (x + 1) * factor) {
+                        sum += image.pixels[sy * image.width + sx]
+                        count += 1
+                    }
+                }
+                let texel = simd_max(sum / max(count, 1), simd_float3.zero) * scale
+                floats.append(texel.x)
+                floats.append(texel.y)
+                floats.append(texel.z)
+            }
+        }
+        let entry = EmissionImageEntry(floatOffset: offset, width: width, height: height)
+        entries[key] = entry
+        return entry
+    }
+
+    /// Bilinear, clamped lookup of a stored emission image, matching emissive_triangle_Le_rgb.
+    static func emissionImageLookup(_ entry: EmissionImageEntry, in floats: [Float], uv: simd_float2) -> simd_float3 {
+        let w = entry.width
+        let h = entry.height
+        let x = uv.x * Float(w) - 0.5
+        let y = (1 - uv.y) * Float(h) - 0.5
+        let fx = x.rounded(.down)
+        let fy = y.rounded(.down)
+        let tx = x - fx
+        let ty = y - fy
+        func clampIndex(_ value: Float, _ upper: Int) -> Int {
+            guard value.isFinite else { return 0 }
+            return min(max(Int(value), 0), upper)
+        }
+        let x0 = clampIndex(fx, w - 1)
+        let x1 = clampIndex(fx + 1, w - 1)
+        let y0 = clampIndex(fy, h - 1)
+        let y1 = clampIndex(fy + 1, h - 1)
+        func texel(_ px: Int, _ py: Int) -> simd_float3 {
+            let i = entry.floatOffset + 3 * (py * w + px)
+            return simd_float3(floats[i], floats[i + 1], floats[i + 2])
+        }
+        let top = simd_mix(texel(x0, y0), texel(x1, y0), simd_float3(repeating: tx))
+        let bottom = simd_mix(texel(x0, y1), texel(x1, y1), simd_float3(repeating: tx))
+        return simd_mix(top, bottom, simd_float3(repeating: ty))
+    }
+
+    /// Mean emission of an image over a triangle, from a regular barycentric grid.
+    static func meanEmission(of entry: EmissionImageEntry, in floats: [Float],
+                             uv0: simd_float2, uv1: simd_float2, uv2: simd_float2) -> simd_float3 {
+        let n = 24
+        var sum = simd_float3.zero
+        var count: Float = 0
+        for i in 0..<n {
+            for j in 0..<(n - i) {
+                // Centroids of the upward-pointing cells of a regular subdivision.
+                let b1 = (Float(i) + 1.0 / 3.0) / Float(n)
+                let b2 = (Float(j) + 1.0 / 3.0) / Float(n)
+                let uv = uv0 * (1 - b1 - b2) + uv1 * b1 + uv2 * b2
+                sum += emissionImageLookup(entry, in: floats, uv: uv)
+                count += 1
+            }
+        }
+        return count > 0 ? sum / count : .zero
+    }
+
+    private func uploadEmissiveTriangleBuffers(triangles: [GPU_EmissiveTriangle], primitiveToLightIndex: [Int32],
+                                               emissionImageFloats: [Float] = []) {
         if triangles.isEmpty {
             let dummyTri = GPU_EmissiveTriangle(
                 p0: simd_float3.zero,
@@ -205,9 +348,21 @@ extension WavefrontIntegrator {
         }
 
         let emTriSize = triangles.count * MemoryLayout<GPU_EmissiveTriangle>.stride
-        emissiveTriangleBuffer = context.device.makeBuffer(bytes: triangles, length: emTriSize, options: .storageModeShared)
+        let imageSize = emissionImageFloats.count * MemoryLayout<Float>.stride
+        if imageSize == 0 {
+            emissiveTriangleBuffer = context.device.makeBuffer(bytes: triangles, length: emTriSize, options: .storageModeShared)
+        } else if let buffer = context.device.makeBuffer(length: emTriSize + imageSize, options: .storageModeShared) {
+            // Triangles first, then the emission image texels they index into.
+            triangles.withUnsafeBytes { buffer.contents().copyMemory(from: $0.baseAddress!, byteCount: emTriSize) }
+            emissionImageFloats.withUnsafeBytes {
+                buffer.contents().advanced(by: emTriSize).copyMemory(from: $0.baseAddress!, byteCount: imageSize)
+            }
+            emissiveTriangleBuffer = buffer
+        } else {
+            emissiveTriangleBuffer = nil
+        }
         emissiveTriangleCount = UInt32(triangles.count)
-        MemoryTracker.shared.track("MTLBuffer.emissiveTris", bytes: emTriSize)
+        MemoryTracker.shared.track("MTLBuffer.emissiveTris", bytes: emTriSize + imageSize)
 
         var cdf = [Float]()
         cdf.reserveCapacity(triangles.count)
@@ -275,7 +430,9 @@ extension WavefrontIntegrator {
                         cosTheta_o: resources.emitterCosThetaO[slot],
                         cosTheta_e: 0.0,
                         twoSided: firstTriangle.twoSidedFlag > 0.0,
-                        portalV0: simd_float3(firstTriangle.blackbodyTemperature, firstTriangle.blackbodyScale, 0)
+                        // z: 1 for an alpha-0 "invisible" emitter (sampled without MIS).
+                        portalV0: simd_float3(firstTriangle.blackbodyTemperature, firstTriangle.blackbodyScale,
+                                              firstTriangle.lightSampleScale < 0 ? 1 : 0)
                     )
                 )
             }
@@ -373,7 +530,7 @@ extension WavefrontIntegrator {
                     if map.height > 0 { projectionAspect = Float(map.width) / Float(map.height) }
                 }
                 let boundsScale = simd_float2(tan(proj.fov * Float.pi / 180.0 * 0.5), projectionAspect)
-                return GPU_Light(color: proj.I.toSIMD3(), position: proj.pLight.toSIMD3(), direction: simd_float3(0, 0, 0), type: 5, worldToLight: proj.worldToLightMatrix(), coneAngles: boundsScale, texIndex: mapIndex)
+                return GPU_Light(color: proj.I.toSIMD3(), position: proj.pLight.toSIMD3(), direction: proj.wLight.toSIMD3(), type: 5, worldToLight: proj.worldToLightMatrix(), coneAngles: boundsScale, texIndex: mapIndex)
             } else if let area = light as? DiffuseAreaLight {
                 return buildAnalyticAreaLight(area)
             }
@@ -720,9 +877,12 @@ extension WavefrontIntegrator {
                 let hx = aspect > 1 ? t * aspect : t
                 let hy = aspect > 1 ? t : t / aspect
                 let cosTheta = 1.0 / sqrt(max(1e-6, 1.0 + hx * hx + hy * hy))
-                let solidAngleApprox = max(1e-4, 2.0 * pi * (1.0 - cosTheta))
-                power = solidAngleApprox * avg
-                light.cosTheta_o = cosTheta
+                // PBRT-v4 ProjectionLight::Bounds: a cone about the projection axis
+                // (cosTheta_o = 1) cut off at the corner of the screen window, with
+                // phi = scale * mean(max channel). The image mean is not known here,
+                // so the brightest texel (1) stands in for it.
+                power = maxComponent(light.color)
+                light.cosTheta_o = 1.0
                 light.cosTheta_e = cosTheta
             case 6: // DiffuseAreaLight::Phi ~ pi * (twoSided ? 2 : 1) * area * Le
                 let area = max(1e-6, light.coneAngles.x)

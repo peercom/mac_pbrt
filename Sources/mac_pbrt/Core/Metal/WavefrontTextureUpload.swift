@@ -11,8 +11,22 @@ extension WavefrontIntegrator {
         diagnostics.log("[Texture] \(issue.errorDescription ?? "Texture upload issue.")")
     }
 
+    /// pbrt-v4 PixelSensor: the sensor white is `SpectrumToXYZ(Spectra::D(T)).xy()`,
+    /// the chromaticity of the D(T) spectrum itself (a blackbody below 4000 K).
     static func daylightWhitePointXY(temperature: Float) -> simd_float2 {
-        let t = max(4000.0, min(25000.0, temperature * (1.4388 / 1.4380)))
+        if let cie = SampledSpectrum<Float>.cieTables, cie.x.count >= 471 {
+            let spectrum = daylightSpectrumSamples(temperature: temperature)
+            var X: Double = 0, Y: Double = 0, Z: Double = 0
+            for i in 0..<471 {
+                let v = Double(spectrum[i])
+                X += v * Double(cie.x[i]); Y += v * Double(cie.y[i]); Z += v * Double(cie.z[i])
+            }
+            let sum = X + Y + Z
+            if sum > 0, sum.isFinite {
+                return simd_float2(Float(X / sum), Float(Y / sum))
+            }
+        }
+        let t = max(4000.0, temperature * (1.4388 / 1.4380))
         let x: Float
         if t <= 7000.0 {
             x = Float((-4.6070e9 / pow(Double(t), 3.0)) +
@@ -85,7 +99,19 @@ extension WavefrontIntegrator {
             6.300000,6.500000
         ]
 
-        let cct = max(4000.0, min(25000.0, temperature * (1.4388 / 1.4380)))
+        let cct = temperature * (1.4388 / 1.4380)
+        if cct < 4000.0 {
+            // pbrt-v4 Spectra::D: the CIE D series is ill-defined below 4000 K, so a
+            // blackbody at the correlated colour temperature stands in (peak normalised).
+            let c1 = 3.741771852e-16, c2 = 1.438776877e-2
+            let T = Double(max(cct, 1.0))
+            func planck(_ lambdaNm: Double) -> Double {
+                let l = lambdaNm * 1e-9
+                return c1 / (pow(l, 5.0) * (exp(c2 / (l * T)) - 1.0))
+            }
+            let peak = planck(2.8977721e6 / T)
+            return (0..<471).map { Float(planck(Double(360 + $0)) / peak) }
+        }
         let x: Float
         if cct <= 7000.0 {
             x = Float((-4.6070e9 / pow(Double(cct), 3.0)) +
@@ -1056,6 +1082,63 @@ extension WavefrontIntegrator {
         return scaledTex
     }
 
+    /// Single-channel texture holding the mean of the linear R, G and B values of an image,
+    /// or nil when the image is greyscale (every channel then already holds that value)
+    /// or cannot be decoded.
+    func makeChannelAverageTexture(url: URL, encoding: ImageTextureEncoding) -> MTLTexture? {
+        let ext = url.pathExtension.lowercased()
+        // Float formats keep their precision on the regular path.
+        guard !["exr", "pfm", "hdr"].contains(ext), let image = decodeImageRGBA(url: url) else {
+            return nil
+        }
+        let width = image.width
+        let height = image.height
+        var isColoured = false
+        scan: for y in 0..<height {
+            let row = y * image.bytesPerRow
+            for x in 0..<width {
+                let src = row + x * 4
+                if image.data[src] != image.data[src + 1] || image.data[src + 1] != image.data[src + 2] {
+                    isColoured = true
+                    break scan
+                }
+            }
+        }
+        guard isColoured else { return nil }
+
+        var toLinear = [Float](repeating: 0, count: 256)
+        for i in 0..<256 {
+            let v = Float(i) / 255.0
+            switch encoding {
+            case .linear: toLinear[i] = v
+            case .sRGB: toLinear[i] = v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+            case .gamma(let gamma): toLinear[i] = pow(v, gamma)
+            }
+        }
+        var values = [UInt16](repeating: 0, count: width * height)
+        for y in 0..<height {
+            let row = y * image.bytesPerRow
+            let dstRow = (height - 1 - y) * width
+            for x in 0..<width {
+                let src = row + x * 4
+                let mean = (toLinear[Int(image.data[src])] + toLinear[Int(image.data[src + 1])] + toLinear[Int(image.data[src + 2])]) / 3
+                values[dstRow + x] = UInt16(min(max(mean, 0), 1) * 65535 + 0.5)
+            }
+        }
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r16Unorm, width: width, height: height, mipmapped: false)
+        desc.usage = .shaderRead
+        desc.storageMode = .shared
+        guard let texture = self.context.device.makeTexture(descriptor: desc) else {
+            recordTextureUploadIssue(.textureAllocation("float average texture \(url.path) (\(width)x\(height))"))
+            return nil
+        }
+        values.withUnsafeBytes { raw in
+            texture.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0,
+                            withBytes: raw.baseAddress!, bytesPerRow: width * 2)
+        }
+        return texture
+    }
+
     func makeRGBA8TextureFromDecodedImage(_ image: DecodedImageRGBA, srgb: Bool, label: String) -> MTLTexture? {
         let pixelFormat: MTLPixelFormat = srgb ? .rgba8Unorm_srgb : .rgba8Unorm
         let desc = MTLTextureDescriptor.texture2DDescriptor(
@@ -1318,11 +1401,24 @@ extension WavefrontIntegrator {
                     let height = image.height
                     let alphaBytes = UnsafeMutablePointer<UInt8>.allocate(capacity: width * height)
                     defer { alphaBytes.deallocate() }
+                    // The texture's encoding is linear unless the alpha channel is read the
+                    // way pbrt-v4 reads it, through the image's colour encoding.
+                    var decode = [UInt8](repeating: 0, count: 256)
+                    for i in 0..<256 {
+                        let v = Float(i) / 255.0
+                        let linear: Float
+                        switch imgTex.mipmap.encoding {
+                        case .linear: linear = v
+                        case .sRGB: linear = v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+                        case .gamma(let gamma): linear = pow(v, gamma)
+                        }
+                        decode[i] = UInt8(min(max(linear, 0), 1) * 255 + 0.5)
+                    }
                     for y in 0..<height {
                         for x in 0..<width {
                             let src = y * image.bytesPerRow + x * 4
                             let dstY = height - 1 - y
-                            alphaBytes[dstY * width + x] = image.data[src + 3]
+                            alphaBytes[dstY * width + x] = decode[Int(image.data[src + 3])]
                         }
                     }
                     let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm, width: width, height: height, mipmapped: false)
@@ -1340,6 +1436,18 @@ extension WavefrontIntegrator {
                     textureMap[cacheKey] = idx
                     MemoryTracker.shared.track("MTLTexture.alpha", bytes: width * height)
                     diagnostics.log(.debug, "GPU Alpha Texture loaded: \(imgTex.filename)")
+                    return idx
+                }
+                if imgTex.channelHint == .average,
+                   let averaged = makeChannelAverageTexture(url: url, encoding: imgTex.mipmap.encoding) {
+                    // Coloured image used as a float texture: pbrt-v4 uses the mean of the
+                    // linear R, G and B values, while the shaders read the first channel.
+                    GlobalMetalTextureCache.shared.insert(averaged, forKey: cacheKey)
+                    let idx = Int32(textures.count)
+                    textures.append(averaged)
+                    textureMap[cacheKey] = idx
+                    MemoryTracker.shared.track("MTLTexture.floatAverage", bytes: averaged.width * averaged.height * 2)
+                    diagnostics.log(.debug, "GPU float texture (RGB mean) loaded: \(imgTex.filename)")
                     return idx
                 }
                 let options: [MTKTextureLoader.Option: Any] = [
@@ -1423,6 +1531,8 @@ extension WavefrontIntegrator {
             collectSpectrumImageTextureKeys(mix.tex1, into: &keys)
             collectSpectrumImageTextureKeys(mix.tex2, into: &keys)
             collectFloatImageTextureKeys(mix.amount, into: &keys)
+        } else if let conductor = tex as? ConductorKFromReflectanceTexture {
+            collectSpectrumImageTextureKeys(conductor.reflectance, into: &keys)
         } else if let transform = tex as? TransformTexture<Spectrumf> {
             collectSpectrumImageTextureKeys(transform.tex, into: &keys)
         } else if let directionMix = tex as? DirectionMixTexture<Spectrumf> {

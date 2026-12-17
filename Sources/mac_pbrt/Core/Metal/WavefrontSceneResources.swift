@@ -4,6 +4,10 @@ import Foundation
 import simd
 
 extension WavefrontIntegrator {
+    /// Stored at every vertex of a mesh that has no "uv" parameter. The shaders replace it
+    /// with pbrt-v4's per-triangle default (0,0), (1,0), (1,1); see apply_default_triangle_uv.
+    static let missingMeshUVSentinel = simd_float2(repeating: -1.0e30)
+
     struct AreaLightImagePayload {
         let image: DiffuseAreaLightImage
         let imageScale: Spectrumf
@@ -138,8 +142,12 @@ extension WavefrontIntegrator {
         gpuMaterials: [GPU_Material]
     ) -> Bool {
         primitiveAccelerationStructures = gatheredInstances.map { $0.accel }
-        let instances = gatheredInstances.map { inst -> (accel: MTLAccelerationStructure, transform: Transform, mask: UInt32) in
+        let instances = gatheredInstances.map { inst -> (accel: MTLAccelerationStructure, transform: Transform, mask: UInt32, opaque: Bool) in
             let matIdx = Int(inst.materialIndex)
+            // The alpha test only sees triangles of non-opaque instances.
+            let hasAlpha = matIdx >= 0
+                && matIdx < gpuMaterials.count
+                && gpuMaterials[matIdx].alphaTexIndex >= 0
             let isLight = matIdx >= 0
                 && matIdx < gpuMaterials.count
                 && length(gpuMaterials[matIdx].emission) > 0.0
@@ -148,7 +156,10 @@ extension WavefrontIntegrator {
                 && matIdx < gpuMaterials.count
                 && (gpuMaterials[matIdx].type == 2 || gpuMaterials[matIdx].type == 5)
             let mask: UInt32 = isLight ? 0x01 : (isTransparent ? 0x02 : 0xFF)
-            return (inst.accel, inst.transform, mask)
+            // Medium interfaces (no material) must also reach the shaders as candidates, so
+            // shadow rays can pass through them instead of being blocked.
+            let isInterface = matIdx < 0
+            return (inst.accel, inst.transform, mask, !(hasAlpha || isInterface))
         }
 
         guard let buildResult = asBuilder.buildInstanceAccelerationStructure(instances: instances) else {
@@ -209,10 +220,12 @@ extension WavefrontIntegrator {
             p3.toSIMD3()
         ))
 
+        // phiMax carries pbrt's curve type for the shader: 0 = flat (ray-facing
+        // ribbon normal), 1 = cylinder (round normal). Ribbons are drawn flat.
         return (GPU_AnalyticShape(radius: width0,
                                   zMin: width1,
                                   zMax: 0,
-                                  phiMax: 0,
+                                  phiMax: curve.type == "cylinder" ? 1 : 0,
                                   objectToWorld: controlPoints,
                                   worldToObject: matrix_identity_float4x4.toSIMD4x3(),
                                   type: 3,
@@ -407,39 +420,17 @@ extension WavefrontIntegrator {
                 if let meshNormals = mesh.n {
                     allNormals.append(contentsOf: meshNormals)
                 } else {
-                    // Compute per-vertex normals from face geometry (area-weighted average)
-                    var nx = [Float](repeating: 0, count: mesh.p.count)
-                    var ny = [Float](repeating: 0, count: mesh.p.count)
-                    var nz = [Float](repeating: 0, count: mesh.p.count)
-                    let indices = mesh.vertexIndices
-                    for f in stride(from: 0, to: indices.count, by: 3) {
-                        let i0 = indices[f], i1 = indices[f+1], i2 = indices[f+2]
-                        let p0 = mesh.p[i0], p1 = mesh.p[i1], p2 = mesh.p[i2]
-                        let ex = p1.x-p0.x, ey = p1.y-p0.y, ez = p1.z-p0.z
-                        let fx = p2.x-p0.x, fy = p2.y-p0.y, fz = p2.z-p0.z
-                        let cx = ey*fz - ez*fy, cy = ez*fx - ex*fz, cz = ex*fy - ey*fx
-                        for idx in [i0, i1, i2] {
-                            nx[idx] += cx; ny[idx] += cy; nz[idx] += cz
-                        }
-                    }
-                    var computedNormals = [Normal3f]()
-                    computedNormals.reserveCapacity(mesh.p.count)
-                    for i in 0..<mesh.p.count {
-                        let len = sqrt(nx[i]*nx[i] + ny[i]*ny[i] + nz[i]*nz[i])
-                        if len > 0 {
-                            computedNormals.append(Normal3f(nx[i]/len, ny[i]/len, nz[i]/len))
-                        } else {
-                            computedNormals.append(Normal3f(0, 1, 0))
-                        }
-                    }
-                    allNormals.append(contentsOf: computedNormals)
+                    // pbrt-v4 Triangle: a mesh without "N" is shaded with each triangle's own
+                    // geometric normal. A zero normal tells the shaders to use it; averaging
+                    // face normals here would round off every hard edge.
+                    allNormals.append(contentsOf: [Normal3f](repeating: Normal3f(0, 0, 0), count: mesh.p.count))
                 }
                 allIndices.append(contentsOf: mesh.vertexIndices.map { UInt32($0) })
             
                 if let meshUVs = mesh.uv {
                     allUVs.append(contentsOf: meshUVs.map { simd_float2($0.u, $0.v) })
                 } else {
-                    allUVs.append(contentsOf: [simd_float2](repeating: .zero, count: mesh.p.count))
+                    allUVs.append(contentsOf: [simd_float2](repeating: Self.missingMeshUVSentinel, count: mesh.p.count))
                 }
 
                 if canShareGeometry { meshGeometryCache[meshID] = geometry }
@@ -602,7 +593,7 @@ extension WavefrontIntegrator {
                 if let meshUVs = mesh.uv {
                     allUVs.append(contentsOf: meshUVs.map { simd_float2($0.u, $0.v) })
                 } else {
-                    allUVs.append(contentsOf: [simd_float2](repeating: .zero, count: mesh.p.count))
+                    allUVs.append(contentsOf: [simd_float2](repeating: Self.missingMeshUVSentinel, count: mesh.p.count))
                 }
                 
                 let diffuseArea = geo.areaLight as? DiffuseAreaLight

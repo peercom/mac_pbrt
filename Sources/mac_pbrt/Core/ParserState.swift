@@ -99,6 +99,24 @@ public class ParserState {
     public var namedCoordinateSystems: [String: Transform] = ["world": Transform()]
     public var shutterOpen: Float = 0.0
     public var shutterClose: Float = 1.0
+    /// pbrt-v4 TransformTimes: the times of the start and end transforms. They do not
+    /// change the camera's shutter.
+    public var transformStartTime: Float = 0.0
+    public var transformEndTime: Float = 1.0
+    /// Directives already warned about for using an animated transform.
+    public var animatedTransformWarnings: Set<String> = []
+
+    /// True when the start and end transforms differ, i.e. the scene asks for motion.
+    public var hasAnimatedTransform: Bool {
+        let a = graphicsState.startTransform.m.m
+        let b = graphicsState.endTransform.m.m
+        for row in 0..<4 {
+            for column in 0..<4 where abs(a[row][column] - b[row][column]) > 1e-6 * max(1, abs(a[row][column])) {
+                return true
+            }
+        }
+        return false
+    }
     public var fov: Float = 90.0
     public var lensRadius: Float = 0.0
     public var focalDistance: Float = 1e6  // essentially infinity = pinhole default

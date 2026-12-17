@@ -134,6 +134,7 @@ extension WavefrontIntegrator {
             var allIndices: [UInt32] = []
             var allUVs: [simd_float2] = []
             var gpuMaterials: [GPU_Material] = []
+            constantAlphaByGPUMaterial.removeAll()
             var materialMap: [MaterialCacheKey: Int32] = [:]
             var gatheredInstances: [PrimitiveInstanceEntry] = []
             var gatheredTextures: [MTLTexture] = []
@@ -427,7 +428,12 @@ extension WavefrontIntegrator {
         let stagingPixelBuffer: MTLBuffer? = (mergeFilterPipeline != nil)
             ? context.device.makeBuffer(length: pixelBufferSize, options: .storageModePrivate)
             : nil
-        let usesSignedFilterWeights = mergeFilterPipeline != nil && stagingPixelBuffer != nil
+        // Per-pixel (rgbSum, weightSum) for pbrt's weight-sum normalisation; a new
+        // Metal buffer starts zeroed.
+        let filterSumBuffer: MTLBuffer? = (stagingPixelBuffer != nil)
+            ? context.device.makeBuffer(length: max(1, nPixels) * MemoryLayout<simd_float4>.stride, options: .storageModePrivate)
+            : nil
+        let usesSignedFilterWeights = mergeFilterPipeline != nil && stagingPixelBuffer != nil && filterSumBuffer != nil
         let accumulationPixelBuffer: MTLBuffer = usesSignedFilterWeights ? stagingPixelBuffer! : pixelBuffer
         if let stagingPixelBuffer {
             guard let clearCommandBuffer = makeCommandBuffer(label: "staging clear"),
@@ -782,6 +788,7 @@ extension WavefrontIntegrator {
                         nullBoundaryEncoder.setBuffer(mediumRayCountBuffer, offset: 0, index: WavefrontNullBoundaryContinuationBindings.nullContinuationCount)
                         nullBoundaryEncoder.setBuffer(continuedIndices, offset: 0, index: WavefrontNullBoundaryContinuationBindings.continuedRayIndices)
                         nullBoundaryEncoder.setBuffer(continuedCount, offset: 0, index: WavefrontNullBoundaryContinuationBindings.continuedRayCount)
+                        nullBoundaryEncoder.setBuffer(nBuf, offset: 0, index: WavefrontNullBoundaryContinuationBindings.normals)
                         let nullBoundaryThreads = MTLSize(width: nPixels, height: 1, depth: 1)
                         let nullBoundaryTgWidth = max(1, min(nullBoundaryThreadsPerThreadgroupWidth, nPixels))
                         let nullBoundaryThreadgroup = MTLSize(width: nullBoundaryTgWidth, height: 1, depth: 1)
@@ -1121,6 +1128,7 @@ extension WavefrontIntegrator {
                         transmittanceEncoder.setBuffer(instBuf, offset: 0, index: WavefrontShadowMediumTransmittanceBindings.instanceData)
                         transmittanceEncoder.setBuffer(vBuf, offset: 0, index: WavefrontShadowMediumTransmittanceBindings.vertices)
                         transmittanceEncoder.setBuffer(iBuf, offset: 0, index: WavefrontShadowMediumTransmittanceBindings.indices)
+                        transmittanceEncoder.setBuffer(nBuf, offset: 0, index: WavefrontShadowMediumTransmittanceBindings.normals)
                         transmittanceEncoder.setBuffer(mediumBuffer, offset: 0, index: WavefrontShadowMediumTransmittanceBindings.media)
                         transmittanceEncoder.setBytes(&mediumSlotCount, length: MemoryLayout<UInt32>.size, index: WavefrontShadowMediumTransmittanceBindings.mediumSlotCount)
                         transmittanceEncoder.setBuffer(self.rgb2specDataBuffer, offset: 0, index: WavefrontShadowMediumTransmittanceBindings.rgb2specData)
@@ -1237,6 +1245,9 @@ extension WavefrontIntegrator {
                     mergeEncoder.setBuffer(pixelBuffer, offset: 0, index: WavefrontFilterMergeBindings.pixels)
                     mergeEncoder.setBuffer(pixelFilterWeightBuffer, offset: 0, index: WavefrontFilterMergeBindings.pixelFilterWeights)
                     mergeEncoder.setBytes(&pixelCountValue, length: MemoryLayout<UInt32>.size, index: WavefrontFilterMergeBindings.pixelCount)
+                    var samplesMerged = Float(s + 1)
+                    mergeEncoder.setBuffer(filterSumBuffer, offset: 0, index: WavefrontFilterMergeBindings.filterSums)
+                    mergeEncoder.setBytes(&samplesMerged, length: MemoryLayout<Float>.size, index: WavefrontFilterMergeBindings.samplesMerged)
                     let mergeWidth = threadgroupWidth1D(for: mergePipeline)
                     mergeEncoder.dispatchThreads(MTLSize(width: nPixels, height: 1, depth: 1),
                                                  threadsPerThreadgroup: MTLSize(width: mergeWidth, height: 1, depth: 1))

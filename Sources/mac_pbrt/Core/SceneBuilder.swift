@@ -4,7 +4,7 @@ import ImageIO
 import simd
 
 public class SceneBuilder {
-    private final class ImplicitAlphaCache: @unchecked Sendable {
+    private final class ImageAlphaCache: @unchecked Sendable {
         private let lock = NSLock()
         private var values: [String: Bool] = [:]
 
@@ -21,7 +21,7 @@ public class SceneBuilder {
         }
     }
 
-    private static let implicitAlphaCache = ImplicitAlphaCache()
+    private static let imageAlphaCache = ImageAlphaCache()
     private let verboseParseLogging = ProcessInfo.processInfo.environment["PBRT_VERBOSE_PARSE"] == "1"
     private let diagnostics = DiagnosticsLogger()
 
@@ -191,40 +191,19 @@ public class SceneBuilder {
         }
     }
 
-    private func inferredAlphaTexture(from tex: Texture<Spectrumf>) -> Texture<Float>? {
-        if let imageTex = tex as? ImageTexture<Spectrumf> {
-            guard imageHasMeaningfulAlpha(at: imageTex.filename) else {
-                return nil
-            }
-            return ImageTexture<Float>(
-                mapping: imageTex.mapping,
-                filename: imageTex.filename,
-                wrapMode: imageTex.mipmap.wrapMode,
-                scale: 1.0,
-                channelHint: .alpha,
-                disableFiltering: imageTex.mipmap.disableFiltering,
-                disableImageTextures: imageTex.mipmap.disableImageTextures,
-                encoding: .linear
-            ) { spec in
-                spec.values[3]
-            }
-        }
-        if let scaleTex = tex as? ScaleTexture<Spectrumf> {
-            return inferredAlphaTexture(from: scaleTex.tex)
-        }
-        if let mixTex = tex as? MixTexture<Spectrumf> {
-            return inferredAlphaTexture(from: mixTex.tex1) ?? inferredAlphaTexture(from: mixTex.tex2)
-        }
-        return nil
-    }
-
     private func imageHasMeaningfulAlpha(at filename: String) -> Bool {
-        if let cached = Self.implicitAlphaCache.value(for: filename) {
+        if let cached = Self.imageAlphaCache.value(for: filename) {
             return cached
         }
 
         let hasMeaningfulAlpha: Bool = {
             let url = URL(fileURLWithPath: filename)
+            // Skip the full decode for files that declare no alpha channel.
+            if let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+               let hasAlpha = properties[kCGImagePropertyHasAlpha] as? Bool, !hasAlpha {
+                return false
+            }
             guard let image = decodeImageRGBA(url: url) else {
                 return false
             }
@@ -239,27 +218,8 @@ public class SceneBuilder {
             return false
         }()
 
-        Self.implicitAlphaCache.insert(hasMeaningfulAlpha, for: filename)
+        Self.imageAlphaCache.insert(hasMeaningfulAlpha, for: filename)
         return hasMeaningfulAlpha
-    }
-
-    private func implicitAlphaTexture(for material: Material) -> Texture<Float>? {
-        if let matte = material as? MatteMaterial {
-            return inferredAlphaTexture(from: matte.kd)
-        }
-        if let plastic = material as? PlasticMaterial {
-            return inferredAlphaTexture(from: plastic.kd)
-        }
-        if let subsurface = material as? SubsurfaceMaterial {
-            return inferredAlphaTexture(from: subsurface.reflectance)
-        }
-        if let diffuseTransmission = material as? DiffuseTransmissionMaterial {
-            return inferredAlphaTexture(from: diffuseTransmission.reflectance)
-        }
-        if let coatedDiffuse = material as? CoatedDiffuseMaterial {
-            return inferredAlphaTexture(from: coatedDiffuse.reflectance)
-        }
-        return nil
     }
 
     private func shapeAlphaTexture(from params: [String: Any]) -> Texture<Float>? {
@@ -443,6 +403,123 @@ public class SceneBuilder {
         return nil
     }
 
+    /// Converts scattering coefficients to the reflectance and mean free path our
+    /// subsurface model takes, the way pbrt-v4 relates the two: the mean free path is
+    /// 1 / sigma_t and the reflectance is the effective albedo of pbrt's beam-diffusion
+    /// profile for the single-scattering albedo sigma_s / sigma_t.
+    static func subsurfaceReflectanceAndMFP(sigmaA: Spectrumf, sigmaS: Spectrumf, g: Float,
+                                            scale: Float, eta: Float) -> (reflectance: Spectrumf, mfp: Spectrumf) {
+        var reflectance = [Float](repeating: 1.0, count: 4)
+        var mfp = [Float](repeating: 1.0, count: 4)
+        for i in 0..<3 {
+            let a = max(0, sigmaA.values[i]) * scale
+            let s = max(0, sigmaS.values[i]) * scale
+            let t = a + s
+            guard t > 0, s > 0 else {
+                reflectance[i] = 0
+                mfp[i] = t > 0 ? 1 / t : 1.0e6
+                continue
+            }
+            reflectance[i] = min(max(beamDiffusionEffectiveAlbedo(rho: s / t, g: g, eta: eta), 0), 1)
+            mfp[i] = 1 / t
+        }
+        return (Spectrumf(values: reflectance), Spectrumf(values: mfp))
+    }
+
+    /// pbrt-v4 ComputeBeamDiffusionBSSRDF for one albedo: the integral over radius of
+    /// 2 pi r (single scattering + multiple scattering) for sigma_s = rho, sigma_a = 1 - rho.
+    static func beamDiffusionEffectiveAlbedo(rho: Float, g gIn: Float, eta etaIn: Float) -> Float {
+        let rho = Double(min(max(rho, 0), 1))
+        let g = Double(min(max(gIn, -0.999), 0.999))
+        let eta = Double(etaIn > 0 ? etaIn : 1.33)
+        let sigmaS = rho, sigmaA = 1 - rho
+        let nSamples = 100
+
+        func fresnelMoment1(_ eta: Double) -> Double {
+            let e2 = eta * eta, e3 = e2 * eta, e4 = e3 * eta, e5 = e4 * eta
+            if eta < 1 {
+                return 0.45966 - 1.73965 * eta + 3.37668 * e2 - 3.904945 * e3 + 2.49277 * e4 - 0.68441 * e5
+            }
+            return -4.61686 + 11.1136 * eta - 10.4646 * e2 + 5.11455 * e3 - 1.27198 * e4 + 0.12746 * e5
+        }
+        func fresnelMoment2(_ eta: Double) -> Double {
+            let e2 = eta * eta, e3 = e2 * eta, e4 = e3 * eta, e5 = e4 * eta
+            if eta < 1 {
+                return 0.27614 - 0.87350 * eta + 1.12077 * e2 - 0.65095 * e3 + 0.07883 * e4 + 0.04860 * e5
+            }
+            let r = 1 / eta, r2 = r * r, r3 = r2 * r
+            return -547.033 + 45.3087 * r3 - 218.725 * r2 + 458.843 * r + 404.557 * eta - 189.519 * e2
+                + 54.9327 * e3 - 9.00603 * e4 + 0.63942 * e5
+        }
+        func fresnelDielectric(_ cosIn: Double, _ etaIn: Double) -> Double {
+            var cosI = min(max(cosIn, -1), 1), eta = etaIn
+            if cosI < 0 { eta = 1 / eta; cosI = -cosI }
+            let sin2T = (1 - cosI * cosI) / (eta * eta)
+            if sin2T >= 1 { return 1 }
+            let cosT = (1 - sin2T).squareRoot()
+            let parallel = (eta * cosI - cosT) / (eta * cosI + cosT)
+            let perpendicular = (cosI - eta * cosT) / (cosI + eta * cosT)
+            return (parallel * parallel + perpendicular * perpendicular) / 2
+        }
+        func henyeyGreenstein(_ cosTheta: Double) -> Double {
+            let denom = 1 + g * g + 2 * g * cosTheta
+            return (1 - g * g) / (4 * Double.pi * denom * max(denom, 0).squareRoot())
+        }
+        func multipleScattering(_ r: Double) -> Double {
+            let sigmapS = sigmaS * (1 - g)
+            let sigmapT = sigmaA + sigmapS
+            guard sigmapT > 0 else { return 0 }
+            let rhop = sigmapS / sigmapT
+            let dG = (2 * sigmaA + sigmapS) / (3 * sigmapT * sigmapT)
+            let sigmaTr = max(sigmaA / dG, 0).squareRoot()
+            let fm1 = fresnelMoment1(eta), fm2 = fresnelMoment2(eta)
+            let ze = -2 * dG * (1 + 3 * fm2) / (1 - 2 * fm1)
+            let cPhi = 0.25 * (1 - 2 * fm1), cE = 0.5 * (1 - 3 * fm2)
+            var ed = 0.0
+            for i in 0..<nSamples {
+                let zr = -log(1 - (Double(i) + 0.5) / Double(nSamples)) / sigmapT
+                let zv = -zr + 2 * ze
+                let dr = (r * r + zr * zr).squareRoot(), dv = (r * r + zv * zv).squareRoot()
+                let phiD = 1 / (4 * Double.pi) / dG * (exp(-sigmaTr * dr) / dr - exp(-sigmaTr * dv) / dv)
+                let eDn = 1 / (4 * Double.pi) * (zr * (1 + sigmaTr * dr) * exp(-sigmaTr * dr) / (dr * dr * dr)
+                    - zv * (1 + sigmaTr * dv) * exp(-sigmaTr * dv) / (dv * dv * dv))
+                let e = phiD * cPhi + eDn * cE
+                let kappa = 1 - exp(-2 * sigmapT * (dr + zr))
+                ed += kappa * rhop * rhop * e
+            }
+            return ed / Double(nSamples)
+        }
+        func singleScattering(_ r: Double) -> Double {
+            let sigmaT = sigmaA + sigmaS
+            let tCrit = r * max(eta * eta - 1, 0).squareRoot()
+            var ess = 0.0
+            for i in 0..<nSamples {
+                let ti = tCrit - log(1 - (Double(i) + 0.5) / Double(nSamples)) / sigmaT
+                let d = (r * r + ti * ti).squareRoot()
+                let cosThetaO = ti / d
+                ess += rho * exp(-sigmaT * (d + tCrit)) / (d * d) * henyeyGreenstein(cosThetaO)
+                    * (1 - fresnelDielectric(-cosThetaO, eta)) * abs(cosThetaO)
+            }
+            return ess / Double(nSamples)
+        }
+
+        // pbrt's 64 radius samples and its Catmull-Rom integration of the profile.
+        var radii = [Double](repeating: 0, count: 64)
+        radii[1] = 2.5e-3
+        for i in 2..<radii.count { radii[i] = radii[i - 1] * 1.2 }
+        let profile = radii.map { r in 2 * Double.pi * r * (singleScattering(r) + multipleScattering(r)) }
+        var sum = 0.0
+        for i in 0..<(radii.count - 1) {
+            let x0 = radii[i], x1 = radii[i + 1]
+            let f0 = profile[i], f1 = profile[i + 1]
+            let width = x1 - x0
+            let d0 = i > 0 ? width * (f1 - profile[i - 1]) / (x1 - radii[i - 1]) : (f1 - f0)
+            let d1 = i + 2 < radii.count ? width * (profile[i + 2] - f0) / (radii[i + 2] - x0) : (f1 - f0)
+            sum += width * ((f0 + f1) / 2 + (d0 - d1) / 12)
+        }
+        return sum.isFinite ? Float(sum) : 0
+    }
+
     private func conductorKFromReflectanceTexture(_ reflectance: Texture<Spectrumf>) -> Texture<Spectrumf> {
         ConductorKFromReflectanceTexture(reflectance: reflectance)
     }
@@ -468,7 +545,7 @@ public class SceneBuilder {
             let sigma_s = MediumScatteringPresets.scaled(
                 presetCoefficients?.sigmaS ?? (params["sigma_s"] as? Spectrumf) ?? Spectrumf(constant: 1.0),
                 by: sigmaScale)
-            let le = (params["Le"] as? Spectrumf) ?? (params["le"] as? Spectrumf) ?? Spectrumf(constant: 0.0)
+            let le = illuminantParam("Le", params: params) ?? illuminantParam("le", params: params) ?? Spectrumf(constant: 0.0)
             let leScale = (params["Lescale"] as? Float) ?? (params["lescale"] as? Float) ?? 1.0
             let g = (params["g"] as? Float) ?? 0.0
             
@@ -481,9 +558,12 @@ public class SceneBuilder {
             let sigma_s = (params["sigma_s"] as? Spectrumf) ?? Spectrumf(constant: 1.0)
             let g = (params["g"] as? Float) ?? 0.0
             let scale = (params["scale"] as? Float) ?? 1.0
-            let le = (params["Le"] as? Spectrumf) ?? (params["le"] as? Spectrumf) ?? Spectrumf(constant: 0.0)
+            let le = illuminantParam("Le", params: params) ?? illuminantParam("le", params: params) ?? Spectrumf(constant: 0.0)
             let leScale = (params["Lescale"] as? Float) ?? (params["lescale"] as? Float) ?? 1.0
-            let leScaleGrid = (params["Lescale"] as? [Float]) ?? (params["lescale"] as? [Float]) ?? []
+            // pbrt-v4 GridMedium::Create: without "Lescale" the emission scale is a
+            // 1x1x1 grid holding 1, which fades emission toward the bounds.
+            var leScaleGrid = (params["Lescale"] as? [Float]) ?? (params["lescale"] as? [Float]) ?? []
+            if leScaleGrid.isEmpty { leScaleGrid = [1.0] }
             let temperatureGrid = (params["temperature"] as? [Float]) ?? []
             let temperatureScale = (params["temperaturescale"] as? Float) ?? 1.0
             let temperatureOffset = (params["temperatureoffset"] as? Float)
@@ -513,7 +593,7 @@ public class SceneBuilder {
                 diagnostics.log("Warning: uniformgrid '\(name)' density count \(density.count) != nx*ny*nz (\(nx)*\(ny)*\(nz)=\(nx*ny*nz))")
                 return
             }
-            if !leScaleGrid.isEmpty, leScaleGrid.count != density.count {
+            if leScaleGrid.count > 1, leScaleGrid.count != density.count {
                 diagnostics.log("Warning: uniformgrid '\(name)' Lescale count \(leScaleGrid.count) != density count \(density.count)")
                 return
             }
@@ -695,7 +775,7 @@ public class SceneBuilder {
             let sigma_s = (params["sigma_s"] as? Spectrumf) ?? Spectrumf(constant: 1.0)
             let g = (params["g"] as? Float) ?? 0.0
             let scale = (params["scale"] as? Float) ?? 1.0
-            let le = (params["Le"] as? Spectrumf) ?? (params["le"] as? Spectrumf) ?? Spectrumf(constant: 0.0)
+            let le = illuminantParam("Le", params: params) ?? illuminantParam("le", params: params) ?? Spectrumf(constant: 0.0)
             let leScale = (params["Lescale"] as? Float) ?? (params["lescale"] as? Float) ?? 1.0
             let temperatureScale = (params["temperaturescale"] as? Float) ?? 1.0
             let temperatureOffset = (params["temperatureoffset"] as? Float)
@@ -797,13 +877,50 @@ public class SceneBuilder {
             let kr = getSpectrumTexture(name: "Kr", params: params, defaultVal: Spectrumf(constant: 1))
             material = MirrorMaterial(kr: kr)
         } else if type == "subsurface" {
-            let reflectance = getSpectrumTexture(name: "reflectance", params: params, defaultVal: Spectrumf(constant: 0.5))
-            let mfp = getSpectrumTexture(name: "mfp", params: params, defaultVal: Spectrumf(constant: 1.0))
+            var reflectance = getSpectrumTexture(name: "reflectance", params: params, defaultVal: Spectrumf(constant: 0.5))
+            var mfp = getSpectrumTexture(name: "mfp", params: params, defaultVal: Spectrumf(constant: 1.0))
             let eta = getFloatTexture(name: "eta", params: params, defaultVal: 1.33)
-            let uRoughness = getFloatTexture(name: "uroughness", params: params, defaultVal: 0.0)
-            let vRoughness = getFloatTexture(name: "vroughness", params: params, defaultVal: 0.0)
+            // pbrt-v4: uroughness and vroughness fall back to "roughness".
+            let uRoughness = getFloatTexture(name: paramValue("uroughness", params: params) != nil ? "uroughness" : "roughness",
+                                             params: params, defaultVal: 0.0)
+            let vRoughness = getFloatTexture(name: paramValue("vroughness", params: params) != nil ? "vroughness" : "roughness",
+                                             params: params, defaultVal: 0.0)
             let remap = (params["remaproughness"] as? Bool) ?? true
-            let scale = (params["scale"] as? Float) ?? 1.0
+            var scale = (params["scale"] as? Float) ?? 1.0
+
+            // pbrt-v4 SubsurfaceMaterial::Create: the medium is given by name, by
+            // sigma_a and sigma_s, by reflectance and mfp, or defaults to whole milk.
+            // Our subsurface model works from a reflectance and a mean free path, so
+            // scattering coefficients are converted to that pair.
+            var coefficients: (sigmaA: Spectrumf, sigmaS: Spectrumf, g: Float)? = nil
+            let g = (params["g"] as? Float) ?? 0.0
+            if let mediumName = params["name"] as? String, !mediumName.isEmpty {
+                if let preset = MediumScatteringPresets.lookup(mediumName) {
+                    // The table holds reduced scattering coefficients, so g is 0.
+                    coefficients = (preset.sigmaA, preset.sigmaS, 0.0)
+                } else {
+                    diagnostics.log("Warning: subsurface named medium '\(mediumName)' not found; using the default medium.")
+                }
+            } else if paramValue("sigma_a", params: params) != nil || paramValue("sigma_s", params: params) != nil {
+                if let sigmaA = paramValue("sigma_a", params: params) as? Spectrumf,
+                   let sigmaS = paramValue("sigma_s", params: params) as? Spectrumf {
+                    coefficients = (sigmaA, sigmaS, g)
+                } else {
+                    diagnostics.log("Warning: subsurface needs constant \"sigma_a\" and \"sigma_s\" together; using the default medium.")
+                }
+            }
+            if coefficients == nil && paramValue("reflectance", params: params) == nil {
+                coefficients = (Spectrumf(values: [0.0011, 0.0024, 0.014, 1.0]),
+                                Spectrumf(values: [2.55, 3.21, 3.77, 1.0]), g)
+            }
+            if let coefficients {
+                let converted = Self.subsurfaceReflectanceAndMFP(sigmaA: coefficients.sigmaA, sigmaS: coefficients.sigmaS,
+                                                                 g: coefficients.g, scale: scale,
+                                                                 eta: (paramValue("eta", params: params) as? Float) ?? 1.33)
+                reflectance = ConstantTexture(value: converted.reflectance)
+                mfp = ConstantTexture(value: converted.mfp)
+                scale = 1.0
+            }
             material = SubsurfaceMaterial(reflectance: reflectance, mfp: mfp, eta: eta,
                                           uRoughness: uRoughness, vRoughness: vRoughness,
                                           remapRoughness: remap, scale: scale)
@@ -1138,10 +1255,10 @@ public class SceneBuilder {
             material = forceDiffuseMaterial(from: material)
         }
 
+        // The alpha channel of a reflectance image is not a cutout (pbrt-v4 ignores it);
+        // a cutout needs an explicit "alpha" on the shape or, as an extension, here.
         if type != "hair", paramValue("alpha", params: params) != nil {
             material.alphaTexture = getFloatTexture(name: "alpha", params: params, defaultVal: 1.0)
-        } else if material.alphaTexture == nil {
-            material.alphaTexture = implicitAlphaTexture(for: material)
         }
 
         // PBRT material displacement is a float texture parameter used for
@@ -1369,10 +1486,27 @@ public class SceneBuilder {
                 } else {
                     url = URL(fileURLWithPath: filename)
                 }
-                let channelHint: ImageTextureChannel = ((params["_mac_pbrt_channel"] as? String)?.lowercased() == "alpha") ? .alpha : .red
-                let encoding: ImageTextureEncoding = channelHint == .alpha ? .linear : ImageTextureEncoding.parse(params["encoding"], filename: url.path)
+                // pbrt-v4 MIPMap::Bilerp<Float>: a four-channel image yields its alpha channel
+                // (an all-opaque alpha is dropped at load), otherwise the mean of R, G and B.
+                let channelHint: ImageTextureChannel
+                var alphaUsesImageEncoding = false
+                if (params["_mac_pbrt_channel"] as? String)?.lowercased() == "alpha" {
+                    channelHint = .alpha
+                } else if !disableImageTextures, imageHasMeaningfulAlpha(at: url.path) {
+                    channelHint = .alpha
+                    // pbrt-v4's Image::GetChannel decodes every 8-bit channel, alpha included,
+                    // with the image's colour encoding.
+                    alphaUsesImageEncoding = true
+                } else {
+                    channelHint = .average
+                }
+                let encoding: ImageTextureEncoding = (channelHint == .alpha && !alphaUsesImageEncoding) ? .linear : ImageTextureEncoding.parse(params["encoding"], filename: url.path)
                 var tex: Texture<Float> = ImageTexture<Float>(mapping: mapping, filename: url.path, wrapMode: wrapMode, channelHint: channelHint, disableFiltering: disableTextureFiltering, disableImageTextures: disableImageTextures, encoding: encoding) { spec in
-                    channelHint == .alpha ? spec.values[3] : spec.values[0]
+                    switch channelHint {
+                    case .alpha: return spec.values[3]
+                    case .average: return (spec.values[0] + spec.values[1] + spec.values[2]) / 3
+                    case .red: return spec.values[0]
+                    }
                 }
                 if let scale = params["scale"] as? Float, scale != 1.0 {
                     tex = ScaleTexture<Float>(tex: tex, scale: ConstantTexture(value: scale), multiply: { a, b in a * b })
@@ -1470,7 +1604,159 @@ public class SceneBuilder {
         return nil
     }
 
+    /// pbrt-v4 creates one area light per shape — every triangle of a mesh, every patch of a
+    /// bilinear mesh — and normalises "power" by that shape's own area, so each triangle
+    /// emits the full power. Returns one single-shape parameter set per triangle or patch,
+    /// or nil when the shape needs no splitting.
+    private func perShapePowerPieces(type: String, params: [String: Any]) -> [[String: Any]]? {
+        let verticesPerShape: Int
+        switch type {
+        case "trianglemesh": verticesPerShape = 3
+        case "bilinearmesh": verticesPerShape = 4
+        default: return nil
+        }
+        guard let indices = params["indices"] as? [Int],
+              let points = params["P"] as? [Point3f],
+              indices.count > verticesPerShape,
+              indices.count % verticesPerShape == 0,
+              indices.allSatisfy({ $0 >= 0 && $0 < points.count }) else {
+            return nil
+        }
+        let shapeCount = indices.count / verticesPerShape
+        guard shapeCount <= 4096 else {
+            diagnostics.log("Warning: area light \"power\" on a mesh of \(shapeCount) shapes is normalised by the whole mesh's area; pbrt-v4 normalises per shape.")
+            return nil
+        }
+        let uvTuples = textureCoordinates(from: params)
+        let normals = params["N"] as? [Normal3f]
+        let tangents = params["S"] as? [Vector3f]
+        var pieces: [[String: Any]] = []
+        pieces.reserveCapacity(shapeCount)
+        for shape in 0..<shapeCount {
+            let corner = indices[(shape * verticesPerShape)..<((shape + 1) * verticesPerShape)]
+            var piece = params
+            piece["indices"] = Array(0..<verticesPerShape)
+            piece["P"] = corner.map { points[$0] }
+            if let normals, normals.count == points.count { piece["N"] = corner.map { normals[$0] } }
+            if let tangents, tangents.count == points.count { piece["S"] = corner.map { tangents[$0] } }
+            piece["st"] = nil
+            if let uvTuples, uvTuples.count == points.count {
+                piece["uv"] = corner.map { uvTuples[$0] }
+            } else {
+                piece["uv"] = nil
+            }
+            piece["faceIndices"] = nil
+            pieces.append(piece)
+        }
+        return pieces
+    }
+
+    /// Port of pbrt-v4 `TriQuadMesh::Displace` as used for `plymesh` with a
+    /// `displacement` texture: split every edge longer than `edgeLength` (measured
+    /// after the object transform) at its midpoint, move each vertex along its normal
+    /// by the texture value, then recompute the normals. Returns nil without uvs.
+    static func displacedMesh(_ mesh: TriangleMesh, displacement: Texture<Float>, edgeLength: Float,
+                              objectToWorld: Transform, reverseOrientation: Bool) -> TriangleMesh? {
+        guard let meshUV = mesh.uv, meshUV.count == mesh.p.count, edgeLength > 0 else { return nil }
+        var p = mesh.p.map { $0.toSIMD3() }
+        var uv = meshUV.map { simd_float2($0.u, $0.v) }
+
+        func computeNormals(_ indices: [Int]) -> [simd_float3] {
+            var n = [simd_float3](repeating: .zero, count: p.count)
+            for i in stride(from: 0, to: indices.count, by: 3) {
+                let a = indices[i], b = indices[i + 1], c = indices[i + 2]
+                let vn = simd_cross(p[b] - p[a], p[c] - p[b])
+                if simd_length_squared(vn) > 0 {
+                    let unit = simd_normalize(vn)
+                    n[a] += unit; n[b] += unit; n[c] += unit
+                }
+            }
+            return n.map { simd_length_squared($0) > 0 ? simd_normalize($0) : $0 }
+        }
+
+        var n: [simd_float3]
+        if let meshN = mesh.n, meshN.count == mesh.p.count {
+            n = meshN.map { simd_float3($0.x, $0.y, $0.z) }
+        } else {
+            n = computeNormals(mesh.vertexIndices)
+        }
+
+        var worldP = p.map { objectToWorld.apply(Point3f($0.x, $0.y, $0.z)).toSIMD3() }
+        var edgeSplit: [UInt64: Int] = [:]
+        var out: [Int] = []
+        out.reserveCapacity(mesh.vertexIndices.count)
+        // Explicit stack instead of pbrt's recursion; children are pushed so that they
+        // are emitted in the same order.
+        var stack: [(Int, Int, Int)] = []
+        for i in stride(from: mesh.vertexIndices.count - 3, through: 0, by: -3) {
+            stack.append((mesh.vertexIndices[i], mesh.vertexIndices[i + 1], mesh.vertexIndices[i + 2]))
+        }
+        let maxVertices = 50_000_000
+        while let (v0, v1, v2) = stack.popLast() {
+            let d01 = simd_distance(worldP[v0], worldP[v1])
+            let d12 = simd_distance(worldP[v1], worldP[v2])
+            let d20 = simd_distance(worldP[v2], worldP[v0])
+            if (d01 < edgeLength && d12 < edgeLength && d20 < edgeLength) || p.count >= maxVertices {
+                out.append(v0); out.append(v1); out.append(v2)
+                continue
+            }
+            // Order so that the first two vertices span the longest edge.
+            let v: (Int, Int, Int)
+            if d01 > d12 {
+                v = d01 > d20 ? (v0, v1, v2) : (v2, v0, v1)
+            } else {
+                v = d12 > d20 ? (v1, v2, v0) : (v2, v0, v1)
+            }
+            let lo = min(v.0, v.1), hi = max(v.0, v.1)
+            let key = (UInt64(lo) << 32) | UInt64(hi)
+            let vmid: Int
+            if let existing = edgeSplit[key] {
+                vmid = existing
+            } else {
+                vmid = p.count
+                edgeSplit[key] = vmid
+                p.append((p[v.0] + p[v.1]) * 0.5)
+                worldP.append(objectToWorld.apply(Point3f(p[vmid].x, p[vmid].y, p[vmid].z)).toSIMD3())
+                let nn = n[v.0] + n[v.1]
+                n.append(simd_length_squared(nn) > 0 ? simd_normalize(nn) : nn)
+                uv.append((uv[v.0] + uv[v.1]) * 0.5)
+            }
+            stack.append((vmid, v.1, v.2))
+            stack.append((v.0, vmid, v.2))
+        }
+
+        for i in 0..<p.count {
+            let si = SurfaceInteraction(p: Point3f(p[i].x, p[i].y, p[i].z),
+                                        n: Normal3f(n[i].x, n[i].y, n[i].z),
+                                        wo: Vector3f(0, 0, 1), uv: (u: uv[i].x, v: uv[i].y),
+                                        dpdu: Vector3f(0, 0, 0), dpdv: Vector3f(0, 0, 0),
+                                        dndu: Normal3f(0, 0, 0), dndv: Normal3f(0, 0, 0), time: 0)
+            p[i] += displacement.evaluate(si: si) * n[i]
+        }
+        let finalN = computeNormals(out)
+        return TriangleMesh(nTriangles: out.count / 3, nVertices: p.count, vertexIndices: out,
+                            p: p.map { Point3f($0.x, $0.y, $0.z) },
+                            n: finalN.map { Normal3f($0.x, $0.y, $0.z) },
+                            uv: uv.map { (u: $0.x, v: $0.y) },
+                            reverseOrientation: reverseOrientation)
+    }
+
     public func addShape(type: String, params: [String: Any]) {
+        // pbrt-v4 BasicSceneBuilder::Shape: "Area lights not supported with object
+        // instancing". Shapes inside ObjectBegin/ObjectEnd are plain geometry.
+        let instancedAreaLight = activeInstanceName != nil ? state.graphicsState.currentAreaLight : nil
+        if instancedAreaLight != nil {
+            warnUnimplemented("AreaLightSource inside ObjectBegin (pbrt ignores it; the shape will not emit)")
+            state.graphicsState.currentAreaLight = nil
+        }
+        defer {
+            if let instancedAreaLight { state.graphicsState.currentAreaLight = instancedAreaLight }
+        }
+        if let lightParams = state.graphicsState.currentAreaLight, lightParams["power"] != nil,
+           let pieces = perShapePowerPieces(type: type, params: params) {
+            for piece in pieces { addShape(type: type, params: piece) }
+            return
+        }
         var shape: Shape?
         let currentTransform = state.graphicsState.currentTransform
         
@@ -1560,7 +1846,7 @@ public class SceneBuilder {
         case "bilinearmesh":
             if verboseParseLogging { diagnostics.log(.debug, "Parsing bilinearmesh") }
             var indices = params["indices"] as? [Int]
-            guard let points = params["P"] as? [Point3f] else {
+            guard var points = params["P"] as? [Point3f] else {
                 diagnostics.log("Warning: Missing 'P' arrays in bilinear mesh")
                 return
             }
@@ -1603,7 +1889,39 @@ public class SceneBuilder {
             }
             
             let uv = textureCoordinates(from: params)
+            var patchNormals = params["N"] as? [Normal3f]
             var triUVs: [(u: Float, v: Float)]? = nil
+            let patchCount = validIndices.count / 4
+            if uv == nil, patchCount <= 65_536,
+               validIndices.allSatisfy({ $0 >= 0 && $0 < points.count }) {
+                // pbrt-v4 BilinearPatch: without "uv" the texture coordinates are the patch's
+                // own (u, v). Give every patch its own four vertices so each corner can carry
+                // (0,0), (1,0), (0,1), (1,1). Very large meshes keep shared vertices and fall
+                // back to the per-triangle default.
+                let sourcePoints = points
+                let sourceNormals = patchNormals
+                let hasNormals = sourceNormals?.count == sourcePoints.count
+                var newPoints: [Point3f] = []
+                var newNormals: [Normal3f] = []
+                var newUVs: [(u: Float, v: Float)] = []
+                newPoints.reserveCapacity(patchCount * 4)
+                newUVs.reserveCapacity(patchCount * 4)
+                triIndices.removeAll(keepingCapacity: true)
+                let cornerUVs: [(u: Float, v: Float)] = [(0, 0), (1, 0), (0, 1), (1, 1)]
+                for patch in 0..<patchCount {
+                    let base = patch * 4
+                    for corner in 0..<4 {
+                        let src = validIndices[base + corner]
+                        newPoints.append(sourcePoints[src])
+                        if hasNormals, let sourceNormals { newNormals.append(sourceNormals[src]) }
+                        newUVs.append(cornerUVs[corner])
+                    }
+                    triIndices.append(contentsOf: [base, base + 1, base + 3, base, base + 3, base + 2])
+                }
+                points = newPoints
+                patchNormals = hasNormals ? newNormals : nil
+                triUVs = newUVs
+            }
             if uv != nil {
                 // Since bilinearmesh is implicitly generated out of discrete sub-patches, we just pass the raw input UV stream downward. TriangleMesh currently doesn't re-index UVs per-face, it binds them per-vertex.
                 triUVs = uv
@@ -1615,7 +1933,7 @@ public class SceneBuilder {
                 nVertices: points.count,
                 vertexIndices: triIndices,
                 p: points,
-                n: params["N"] as? [Normal3f],
+                n: patchNormals,
                 uv: triUVs,
                 reverseOrientation: state.graphicsState.reverseOrientation
             )
@@ -1664,6 +1982,9 @@ public class SceneBuilder {
         case "curve":
             if verboseParseLogging { diagnostics.log(.debug, "Parsing curve") }
             let curveType = (params["type"] as? String) ?? "flat"
+            if curveType == "ribbon" {
+                warnUnimplemented("curve type \"ribbon\" (drawn as a flat, ray-facing curve)")
+            }
             let basis = (params["basis"] as? String) ?? "bezier"
             guard let rawP = params["P"] as? [Point3f] else {
                 diagnostics.log("Warning: Missing 'P' array in curve")
@@ -1837,9 +2158,30 @@ public class SceneBuilder {
                 url = URL(fileURLWithPath: filename)
             }
             
-            guard let mesh = PLYParser.parse(url: url, reverseOrientation: state.graphicsState.reverseOrientation) else {
+            let plyDisplacement: Texture<Float>? = (paramValue("displacement", params: params) as? String)
+                .flatMap { namedFloatTextures[$0] }
+            if paramValue("displacement", params: params) != nil && plyDisplacement == nil {
+                diagnostics.log("[Shape] plymesh displacement texture not found; mesh left undisplaced.")
+            }
+            guard var mesh = PLYParser.parse(url: url,
+                                             reverseOrientation: plyDisplacement == nil && state.graphicsState.reverseOrientation) else {
                 recordAssetError("Failed to read PLY mesh at \(url.path).")
                 return
+            }
+            if let plyDisplacement {
+                let edgeLength = (params["edgelength"] as? Float) ?? 1.0
+                if let displaced = Self.displacedMesh(mesh, displacement: plyDisplacement, edgeLength: edgeLength,
+                                                      objectToWorld: currentTransform,
+                                                      reverseOrientation: state.graphicsState.reverseOrientation) {
+                    mesh = displaced
+                } else {
+                    diagnostics.log("[Shape] plymesh displacement needs vertex uvs (as in pbrt); mesh left undisplaced.")
+                    if state.graphicsState.reverseOrientation {
+                        mesh = TriangleMesh(nTriangles: mesh.nTriangles, nVertices: mesh.nVertices,
+                                            vertexIndices: mesh.vertexIndices, p: mesh.p, n: mesh.n, uv: mesh.uv,
+                                            reverseOrientation: true)
+                    }
+                }
             }
             
             let material = currentMaterialForShape(params: params)
@@ -2029,6 +2371,42 @@ public class SceneBuilder {
     private static let spectrumToPhotometricD65: Float = 10567.084
 
     /// Normalize light scale by SpectrumToPhotometric(illuminant), matching pbrt-v4.
+    /// Emission parameter ("L", "I", "Le") as the RGB of an RGB illuminant spectrum.
+    ///
+    /// pbrt-v4 divides a light's scale by SpectrumToPhotometric(spectrum). For "rgb" values that
+    /// integral only involves the colour space's illuminant, which `lightScale` accounts for.
+    /// A tabulated, named or file spectrum is instead normalised by its own photometric
+    /// integral, so here it becomes a unit-luminance RGB with the spectrum's chromaticity.
+    private func illuminantParam(_ name: String, params: [String: Any]) -> Spectrumf? {
+        if params["__blackbody_\(name)"] != nil {
+            return params[name] as? Spectrumf
+        }
+        if let spectrum = params[name] as? Spectrumf {
+            if let pairs = spectrum.spectralPairs, pairs.count >= 4 {
+                return Spectrumf.illuminantFromInterleavedSpectrum(pairs)
+            }
+            return spectrum
+        }
+        if let spectrumName = params[name] as? String {
+            if let named = Spectrumf.getNamedIlluminant(spectrumName) {
+                return named
+            }
+            let resolvedPath: String
+            if spectrumName.hasPrefix("/") {
+                resolvedPath = spectrumName
+            } else if let b = baseURL {
+                resolvedPath = b.deletingLastPathComponent().appendingPathComponent(spectrumName).path
+            } else {
+                resolvedPath = spectrumName
+            }
+            if let file = Spectrumf.loadSPDSpectrum(from: resolvedPath), let pairs = file.spectralPairs, pairs.count >= 4 {
+                return Spectrumf.illuminantFromInterleavedSpectrum(pairs)
+            }
+            diagnostics.log("[WARNING] Emission spectrum '\(spectrumName)' for parameter '\(name)' is not a named spectrum or a readable spectrum file; using the default")
+        }
+        return nil
+    }
+
     private func lightScale(params: [String: Any], paramName: String, scale: Float) -> Float {
         return scale / Self.spectrumToPhotometricD65
     }
@@ -2337,7 +2715,7 @@ public class SceneBuilder {
             L = Spectrumf(values: [imageAverage.x, imageAverage.y, imageAverage.z, 1.0])
             imageAverageY = imageAverage.x * 0.2126 + imageAverage.y * 0.7152 + imageAverage.z * 0.0722
         } else {
-            L = (params["L"] as? Spectrumf) ?? Spectrumf(constant: 1.0)
+            L = illuminantParam("L", params: params) ?? Spectrumf(constant: 1.0)
         }
         if let power = params["power"] as? Float, shapeArea > 0 {
             let baseDivisor = twoSided ? (shapeArea * 2.0 * .pi) : (shapeArea * .pi)
@@ -2373,7 +2751,8 @@ public class SceneBuilder {
 
     private func areaLightImage(params: [String: Any]) -> DiffuseAreaLightImage? {
         let filename = resolveLightTextureFilename(params: params)
-        guard let image = loadLightImageRGB(filename: filename), !image.pixels.isEmpty else {
+        // pbrt-v4 reads 8-bit images as sRGB-encoded and looks them up as linear values.
+        guard let image = loadLightImageRGB(filename: filename, linearize8Bit: true), !image.pixels.isEmpty else {
             return nil
         }
         return DiffuseAreaLightImage(width: image.width, height: image.height, pixels: image.pixels)
@@ -2397,7 +2776,7 @@ public class SceneBuilder {
         return texName
     }
 
-    private func loadLightImageRGB(filename: String) -> (width: Int, height: Int, pixels: [simd_float3])? {
+    private func loadLightImageRGB(filename: String, linearize8Bit: Bool = false) -> (width: Int, height: Int, pixels: [simd_float3])? {
         guard !filename.isEmpty else { return nil }
         let url = filename.hasPrefix("file://") || filename.hasPrefix("http")
             ? (URL(string: filename) ?? URL(fileURLWithPath: filename))
@@ -2441,12 +2820,17 @@ public class SceneBuilder {
             }
         } else {
             let comps = max(1, cgImage.bitsPerPixel / 8)
+            var decode = [Float](repeating: 0, count: 256)
+            for i in 0..<256 {
+                let v = Float(i) / 255.0
+                decode[i] = linearize8Bit ? (v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)) : v
+            }
             for y in 0..<height {
                 for x in 0..<width {
                     let idx = y * cgImage.bytesPerRow + x * comps
-                    let r = Float(ptr[idx]) / 255.0
-                    let g = comps > 1 ? Float(ptr[idx + 1]) / 255.0 : r
-                    let b = comps > 2 ? Float(ptr[idx + 2]) / 255.0 : r
+                    let r = decode[Int(ptr[idx])]
+                    let g = comps > 1 ? decode[Int(ptr[idx + 1])] : r
+                    let b = comps > 2 ? decode[Int(ptr[idx + 2])] : r
                     pixels[y * width + x] = simd_float3(r, g, b)
                 }
             }
@@ -2455,7 +2839,8 @@ public class SceneBuilder {
     }
 
     private func averageGoniometricMapY(filename: String) -> Float? {
-        guard let image = loadLightImageRGB(filename: filename), !image.pixels.isEmpty else {
+        // 8-bit images are sRGB encoded; pbrt-v4 averages the decoded values.
+        guard let image = loadLightImageRGB(filename: filename, linearize8Bit: true), !image.pixels.isEmpty else {
             return nil
         }
         let sum = image.pixels.reduce(Float(0)) { $0 + (($1.x + $1.y + $1.z) / 3.0) }
@@ -2463,7 +2848,8 @@ public class SceneBuilder {
     }
 
     private func projectionMapKe(filename: String, fov: Float) -> Float? {
-        guard let image = loadLightImageRGB(filename: filename), !image.pixels.isEmpty else {
+        // 8-bit images are sRGB encoded; pbrt-v4 integrates the decoded values.
+        guard let image = loadLightImageRGB(filename: filename, linearize8Bit: true), !image.pixels.isEmpty else {
             return nil
         }
         let aspect = Float(image.width) / Float(max(image.height, 1))
@@ -2471,7 +2857,8 @@ public class SceneBuilder {
         let xMax: Float = aspect > 1 ? aspect : 1.0
         let yMin: Float = aspect > 1 ? -1.0 : -1.0 / max(aspect, 1e-8)
         let yMax: Float = aspect > 1 ? 1.0 : 1.0 / max(aspect, 1e-8)
-        let area = 4.0 * pow(tan(fov * Float.pi / 360.0), 2.0) * (aspect > 1 ? aspect : (1.0 / max(aspect, 1e-8)))
+        let tanHalfFov = tan(fov * Float.pi / 360.0)
+        let area = 4.0 * pow(tanHalfFov, 2.0) * (aspect > 1 ? aspect : (1.0 / max(aspect, 1e-8)))
         var sum: Float = 0
         for y in 0..<image.height {
             let v = (Float(y) + 0.5) / Float(image.height)
@@ -2479,7 +2866,9 @@ public class SceneBuilder {
             for x in 0..<image.width {
                 let u = (Float(x) + 0.5) / Float(image.width)
                 let px = xMin + (xMax - xMin) * u
-                let w = simd_normalize(simd_float3(px, py, 1.0))
+                // pbrt-v4 maps the screen point back through the perspective projection,
+                // so the screen window is scaled by tan(fov / 2) in light space.
+                let w = simd_normalize(simd_float3(px * tanHalfFov, py * tanHalfFov, 1.0))
                 let dwdA = pow(max(w.z, 0.0), 3.0)
                 let p = image.pixels[y * image.width + x]
                 let luminance = p.x * 0.2126 + p.y * 0.7152 + p.z * 0.0722
@@ -2498,7 +2887,7 @@ public class SceneBuilder {
 
         switch type {
         case "point":
-            var I = (params["I"] as? Spectrumf) ?? Spectrumf(constant: 1)
+            var I = illuminantParam("I", params: params) ?? Spectrumf(constant: 1)
             let scale = (params["scale"] as? Float) ?? 1.0
             var blackbody = blackbodyLightMetadata(params: params, paramName: "I", scale: scale)
             if let power = params["power"] as? Float {
@@ -2514,7 +2903,7 @@ public class SceneBuilder {
             diagnostics.log(.debug, "  [Point] pos=\(pLight), I=\(I.toSIMD3())")
             lights.append(PointLight(pLight: pLight, i: I, blackbodyTemperature: blackbody.temperature, blackbodyScale: blackbody.scale))
         case "distant":
-            var L = (params["L"] as? Spectrumf) ?? Spectrumf(constant: 1)
+            var L = illuminantParam("L", params: params) ?? Spectrumf(constant: 1)
             let scale = (params["scale"] as? Float) ?? 1.0
             var blackbody = blackbodyLightMetadata(params: params, paramName: "L", scale: scale)
             if let illuminance = params["illuminance"] as? Float {
@@ -2531,7 +2920,7 @@ public class SceneBuilder {
             let dir = currentTransform.apply(from - to).normalized()
             lights.append(DistantLight(wLight: dir, l: L, blackbodyTemperature: blackbody.temperature, blackbodyScale: blackbody.scale))
         case "infinite":
-            var L = (params["L"] as? Spectrumf) ?? Spectrumf(constant: 1)
+            var L = illuminantParam("L", params: params) ?? Spectrumf(constant: 1)
             let scale = (params["scale"] as? Float) ?? 1.0
             var envScale = lightScale(params: params, paramName: "L", scale: scale)
             var blackbody = blackbodyLightMetadata(params: params, paramName: "L", scale: scale)
@@ -2557,8 +2946,9 @@ public class SceneBuilder {
                     illuminance: params["illuminance"] as? Float)
                 // Parse portal quad vertices if specified
                 if let portalPts, portalPts.count == 4 {
-                    let worldPortal = portalPts.map { currentTransform.apply($0) }
-                    light.setPortal(vertices: worldPortal)
+                    // pbrt-v4 reads "portal" as world-space points
+                    // (cameraTransform.RenderFromWorld); the CTM does not apply.
+                    light.setPortal(vertices: portalPts)
                 }
                 lights.append(light)
             } else {
@@ -2574,7 +2964,7 @@ public class SceneBuilder {
                 lights.append(light)
             }
         case "spot":
-            var I = (params["I"] as? Spectrumf) ?? Spectrumf(constant: 1)
+            var I = illuminantParam("I", params: params) ?? Spectrumf(constant: 1)
             let scale = (params["scale"] as? Float) ?? 1.0
             var blackbody = blackbodyLightMetadata(params: params, paramName: "I", scale: scale)
             let coneAngle = (params["coneangle"] as? Float) ?? 30.0
@@ -2608,7 +2998,7 @@ public class SceneBuilder {
             diagnostics.log(.debug, "  [Spot] pos=\(light.pLight), I=\(I.toSIMD3()), cone=\(coneAngle), from=\(from), to=\(to)")
             lights.append(light)
         case "goniometric":
-            var I = (params["I"] as? Spectrumf) ?? Spectrumf(constant: 1)
+            var I = illuminantParam("I", params: params) ?? Spectrumf(constant: 1)
             let scale = (params["scale"] as? Float) ?? 1.0
             let filename = resolveLightTextureFilename(params: params)
             if let power = params["power"] as? Float {
@@ -2627,7 +3017,7 @@ public class SceneBuilder {
             let light = GoniometricLight(pObjToWorld: currentTransform * swapYZ, I: I, texMapName: filename)
             lights.append(light)
         case "projection":
-            var I = (params["I"] as? Spectrumf) ?? Spectrumf(constant: 1)
+            var I = illuminantParam("I", params: params) ?? Spectrumf(constant: 1)
             let scale = (params["scale"] as? Float) ?? 1.0
             let fov = (params["fov"] as? Float) ?? 90.0
             let filename = resolveLightTextureFilename(params: params)

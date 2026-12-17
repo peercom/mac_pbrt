@@ -59,6 +59,8 @@ enum WavefrontFilterMergeBindings {
     static let pixels = 1
     static let pixelFilterWeights = 2
     static let pixelCount = 3
+    static let filterSums = 4
+    static let samplesMerged = 5
 }
 
 enum WavefrontActiveRayCompactionBindings {
@@ -104,6 +106,7 @@ enum WavefrontNullBoundaryContinuationBindings {
     static let nullContinuationCount = 8
     static let continuedRayIndices = 9
     static let continuedRayCount = 10
+    static let normals = 11
 }
 
 enum WavefrontEscapedRayBindings {
@@ -189,6 +192,7 @@ enum WavefrontShadowMediumTransmittanceBindings {
     static let majorantGridData = 13
     static let spectralMediumData = 14
     static let rngSeedBase = 15
+    static let normals = 16
     static let mediumTextureStart = 0
     static let mediumTextureCount = 8
 }

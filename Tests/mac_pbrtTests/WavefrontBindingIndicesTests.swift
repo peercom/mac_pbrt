@@ -157,7 +157,8 @@ final class WavefrontBindingIndicesTests: XCTestCase {
                 ("rgb2specData", WavefrontShadowMediumTransmittanceBindings.rgb2specData),
                 ("majorantGridData", WavefrontShadowMediumTransmittanceBindings.majorantGridData),
                 ("spectralMediumData", WavefrontShadowMediumTransmittanceBindings.spectralMediumData),
-                ("rngSeedBase", WavefrontShadowMediumTransmittanceBindings.rngSeedBase)
+                ("rngSeedBase", WavefrontShadowMediumTransmittanceBindings.rngSeedBase),
+                ("normals", WavefrontShadowMediumTransmittanceBindings.normals)
             ]
         )
 
@@ -476,6 +477,9 @@ final class WavefrontBindingIndicesTests: XCTestCase {
         XCTAssertEqual(WavefrontNullBoundaryContinuationBindings.vertices, 6)
         XCTAssertEqual(WavefrontNullBoundaryContinuationBindings.indices, 7)
         XCTAssertEqual(WavefrontNullBoundaryContinuationBindings.nullContinuationCount, 8)
+        XCTAssertEqual(WavefrontNullBoundaryContinuationBindings.continuedRayIndices, 9)
+        XCTAssertEqual(WavefrontNullBoundaryContinuationBindings.continuedRayCount, 10)
+        XCTAssertEqual(WavefrontNullBoundaryContinuationBindings.normals, 11)
     }
 
     func testEscapedRayBindingIndicesMatchCurrentMetalSignature() {

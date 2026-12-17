@@ -304,14 +304,10 @@ public class PBRTParser {
             }
         }
 
-        // Now apply user scale to the samples
-        if scale != 1.0 {
-            for i in stride(from: 1, to: samples.count, by: 2) {
-                samples[i] *= scale
-            }
-        }
-
-        return (Spectrumf.fromInterleavedSpectrum(samples), photometric)
+        // The RGB stands for a unit-luminance illuminant with the blackbody's chromaticity:
+        // pbrt-v4 divides the light's scale by SpectrumToPhotometric(blackbody), so only the
+        // chromaticity matters. The optional user scale multiplies the result.
+        return (Spectrumf.illuminantFromInterleavedSpectrum(samples) * scale, photometric)
     }
     
     /// Parse all world-block directives inline — used by Include
@@ -424,6 +420,7 @@ public class PBRTParser {
         switch directive {
         // Options Block
         case "Camera":
+            warnIfAnimatedTransform("Camera")
             let type = parseString()
             let cameraParams = parseParamList()
             state.cameraType = type
@@ -510,6 +507,10 @@ public class PBRTParser {
             if let sensor = params["sensor"] as? String, !sensor.isEmpty {
                 state.filmSensorSettings.sensorName = sensor.lowercased()
             }
+            // pbrt-v4 Film::Create: the film writes in the colour space that is current
+            // (the ColorSpace directive) when the Film directive is read. A "colorspace"
+            // parameter, which pbrt does not have, still overrides it here.
+            state.filmSensorSettings.outputColorSpaceName = state.graphicsState.colorSpaceName
             if let colorSpace = params["colorspace"] as? String, !colorSpace.isEmpty {
                 state.filmSensorSettings.outputColorSpaceName = colorSpace.lowercased()
             }
@@ -560,6 +561,7 @@ public class PBRTParser {
         case "Rotate":
             state.rotate(angle: parseFloat(), ax: parseFloat(), ay: parseFloat(), az: parseFloat())
         case "LightSource":
+            warnIfAnimatedTransform("LightSource")
             let type = parseString()
             let params = state.graphicsState.params(parseParamList(),
                                                     with: state.graphicsState.lightAttributes)
@@ -596,6 +598,7 @@ public class PBRTParser {
                                                     with: state.graphicsState.textureAttributes)
             builder.addTexture(name: name, type: type, texClass: texClass, params: params)
         case "Shape":
+            warnIfAnimatedTransform("Shape")
             let type = parseString()
             let params = state.graphicsState.params(parseParamList(),
                                                     with: state.graphicsState.shapeAttributes)
@@ -731,6 +734,7 @@ public class PBRTParser {
             state.attributeEnd()
             
         case "ObjectInstance":
+            warnIfAnimatedTransform("ObjectInstance")
             let name = parseString()
             if !builder.addObjectInstance(named: name, instanceToWorld: state.graphicsState.currentTransform) {
                 diagnostics.log("Warning: ObjectInstance '\(name)' not found.")
@@ -813,11 +817,10 @@ public class PBRTParser {
             state.setActiveTransform(name)
 
         case "TransformTimes":
-            let start = parseFloat()
-            let end = parseFloat()
-            state.shutterOpen = start
-            state.shutterClose = end
-            normalizeShutterRange()
+            // pbrt-v4: TransformTimes only records when the start and end transforms
+            // apply; the shutter comes from the camera's shutteropen/shutterclose.
+            state.transformStartTime = parseFloat()
+            state.transformEndTime = parseFloat()
             
         case "CoordinateSystem":
             var name = ""
@@ -862,6 +865,13 @@ public class PBRTParser {
     }
     
     // MARK: - Parsers
+
+    /// Motion from animated transforms is not rendered: geometry, lights and the camera
+    /// use the start transform. Say so once per directive instead of dropping it silently.
+    private func warnIfAnimatedTransform(_ directive: String) {
+        guard state.hasAnimatedTransform, state.animatedTransformWarnings.insert(directive).inserted else { return }
+        builder.warnUnimplemented("animated transform on \(directive) (motion blur); the start transform is used")
+    }
 
     private func normalizeShutterRange() {
         if state.shutterClose < state.shutterOpen {

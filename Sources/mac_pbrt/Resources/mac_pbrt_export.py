@@ -8,6 +8,9 @@ import mathutils
 
 RENDERABLE_MESH_TYPES = {'MESH', 'CURVE', 'FONT', 'SURFACE', 'META'}
 
+# Material name -> name of the float texture that carries its cutout alpha.
+MATERIAL_ALPHA_TEXTURES = {}
+
 def get_args():
     # Blender allows passing args after --
     argv = sys.argv
@@ -279,6 +282,43 @@ def direct_image_base_color(mat):
     return None
 
 
+def image_has_transparency(image):
+    """True when an image has an alpha channel that is not opaque everywhere."""
+    try:
+        if image.channels != 4:
+            return False
+        width, height = image.size
+        if width == 0 or height == 0:
+            return False
+        import numpy as np
+        pixels = np.empty(width * height * 4, dtype=np.float32)
+        image.pixels.foreach_get(pixels)
+        return bool(pixels[3::4].min() < 1.0 - 0.5 / 255.0)
+    except Exception:
+        return False
+
+
+def linked_alpha_image(mat):
+    """Return the image whose Alpha output drives the Principled BSDF's Alpha, if any.
+
+    PBRT does not treat the alpha channel of a reflectance image as a cutout, so a
+    material that is cut out in Blender needs an explicit alpha texture on its shapes.
+    """
+    bsdf = get_principled_bsdf(mat)
+    if bsdf is None:
+        return None
+    alpha = bsdf.inputs.get("Alpha")
+    if alpha is None or not alpha.is_linked:
+        return None
+    link = alpha.links[0]
+    source = link.from_node
+    if source.type != 'TEX_IMAGE' or not source.image:
+        return None
+    if link.from_socket.name != "Alpha":
+        return None
+    return source.image if image_has_transparency(source.image) else None
+
+
 def exported_image_filename(image, outdir, owner_name):
     """Return a PBRT-accessible image path, writing generated/packed images when needed."""
     filepath = absolute_blender_path(image.filepath)
@@ -459,6 +499,17 @@ def export_material(out, mat, outdir):
             out.write(f'Texture "{base_color_texture_name}" "spectrum" "imagemap" ')
             write_string_param(out, "string", "filename", image_filename)
             out.write(' "string encoding" ["sRGB"]\n')
+
+    alpha_image = linked_alpha_image(mat)
+    if alpha_image:
+        alpha_filename = exported_image_filename(alpha_image, outdir, mat.name)
+        if alpha_filename:
+            # A float imagemap of an RGBA image yields its alpha channel in PBRT.
+            alpha_texture_name = f"{safe_identifier(mat.name)}_alpha"
+            out.write(f'Texture "{alpha_texture_name}" "float" "imagemap" ')
+            write_string_param(out, "string", "filename", alpha_filename)
+            out.write(' "string encoding" ["linear"]\n')
+            MATERIAL_ALPHA_TEXTURES[mat.name] = alpha_texture_name
 
     if bsdf is None:
         # Handle standalone shader nodes (common in older Blender scenes)
@@ -741,7 +792,9 @@ def export_scene(outdir):
                             out.write(f'AreaLightSource "diffuse" "rgb L" [{r:.6f} {g:.6f} {b:.6f}]\n')
                         light_count += 1
 
-                    out.write(f'Shape "plymesh" "string filename" ["{ply_file}"]\n')
+                    alpha_texture = MATERIAL_ALPHA_TEXTURES.get(mat_name) if mat_name else None
+                    alpha_param = f' "texture alpha" ["{alpha_texture}"]' if alpha_texture else ''
+                    out.write(f'Shape "plymesh" "string filename" ["{ply_file}"]{alpha_param}\n')
                     out.write('AttributeEnd\n')
                     mesh_count += 1
 

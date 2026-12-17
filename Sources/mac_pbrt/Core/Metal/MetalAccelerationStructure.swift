@@ -124,7 +124,9 @@ public class MetalAccelerationStructureBuilder {
         return (accelerationStructure, boundsBuffer)
     }
     
-    public func buildInstanceAccelerationStructure(instances: [(accel: MTLAccelerationStructure, transform: Transform, mask: UInt32)]) -> (ias: MTLAccelerationStructure, instanceBuffer: MTLBuffer)? {
+    /// `opaque` is false for instances whose material has an alpha texture: only non-opaque
+    /// triangles are offered to the shaders as candidates, where the alpha test runs.
+    public func buildInstanceAccelerationStructure(instances: [(accel: MTLAccelerationStructure, transform: Transform, mask: UInt32, opaque: Bool)]) -> (ias: MTLAccelerationStructure, instanceBuffer: MTLBuffer)? {
         guard !instances.isEmpty else { return nil }
 
         var descriptors: [MTLAccelerationStructureUserIDInstanceDescriptor] = []
@@ -132,7 +134,7 @@ public class MetalAccelerationStructureBuilder {
         for (index, instance) in instances.enumerated() {
             var descriptor = MTLAccelerationStructureUserIDInstanceDescriptor()
             descriptor.accelerationStructureIndex = UInt32(index)
-            descriptor.options = .opaque
+            descriptor.options = instance.opaque ? .opaque : .nonOpaque
             descriptor.intersectionFunctionTableOffset = 0
             descriptor.mask = instance.mask
             descriptor.userID = UInt32(index)
