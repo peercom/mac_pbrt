@@ -1966,6 +1966,27 @@ inline void sample_emissive_triangle_for_light_area(thread RNG* rng,
     Li = emissive_triangle_Le_rgb(tri, emissiveTriangles, pLightOut);
 }
 
+// Number of triangles drawn when choosing one inside a many-triangle emitter.
+#define EMISSIVE_TRIANGLE_RESAMPLE_CANDIDATES 8u
+
+// How much light a triangle of an emitter can send to `p`, up to a constant: zero when
+// it faces away, otherwise its cosine over the squared distance, as seen from its
+// centroid. The distance is kept from falling below the triangle's own size and the
+// cosine from falling to zero, so a large or grazing triangle is never ruled out.
+inline float emissive_triangle_resample_weight(GPU_EmissiveTriangle tri, float3 p) {
+    float3 centroid = (tri.p0 + tri.p1 + tri.p2) * (1.0f / 3.0f);
+    float3 toLight = centroid - p;
+    float distSq = dot(toLight, toLight);
+    if (!(distSq > 0.0f)) return 1.0f;
+    float cosLight = emissive_triangle_cos_theta(tri, toLight * rsqrt(distSq));
+    if (!(cosLight > 0.0f)) {
+        // The sign of the cosine is the same all over a flat triangle, so this is exact
+        // for a one-sided emitter.
+        return 0.0f;
+    }
+    return max(cosLight, 0.1f) / max(distSq, max(tri.area, 1e-12f));
+}
+
 inline void sample_emissive_triangle_for_light_area_with_metadata(thread RNG* rng,
                                                                   float3 hitP,
                                                                   float3 hitN,
@@ -1998,6 +2019,51 @@ inline void sample_emissive_triangle_for_light_area_with_metadata(thread RNG* rn
         pLightOut = hitP;
         nLightOut = float3(0.0f, 1.0f, 0.0f);
         return;
+    }
+
+    // An emitter of many triangles is one light here, where pbrt-v4 has a light per
+    // triangle and picks among them by distance and facing (BVHLightSampler). To bring
+    // the variance near pbrt's, a few triangles are drawn by area and one of them is
+    // kept in proportion to its unoccluded weight (resampled importance sampling). The
+    // kept sample's emission is scaled by mean(weight) / weight, which keeps the
+    // estimate unbiased; the pdf returned for MIS stays the area pdf. A closed mesh no
+    // longer spends half its samples on triangles that face away.
+    float resampleScale = 1.0f;
+    if (end - start > 2u) {
+        const uint candidateCount = EMISSIVE_TRIANGLE_RESAMPLE_CANDIDATES;
+        uint keptIndex = selected;
+        float keptWeight = 0.0f;
+        float weightSum = 0.0f;
+        for (uint c = 0u; c < candidateCount; ++c) {
+            uint candidate = selected;
+            if (c > 0u) {
+                float candidatePMF = 0.0f, candidateTotal = 0.0f;
+                if (!sample_emissive_triangle_index_for_light_area(emissiveTriangles, emissiveTriangleCount,
+                                                                   start, end, rand_float(rng),
+                                                                   candidate, candidatePMF, candidateTotal)) {
+                    continue;
+                }
+            }
+            float weight = emissive_triangle_resample_weight(emissiveTriangles[candidate], hitP);
+            weightSum += weight;
+            // Reservoir choice: keep this candidate with probability weight / weightSum.
+            if (weight > 0.0f && rand_float(rng) * weightSum < weight) {
+                keptIndex = candidate;
+                keptWeight = weight;
+            }
+        }
+        if (!(keptWeight > 0.0f)) {
+            L = float3(0.0f, 1.0f, 0.0f);
+            Li = float3(0.0f);
+            dist = 1e30f;
+            p_light = 0.0f;
+            pLightOut = hitP;
+            nLightOut = float3(0.0f, 1.0f, 0.0f);
+            return;
+        }
+        selected = keptIndex;
+        triPMF = max(1e-8f, max(0.0f, emissiveTriangles[selected].area) / totalArea);
+        resampleScale = weightSum / (float(candidateCount) * keptWeight);
     }
 
     GPU_EmissiveTriangle tri = emissiveTriangles[selected];
@@ -2068,7 +2134,7 @@ inline void sample_emissive_triangle_for_light_area_with_metadata(thread RNG* rn
         float pA = 1.0f / max(totalArea, 1e-8f);
         p_light = max(0.0f, pA * dist * dist / max(cosThetaLight, 1e-8f));
     }
-    Li = emissive_triangle_Le_rgb(tri, emissiveTriangles, pLightOut);
+    Li = emissive_triangle_Le_rgb(tri, emissiveTriangles, pLightOut) * resampleScale;
 }
 
 inline void sample_emissive_triangle_for_light_area(thread RNG* rng,
