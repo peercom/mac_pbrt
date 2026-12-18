@@ -78,6 +78,60 @@ final class RenderTests: XCTestCase {
         }
     }
 
+    func testManyTriangleEmitterMatchesTheSameEmitterAsSeparateQuads() throws {
+        // An emitter of more than two triangles has one of them picked by resampling
+        // (facing and distance). The estimate must stay the same as for the identical
+        // box built from six two-triangle shapes, which are six lights picked directly.
+        let lo = SIMD3<Float>(-0.2, -0.2, 0.4), hi = SIMD3<Float>(0.2, 0.2, 0.8)
+        let corners: [SIMD3<Float>] = [
+            SIMD3(lo.x, lo.y, lo.z), SIMD3(hi.x, lo.y, lo.z), SIMD3(hi.x, hi.y, lo.z), SIMD3(lo.x, hi.y, lo.z),
+            SIMD3(lo.x, lo.y, hi.z), SIMD3(hi.x, lo.y, hi.z), SIMD3(hi.x, hi.y, hi.z), SIMD3(lo.x, hi.y, hi.z)
+        ]
+        // Outward-facing faces, counter-clockwise seen from outside.
+        let faces: [[Int]] = [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [3, 7, 6, 2], [0, 4, 7, 3], [1, 2, 6, 5]]
+        func points(_ indices: [Int]) -> String {
+            indices.map { "\(corners[$0].x) \(corners[$0].y) \(corners[$0].z)" }.joined(separator: "  ")
+        }
+        let oneMesh = "Shape \"trianglemesh\" \"integer indices\" ["
+            + faces.map { "\($0[0]) \($0[1]) \($0[2]) \($0[0]) \($0[2]) \($0[3])" }.joined(separator: " ")
+            + "] \"point3 P\" [\(points(Array(0..<8)))]"
+        let sixQuads = faces.map {
+            "Shape \"trianglemesh\" \"integer indices\" [0 1 2 0 2 3] \"point3 P\" [\(points($0))]"
+        }.joined(separator: "\n")
+
+        func mean(_ emitter: String) throws -> SIMD3<Float> {
+            let input = """
+            Film "rgb" "integer xresolution" [16] "integer yresolution" [16]
+            LookAt 0 -3 1.5  0 0 0.3  0 0 1
+            Camera "perspective" "float fov" [40]
+            Integrator "volpath" "integer maxdepth" [2]
+            WorldBegin
+            Material "diffuse" "rgb reflectance" [0.7 0.7 0.7]
+            Shape "trianglemesh" "integer indices" [0 1 2 0 2 3] "point3 P" [-20 -20 0  20 -20 0  20 20 0  -20 20 0]
+            AttributeBegin
+            AreaLightSource "diffuse" "rgb L" [10 10 10]
+            \(emitter)
+            AttributeEnd
+            """
+            let parsed = try XCTUnwrap(PBRTParser(lexer: PBRTLexer(string: input)).parse())
+            let film = RenderConfigurationResolver.makeFilm(scene: parsed.scene, camera: parsed.camera,
+                                                             resolution: (16, 16))
+            let integrator = try WavefrontIntegrator(camera: parsed.camera,
+                                                     sampler: IndependentSampler(samplesPerPixel: 256),
+                                                     film: film, maxDepth: 2, diagnosticsOptions: .off)
+            integrator.render(scene: parsed.scene, progress: nil)
+            XCTAssertNil(integrator.lastRenderSetupFailure)
+            return film.radianceSummary().avg
+        }
+        let resampled = try mean(oneMesh)
+        let direct = try mean(sixQuads)
+        XCTAssertGreaterThan(direct.x, 0.05, "The box must light the floor")
+        for channel in 0..<3 {
+            XCTAssertEqual(resampled[channel], direct[channel], accuracy: direct[channel] * 0.02,
+                           "channel \(channel)")
+        }
+    }
+
     func testCheckedInRenderFixtureProducesNonBlackImage() throws {
         let url = fixtureURL("direct_red_sphere.pbrt")
         let lexer = try PBRTLexer(contentsOf: url)
