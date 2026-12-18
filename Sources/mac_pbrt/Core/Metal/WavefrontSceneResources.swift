@@ -17,7 +17,7 @@ extension WavefrontIntegrator {
     }
 
     /// Cached instance data for a processed prototype (accel + metadata, without transform).
-    typealias PrimitiveInstanceEntry = (accel: MTLAccelerationStructure, transform: Transform, vertexOffset: UInt32, indexOffset: UInt32, indexCount: UInt32, materialIndex: Int32, insideMediumIndex: Int32, outsideMediumIndex: Int32, areaLightTwoSided: Bool, areaLightShapeType: Float, areaLightImage: AreaLightImagePayload?, areaLightBlackbodyTemperature: Float, areaLightBlackbodyScale: Float)
+    typealias PrimitiveInstanceEntry = (accel: MTLAccelerationStructure, transform: Transform, vertexOffset: UInt32, indexOffset: UInt32, indexCount: UInt32, materialIndex: Int32, insideMediumIndex: Int32, outsideMediumIndex: Int32, areaLightTwoSided: Bool, areaLightShapeType: Float, areaLightImage: AreaLightImagePayload?, areaLightBlackbodyTemperature: Float, areaLightBlackbodyScale: Float, areaLightHitFlipped: Bool)
     typealias PrototypeInstanceEntry = PrimitiveInstanceEntry
 
     struct CurveBatchKey {
@@ -308,7 +308,8 @@ extension WavefrontIntegrator {
                           areaLightShapeType: 0,
                           areaLightImage: nil,
                           areaLightBlackbodyTemperature: 0,
-                          areaLightBlackbodyScale: 0))
+                          areaLightBlackbodyScale: 0,
+                          areaLightHitFlipped: false))
 
         if batch.count >= 1000 {
             let curveBytes = batch.count * MemoryLayout<GPU_AnalyticShape>.stride
@@ -391,7 +392,7 @@ extension WavefrontIntegrator {
             if let cachedEntries = prototypeCache[protoId] {
                 // Reuse previously processed prototype — just add new instances with this transform
                 for entry in cachedEntries {
-                    instances.append((accel: entry.accel, transform: composedTransform * entry.transform, vertexOffset: entry.vertexOffset, indexOffset: entry.indexOffset, indexCount: entry.indexCount, materialIndex: entry.materialIndex, insideMediumIndex: entry.insideMediumIndex, outsideMediumIndex: entry.outsideMediumIndex, areaLightTwoSided: entry.areaLightTwoSided, areaLightShapeType: entry.areaLightShapeType, areaLightImage: entry.areaLightImage, areaLightBlackbodyTemperature: entry.areaLightBlackbodyTemperature, areaLightBlackbodyScale: entry.areaLightBlackbodyScale))
+                    instances.append((accel: entry.accel, transform: composedTransform * entry.transform, vertexOffset: entry.vertexOffset, indexOffset: entry.indexOffset, indexCount: entry.indexCount, materialIndex: entry.materialIndex, insideMediumIndex: entry.insideMediumIndex, outsideMediumIndex: entry.outsideMediumIndex, areaLightTwoSided: entry.areaLightTwoSided, areaLightShapeType: entry.areaLightShapeType, areaLightImage: entry.areaLightImage, areaLightBlackbodyTemperature: entry.areaLightBlackbodyTemperature, areaLightBlackbodyScale: entry.areaLightBlackbodyScale, areaLightHitFlipped: entry.areaLightHitFlipped))
                 }
             } else {
                 // First time seeing this prototype — process it in local prototype space and cache the resulting entries
@@ -403,8 +404,8 @@ extension WavefrontIntegrator {
                 var cached: [PrototypeInstanceEntry] = []
                 cached.reserveCapacity(localInstances.count)
                 for inst in localInstances {
-                    cached.append((accel: inst.accel, transform: inst.transform, vertexOffset: inst.vertexOffset, indexOffset: inst.indexOffset, indexCount: inst.indexCount, materialIndex: inst.materialIndex, insideMediumIndex: inst.insideMediumIndex, outsideMediumIndex: inst.outsideMediumIndex, areaLightTwoSided: inst.areaLightTwoSided, areaLightShapeType: inst.areaLightShapeType, areaLightImage: inst.areaLightImage, areaLightBlackbodyTemperature: inst.areaLightBlackbodyTemperature, areaLightBlackbodyScale: inst.areaLightBlackbodyScale))
-                    instances.append((accel: inst.accel, transform: composedTransform * inst.transform, vertexOffset: inst.vertexOffset, indexOffset: inst.indexOffset, indexCount: inst.indexCount, materialIndex: inst.materialIndex, insideMediumIndex: inst.insideMediumIndex, outsideMediumIndex: inst.outsideMediumIndex, areaLightTwoSided: inst.areaLightTwoSided, areaLightShapeType: inst.areaLightShapeType, areaLightImage: inst.areaLightImage, areaLightBlackbodyTemperature: inst.areaLightBlackbodyTemperature, areaLightBlackbodyScale: inst.areaLightBlackbodyScale))
+                    cached.append((accel: inst.accel, transform: inst.transform, vertexOffset: inst.vertexOffset, indexOffset: inst.indexOffset, indexCount: inst.indexCount, materialIndex: inst.materialIndex, insideMediumIndex: inst.insideMediumIndex, outsideMediumIndex: inst.outsideMediumIndex, areaLightTwoSided: inst.areaLightTwoSided, areaLightShapeType: inst.areaLightShapeType, areaLightImage: inst.areaLightImage, areaLightBlackbodyTemperature: inst.areaLightBlackbodyTemperature, areaLightBlackbodyScale: inst.areaLightBlackbodyScale, areaLightHitFlipped: inst.areaLightHitFlipped))
+                    instances.append((accel: inst.accel, transform: composedTransform * inst.transform, vertexOffset: inst.vertexOffset, indexOffset: inst.indexOffset, indexCount: inst.indexCount, materialIndex: inst.materialIndex, insideMediumIndex: inst.insideMediumIndex, outsideMediumIndex: inst.outsideMediumIndex, areaLightTwoSided: inst.areaLightTwoSided, areaLightShapeType: inst.areaLightShapeType, areaLightImage: inst.areaLightImage, areaLightBlackbodyTemperature: inst.areaLightBlackbodyTemperature, areaLightBlackbodyScale: inst.areaLightBlackbodyScale, areaLightHitFlipped: inst.areaLightHitFlipped))
                 }
                 prototypeCache[protoId] = cached
                 let addedVerts = allVertices.count - vertsBefore
@@ -472,7 +473,7 @@ extension WavefrontIntegrator {
             let areaLightImage = meshPrim.areaLightEmissionImage.flatMap { image in
                 meshPrim.areaLightImageScale.map { AreaLightImagePayload(image: image, imageScale: $0) }
             }
-            instances.append((accel: geometry.accel, transform: finalTransform, vertexOffset: vOffset, indexOffset: iOffset, indexCount: UInt32(mesh.vertexIndices.count), materialIndex: matIdx, insideMediumIndex: insideMediumIndex, outsideMediumIndex: outsideMediumIndex, areaLightTwoSided: meshPrim.areaLightTwoSided, areaLightShapeType: 0, areaLightImage: areaLightImage, areaLightBlackbodyTemperature: meshPrim.areaLightBlackbodyTemperature, areaLightBlackbodyScale: meshPrim.areaLightBlackbodyScale))
+            instances.append((accel: geometry.accel, transform: finalTransform, vertexOffset: vOffset, indexOffset: iOffset, indexCount: UInt32(mesh.vertexIndices.count), materialIndex: matIdx, insideMediumIndex: insideMediumIndex, outsideMediumIndex: outsideMediumIndex, areaLightTwoSided: meshPrim.areaLightTwoSided, areaLightShapeType: 0, areaLightImage: areaLightImage, areaLightBlackbodyTemperature: meshPrim.areaLightBlackbodyTemperature, areaLightBlackbodyScale: meshPrim.areaLightBlackbodyScale, areaLightHitFlipped: false))
         } else if let geo = primitive as? GeometricPrimitive {
             var matIdx: Int32 = -1
             if let mat = geo.material {
@@ -500,7 +501,8 @@ extension WavefrontIntegrator {
                 }
                 if geo.shape is Cylinder { return !tessellateCylinders && !isEmitter }
                 if let disk = geo.shape as? Disk {
-                    return !tessellateDisks && (!isEmitter || Self.isFullDisk(disk))
+                    let texturedAlpha = (geo.areaLight as? DiffuseAreaLight)?.hasTexturedAlpha ?? false
+                    return !tessellateDisks && (!isEmitter || (Self.isFullDisk(disk) && !texturedAlpha))
                 }
                 return false
             }()
@@ -565,7 +567,7 @@ extension WavefrontIntegrator {
                 // We use vertexOffset to store this since it isn't a triangle mesh.
                 let diffuseArea = geo.areaLight as? DiffuseAreaLight
                 let twoSidedAreaLight = diffuseArea?.twoSided ?? false
-                instances.append((accel: buildResult.accel, transform: instanceTransform, vertexOffset: 0x8000_0000 | analyticIdx, indexOffset: 0, indexCount: 0, materialIndex: matIdx, insideMediumIndex: insideMediumIndex, outsideMediumIndex: outsideMediumIndex, areaLightTwoSided: twoSidedAreaLight, areaLightShapeType: (geo.shape is Sphere && diffuseArea != nil) ? 1 : 0, areaLightImage: nil, areaLightBlackbodyTemperature: diffuseArea?.blackbodyTemperature ?? 0, areaLightBlackbodyScale: diffuseArea?.blackbodyScale ?? 0))
+                instances.append((accel: buildResult.accel, transform: instanceTransform, vertexOffset: 0x8000_0000 | analyticIdx, indexOffset: 0, indexCount: 0, materialIndex: matIdx, insideMediumIndex: insideMediumIndex, outsideMediumIndex: outsideMediumIndex, areaLightTwoSided: twoSidedAreaLight, areaLightShapeType: (geo.shape is Sphere && diffuseArea != nil) ? 1 : 0, areaLightImage: nil, areaLightBlackbodyTemperature: diffuseArea?.blackbodyTemperature ?? 0, areaLightBlackbodyScale: diffuseArea?.blackbodyScale ?? 0, areaLightHitFlipped: false))
             } else {
                 // Tessellate shape to TriangleMesh (analytic shapes when configured, plus Hyperboloid/Cone/etc.)
                 let mesh = geo.shape.tesselate()
@@ -630,12 +632,19 @@ extension WavefrontIntegrator {
                     guard geo.shape is Sphere, let diffuseArea else { return false }
                     return Self.sphereEmitterUsesAnalyticLight(diffuseArea)
                 }()
+                // pbrt-v4 Sphere, Cylinder and Disk: Sample() flips the normal for
+                // ReverseOrientation only, Intersect() also under a transform that swaps
+                // handedness. A one-sided emitter of these shapes under such a transform
+                // is therefore seen from one side and lights the other.
+                let quadricHitFlipped = diffuseArea != nil
+                    && (geo.shape is Sphere || geo.shape is Cylinder || geo.shape is Disk)
+                    && geo.shape.objectToWorld.swapsHandedness
                 let areaLightImage = diffuseArea.flatMap { areaLight in
                     areaLight.emissionImage.flatMap { image in
                         areaLight.imageScale.map { AreaLightImagePayload(image: image, imageScale: $0) }
                     }
                 }
-                instances.append((accel: buildResult.accel, transform: instanceTransform * geo.shape.objectToWorld, vertexOffset: vOffset, indexOffset: iOffset, indexCount: UInt32(mesh.vertexIndices.count), materialIndex: matIdx, insideMediumIndex: insideMediumIndex, outsideMediumIndex: outsideMediumIndex, areaLightTwoSided: twoSidedAreaLight, areaLightShapeType: analyticSphereLight ? 1 : 0, areaLightImage: areaLightImage, areaLightBlackbodyTemperature: diffuseArea?.blackbodyTemperature ?? 0, areaLightBlackbodyScale: diffuseArea?.blackbodyScale ?? 0))
+                instances.append((accel: buildResult.accel, transform: instanceTransform * geo.shape.objectToWorld, vertexOffset: vOffset, indexOffset: iOffset, indexCount: UInt32(mesh.vertexIndices.count), materialIndex: matIdx, insideMediumIndex: insideMediumIndex, outsideMediumIndex: outsideMediumIndex, areaLightTwoSided: twoSidedAreaLight, areaLightShapeType: analyticSphereLight ? 1 : 0, areaLightImage: areaLightImage, areaLightBlackbodyTemperature: diffuseArea?.blackbodyTemperature ?? 0, areaLightBlackbodyScale: diffuseArea?.blackbodyScale ?? 0, areaLightHitFlipped: quadricHitFlipped))
             }
         }
     }

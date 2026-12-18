@@ -94,7 +94,9 @@ public final class BSDFLoader {
         let name: String
         let ndim: Int
         let shape: [Int]
-        let dtype: UInt8  // 9=Float32 in Mitsuba Struct::Type enum
+        /// pbrt-v4 Tensor::Type: 1 UInt8, 2 Int8, 3 UInt16, 4 Int16, 5 UInt32, 6 Int32,
+        /// 7 UInt64, 8 Int64, 9 Float16, 10 Float32, 11 Float64.
+        let dtype: UInt8
         let offset: UInt64
     }
 
@@ -144,7 +146,9 @@ public final class BSDFLoader {
             }
 
             let dtype = try reader.readUInt8()
-            guard dtype == 9 else {
+            // Measured files also carry non-float fields ("version", "description",
+            // "jacobian"); only the fields that are read as floats have to be Float32.
+            guard (1...11).contains(dtype) else {
                 throw TensorParseError.unsupportedDType(field: name, dtype: dtype)
             }
 
@@ -409,7 +413,12 @@ public final class BSDFLoader {
         }
     }
 
+    private static let float32DType: UInt8 = 10
+
     private static func readFloats(_ data: Data, field: TensorField, count: Int) throws -> [Float] {
+        guard field.dtype == float32DType else {
+            throw TensorParseError.unsupportedDType(field: field.name, dtype: field.dtype)
+        }
         let offset = field.offset
         let byteCountResult = UInt64(count).multipliedReportingOverflow(by: 4)
         guard !byteCountResult.overflow else {

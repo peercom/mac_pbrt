@@ -502,11 +502,35 @@ inline float4 sample_blackbody_spectrum_runtime(float temperature, float4 lambda
                   blackbody_radiance_nm(lambda.w, temperature)) * norm;
 }
 
+// A light's "temperature" field is a blackbody temperature when above 100 K and the
+// code -(slot + 1) of a tabulated emission spectrum when negative.
+inline bool emission_spectrum_active(float temperature, float scale) {
+    return (temperature > 100.0f || temperature < -0.5f) && scale > 0.0f;
+}
+
+inline float emission_table_sample(device const float *rgb2specData, int slot, float lambda) {
+    // 1 nm tables over 360...830 nm, zero outside (pbrt's PiecewiseLinearSpectrum).
+    if (lambda < 360.0f || lambda > 830.0f) return 0.0f;
+    float x = lambda - 360.0f;
+    int i0 = clamp(int(floor(x)), 0, EMISSION_TABLE_SAMPLES - 2);
+    int base = EMISSION_TABLE_BASE + 1 + slot * EMISSION_TABLE_SAMPLES;
+    return mix(rgb2specData[base + i0], rgb2specData[base + i0 + 1], x - float(i0));
+}
+
+inline float4 sample_emission_spectrum_runtime(float temperature, float4 lambda, device const float *rgb2specData) {
+    if (temperature >= -0.5f) return sample_blackbody_spectrum_runtime(temperature, lambda);
+    int slot = int(-temperature + 0.5f) - 1;
+    return float4(emission_table_sample(rgb2specData, slot, lambda.x),
+                  emission_table_sample(rgb2specData, slot, lambda.y),
+                  emission_table_sample(rgb2specData, slot, lambda.z),
+                  emission_table_sample(rgb2specData, slot, lambda.w));
+}
+
 inline bool light_has_blackbody_spectrum(GPU_Light light) {
-    // portalV0 carries (temperature, scale) for blackbody lights, and a portal
-    // vertex for portal environment lights.
+    // portalV0 carries (temperature, scale) for blackbody and tabulated-spectrum
+    // lights, and a portal vertex for portal environment lights.
     if (light.hasPortal != 0) return false;
-    return light.portalV0.x > 100.0f && light.portalV0.y > 0.0f;
+    return emission_spectrum_active(light.portalV0.x, light.portalV0.y);
 }
 
 inline float4 sample_light_Li_spectrum(GPU_Light light,
@@ -516,7 +540,7 @@ inline float4 sample_light_Li_spectrum(GPU_Light light,
     if (light_has_blackbody_spectrum(light)) {
         float base = max(max(light.color.x, light.color.y), light.color.z);
         float atten = (base > 1e-20f) ? (max(max(Li.x, Li.y), Li.z) / base) : 0.0f;
-        return sample_blackbody_spectrum_runtime(light.portalV0.x, lambda) *
+        return sample_emission_spectrum_runtime(light.portalV0.x, lambda, rgb2specData) *
                (light.portalV0.y * max(0.0f, atten));
     }
     int rgbTableIndex = (light.type == 2) ? max(0, light.texIndex) : light.portalPad;
@@ -550,8 +574,14 @@ inline float4 sample_emissive_triangle_Le_spectral(GPU_EmissiveTriangle tri,
                                                    float3 emissionRGB,
                                                    float4 lambda,
                                                    device const float *rgb2specData) {
-    if (tri.blackbodyTemperature > 100.0f && tri.blackbodyScale > 0.0f) {
-        return sample_blackbody_spectrum_runtime(tri.blackbodyTemperature, lambda) * tri.blackbodyScale;
+    if (emission_spectrum_active(tri.blackbodyTemperature, tri.blackbodyScale)) {
+        // emissionRGB is the triangle's emission times the alpha at the point; the
+        // blackbody spectrum takes the same factor (an emission image has its own colour).
+        float base = max(max(tri.emission.x, tri.emission.y), tri.emission.z);
+        float atten = (tri.imageWidth <= 0 && base > 1e-20f)
+            ? clamp(max(max(emissionRGB.x, emissionRGB.y), emissionRGB.z) / base, 0.0f, 1.0f)
+            : 1.0f;
+        return sample_emission_spectrum_runtime(tri.blackbodyTemperature, lambda, rgb2specData) * (tri.blackbodyScale * atten);
     }
     return sample_rgb_illuminant_spectrum_runtime(emissionRGB, lambda, rgb2specData);
 }
@@ -1102,6 +1132,22 @@ inline float analytic_sphere_light_hit_normal_sign(GPU_Light light) {
             (int)round(light.coneAngles.y) == 1 && (((int)round(light.portalV0.z)) & 2) != 0) ? -1.0f : 1.0f;
 }
 
+// Disk lights: `direction` is the normal Disk::Sample returns. Disk::Intersect also flips
+// it under a transform that swaps handedness (bit 1 of portalV0.z).
+inline float analytic_disk_light_hit_normal_sign(GPU_Light light) {
+    return (light.type == 6 && light.texIndex < 0 &&
+            (int)round(light.coneAngles.y) != 1 && (((int)round(light.portalV0.z)) & 2) != 0) ? -1.0f : 1.0f;
+}
+
+// pbrt-v4 DiffuseAreaLight::L masks the light's points with the shape's constant alpha
+// (AlphaMasked), so its radiance is scaled by alpha both when sampled and when a ray
+// that passed the surface's own alpha test hits it. portalV1.y holds the alpha
+// (0 = none); negative marks an alpha-0 emitter, which emits fully and is never hit.
+inline float analytic_area_light_alpha(GPU_Light light) {
+    if (light.type != 6 || light.texIndex >= 0) return 1.0f;
+    return (light.portalV1.y > 0.0f) ? min(light.portalV1.y, 1.0f) : 1.0f;
+}
+
 // True when the reference point sees a sphere light from outside, so its
 // visible cap can be cone-sampled. Points on the sphere itself (a dome lit by
 // its own interior) count as inside; sampling and the MIS pdf must agree, and
@@ -1187,7 +1233,7 @@ inline void sample_area_light_with_uv(thread RNG* rng,
                 p_light = 0.0f;
                 return;
             }
-            Li = light.color;
+            Li = light.color * analytic_area_light_alpha(light);
             p_light = 1.0f / max(2.0f * M_PI_F * oneMinusCosThetaMax, 1e-8f);
             return;
         }
@@ -1237,7 +1283,7 @@ inline void sample_area_light_with_uv(thread RNG* rng,
     
     // Uniform area sampling: pA = 1/area, convert through geometry term.
     if (cosThetaLight > 0.0f) {
-        Li = light.color;
+        Li = light.color * analytic_area_light_alpha(light);
         p_light = max(0.0f, (dist * dist) / max(cosThetaLight * area, 1e-8f));
     } else {
         Li = float3(0.0f);
@@ -1289,9 +1335,12 @@ inline float3 emissive_triangle_Le_rgb(GPU_EmissiveTriangle tri,
 inline float3 emissive_triangle_image_Le_rgb(GPU_EmissiveTriangle tri,
                                              device GPU_EmissiveTriangle *emissiveTriangles,
                                              float3 p) {
-    if (tri.imageOffset < 0 || tri.imageWidth <= 0 || tri.imageHeight <= 0) {
+    if (tri.imageOffset < 0 || tri.imageWidth == 0 || tri.imageHeight <= 0) {
         return tri.emission;
     }
+    // A negative width marks an image of alpha values (one per texel) that masks the
+    // triangle's constant emission.
+    bool alphaOnly = tri.imageWidth < 0;
     float3 e1 = tri.p1 - tri.p0;
     float3 e2 = tri.p2 - tri.p0;
     float3 d = p - tri.p0;
@@ -1309,7 +1358,7 @@ inline float3 emissive_triangle_image_Le_rgb(GPU_EmissiveTriangle tri,
     float2 uv = tri.uv0 * (1.0f - b1 - b2) + tri.uv1 * b1 + tri.uv2 * b2;
     uv.y = 1.0f - uv.y;
 
-    int w = tri.imageWidth;
+    int w = abs(tri.imageWidth);
     int h = tri.imageHeight;
     float x = uv.x * float(w) - 0.5f;
     float y = uv.y * float(h) - 0.5f;
@@ -1322,6 +1371,11 @@ inline float3 emissive_triangle_image_Le_rgb(GPU_EmissiveTriangle tri,
     int y0 = clamp(int(fy), 0, h - 1);
     int y1 = clamp(int(fy) + 1, 0, h - 1);
     device const float *texels = ((device const float *)emissiveTriangles) + tri.imageOffset;
+    if (alphaOnly) {
+        float a = mix(mix(texels[y0 * w + x0], texels[y0 * w + x1], tx),
+                      mix(texels[y1 * w + x0], texels[y1 * w + x1], tx), ty);
+        return tri.emission * clamp(a, 0.0f, 1.0f);
+    }
     device const float *t00 = texels + 3 * (y0 * w + x0);
     device const float *t10 = texels + 3 * (y0 * w + x1);
     device const float *t01 = texels + 3 * (y1 * w + x0);
@@ -1341,6 +1395,19 @@ inline float emissive_triangle_cos_theta(GPU_EmissiveTriangle tri, float3 L) {
     bool twoSided = tri.twoSidedFlag > 0.5f;
     float cosTheta = dot(nLight, -L);
     return twoSided ? abs(cosTheta) : max(0.0f, cosTheta);
+}
+
+// Cosine at the emitter for a ray that hits it travelling along `dir`. The emitting side
+// is the sampled one, except for a mirrored quadric emitter (twoSidedFlag -1), which
+// pbrt-v4 shows from the other side (the quadrics' Intersect and Sample disagree there).
+inline float emissive_triangle_hit_cos_theta(GPU_EmissiveTriangle tri, float3 dir) {
+    float3 nLight = (length_squared(tri.normal) > 1e-12f)
+        ? normalize(tri.normal)
+        : normalize(cross(tri.p1 - tri.p0, tri.p2 - tri.p0));
+    float cosTheta = dot(nLight, -dir);
+    if (tri.twoSidedFlag > 0.5f) return abs(cosTheta);
+    if (tri.twoSidedFlag < -0.5f) cosTheta = -cosTheta;
+    return max(0.0f, cosTheta);
 }
 
 inline float3 emissive_triangle_normal(GPU_EmissiveTriangle tri) {
@@ -2138,12 +2205,13 @@ inline float power_heuristic(float pA, float pB) {
 
 // pbrt-v4 uses MIS for infinite and area lights, but not for an area light with constant
 // zero alpha: no ray can hit it, so light sampling is the only strategy. Mesh emitters
-// (texIndex >= 0) carry that flag in portalV0.z; analytic spheres use the field for
-// their own orientation flag.
+// (texIndex >= 0) carry that flag in portalV0.z; analytic spheres and disks use that
+// field for their orientation flags and mark it with a negative portalV1.y.
 inline bool light_uses_mis(GPU_Light light) {
     if (light.type == 2) return true;
     if (light.type != 6) return false;
-    return !(light.texIndex >= 0 && light.portalV0.z > 0.5f);
+    if (light.texIndex < 0) return light.portalV1.y >= 0.0f;
+    return !(light.portalV0.z > 0.5f);
 }
 
 inline float pbrt_direct_lighting_denominator(float lightPDF, float bsdfPDF, bool useMIS) {
@@ -2570,11 +2638,27 @@ inline void medium_segment_transmittance(GPU_Medium medium,
 // pbrt-v4 Interaction::GetMedium: a surface whose inside and outside media differ puts the
 // ray into the medium on the side it leaves toward, and an unnamed side is vacuum. A
 // surface without a medium transition leaves the ray's medium unchanged.
+// The same medium on both sides is not a transition either (MediumInterface::
+// IsMediumTransition), whatever the ray is in when it arrives.
 inline int resolve_transmitted_medium(bool entering, int currentMediumIndex, int insideMediumIndex, int outsideMediumIndex) {
-    if (insideMediumIndex < 0 && outsideMediumIndex < 0) {
+    if (insideMediumIndex == outsideMediumIndex) {
         return currentMediumIndex;
     }
     return entering ? insideMediumIndex : outsideMediumIndex;
+}
+
+// Medium of any ray that leaves a surface: scattered rays and shadow rays, reflected
+// as well as transmitted (pbrt-v4 Interaction::SpawnRay / SpawnRayTo both ask
+// GetMedium(w)). `orientedN` is the surface's own geometric normal before it was turned
+// to face the incoming ray; kernels that never turn it pass a zero vector and their
+// geometric normal as `geomN`.
+inline int spawned_ray_medium(float3 w, float3 orientedN, float3 geomN, int currentMediumIndex,
+                              int insideMediumIndex, int outsideMediumIndex) {
+    if (insideMediumIndex == outsideMediumIndex) {
+        return currentMediumIndex;
+    }
+    float3 ng = (dot(orientedN, orientedN) > 0.0f) ? orientedN : geomN;
+    return (dot(w, ng) > 0.0f) ? outsideMediumIndex : insideMediumIndex;
 }
 
 inline int bdpt_surface_ray_medium_index(float3 w,
@@ -2582,7 +2666,7 @@ inline int bdpt_surface_ray_medium_index(float3 w,
                                          int currentMediumIndex,
                                          int insideMediumIndex,
                                          int outsideMediumIndex) {
-    if (insideMediumIndex < 0 && outsideMediumIndex < 0) {
+    if (insideMediumIndex == outsideMediumIndex) {
         return currentMediumIndex;
     }
     return (dot(w, n) > 0.0f) ? outsideMediumIndex : insideMediumIndex;
@@ -3441,23 +3525,9 @@ inline bool sppm_shadow_unoccluded_alpha_glass(
             continue;
         }
 
-        GPU_Material shadowMat = materials[inst.materialIndex];
-        if (shadowMat.type == 2 || shadowMat.type == 5) {
-            // The GPU BDPT/SPPM path does not yet enumerate all PBRT v4 specular
-            // connection strategies through dielectric boundaries. Treat smooth
-            // glass/thin-dielectric intersections as transparent for these
-            // shadow probes so direct and light-subpath estimates can still
-            // illuminate nested glass/water/ice scenes instead of blacking out.
-            float hitDist = q.get_committed_distance();
-            float step = min(max(hitDist + 1e-4f, 1e-4f), shadowMaxDist);
-            shadowOrig = shadowOrig + shadowDir * step;
-            shadowMaxDist = max(0.0f, shadowMaxDist - step);
-            if (shadowMaxDist <= 1e-5f) {
-                return true;
-            }
-            continue;
-        }
-
+        // pbrt-v4: every surface with a material blocks a shadow ray, smooth glass
+        // included. Light behind glass reaches a point as a caustic, through photons
+        // or light subpaths, never through the unrefracted shadow ray.
         return false;
     }
 

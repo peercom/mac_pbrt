@@ -273,14 +273,13 @@ inline float3 bump_normal_program(GPU_Material mat,
 
     // pbrt-v4 BumpMap: the step is half the pixel's extent in u and in v, and the
     // displacement is filtered under the same footprint at all three points. Images are
-    // sampled by the GPU's bilinear filter, which is too coarse for steps that small, so
-    // a program that reads an image keeps the fixed step.
+    // read with exact bilinear weights at the MIP level the footprint selects.
     float du = 0.0005f;
     float dv = 0.0005f;
     float4 duv = float4(0.0f);
     float3 dpdx = float3(0.0f), dpdy = float3(0.0f);
     bool haveFootprint = any(fp.dpdx != float3(0.0f)) || any(fp.dpdy != float3(0.0f));
-    if (haveFootprint && !texture_program_has_image(textures, 127, info, program)) {
+    if (haveFootprint) {
         duv = footprint_duv(fp, dpdu, dpdv);
         dpdx = fp.dpdx;
         dpdy = fp.dpdy;
@@ -319,6 +318,28 @@ inline float3 material_shading_normal(GPU_Material mat,
         n = bump_normal(mat.bumpTexIndex, mat.bumpScale, mat.bumpWrapMode, mat.bumpTexTransform, hit_uv, p0, p1, p2, uv0, uv1, uv2, n, textures);
     }
     return n;
+}
+
+// Triangles: `n` and `geom_n` have already been turned to face the ray, `orientedN` is
+// the geometric normal before that. pbrt-v4 BumpMap displaces along the surface's own
+// shading normal, so on a face seen from behind the bump is worked out with the
+// normals turned back, and the result turned to the ray again.
+inline float3 triangle_material_shading_normal(GPU_Material mat,
+                                               float2 hit_uv,
+                                               float3 pHit,
+                                               float3 p0, float3 p1, float3 p2,
+                                               float2 uv0, float2 uv1, float2 uv2,
+                                               float3 n,
+                                               float3 geom_n,
+                                               float3 orientedN,
+                                               array<texture2d<float>, 127> textures,
+                                               TexFootprint fp) {
+    bool hasNormalMap = mat.normalTexIndex >= 0 && mat.normalTexIndex < 127;
+    bool hasBump = material_displacement_program(mat) != 0 || (mat.bumpTexIndex >= 0 && mat.bumpTexIndex < 127);
+    if (hasNormalMap || !hasBump || dot(orientedN, geom_n) >= 0.0f) {
+        return material_shading_normal(mat, hit_uv, pHit, p0, p1, p2, uv0, uv1, uv2, n, geom_n, textures, fp);
+    }
+    return -material_shading_normal(mat, hit_uv, pHit, p0, p1, p2, uv0, uv1, uv2, -n, -geom_n, textures, fp);
 }
 
 // Normal map and bump map on a sphere, cylinder or disk. pbrt-v4 applies them to any

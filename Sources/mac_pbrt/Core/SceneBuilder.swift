@@ -205,6 +205,15 @@ public class SceneBuilder {
 
         let hasMeaningfulAlpha: Bool = {
             let url = URL(fileURLWithPath: filename)
+            // pbrt-v4 keeps an alpha channel only for RGBA PNGs and for float images. A
+            // grey PNG with alpha is decoded as plain grey, and the formats read through
+            // stb (TGA, BMP, JPEG, ...) keep R, G and B only (util/image.cpp).
+            let ext = url.pathExtension.lowercased()
+            if ext == "png" {
+                if let header = pngHeaderInfo(url: url), header.colorType != 6 { return false }
+            } else if !["exr", "qoi"].contains(ext) {
+                return false
+            }
             // Skip the full decode for files that declare no alpha channel.
             if let source = CGImageSourceCreateWithURL(url as CFURL, nil),
                let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
@@ -2296,42 +2305,55 @@ public class SceneBuilder {
 
             let material = currentMaterialForShape(params: params)
 
-            var areaEmission: Spectrumf? = nil
-            var areaTwoSided = false
-            var areaEmissionInfo: AreaLightEmissionInfo? = nil
-            if let lightParams = state.graphicsState.currentAreaLight {
-                let area = (lightParams["power"] != nil) ? meshArea(mesh, transform: currentTransform) : Float(0)
-                areaEmissionInfo = areaLightEmission(params: lightParams, shapeArea: area)
-                areaEmission = areaEmissionInfo?.L
-                areaTwoSided = areaEmissionInfo?.twoSided ?? false
+            // pbrt-v4 turns the subdivided surface into a triangle mesh, and every triangle
+            // into a shape with an area light of its own, so "power" is emitted by each
+            // triangle, not by the mesh.
+            var emitterMeshes = [mesh]
+            if let power = state.graphicsState.currentAreaLight?["power"] as? Float, power > 0, mesh.nTriangles > 1 {
+                if mesh.nTriangles <= 4096 {
+                    emitterMeshes = (0..<mesh.nTriangles).map { mesh.subMesh(firstTriangle: $0, triangleCount: 1) }
+                } else {
+                    diagnostics.log("Warning: area light \"power\" on a loopsubdiv mesh of \(mesh.nTriangles) triangles is normalised by the whole mesh's area; pbrt-v4 normalises per triangle.")
+                }
             }
+            for mesh in emitterMeshes {
+                var areaEmission: Spectrumf? = nil
+                var areaTwoSided = false
+                var areaEmissionInfo: AreaLightEmissionInfo? = nil
+                if let lightParams = state.graphicsState.currentAreaLight {
+                    let area = (lightParams["power"] != nil) ? meshArea(mesh, transform: currentTransform) : Float(0)
+                    areaEmissionInfo = areaLightEmission(params: lightParams, shapeArea: area)
+                    areaEmission = areaEmissionInfo?.L
+                    areaTwoSided = areaEmissionInfo?.twoSided ?? false
+                }
 
-            let meshPrim = MeshPrimitive(mesh: mesh,
-                                         material: material,
-                                         objectToWorld: currentTransform,
-                                         worldToObject: currentTransform.inverse(),
-                                         insideMedium: state.graphicsState.currentInsideMedium,
-                                         outsideMedium: state.graphicsState.currentOutsideMedium,
-                                         areaLightEmission: areaEmission,
-                                         areaLightTwoSided: areaTwoSided,
-                                         areaLightEmissionImage: areaEmissionInfo?.image,
-                                         areaLightImageScale: areaEmissionInfo?.imageScale,
-                                         areaLightBlackbodyTemperature: areaEmissionInfo?.blackbodyTemperature ?? 0,
-                                         areaLightBlackbodyScale: areaEmissionInfo?.blackbodyScale ?? 0)
-            if activeInstanceName == nil {
-                appendTriangleAreaLights(for: mesh,
-                                         objectToWorld: currentTransform,
-                                         worldToObject: currentTransform.inverse(),
-                                         emission: areaEmission,
-                                         twoSided: areaTwoSided,
-                                         emissionImage: areaEmissionInfo?.image,
-                                         imageScale: areaEmissionInfo?.imageScale)
-            }
+                let meshPrim = MeshPrimitive(mesh: mesh,
+                                             material: material,
+                                             objectToWorld: currentTransform,
+                                             worldToObject: currentTransform.inverse(),
+                                             insideMedium: state.graphicsState.currentInsideMedium,
+                                             outsideMedium: state.graphicsState.currentOutsideMedium,
+                                             areaLightEmission: areaEmission,
+                                             areaLightTwoSided: areaTwoSided,
+                                             areaLightEmissionImage: areaEmissionInfo?.image,
+                                             areaLightImageScale: areaEmissionInfo?.imageScale,
+                                             areaLightBlackbodyTemperature: areaEmissionInfo?.blackbodyTemperature ?? 0,
+                                             areaLightBlackbodyScale: areaEmissionInfo?.blackbodyScale ?? 0)
+                if activeInstanceName == nil {
+                    appendTriangleAreaLights(for: mesh,
+                                             objectToWorld: currentTransform,
+                                             worldToObject: currentTransform.inverse(),
+                                             emission: areaEmission,
+                                             twoSided: areaTwoSided,
+                                             emissionImage: areaEmissionInfo?.image,
+                                             imageScale: areaEmissionInfo?.imageScale)
+                }
 
-            if let activeInstance = activeInstanceName {
-                instancedPrimitives[activeInstance, default: []].append(meshPrim)
-            } else {
-                primitives.append(meshPrim)
+                if let activeInstance = activeInstanceName {
+                    instancedPrimitives[activeInstance, default: []].append(meshPrim)
+                } else {
+                    primitives.append(meshPrim)
+                }
             }
             return
         case "nurbs":
@@ -2398,6 +2420,13 @@ public class SceneBuilder {
                                              imageScale: emission.imageScale,
                                              blackbodyTemperature: emission.blackbodyTemperature,
                                              blackbodyScale: emission.blackbodyScale)
+                if let alpha = material?.alphaTexture {
+                    if let constant = alpha as? ConstantTexture<Float> {
+                        light.shapeAlpha = min(max(constant.value, 0), 1)
+                    } else {
+                        light.hasTexturedAlpha = true
+                    }
+                }
                 areaLight = light
                 if verboseParseLogging { diagnostics.log(.debug, "DEBUG: Attached AreaLight to shape '\(type)' with normalized L=\(emission.L)") }
                 if activeInstanceName == nil {
@@ -2467,9 +2496,22 @@ public class SceneBuilder {
               let photometric = params["__blackbody_photometric_\(paramName)"] as? Float,
               temperature > 100.0,
               photometric > 1e-8 else {
+            // A tabulated, named or file spectrum is emitted per wavelength as well:
+            // pbrt-v4 evaluates it directly and divides by its own photometric integral.
+            if let table = emissionSpectrumTable(params: params, paramName: paramName) {
+                return (table.code, scale / table.photometric)
+            }
             return (0, 0)
         }
         return (temperature, scale / photometric)
+    }
+
+    private func emissionSpectrumTable(params: [String: Any], paramName: String) -> (code: Float, photometric: Float)? {
+        guard params["__blackbody_\(paramName)"] == nil,
+              let pairs = illuminantParam(paramName, params: params)?.spectralPairs, pairs.count >= 4 else {
+            return nil
+        }
+        return Spectrumf.registerEmissionSpectrum(pairs: pairs)
     }
 
     /// Compute total surface area of a triangle mesh in world space.
@@ -2528,13 +2570,16 @@ public class SceneBuilder {
         if let geo = primitive as? GeometricPrimitive,
            let areaLight = geo.areaLight as? DiffuseAreaLight {
             let shape = TransformedShape(shape: areaLight.shape, transform: instanceToWorld)
-            lights.append(DiffuseAreaLight(Lemit: areaLight.Lemit,
-                                           shape: shape,
-                                           twoSided: areaLight.twoSided,
-                                           emissionImage: areaLight.emissionImage,
-                                           imageScale: areaLight.imageScale,
-                                           blackbodyTemperature: areaLight.blackbodyTemperature,
-                                           blackbodyScale: areaLight.blackbodyScale))
+            let instanced = DiffuseAreaLight(Lemit: areaLight.Lemit,
+                                             shape: shape,
+                                             twoSided: areaLight.twoSided,
+                                             emissionImage: areaLight.emissionImage,
+                                             imageScale: areaLight.imageScale,
+                                             blackbodyTemperature: areaLight.blackbodyTemperature,
+                                             blackbodyScale: areaLight.blackbodyScale)
+            instanced.shapeAlpha = areaLight.shapeAlpha
+            instanced.hasTexturedAlpha = areaLight.hasTexturedAlpha
+            lights.append(instanced)
             return
         }
 
@@ -2757,8 +2802,11 @@ public class SceneBuilder {
     private func areaLightEmission(params: [String: Any], shapeArea: Float) -> AreaLightEmissionInfo {
         let scale = (params["scale"] as? Float) ?? 1.0
         let twoSided = (params["twosided"] as? Bool) ?? false
-        let blackbodyTemperature = params["__blackbody_temperature_L"] as? Float
         let image = areaLightImage(params: params)
+        // An emission image replaces "L"; otherwise a tabulated spectrum is emitted per
+        // wavelength through the same fields a blackbody uses.
+        let spectrumTable = image == nil ? emissionSpectrumTable(params: params, paramName: "L") : nil
+        let blackbodyTemperature = (params["__blackbody_temperature_L"] as? Float) ?? spectrumTable?.code
         let imageAverage = image.map { averageAreaLightImageRGB(image: $0) }
         var L: Spectrumf
         var imageAverageY: Float? = nil
@@ -2768,7 +2816,7 @@ public class SceneBuilder {
         } else {
             L = illuminantParam("L", params: params) ?? Spectrumf(constant: 1.0)
         }
-        if let power = params["power"] as? Float, shapeArea > 0 {
+        if let power = params["power"] as? Float, power > 0, shapeArea > 0 {
             let baseDivisor = twoSided ? (shapeArea * 2.0 * .pi) : (shapeArea * .pi)
             let divisor = baseDivisor * max(imageAverageY ?? 1.0, 1e-8)
             let powerScale = scale * power / max(divisor, 1e-8)
@@ -2776,12 +2824,12 @@ public class SceneBuilder {
         } else {
             L = L * lightScale(params: params, paramName: "L", scale: scale)
         }
-        let blackbodyPhotometric = params["__blackbody_photometric_L"] as? Float
+        let blackbodyPhotometric = (params["__blackbody_photometric_L"] as? Float) ?? spectrumTable?.photometric
         let blackbodyScale: Float = {
             guard blackbodyTemperature != nil, let blackbodyPhotometric, blackbodyPhotometric > 1e-8 else {
                 return 0
             }
-            if let power = params["power"] as? Float, shapeArea > 0 {
+            if let power = params["power"] as? Float, power > 0, shapeArea > 0 {
                 let baseDivisor = twoSided ? (shapeArea * 2.0 * .pi) : (shapeArea * .pi)
                 let divisor = baseDivisor * max(imageAverageY ?? 1.0, 1e-8)
                 return scale * power / max(divisor * blackbodyPhotometric, 1e-8)
@@ -2941,7 +2989,7 @@ public class SceneBuilder {
             var I = illuminantParam("I", params: params) ?? Spectrumf(constant: 1)
             let scale = (params["scale"] as? Float) ?? 1.0
             var blackbody = blackbodyLightMetadata(params: params, paramName: "I", scale: scale)
-            if let power = params["power"] as? Float {
+            if let power = params["power"] as? Float, power > 0 {
                 // pbrt-v4: Phi = 4π * I → I = power / 4π
                 let powerScale = power / (4.0 * .pi)
                 I = I * (scale * powerScale / Self.spectrumToPhotometricD65)
@@ -2957,7 +3005,7 @@ public class SceneBuilder {
             var L = illuminantParam("L", params: params) ?? Spectrumf(constant: 1)
             let scale = (params["scale"] as? Float) ?? 1.0
             var blackbody = blackbodyLightMetadata(params: params, paramName: "L", scale: scale)
-            if let illuminance = params["illuminance"] as? Float {
+            if let illuminance = params["illuminance"] as? Float, illuminance > 0 {
                 // pbrt-v4: illuminance (lux) directly sets the scale
                 // E = L * spectrumToPhotometric → L = illuminance / spectrumToPhotometric
                 L = L * (scale * illuminance / Self.spectrumToPhotometricD65)
@@ -2985,6 +3033,11 @@ public class SceneBuilder {
                 } else {
                     filename = texName
                 }
+            }
+            if filename == nil, params["L"] != nil, let portalPts, portalPts.count == 4 {
+                // pbrt-v4: "L" with a "portal" is a 1x1 image of L's colour, lit only
+                // through the portal (PortalImageInfiniteLight).
+                filename = ImageInfiniteLight.uniformImageName(rgb: L.toSIMD3())
             }
             if let fn = filename {
                 if params["L"] != nil && portalPts == nil {
@@ -3020,7 +3073,7 @@ public class SceneBuilder {
             var blackbody = blackbodyLightMetadata(params: params, paramName: "I", scale: scale)
             let coneAngle = (params["coneangle"] as? Float) ?? 30.0
             let coneDelta = (params["conedeltaangle"] as? Float) ?? 5.0
-            if let power = params["power"] as? Float {
+            if let power = params["power"] as? Float, power > 0 {
                 // pbrt-v4: Phi = I * 2π * (1 - (cosFalloffStart + cosTotalWidth) / 2)
                 let cosTotalWidth = cos((coneAngle * .pi / 180.0))
                 let cosFalloffStart = cos(((coneAngle - coneDelta) * .pi / 180.0))
@@ -3052,7 +3105,7 @@ public class SceneBuilder {
             var I = illuminantParam("I", params: params) ?? Spectrumf(constant: 1)
             let scale = (params["scale"] as? Float) ?? 1.0
             let filename = resolveLightTextureFilename(params: params)
-            if let power = params["power"] as? Float {
+            if let power = params["power"] as? Float, power > 0 {
                 let averageY = averageGoniometricMapY(filename: filename) ?? 1.0
                 let kE = 4.0 * Float.pi * max(averageY, 1e-8)
                 I = I * (scale * power / kE / Self.spectrumToPhotometricD65)
@@ -3072,7 +3125,7 @@ public class SceneBuilder {
             let scale = (params["scale"] as? Float) ?? 1.0
             let fov = (params["fov"] as? Float) ?? 90.0
             let filename = resolveLightTextureFilename(params: params)
-            if let power = params["power"] as? Float {
+            if let power = params["power"] as? Float, power > 0 {
                 let kE = projectionMapKe(filename: filename, fov: fov) ?? (4.0 * Float.pi)
                 I = I * (scale * power / max(kE, 1e-8) / Self.spectrumToPhotometricD65)
             } else {

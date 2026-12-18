@@ -1174,14 +1174,14 @@ public class LoomWriter {
             w.writeUInt32(0)
             w.writePoint3f(pl.pLight)
             w.writeSpectrumf(pl.i)
-            w.writeFloat(pl.blackbodyTemperature)
-            w.writeFloat(pl.blackbodyScale)
+            w.writeFloat(max(0, pl.blackbodyTemperature)) // tabulated spectra (negative codes) are not stored
+            w.writeFloat(pl.blackbodyTemperature > 0 ? pl.blackbodyScale : 0)
         } else if let dl = light as? DistantLight {
             w.writeUInt32(1)
             w.writeVector3f(dl.wLight)
             w.writeSpectrumf(dl.l)
-            w.writeFloat(dl.blackbodyTemperature)
-            w.writeFloat(dl.blackbodyScale)
+            w.writeFloat(max(0, dl.blackbodyTemperature)) // tabulated spectra (negative codes) are not stored
+            w.writeFloat(dl.blackbodyTemperature > 0 ? dl.blackbodyScale : 0)
         } else if let sl = light as? SpotLight {
             w.writeUInt32(2)
             w.writeSpectrumf(sl.I)
@@ -1190,8 +1190,8 @@ public class LoomWriter {
             w.writeFloat(sl.cosTotalWidth)
             w.writeFloat(sl.cosFalloffStart)
             w.writeTransform(sl.pWorldToObj.inverse()) // store objToWorld
-            w.writeFloat(sl.blackbodyTemperature)
-            w.writeFloat(sl.blackbodyScale)
+            w.writeFloat(max(0, sl.blackbodyTemperature)) // tabulated spectra (negative codes) are not stored
+            w.writeFloat(sl.blackbodyTemperature > 0 ? sl.blackbodyScale : 0)
         } else if let gl = light as? GoniometricLight {
             w.writeUInt32(3)
             w.writeSpectrumf(gl.I)
@@ -1223,8 +1223,8 @@ public class LoomWriter {
             w.writeSpectrumf(il.L)
             w.writeTransform(il.lightToWorld)
             w.writeString(il.filename ?? "")
-            w.writeFloat(il.blackbodyTemperature)
-            w.writeFloat(il.blackbodyScale)
+            w.writeFloat(max(0, il.blackbodyTemperature)) // tabulated spectra (negative codes) are not stored
+            w.writeFloat(il.blackbodyTemperature > 0 ? il.blackbodyScale : 0)
         }
     }
 
@@ -1267,8 +1267,8 @@ public class LoomWriter {
                 w.writeSpectrumf(areaLight.Lemit)
                 w.writeBool(areaLight.twoSided)
                 writeDiffuseAreaLightImage(w, image: areaLight.emissionImage, imageScale: areaLight.imageScale)
-                w.writeFloat(areaLight.blackbodyTemperature)
-                w.writeFloat(areaLight.blackbodyScale)
+                w.writeFloat(max(0, areaLight.blackbodyTemperature)) // tabulated spectra (negative codes) are not stored
+                w.writeFloat(areaLight.blackbodyTemperature > 0 ? areaLight.blackbodyScale : 0)
             } else {
                 w.writeBool(false)
             }
@@ -1285,8 +1285,8 @@ public class LoomWriter {
                 w.writeSpectrumf(emission)
                 w.writeBool(mesh.areaLightTwoSided)
                 writeDiffuseAreaLightImage(w, image: mesh.areaLightEmissionImage, imageScale: mesh.areaLightImageScale)
-                w.writeFloat(mesh.areaLightBlackbodyTemperature)
-                w.writeFloat(mesh.areaLightBlackbodyScale)
+                w.writeFloat(max(0, mesh.areaLightBlackbodyTemperature))
+                w.writeFloat(mesh.areaLightBlackbodyTemperature > 0 ? mesh.areaLightBlackbodyScale : 0)
             } else {
                 w.writeBool(false)
             }
@@ -1677,7 +1677,10 @@ public class LoomReader {
                 let xMax = r.readFloat()
                 let yMin = r.readFloat()
                 let yMax = r.readFloat()
-                state.screenWindow = Bounds3f(Point3f(xMin, yMin, 0), Point3f(xMax, yMax, 0))
+                var window = Bounds3f(Point3f(0, 0, 0))
+                window.pMin = Point3f(xMin, yMin, 0)
+                window.pMax = Point3f(xMax, yMax, 0)
+                state.screenWindow = window
             }
         }
     }

@@ -207,7 +207,8 @@ typedef struct {
   // Up to eight further parameters given by a texture, each (target << 16) | program,
   // ended by 0. Targets: 1 layer thickness, 2 layer g, 3 layer albedo, 4 conductor eta,
   // 5 conductor k, 6 hair sigma_a, 7 hair colour, 8 eumelanin, 9 pheomelanin,
-  // 10 hair beta_m, 11 hair beta_n, 12 hair alpha, 13 hair eta.
+  // 10 hair beta_m, 11 hair beta_n, 12 hair alpha, 13 hair eta, 14 mix amount (on the mix
+  // material itself), 15 diffuse-transmission transmittance.
   simd_int4 paramPrograms0;
   simd_int4 paramPrograms1;
 } GPU_Material;

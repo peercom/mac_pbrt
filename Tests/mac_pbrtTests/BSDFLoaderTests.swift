@@ -5,7 +5,7 @@ final class BSDFLoaderTests: XCTestCase {
     private struct TensorTestField {
         var name: String
         var shape: [UInt64]
-        var dtype: UInt8 = 9
+        var dtype: UInt8 = 10  // Float32 in pbrt-v4 Tensor::Type
         var values: [Float] = [1.0]
         var offsetOverride: UInt64?
     }
@@ -20,6 +20,27 @@ final class BSDFLoaderTests: XCTestCase {
         XCTAssertEqual(data?.thetaI, [0.0])
         XCTAssertEqual(data?.ndf, [1.0])
         XCTAssertEqual(data?.rgb, [0.5])
+    }
+
+    /// Real measured files carry integer fields next to the float tables.
+    func testBSDFLoaderAcceptsNonFloatSideFields() throws {
+        var fields = Self.minimalFields()
+        fields.append(TensorTestField(name: "version", shape: [3], dtype: 5, values: [1, 0, 0]))
+        fields.append(TensorTestField(name: "jacobian", shape: [1], dtype: 1, values: [0]))
+        let url = try writeTensorFile(fields: fields)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        XCTAssertEqual(BSDFLoader.load(path: url.path)?.rgb, [0.5])
+    }
+
+    /// Float16 payloads are not float tables: a required field of that type is refused.
+    func testBSDFLoaderRejectsHalfFloatTables() throws {
+        var fields = Self.minimalFields()
+        fields[0].dtype = 9
+        let url = try writeTensorFile(fields: fields)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        XCTAssertNil(BSDFLoader.load(path: url.path))
     }
 
     func testBSDFLoaderRejectsTruncatedDirectoryInsteadOfTerminating() throws {

@@ -24,6 +24,9 @@ extension WavefrontIntegrator {
         let matIdx = Int32(gpuMaterials.count)
         if let constantAlpha = mat.alphaTexture as? ConstantTexture<Float>, constantAlpha.value < 1 {
             constantAlphaByGPUMaterial[matIdx] = max(0, constantAlpha.value)
+        } else if let alphaTexture = mat.alphaTexture, !(alphaTexture is ConstantTexture<Float>),
+                  simd_length(emission) > 0 {
+            alphaTextureByGPUMaterial[matIdx] = alphaTexture
         }
         // Reserve slot to prevent infinite recursion with self-referencing mix
         materialMap[cacheKey] = matIdx
@@ -73,9 +76,10 @@ extension WavefrontIntegrator {
             bumpTexIndex = bumpTexInfo.index
             bumpTexTransform = gpuTextureTransform(bumpTexInfo)
             bumpWrapMode = bumpTexInfo.wrapMode
-            // Procedural or nested displacement is evaluated per hit, at the
-            // shifted points bump mapping needs.
-            if !isPlainGPUTexture(dispTex),
+            // Displacement is evaluated per hit, at the shifted points bump mapping needs
+            // and under the pixel's footprint (pbrt-v4 BumpMap); images included, which
+            // the program reads with exact bilinear weights and any mapping.
+            if !(dispTex is ConstantTexture<Float>),
                let program = compileTextureProgram(dispTex, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader) {
                 displacementProgram = program.ref
                 textureProgramSlot = program.slot
@@ -96,7 +100,7 @@ extension WavefrontIntegrator {
             alphaWrapMode = alphaTexInfo.wrapMode
             // Anything but an image or a constant (3D procedurals above all) is evaluated
             // at the hit point; the texture baked over uv stays as the fallback.
-            if !isPlainGPUTexture(alphaTex),
+            if !isPlainGPUTexture(alphaTex) || imageUsesNonUVMapping(alphaTex),
                let program = compileTextureProgram(alphaTex, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader) {
                 alphaProgram = program.ref
                 textureProgramSlot = program.slot
@@ -153,6 +157,20 @@ extension WavefrontIntegrator {
                 bumpWrapMode: bumpWrapMode,
                 alphaWrapMode: alphaWrapMode,
                 normalWrapMode: normalWrapMode)
+            // pbrt-v4 evaluates the amount texture at the hit: procedurals, 3D textures
+            // and non-uv mappings go through a texture program (target 14).
+            var mixProgramSlot = textureProgramSlot
+            var amountEntry: Int32 = 0
+            if !(mix.amount is ConstantTexture<Float>),
+               !isPlainGPUTexture(mix.amount) || imageUsesNonUVMapping(mix.amount),
+               let program = compileTextureProgram(mix.amount, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader) {
+                amountEntry = (14 << 16) | (program.ref & 0xFFFF)
+                mixProgramSlot = program.slot
+            }
+            if (amountEntry != 0 || alphaProgram != 0), mixProgramSlot >= 0 {
+                gpuMaterials[Int(matIdx)].paramPrograms0 = simd_int4(amountEntry, 0, 0, 0)
+                gpuMaterials[Int(matIdx)].textureProgramInfo = ((alphaProgram & 0xFFFF) << 16) | (mixProgramSlot << 8)
+            }
             return matIdx
         }
 
@@ -537,6 +555,10 @@ extension WavefrontIntegrator {
                     addParam(8, hair.eumelanin); addParam(9, hair.pheomelanin)
                 }
                 addParam(10, hair.betaM); addParam(11, hair.betaN); addParam(12, hair.alpha); addParam(13, hair.eta)
+            } else if let dt = mat as? DiffuseTransmissionMaterial,
+                      !isPlainGPUTexture(dt.transmittance) || imageUsesNonUVMapping(dt.transmittance) {
+                // Target 15: the transmittance tree (3D procedurals, mixes, non-uv mappings).
+                addParam(15, dt.transmittance)
             }
             while paramEntries.count < 8 { paramEntries.append(0) }
 

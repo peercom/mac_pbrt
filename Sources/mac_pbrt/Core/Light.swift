@@ -109,6 +109,11 @@ public class DiffuseAreaLight: AreaLight {
     public let imageScale: Spectrumf?
     public let blackbodyTemperature: Float
     public let blackbodyScale: Float
+    /// Constant "alpha" of the emitting shape (1 when it has none or a textured one).
+    /// pbrt-v4 DiffuseAreaLight masks its own points with the shape's alpha.
+    public var shapeAlpha: Float = 1
+    /// True when the shape's alpha is a texture that varies over the surface.
+    public var hasTexturedAlpha = false
     
     public init(Lemit: Spectrumf, shape: Shape, twoSided: Bool = false, emissionImage: DiffuseAreaLightImage? = nil, imageScale: Spectrumf? = nil, blackbodyTemperature: Float = 0, blackbodyScale: Float = 0) {
         self.Lemit = Lemit

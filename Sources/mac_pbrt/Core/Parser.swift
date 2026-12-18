@@ -471,8 +471,12 @@ public class PBRTParser {
                 state.frameAspectRatio = frameAspectRatio
             }
             if let screen = cameraParams["screenwindow"] as? [Float], screen.count >= 4 {
-                state.screenWindow = Bounds3f(Point3f(screen[0], screen[2], 0),
-                                              Point3f(screen[1], screen[3], 0))
+                // pbrt-v4 assigns the four values as given; a reversed pair mirrors the
+                // image along that axis, so the corners must not be sorted.
+                var window = Bounds3f(Point3f(0, 0, 0))
+                window.pMin = Point3f(screen[0], screen[2], 0)
+                window.pMax = Point3f(screen[1], screen[3], 0)
+                state.screenWindow = window
             }
             
         case "Film":

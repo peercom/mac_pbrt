@@ -308,15 +308,53 @@ inline void tp_texture_st_differentials(texture2d<float> program, uint row, int 
     }
 }
 
+// pbrt-v4 MIPMap::Filter with the default "bilinear" filter (or "point"): the level is
+// chosen from the footprint (dst0, dst1 are the changes of (s, t) across a pixel) and the
+// four texels are blended with exact weights. The GPU sampler's weights have 8 bits,
+// which is too coarse for the small steps bump mapping takes on a magnified texture.
+inline float4 tp_image_texel(texture2d<float> tex, int2 c, int2 res, int wrap, uint level) {
+    if (wrap == 1) {
+        if (c.x < 0 || c.y < 0 || c.x >= res.x || c.y >= res.y) return float4(0.0f);
+    } else if (wrap == 2) {
+        c = clamp(c, int2(0), res - 1);
+    } else {
+        c = int2(((c.x % res.x) + res.x) % res.x, ((c.y % res.y) + res.y) % res.y);
+    }
+    return tex.read(uint2(c), level);
+}
+
+inline float4 sample_texture_pbrt_filter(texture2d<float> tex, float2 st, float2 dst0, float2 dst1, int wrapMode) {
+    int nLevels = int(tex.get_num_mip_levels());
+    float width = 2.0f * max(max(abs(dst0.x), abs(dst0.y)), max(abs(dst1.x), abs(dst1.y)));
+    float level = float(nLevels - 1) + log2(max(width, 1e-8f));
+    int wrap = wrapMode & 3;
+    if (level >= float(nLevels - 1)) return tex.read(uint2(0, 0), uint(nLevels - 1));
+    uint iLevel = uint(max(0, int(floor(level))));
+    int2 res = int2(int(tex.get_width(iLevel)), int(tex.get_height(iLevel)));
+    float2 xy = st * float2(res) - 0.5f;
+    if ((wrapMode & 4) != 0) {
+        return tp_image_texel(tex, int2(int(round(xy.x)), int(round(xy.y))), res, wrap, iLevel);
+    }
+    float2 f = floor(xy);
+    float2 d = xy - f;
+    int2 c = int2(int(f.x), int(f.y));
+    return (1.0f - d.x) * (1.0f - d.y) * tp_image_texel(tex, c, res, wrap, iLevel)
+         + d.x * (1.0f - d.y) * tp_image_texel(tex, c + int2(1, 0), res, wrap, iLevel)
+         + (1.0f - d.x) * d.y * tp_image_texel(tex, c + int2(0, 1), res, wrap, iLevel)
+         + d.x * d.y * tp_image_texel(tex, c + int2(1, 1), res, wrap, iLevel);
+}
+
 // Evaluates one program. `uv` is the surface parameterisation, `p` the hit
 // point and `n` the geometric normal, all in render space. Float-valued
 // programs return their value in every component. `duv` (dudx, dvdx, dudy, dvdy),
 // `dpdx` and `dpdy` are the pixel footprint at the hit; all zero means unknown, and
 // textures are then evaluated unfiltered.
+// With `exactImages`, images are read with pbrt-v4's own filter (see above) instead
+// of the GPU sampler.
 template <typename TextureTable>
-inline float3 eval_texture_program_filtered(TextureTable textures, int slotLimit, int programInfo, int programRef,
-                                            float2 uv, float3 p, float3 n,
-                                            float4 duv, float3 dpdx, float3 dpdy) {
+inline float3 eval_texture_program_core(TextureTable textures, int slotLimit, int programInfo, int programRef,
+                                        float2 uv, float3 p, float3 n,
+                                        float4 duv, float3 dpdx, float3 dpdy, bool exactImages) {
     bool filtered = any(duv != float4(0.0f)) || any(dpdx != float3(0.0f)) || any(dpdy != float3(0.0f));
     int slot = (programInfo >> 8) & 0xFF;
     int count = min(programRef & 31, GPU_TEXTURE_PROGRAM_MAX_NODES);
@@ -345,7 +383,16 @@ inline float3 eval_texture_program_filtered(TextureTable textures, int slotLimit
                 int texIndex = int(pa.x);
                 if (texIndex >= 0 && texIndex < slotLimit) {
                     float2 st = tp_texture_st(program, row, mappingType, uv, p);
-                    float4 texel = sample_texture_wrap(textures[texIndex], st, int(pa.y));
+                    float4 texel;
+                    if (exactImages) {
+                        float2 dstdx = float2(0.0f), dstdy = float2(0.0f);
+                        if (filtered) {
+                            tp_texture_st_differentials(program, row, mappingType, uv, p, st, duv, dpdx, dpdy, dstdx, dstdy);
+                        }
+                        texel = sample_texture_pbrt_filter(textures[texIndex], st, dstdx, dstdy, int(pa.y));
+                    } else {
+                        texel = sample_texture_wrap(textures[texIndex], st, int(pa.y));
+                    }
                     v = (pa.z != 0.0f) ? float3(texel.r) : texel.rgb;
                 }
                 break;
@@ -427,10 +474,17 @@ inline float3 eval_texture_program_filtered(TextureTable textures, int slotLimit
 }
 
 template <typename TextureTable>
+inline float3 eval_texture_program_filtered(TextureTable textures, int slotLimit, int programInfo, int programRef,
+                                            float2 uv, float3 p, float3 n,
+                                            float4 duv, float3 dpdx, float3 dpdy) {
+    return eval_texture_program_core(textures, slotLimit, programInfo, programRef, uv, p, n, duv, dpdx, dpdy, true);
+}
+
+template <typename TextureTable>
 inline float3 eval_texture_program(TextureTable textures, int slotLimit, int programInfo, int programRef,
                                    float2 uv, float3 p, float3 n) {
-    return eval_texture_program_filtered(textures, slotLimit, programInfo, programRef, uv, p, n,
-                                         float4(0.0f), float3(0.0f), float3(0.0f));
+    return eval_texture_program_core(textures, slotLimit, programInfo, programRef, uv, p, n,
+                                     float4(0.0f), float3(0.0f), float3(0.0f), false);
 }
 
 // True when a program samples an image.
@@ -544,46 +598,80 @@ inline void apply_material_roughness_programs(thread GPU_Material &mat, TextureT
     }
 }
 
-inline float mix_material_amount(GPU_Material mat, float2 uv,
+// The amount texture's program on a mix material (target 14), or 0.
+inline int mix_material_amount_program(GPU_Material mat) {
+    return (((mat.paramPrograms0.x >> 16) & 0xFF) == 14) ? (mat.paramPrograms0.x & 0xFFFF) : 0;
+}
+
+inline float mix_material_amount(GPU_Material mat, float2 uv, float3 p,
                                  array<texture2d<float>, 127> textures) {
     float amount = mat.roughness.x;
     int amountTexIndex = as_type<int>(mat.sigmaA.x);
-    if (amountTexIndex >= 0 && amountTexIndex < 127) {
+    int program = mix_material_amount_program(mat);
+    if (program != 0 && ((mat.textureProgramInfo >> 8) & 0xFF) < 127) {
+        amount = eval_texture_program(textures, 127, mat.textureProgramInfo, program, uv, p, float3(0.0f, 0.0f, 1.0f)).x;
+    } else if (amountTexIndex >= 0 && amountTexIndex < 127) {
         float2 scaledUV = material_texture_uv(mat, uv);
         amount = sample_texture_wrap(textures[amountTexIndex], scaledUV, mat.albedoWrapMode).r * mat.texScaleR;
     }
     return clamp(amount, 0.0f, 1.0f);
 }
 
-inline float mix_material_amount_sppm(GPU_Material mat, float2 uv,
+inline float mix_material_amount_sppm(GPU_Material mat, float2 uv, float3 p,
                                       array<texture2d<float>, 119> textures) {
     float amount = mat.roughness.x;
     int amountTexIndex = as_type<int>(mat.sigmaA.x);
-    if (amountTexIndex >= 0 && amountTexIndex < 119) {
+    int program = mix_material_amount_program(mat);
+    if (program != 0 && ((mat.textureProgramInfo >> 8) & 0xFF) < 119) {
+        amount = eval_texture_program(textures, 119, mat.textureProgramInfo, program, uv, p, float3(0.0f, 0.0f, 1.0f)).x;
+    } else if (amountTexIndex >= 0 && amountTexIndex < 119) {
         float2 scaledUV = material_texture_uv(mat, uv);
         amount = sample_texture_wrap(textures[amountTexIndex], scaledUV, mat.albedoWrapMode).r * mat.texScaleR;
     }
     return clamp(amount, 0.0f, 1.0f);
 }
 
-// Resolve mix materials (type 9) by deterministic probabilistic selection.
-// Uses a hash of (pixelIndex, sampleIndex, materialIndex) to pick sub-material.
+// pbrt-v4 MixMaterial::ChooseMaterial draws its random number from a hash of the hit
+// (point, direction and the two sub-materials), so every hit along a path and every
+// level of a nested mix chooses independently. The hash here takes the pixel, the
+// sample, the hit point and the mix material being resolved, and is fully mixed so that
+// no two of those choices are correlated. The kernel that routes hits to the shade
+// queues and the shade kernels call this with the same inputs and get the same answer.
+inline float mix_material_random(uint pixelIndex, uint sampleIdx, float3 p, int mixMatIdx, uint level) {
+    uint h = pixelIndex * 0x9E3779B1u + 0x7F4A7C15u;
+    h = (h ^ (h >> 15)) * 0x85EBCA77u;
+    h ^= sampleIdx * 0xC2B2AE3Du;
+    h = (h ^ (h >> 13)) * 0x27D4EB2Fu;
+    h ^= as_type<uint>(p.x) * 0x165667B1u;
+    h = (h ^ (h >> 16)) * 0x85EBCA6Bu;
+    h ^= as_type<uint>(p.y) * 0xD3A2646Cu;
+    h = (h ^ (h >> 13)) * 0xC2B2AE35u;
+    h ^= as_type<uint>(p.z) * 0xFD7046C5u;
+    h = (h ^ (h >> 16)) * 0x9E3779B1u;
+    h ^= (uint(mixMatIdx) + 1u) * 0xB55A4F09u + level * 0x68E31DA4u;
+    h ^= h >> 16; h *= 0x85EBCA6Bu;
+    h ^= h >> 13; h *= 0xC2B2AE35u;
+    h ^= h >> 16;
+    return float(h >> 8) * (1.0f / 16777216.0f);
+}
+
+// Resolve mix materials (type 9) by probabilistic selection.
 // Returns the resolved (non-mix) material index and writes the resolved GPU_Material to outMat.
 inline int resolve_mix_material(int startMatIdx, uint pixelIndex, uint sampleIdx,
-                                float2 uv, device GPU_Material *materials,
+                                float2 uv, float3 p, device GPU_Material *materials,
                                 array<texture2d<float>, 127> textures,
                                 thread GPU_Material &outMat) {
     int resolvedMatIdx = startMatIdx;
     GPU_Material mat = materials[resolvedMatIdx];
-    while (mat.type == 9) {
+    uint level = 0u;
+    while (mat.type == 9 && level < 16u) {
         int sub1 = mat.albedoTexIndex;
         int sub2 = mat.bumpTexIndex;
-        float amount = mix_material_amount(mat, uv, textures);
-        uint h = (pixelIndex * 2654435761u) ^ (sampleIdx * 2246822519u)
-               ^ (uint(resolvedMatIdx) * 3266489917u);
-        float r = float(h & 0xFFFFu) / 65535.0f;
+        float amount = mix_material_amount(mat, uv, p, textures);
+        float r = mix_material_random(pixelIndex, sampleIdx, p, resolvedMatIdx, level);
         resolvedMatIdx = (r < amount) ? sub2 : sub1;
         mat = materials[resolvedMatIdx];
+        level += 1u;
     }
     outMat = mat;
     return resolvedMatIdx;
@@ -686,20 +774,20 @@ inline void apply_conductor_reflectance(thread GPU_Material &mat, float3 reflect
 }
 
 inline int resolve_mix_material_sppm(int startMatIdx, uint pixelIndex, uint sampleIdx,
-                                     float2 uv, device GPU_Material *materials,
+                                     float2 uv, float3 p, device GPU_Material *materials,
                                      array<texture2d<float>, 119> textures,
                                      thread GPU_Material &outMat) {
     int resolvedMatIdx = startMatIdx;
     GPU_Material mat = materials[resolvedMatIdx];
-    while (mat.type == 9) {
+    uint level = 0u;
+    while (mat.type == 9 && level < 16u) {
         int sub1 = mat.albedoTexIndex;
         int sub2 = mat.bumpTexIndex;
-        float amount = mix_material_amount_sppm(mat, uv, textures);
-        uint h = (pixelIndex * 2654435761u) ^ (sampleIdx * 2246822519u)
-               ^ (uint(resolvedMatIdx) * 3266489917u);
-        float r = float(h & 0xFFFFu) / 65535.0f;
+        float amount = mix_material_amount_sppm(mat, uv, p, textures);
+        float r = mix_material_random(pixelIndex, sampleIdx, p, resolvedMatIdx, level);
         resolvedMatIdx = (r < amount) ? sub2 : sub1;
         mat = materials[resolvedMatIdx];
+        level += 1u;
     }
     outMat = mat;
     return resolvedMatIdx;
@@ -947,6 +1035,10 @@ inline float4 sample_rgb_spectrum_runtime(float3 rgbIn, float4 lambda, device co
 #define SENSOR_SAMPLE_COUNT_OFFSET 13
 #define SENSOR_MAX_COMPONENT_OFFSET 14
 #define SENSOR_CURVE_BASE_OFFSET 16
+// Tabulated emission spectra follow the sensor block: one unused float, then
+// EMISSION_TABLE_SAMPLES floats per slot (1 nm steps from 360 nm).
+#define EMISSION_TABLE_SAMPLES 471
+#define EMISSION_TABLE_BASE (SENSOR_PARAM_BASE + SENSOR_CURVE_BASE_OFFSET + 3 * 471)
 
 inline float cie_table_sample(constant float *table, float lambda) {
     if (lambda <= kCIELambdaMin) return table[0];

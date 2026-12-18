@@ -237,6 +237,12 @@ public class WavefrontIntegrator: Integrator {
     /// Constant shape alpha below 1, by GPU material index. Emitters need it: pbrt-v4
     /// masks the light's sample points with it, and alpha 0 makes an invisible light.
     var constantAlphaByGPUMaterial: [Int32: Float] = [:]
+    /// Alpha textures (not constant) of emitting materials, by GPU material index. The
+    /// emitter upload stores them as an image so the light can mask its own points.
+    var alphaTextureByGPUMaterial: [Int32: Texture<Float>] = [:]
+    /// Slots of tabulated emission spectra in `rgb2specDataBuffer`, by registry code.
+    var emissionSpectrumSlotByCode: [Float: Int] = [:]
+    var warnedEmissionSpectrumSlots = false
     var emissiveTriangleCDFBuffer: MTLBuffer?
     var emissiveTriangleToAreaLightIndexBuffer: MTLBuffer?
     var emissivePrimitiveToLightIndexBuffer: MTLBuffer?

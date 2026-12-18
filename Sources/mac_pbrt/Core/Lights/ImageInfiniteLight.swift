@@ -121,6 +121,20 @@ public class ImageInfiniteLight: EnvironmentLight {
     public private(set) var L: Spectrumf
     public let filename: String
 
+    /// Stands in for a file name when the light's image is one colour ("L" with a portal).
+    public static let uniformImagePrefix = "uniform-rgb:"
+
+    public static func uniformImageName(rgb: simd_float3) -> String {
+        "\(uniformImagePrefix)\(rgb.x),\(rgb.y),\(rgb.z)"
+    }
+
+    static func uniformImageRGB(from filename: String) -> simd_float3? {
+        guard filename.hasPrefix(uniformImagePrefix) else { return nil }
+        let parts = filename.dropFirst(uniformImagePrefix.count).split(separator: ",").compactMap { Float($0) }
+        guard parts.count == 3, parts.allSatisfy({ $0.isFinite }) else { return nil }
+        return simd_float3(parts[0], parts[1], parts[2])
+    }
+
     public var worldCenter: Point3f = Point3f(0, 0, 0)
     public var worldRadius: Float = 1.0
 
@@ -179,7 +193,13 @@ public class ImageInfiniteLight: EnvironmentLight {
             loadedValidImage = false
         }
 
-        if let fileURL,
+        if let rgb = Self.uniformImageRGB(from: filename) {
+            // pbrt-v4: "L" with a "portal" becomes a 1x1 image of that colour.
+            loadedValidImage = true
+            let clamped = simd_max(rgb, simd_float3.zero)
+            filter = [(clamped.x + clamped.y + clamped.z) / 3.0]
+            loadedImagePixels = [simd_float4(clamped.x, clamped.y, clamped.z, 1.0)]
+        } else if let fileURL,
            let src = CGImageSourceCreateWithURL(fileURL as CFURL, nil),
            let cgImage = CGImageSourceCreateImageAtIndex(src, 0, nil),
            let data = cgImage.dataProvider?.data {

@@ -137,6 +137,7 @@ extension WavefrontIntegrator {
             var allUVs: [simd_float2] = []
             var gpuMaterials: [GPU_Material] = []
             constantAlphaByGPUMaterial.removeAll()
+            alphaTextureByGPUMaterial.removeAll()
             var materialMap: [MaterialCacheKey: Int32] = [:]
             var gatheredInstances: [PrimitiveInstanceEntry] = []
             var gatheredTextures: [MTLTexture] = []
