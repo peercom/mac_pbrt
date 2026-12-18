@@ -89,7 +89,8 @@ func cameraAtResolution(_ camera: Camera, _ size: (x: Int, y: Int)) -> Camera? {
                                shutterClose: c.shutterClose, fullResolution: size,
                                filmDiagonalMM: c.filmDiagonalMM, lensFileURL: c.lensFileURL,
                                focusDistance: c.focusDistance, apertureDiameterMM: c.apertureDiameterMM,
-                               approximateFOV: c.approximateFOV, mediumName: c.mediumName)
+                               approximateFOV: c.approximateFOV, mediumName: c.mediumName,
+                               aperture: c.aperture)
     }
     return nil
 }

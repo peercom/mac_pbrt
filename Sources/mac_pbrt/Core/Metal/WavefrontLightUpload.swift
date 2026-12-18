@@ -43,6 +43,7 @@ extension WavefrontIntegrator {
         // Emission images, stored once each as linear RGB floats after the triangle array.
         var emissionImageFloats: [Float] = []
         var emissionImageEntries: [EmissionImageKey: EmissionImageEntry] = [:]
+        var alphaImageEntries: [ObjectIdentifier: EmissionImageEntry] = [:]
         var emitterSlotForInstance = [Int32](repeating: -1, count: gatheredInstances.count)
 
         for (instIndex, inst) in gatheredInstances.enumerated() {
@@ -107,7 +108,18 @@ extension WavefrontIntegrator {
                     var triUV0 = simd_float2.zero
                     var triUV1 = simd_float2.zero
                     var triUV2 = simd_float2.zero
-                    if let payload = inst.areaLightImage, payload.image.width > 0, payload.image.height > 0 {
+                    // pbrt-v4 DiffuseAreaLight::L masks the light's own points with the
+                    // shape's alpha texture (AlphaMasked). The texture is stored as an
+                    // image over uv: multiplied into the emission image when there is one,
+                    // otherwise on its own.
+                    let alphaTexture = alphaTextureByGPUMaterial[inst.materialIndex]
+                    let payloadImage: AreaLightImagePayload? = {
+                        guard let payload = inst.areaLightImage, payload.image.width > 0, payload.image.height > 0 else { return nil }
+                        return payload
+                    }()
+                    var alphaEntry: EmissionImageEntry?
+                    var alphaMean: Float = 1
+                    if payloadImage != nil || alphaTexture != nil {
                         triUV0 = allUVs.indices.contains(vOffset + i0) ? allUVs[vOffset + i0] : simd_float2.zero
                         triUV1 = allUVs.indices.contains(vOffset + i1) ? allUVs[vOffset + i1] : simd_float2.zero
                         triUV2 = allUVs.indices.contains(vOffset + i2) ? allUVs[vOffset + i2] : simd_float2.zero
@@ -119,7 +131,10 @@ extension WavefrontIntegrator {
                             triUV1 = reversed ? simd_float2(1, 1) : simd_float2(1, 0)
                             triUV2 = reversed ? simd_float2(1, 0) : simd_float2(1, 1)
                         }
+                    }
+                    if let payload = payloadImage {
                         let entry = Self.emissionImageEntry(for: payload,
+                                                            alpha: alphaTexture,
                                                             entries: &emissionImageEntries,
                                                             floats: &emissionImageFloats)
                         imageEntry = entry
@@ -127,6 +142,13 @@ extension WavefrontIntegrator {
                         // drives light selection and photon power; shading reads the image itself.
                         emission = Self.meanEmission(of: entry, in: emissionImageFloats,
                                                      uv0: triUV0, uv1: triUV1, uv2: triUV2)
+                    } else if let alphaTexture {
+                        let entry = Self.alphaImageEntry(for: alphaTexture,
+                                                         entries: &alphaImageEntries,
+                                                         floats: &emissionImageFloats)
+                        alphaEntry = entry
+                        alphaMean = Self.meanAlpha(of: entry, in: emissionImageFloats,
+                                                   uv0: triUV0, uv1: triUV1, uv2: triUV2)
                     }
 
                     var slot = emitterSlotForInstance[instIndex]
@@ -149,8 +171,10 @@ extension WavefrontIntegrator {
                     }
 
                     let emissiveIndex = Int32(triangles.count)
-                    let twoSidedFlag: Float = inst.areaLightTwoSided ? 1.0 : 0.0
-                    triangles.append(GPU_EmissiveTriangle(p0: p0, p1: p1, p2: p2, normal: lightNormal, emission: emission, area: area, twoSidedFlag: twoSidedFlag, emitterSlot: Float(slot), outsideMediumIndex: inst.outsideMediumIndex, blackbodyTemperature: inst.areaLightBlackbodyTemperature, blackbodyScale: inst.areaLightBlackbodyScale))
+                    // -1: one-sided, and a ray that hits the triangle sees the emitting side
+                    // flipped relative to the side light sampling uses (mirrored quadrics).
+                    let twoSidedFlag: Float = inst.areaLightTwoSided ? 1.0 : (inst.areaLightHitFlipped ? -1.0 : 0.0)
+                    triangles.append(GPU_EmissiveTriangle(p0: p0, p1: p1, p2: p2, normal: lightNormal, emission: emission, area: area, twoSidedFlag: twoSidedFlag, emitterSlot: Float(slot), outsideMediumIndex: inst.outsideMediumIndex, blackbodyTemperature: gpuEmissionSpectrum(temperature: inst.areaLightBlackbodyTemperature, scale: inst.areaLightBlackbodyScale).temperature, blackbodyScale: gpuEmissionSpectrum(temperature: inst.areaLightBlackbodyTemperature, scale: inst.areaLightBlackbodyScale).scale))
                     triangleEmitterSlots.append(slot)
                     if let alpha = constantAlphaByGPUMaterial[inst.materialIndex] {
                         triangles[Int(emissiveIndex)].lightSampleScale = alpha > 0 ? alpha : -1
@@ -163,6 +187,15 @@ extension WavefrontIntegrator {
                         triangles[Int(emissiveIndex)].uv0 = triUV0
                         triangles[Int(emissiveIndex)].uv1 = triUV1
                         triangles[Int(emissiveIndex)].uv2 = triUV2
+                    } else if let alphaEntry {
+                        // A negative width marks an image of alpha values, one per texel,
+                        // that scales the triangle's constant emission.
+                        triangles[Int(emissiveIndex)].imageOffset = Int32(alphaEntry.floatOffset)
+                        triangles[Int(emissiveIndex)].imageWidth = -Int32(alphaEntry.width)
+                        triangles[Int(emissiveIndex)].imageHeight = Int32(alphaEntry.height)
+                        triangles[Int(emissiveIndex)].uv0 = triUV0
+                        triangles[Int(emissiveIndex)].uv1 = triUV1
+                        triangles[Int(emissiveIndex)].uv2 = triUV2
                     }
 
                     let slotIndex = Int(slot)
@@ -172,7 +205,7 @@ extension WavefrontIntegrator {
                     emitterRangeEnd[slotIndex] = emissiveIndex + 1
                     emitterTotalArea[slotIndex] += area
                     triangles[Int(emissiveIndex)].cumulativeArea = emitterTotalArea[slotIndex]
-                    emitterTotalPower[slotIndex] += emission * area
+                    emitterTotalPower[slotIndex] += emission * area * alphaMean
                     emitterCentroidWeighted[slotIndex] += ((p0 + p1 + p2) * (1.0 / 3.0)) * area
                     emitterAvgNormal[slotIndex] += lightNormal * area
                     emitterBoundsMin[slotIndex] = min(emitterBoundsMin[slotIndex], min(p0, min(p1, p2)))
@@ -227,6 +260,7 @@ extension WavefrontIntegrator {
     }
 
     struct EmissionImageKey: Hashable {
+        var alpha: ObjectIdentifier? = nil
         let storage: UnsafeRawPointer?
         let width: Int
         let height: Int
@@ -245,12 +279,14 @@ extension WavefrontIntegrator {
     /// Appends an area light's emission image (times its scale) to `floats` once and returns
     /// where it lives. Rows are stored top-down, as in the source image.
     static func emissionImageEntry(for payload: AreaLightImagePayload,
+                                   alpha: Texture<Float>? = nil,
                                    entries: inout [EmissionImageKey: EmissionImageEntry],
                                    floats: inout [Float]) -> EmissionImageEntry {
         let image = payload.image
         let scale = payload.imageScale.toSIMD3()
         let storage = image.pixels.withUnsafeBufferPointer { UnsafeRawPointer($0.baseAddress) }
-        let key = EmissionImageKey(storage: storage, width: image.width, height: image.height, scale: scale)
+        let key = EmissionImageKey(alpha: alpha.map { ObjectIdentifier($0) }, storage: storage,
+                                   width: image.width, height: image.height, scale: scale)
         if let existing = entries[key] {
             return existing
         }
@@ -269,7 +305,10 @@ extension WavefrontIntegrator {
                         count += 1
                     }
                 }
-                let texel = simd_max(sum / max(count, 1), simd_float3.zero) * scale
+                var texel = simd_max(sum / max(count, 1), simd_float3.zero) * scale
+                if let alpha {
+                    texel *= alphaValue(alpha, u: (Float(x) + 0.5) / Float(width), v: 1 - (Float(y) + 0.5) / Float(height))
+                }
                 floats.append(texel.x)
                 floats.append(texel.y)
                 floats.append(texel.z)
@@ -278,6 +317,58 @@ extension WavefrontIntegrator {
         let entry = EmissionImageEntry(floatOffset: offset, width: width, height: height)
         entries[key] = entry
         return entry
+    }
+
+    /// Side of the image an emitter's alpha texture is stored as.
+    static let alphaImageSide = 512
+
+    /// A float texture's value at (u, v), clamped to 0...1.
+    static func alphaValue(_ texture: Texture<Float>, u: Float, v: Float) -> Float {
+        let si = SurfaceInteraction(p: Point3f(0, 0, 0), n: Normal3f(0, 0, 1), wo: Vector3f(0, 0, 1), uv: (u, v),
+                                    dpdu: Vector3f(1, 0, 0), dpdv: Vector3f(0, 1, 0),
+                                    dndu: Normal3f(0, 0, 0), dndv: Normal3f(0, 0, 0), time: 0)
+        let value = texture.evaluate(si: si)
+        return value.isFinite ? min(max(value, 0), 1) : 0
+    }
+
+    /// Appends an emitter's alpha texture to `floats` once, one value per texel, rows
+    /// top-down as for emission images (row y holds v = 1 - (y + 0.5) / height).
+    static func alphaImageEntry(for texture: Texture<Float>,
+                                entries: inout [ObjectIdentifier: EmissionImageEntry],
+                                floats: inout [Float]) -> EmissionImageEntry {
+        let key = ObjectIdentifier(texture)
+        if let existing = entries[key] { return existing }
+        let side = alphaImageSide
+        let offset = floats.count
+        floats.reserveCapacity(offset + side * side)
+        for y in 0..<side {
+            for x in 0..<side {
+                floats.append(alphaValue(texture, u: (Float(x) + 0.5) / Float(side), v: 1 - (Float(y) + 0.5) / Float(side)))
+            }
+        }
+        let entry = EmissionImageEntry(floatOffset: offset, width: side, height: side)
+        entries[key] = entry
+        return entry
+    }
+
+    /// Mean of a stored alpha image over a triangle.
+    static func meanAlpha(of entry: EmissionImageEntry, in floats: [Float],
+                          uv0: simd_float2, uv1: simd_float2, uv2: simd_float2) -> Float {
+        let n = 16
+        var sum: Float = 0
+        var count: Float = 0
+        for i in 0..<n {
+            for j in 0..<(n - i) {
+                let b1 = (Float(i) + 1.0 / 3.0) / Float(n)
+                let b2 = (Float(j) + 1.0 / 3.0) / Float(n)
+                let uv = uv0 * (1 - b1 - b2) + uv1 * b1 + uv2 * b2
+                let x = min(max(Int(uv.x * Float(entry.width)), 0), entry.width - 1)
+                let y = min(max(Int((1 - uv.y) * Float(entry.height)), 0), entry.height - 1)
+                sum += floats[entry.floatOffset + y * entry.width + x]
+                count += 1
+            }
+        }
+        return count > 0 ? sum / count : 1
     }
 
     /// Bilinear, clamped lookup of a stored emission image, matching emissive_triangle_Le_rgb.
@@ -388,7 +479,10 @@ extension WavefrontIntegrator {
         if emissiveTriangleCount > 0 && !resources.emitterTotalArea.isEmpty {
             let baseIndex = Int32(gpuLights.count)
             for slot in resources.emitterTotalArea.indices {
-                let totalArea = max(resources.emitterTotalArea[slot], 1e-6)
+                // The shaders take this as the emitter's area when they choose one of its
+                // triangles and weigh a hit on it, so it has to be the real area even for
+                // a scene modelled at a very small scale; 1e-8 is their own lower bound.
+                let totalArea = max(resources.emitterTotalArea[slot], 1e-8)
                 let avgEmission: simd_float3
                 let centroid: simd_float3
                 let avgNormal: simd_float3
@@ -489,10 +583,10 @@ extension WavefrontIntegrator {
             if let pt = light as? PointLight {
                 diagnostics.log(.debug, "[GPU_Light] Point: color=\(pt.i.toSIMD3()), pos=\(pt.pLight.toSIMD3())")
                 return GPU_Light(color: pt.i.toSIMD3(), position: pt.pLight.toSIMD3(), direction: simd_float3(0, 0, 0), type: 0,
-                                 portalV0: simd_float3(pt.blackbodyTemperature, pt.blackbodyScale, 0))
+                                 portalV0: simd_float3(gpuEmissionSpectrum(temperature: pt.blackbodyTemperature, scale: pt.blackbodyScale).temperature, gpuEmissionSpectrum(temperature: pt.blackbodyTemperature, scale: pt.blackbodyScale).scale, 0))
             } else if let dist = light as? DistantLight {
                 return GPU_Light(color: dist.l.toSIMD3(), position: simd_float3(0, 0, 0), direction: dist.wLight.toSIMD3(), type: 1, coneAngles: simd_float2(sceneRadius, 0), phi: sceneRadius,
-                                 portalV0: simd_float3(dist.blackbodyTemperature, dist.blackbodyScale, 0))
+                                 portalV0: simd_float3(gpuEmissionSpectrum(temperature: dist.blackbodyTemperature, scale: dist.blackbodyScale).temperature, gpuEmissionSpectrum(temperature: dist.blackbodyTemperature, scale: dist.blackbodyScale).scale, 0))
             } else if let envLight = light as? EnvironmentLight {
                 let id = ObjectIdentifier(envLight)
                 let needsImage = envLight is ImageInfiniteLight || !((envLight as? InfiniteAreaLight)?.filename ?? "").isEmpty
@@ -516,7 +610,7 @@ extension WavefrontIntegrator {
                 let angles = simd_float2(spot.cosTotalWidth, spot.cosFalloffStart)
                 let worldToLight = spot.pWorldToObj.m.toSIMD4x4()
                 return GPU_Light(color: spot.I.toSIMD3(), position: spot.pLight.toSIMD3(), direction: spot.wLight.toSIMD3(), type: 3, worldToLight: worldToLight, coneAngles: angles,
-                                 portalV0: simd_float3(spot.blackbodyTemperature, spot.blackbodyScale, 0))
+                                 portalV0: simd_float3(gpuEmissionSpectrum(temperature: spot.blackbodyTemperature, scale: spot.blackbodyScale).temperature, gpuEmissionSpectrum(temperature: spot.blackbodyTemperature, scale: spot.blackbodyScale).scale, 0))
             } else if let gonio = light as? GoniometricLight {
                 let mapIndex = appendLightTextureIfPresent(path: gonio.texMapName, textureLoader: textureLoader, textures: &gatheredTextures, label: "Goniometric")
                 let worldToLight = gonio.pWorldToObj.m.toSIMD4x4()
@@ -569,7 +663,8 @@ extension WavefrontIntegrator {
             }
         } else if let infiniteLight = envLight as? InfiniteAreaLight {
             lightL = infiniteLight.L.toSIMD3()
-            portalV0 = simd_float3(infiniteLight.blackbodyTemperature, infiniteLight.blackbodyScale, 0)
+            let emission = gpuEmissionSpectrum(temperature: infiniteLight.blackbodyTemperature, scale: infiniteLight.blackbodyScale)
+            portalV0 = simd_float3(emission.temperature, emission.scale, 0)
         }
 
         let worldToLight = envLight.worldToLight.m.toSIMD4x4()
@@ -764,7 +859,7 @@ extension WavefrontIntegrator {
     /// ignores "zmin", "zmax" and "phimax", so a partial sphere is sampled as the whole
     /// sphere there too; only what a ray can hit differs.
     static func sphereEmitterUsesAnalyticLight(_ light: DiffuseAreaLight) -> Bool {
-        light.emissionImage == nil
+        light.emissionImage == nil && !light.hasTexturedAlpha
     }
 
     /// True when no part of the sphere is cut away by "zmin", "zmax" or "phimax".
@@ -783,7 +878,7 @@ extension WavefrontIntegrator {
         // builder; everything else is already sampled through its triangles.
         let isAnalyticEmitter: Bool = {
             if area.shape is Sphere { return Self.sphereEmitterUsesAnalyticLight(area) }
-            if let disk = area.shape as? Disk { return !tessellateDisks && Self.isFullDisk(disk) }
+            if let disk = area.shape as? Disk { return !tessellateDisks && Self.isFullDisk(disk) && !area.hasTexturedAlpha }
             return false
         }()
         if emissiveTriangleCount > 0 && !isAnalyticEmitter {
@@ -813,13 +908,22 @@ extension WavefrontIntegrator {
         let hitRadius: Float = {
             guard let sphere = area.shape as? Sphere else { return 0 }
             let axes = [Vector3f(1, 0, 0), Vector3f(0, 1, 0), Vector3f(0, 0, 1)]
-            let scale = axes.map { sphere.objectToWorld.apply($0).length }.reduce(0, +) / 3
-            return abs(scale - 1) > 1e-4 ? sphere.radius * scale : 0
+            let scales = axes.map { sphere.objectToWorld.apply($0).length }
+            let scale = scales.reduce(0, +) / 3
+            return scales.contains { abs($0 - 1) > 1e-4 } ? sphere.radius * scale : 0
         }()
+        // A scaled sphere is hit as a larger sphere or an ellipsoid; the shader matches
+        // hits to this light in the sphere's own space.
+        let sphereWorldToObject = hitRadius > 0 ? (area.shape as? Sphere)?.worldToObject.m.toSIMD4x4() : nil
         // Bit 0: sampled points emit inward (Sphere::Sample flips for ReverseOrientation
         // only). Bit 1: a ray that hits the sphere sees the inward normal (Sphere::Intersect
         // also flips under a transform that swaps handedness).
         let emitsInward: Float = {
+            if area.shape is Disk {
+                // `direction` is already the normal Disk::Sample returns; a hit sees it
+                // flipped when the transform swaps handedness.
+                return area.shape.objectToWorld.swapsHandedness ? 2 : 0
+            }
             guard let sphere = area.shape as? Sphere else { return 0 }
             let sampled: Float = sphere.reverseOrientation ? 1 : 0
             let hit: Float = (sphere.reverseOrientation != sphere.transformSwapsHandedness) ? 2 : 0
@@ -831,6 +935,7 @@ extension WavefrontIntegrator {
             position: center,
             direction: normal,
             type: 6,
+            worldToLight: sphereWorldToObject ?? matrix_identity_float4x4,
             coneAngles: simd_float2(areaValue, fallbackShapeType),
             texIndex: -1,
             envMapSizeIntegral: .zero,
@@ -838,8 +943,10 @@ extension WavefrontIntegrator {
             cosTheta_o: 0,
             cosTheta_e: 0,
             twoSided: area.twoSided,
-            portalV0: simd_float3(area.blackbodyTemperature, area.blackbodyScale, emitsInward),
-            portalV1: simd_float3(hitRadius, 0, 0)
+            portalV0: simd_float3(gpuEmissionSpectrum(temperature: area.blackbodyTemperature, scale: area.blackbodyScale).temperature, gpuEmissionSpectrum(temperature: area.blackbodyTemperature, scale: area.blackbodyScale).scale, emitsInward),
+            // y: the shape's constant alpha (0 = none), -1 for an alpha-0 "invisible"
+            // emitter, which emits fully and is sampled without MIS.
+            portalV1: simd_float3(hitRadius, area.shapeAlpha >= 1 ? 0 : (area.shapeAlpha > 0 ? area.shapeAlpha : -1), 0)
         )
     }
 

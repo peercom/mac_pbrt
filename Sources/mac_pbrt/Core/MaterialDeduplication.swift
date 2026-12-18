@@ -45,13 +45,13 @@ func materialFingerprint(_ mat: Material) -> String {
         return "glass(\(textureFingerprint(m.kr)),\(textureFingerprint(m.kt)),\(textureFingerprint(m.uRoughness)),\(textureFingerprint(m.vRoughness)),\(textureFingerprint(m.index)),\(textureFingerprint(m.etaSpectrum)),\(m.remapRoughness),\(base(m)))"
     }
     if let m = mat as? ThinDielectricMaterial {
-        return "thindielectric(\(textureFingerprint(m.index)),\(base(m)))"
+        return "thindielectric(\(textureFingerprint(m.index)),\(textureFingerprint(m.etaSpectrum)),\(base(m)))"
     }
     if let m = mat as? CoatedDiffuseMaterial {
-        return "coateddiffuse(\(textureFingerprint(m.reflectance)),\(textureFingerprint(m.uRoughness)),\(textureFingerprint(m.vRoughness)),\(textureFingerprint(m.thickness)),\(textureFingerprint(m.eta)),\(textureFingerprint(m.albedo)),\(textureFingerprint(m.g)),\(m.maxDepth),\(m.nSamples),\(m.remapRoughness),\(base(m)))"
+        return "coateddiffuse(\(textureFingerprint(m.etaSpectrum)),\(textureFingerprint(m.reflectance)),\(textureFingerprint(m.uRoughness)),\(textureFingerprint(m.vRoughness)),\(textureFingerprint(m.thickness)),\(textureFingerprint(m.eta)),\(textureFingerprint(m.albedo)),\(textureFingerprint(m.g)),\(m.maxDepth),\(m.nSamples),\(m.remapRoughness),\(base(m)))"
     }
     if let m = mat as? CoatedConductorMaterial {
-        return "coatedconductor(\(textureFingerprint(m.conductorEta)),\(textureFingerprint(m.conductorK)),\(textureFingerprint(m.conductorURoughness)),\(textureFingerprint(m.conductorVRoughness)),\(textureFingerprint(m.interfaceURoughness)),\(textureFingerprint(m.interfaceVRoughness)),\(textureFingerprint(m.thickness)),\(textureFingerprint(m.interfaceEta)),\(textureFingerprint(m.albedo)),\(textureFingerprint(m.g)),\(m.maxDepth),\(m.nSamples),\(m.remapRoughness),\(base(m)))"
+        return "coatedconductor(\(textureFingerprint(m.interfaceEtaSpectrum)),\(textureFingerprint(m.conductorEta)),\(textureFingerprint(m.conductorK)),\(textureFingerprint(m.conductorURoughness)),\(textureFingerprint(m.conductorVRoughness)),\(textureFingerprint(m.interfaceURoughness)),\(textureFingerprint(m.interfaceVRoughness)),\(textureFingerprint(m.thickness)),\(textureFingerprint(m.interfaceEta)),\(textureFingerprint(m.albedo)),\(textureFingerprint(m.g)),\(m.maxDepth),\(m.nSamples),\(m.remapRoughness),\(base(m)))"
     }
     if let m = mat as? HairMaterial {
         return "hair(\(textureFingerprint(m.sigmaA)),\(textureFingerprint(m.color)),\(textureFingerprint(m.eumelanin)),\(textureFingerprint(m.pheomelanin)),\(textureFingerprint(m.eta)),\(textureFingerprint(m.betaM)),\(textureFingerprint(m.betaN)),\(textureFingerprint(m.alpha)),\(base(m)))"

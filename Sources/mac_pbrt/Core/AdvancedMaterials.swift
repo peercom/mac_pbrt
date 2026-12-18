@@ -110,6 +110,8 @@ public class GlassMaterial: Material {
 public class ThinDielectricMaterial: Material {
     public var displacement: Texture<Float>?
     public var alphaTexture: Texture<Float>?
+    /// `eta` given as a spectrum (inline, named or from a file); nil for a float.
+    public var etaSpectrum: Texture<Spectrumf>?
     public let index: Texture<Float>
 
     public init(index: Texture<Float>) {
@@ -132,6 +134,8 @@ public class ThinDielectricMaterial: Material {
 public class CoatedDiffuseMaterial: Material {
     public var displacement: Texture<Float>?
     public var alphaTexture: Texture<Float>?
+    /// `eta` given as a spectrum (inline, named or from a file); nil for a float.
+    public var etaSpectrum: Texture<Spectrumf>?
     public var reflectance: Texture<Spectrumf>
     public let uRoughness: Texture<Float>
     public let vRoughness: Texture<Float>
@@ -187,6 +191,8 @@ public class CoatedDiffuseMaterial: Material {
 public class CoatedConductorMaterial: Material {
     public var displacement: Texture<Float>?
     public var alphaTexture: Texture<Float>?
+    /// `interface.eta` given as a spectrum (inline, named or from a file); nil for a float.
+    public var interfaceEtaSpectrum: Texture<Spectrumf>?
     public var conductorEta: Texture<Spectrumf>
     public var conductorK: Texture<Spectrumf>
     public let conductorURoughness: Texture<Float>

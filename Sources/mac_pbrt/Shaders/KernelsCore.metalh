@@ -191,25 +191,46 @@ inline float tp_noise(float3 p) {
     return mix(mix(x00, x10, wy), mix(x01, x11, wy), wz);
 }
 
-// PBRT v4 FBm() and Turbulence() without ray differentials: every octave is
-// fully resolved.
-inline float tp_fbm(float3 p, float omega, int octaves) {
+// PBRT v4 FBm() and Turbulence() (util/noise.cpp). `dpdx` and `dpdy` are the pixel
+// footprint in texture space: the number of octaves follows from it, and the last
+// one is faded in. A zero footprint means unknown, and every octave is resolved.
+inline float tp_noise_octaves(float3 dpdx, float3 dpdy, int maxOctaves) {
+    float limit = float(clamp(maxOctaves, 0, 16));
+    float len2 = max(dot(dpdx, dpdx), dot(dpdy, dpdy));
+    if (!(len2 > 0.0f)) return limit;
+    return clamp(-1.0f - 0.5f * log2(len2), 0.0f, limit);
+}
+
+inline float tp_fbm(float3 p, float3 dpdx, float3 dpdy, float omega, int octaves) {
+    float n = tp_noise_octaves(dpdx, dpdy, octaves);
+    int nInt = int(floor(n));
     float sum = 0.0f, lambda = 1.0f, o = 1.0f;
-    int n = clamp(octaves, 0, 16);
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < nInt; ++i) {
         sum += o * tp_noise(lambda * p);
         lambda *= 1.99f;
         o *= omega;
     }
+    float fade = smoothstep(0.3f, 0.7f, n - float(nInt));
+    if (fade > 0.0f) sum += o * fade * tp_noise(lambda * p);
     return sum;
 }
 
-inline float tp_turbulence(float3 p, float omega, int octaves) {
+inline float tp_turbulence(float3 p, float3 dpdx, float3 dpdy, float omega, int octaves) {
+    float n = tp_noise_octaves(dpdx, dpdy, octaves);
+    int nInt = int(floor(n));
+    int maxOctaves = clamp(octaves, 0, 16);
     float sum = 0.0f, lambda = 1.0f, o = 1.0f;
-    int n = clamp(octaves, 0, 16);
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < nInt; ++i) {
         sum += o * abs(tp_noise(lambda * p));
         lambda *= 1.99f;
+        o *= omega;
+    }
+    // The octaves the footprint does not resolve count as their average, 0.2; pbrt
+    // adds the fading octave on top of that, so one term is always present.
+    float fade = smoothstep(0.3f, 0.7f, n - float(nInt));
+    sum += o * (fade > 0.0f ? mix(0.2f, abs(tp_noise(lambda * p)), fade) : 0.2f);
+    for (int i = nInt; i < maxOctaves; ++i) {
+        sum += o * 0.2f;
         o *= omega;
     }
     return sum;
@@ -223,8 +244,8 @@ inline float3 tp_marble_color(int index) {
 }
 
 // PBRT v4 MarbleTexture: a spline through nine colours, driven by FBm.
-inline float3 tp_marble(float3 p, float omega, int octaves, float variation) {
-    float marble = p.y + variation * tp_fbm(p, omega, octaves);
+inline float3 tp_marble(float3 p, float3 dpdx, float3 dpdy, float omega, int octaves, float variation) {
+    float marble = p.y + variation * tp_fbm(p, dpdx, dpdy, omega, octaves);
     float t = 0.5f + 0.5f * sin(marble);
     const int segmentCount = 6;
     int first = min(int(floor(t * float(segmentCount))), segmentCount - 1);
@@ -308,16 +329,57 @@ inline void tp_texture_st_differentials(texture2d<float> program, uint row, int 
     }
 }
 
+// pbrt-v4 MIPMap::Filter with the default "bilinear" filter (or "point"): the level is
+// chosen from the footprint (dst0, dst1 are the changes of (s, t) across a pixel) and the
+// four texels are blended with exact weights. The GPU sampler's weights have 8 bits,
+// which is too coarse for the small steps bump mapping takes on a magnified texture.
+inline float4 tp_image_texel(texture2d<float> tex, int2 c, int2 res, int wrap, uint level) {
+    if (wrap == 1) {
+        if (c.x < 0 || c.y < 0 || c.x >= res.x || c.y >= res.y) return float4(0.0f);
+    } else if (wrap == 2) {
+        c = clamp(c, int2(0), res - 1);
+    } else {
+        c = int2(((c.x % res.x) + res.x) % res.x, ((c.y % res.y) + res.y) % res.y);
+    }
+    return tex.read(uint2(c), level);
+}
+
+inline float4 sample_texture_pbrt_filter(texture2d<float> tex, float2 st, float2 dst0, float2 dst1, int wrapMode) {
+    int nLevels = int(tex.get_num_mip_levels());
+    float width = 2.0f * max(max(abs(dst0.x), abs(dst0.y)), max(abs(dst1.x), abs(dst1.y)));
+    float level = float(nLevels - 1) + log2(max(width, 1e-8f));
+    int wrap = wrapMode & 3;
+    if (level >= float(nLevels - 1)) return tex.read(uint2(0, 0), uint(nLevels - 1));
+    uint iLevel = uint(max(0, int(floor(level))));
+    int2 res = int2(int(tex.get_width(iLevel)), int(tex.get_height(iLevel)));
+    float2 xy = st * float2(res) - 0.5f;
+    if ((wrapMode & 4) != 0) {
+        return tp_image_texel(tex, int2(int(round(xy.x)), int(round(xy.y))), res, wrap, iLevel);
+    }
+    float2 f = floor(xy);
+    float2 d = xy - f;
+    int2 c = int2(int(f.x), int(f.y));
+    return (1.0f - d.x) * (1.0f - d.y) * tp_image_texel(tex, c, res, wrap, iLevel)
+         + d.x * (1.0f - d.y) * tp_image_texel(tex, c + int2(1, 0), res, wrap, iLevel)
+         + (1.0f - d.x) * d.y * tp_image_texel(tex, c + int2(0, 1), res, wrap, iLevel)
+         + d.x * d.y * tp_image_texel(tex, c + int2(1, 1), res, wrap, iLevel);
+}
+
 // Evaluates one program. `uv` is the surface parameterisation, `p` the hit
 // point and `n` the geometric normal, all in render space. Float-valued
 // programs return their value in every component. `duv` (dudx, dvdx, dudy, dvdy),
 // `dpdx` and `dpdy` are the pixel footprint at the hit; all zero means unknown, and
 // textures are then evaluated unfiltered.
+// With `exactImages`, images are read with pbrt-v4's own filter (see above) instead
+// of the GPU sampler. With `noiseFootprintOnly`, the footprint only sets the octave
+// count of the noise textures; images and checkerboards stay unfiltered.
 template <typename TextureTable>
-inline float3 eval_texture_program_filtered(TextureTable textures, int slotLimit, int programInfo, int programRef,
-                                            float2 uv, float3 p, float3 n,
-                                            float4 duv, float3 dpdx, float3 dpdy) {
-    bool filtered = any(duv != float4(0.0f)) || any(dpdx != float3(0.0f)) || any(dpdy != float3(0.0f));
+inline float3 eval_texture_program_core(TextureTable textures, int slotLimit, int programInfo, int programRef,
+                                        float2 uv, float3 p, float3 n,
+                                        float4 duv, float3 dpdx, float3 dpdy, bool exactImages,
+                                        bool noiseFootprintOnly) {
+    bool haveFootprint = any(dpdx != float3(0.0f)) || any(dpdy != float3(0.0f));
+    bool filtered = !noiseFootprintOnly && (any(duv != float4(0.0f)) || haveFootprint);
     int slot = (programInfo >> 8) & 0xFF;
     int count = min(programRef & 31, GPU_TEXTURE_PROGRAM_MAX_NODES);
     uint firstRow = uint((programRef >> 5) & 0x7FF);
@@ -345,7 +407,16 @@ inline float3 eval_texture_program_filtered(TextureTable textures, int slotLimit
                 int texIndex = int(pa.x);
                 if (texIndex >= 0 && texIndex < slotLimit) {
                     float2 st = tp_texture_st(program, row, mappingType, uv, p);
-                    float4 texel = sample_texture_wrap(textures[texIndex], st, int(pa.y));
+                    float4 texel;
+                    if (exactImages) {
+                        float2 dstdx = float2(0.0f), dstdy = float2(0.0f);
+                        if (filtered) {
+                            tp_texture_st_differentials(program, row, mappingType, uv, p, st, duv, dpdx, dpdy, dstdx, dstdy);
+                        }
+                        texel = sample_texture_pbrt_filter(textures[texIndex], st, dstdx, dstdy, int(pa.y));
+                    } else {
+                        texel = sample_texture_wrap(textures[texIndex], st, int(pa.y));
+                    }
                     v = (pa.z != 0.0f) ? float3(texel.r) : texel.rgb;
                 }
                 break;
@@ -361,22 +432,30 @@ inline float3 eval_texture_program_filtered(TextureTable textures, int slotLimit
                 v = amount * a + (1.0f - amount) * b;
                 break;
             }
-            case 5: // fbm: p0 octaves, p1 omega
-                v = float3(tp_fbm(tp_texture_point(program, row, p), pa.y, int(pa.x)));
-                break;
-            case 6: // wrinkled
-                v = float3(tp_turbulence(tp_texture_point(program, row, p), pa.y, int(pa.x)));
-                break;
-            case 7: { // windy
+            case 5:   // fbm: p0 octaves, p1 omega
+            case 6:   // wrinkled
+            case 7:   // windy
+            case 8: { // marble: p0 octaves, p1 omega, p2 scale, p3 variation
+                // The footprint in texture space sets how many octaves are resolved.
                 float3 pt = tp_texture_point(program, row, p);
-                float windStrength = tp_fbm(0.1f * pt, 0.5f, 3);
-                float waveHeight = tp_fbm(pt, 0.5f, 6);
-                v = float3(abs(windStrength) * waveHeight);
+                float3 dx = float3(0.0f), dy = float3(0.0f);
+                if (haveFootprint) {
+                    dx = tp_texture_point(program, row, p + dpdx) - pt;
+                    dy = tp_texture_point(program, row, p + dpdy) - pt;
+                }
+                if (type == 5) {
+                    v = float3(tp_fbm(pt, dx, dy, pa.y, int(pa.x)));
+                } else if (type == 6) {
+                    v = float3(tp_turbulence(pt, dx, dy, pa.y, int(pa.x)));
+                } else if (type == 7) {
+                    float windStrength = tp_fbm(0.1f * pt, 0.1f * dx, 0.1f * dy, 0.5f, 3);
+                    float waveHeight = tp_fbm(pt, dx, dy, 0.5f, 6);
+                    v = float3(abs(windStrength) * waveHeight);
+                } else {
+                    v = tp_marble(pa.z * pt, pa.z * dx, pa.z * dy, pa.y, int(pa.x), pa.w);
+                }
                 break;
             }
-            case 8: // marble: p0 octaves, p1 omega, p2 scale, p3 variation
-                v = tp_marble(pa.z * tp_texture_point(program, row, p), pa.y, int(pa.x), pa.w);
-                break;
             case 9: { // 2D checkerboard
                 float2 st = tp_texture_st(program, row, mappingType, uv, p);
                 if (filtered) {
@@ -427,10 +506,17 @@ inline float3 eval_texture_program_filtered(TextureTable textures, int slotLimit
 }
 
 template <typename TextureTable>
+inline float3 eval_texture_program_filtered(TextureTable textures, int slotLimit, int programInfo, int programRef,
+                                            float2 uv, float3 p, float3 n,
+                                            float4 duv, float3 dpdx, float3 dpdy) {
+    return eval_texture_program_core(textures, slotLimit, programInfo, programRef, uv, p, n, duv, dpdx, dpdy, true, false);
+}
+
+template <typename TextureTable>
 inline float3 eval_texture_program(TextureTable textures, int slotLimit, int programInfo, int programRef,
                                    float2 uv, float3 p, float3 n) {
-    return eval_texture_program_filtered(textures, slotLimit, programInfo, programRef, uv, p, n,
-                                         float4(0.0f), float3(0.0f), float3(0.0f));
+    return eval_texture_program_core(textures, slotLimit, programInfo, programRef, uv, p, n,
+                                     float4(0.0f), float3(0.0f), float3(0.0f), false, false);
 }
 
 // True when a program samples an image.
@@ -442,6 +528,21 @@ inline bool texture_program_has_image(TextureTable textures, int slotLimit, int 
     if (count <= 0 || slot >= slotLimit) return false;
     for (int i = 0; i < count; ++i) {
         if (int(textures[slot].read(uint2(0, firstRow + uint(i))).x) == 1) return true;
+    }
+    return false;
+}
+
+// True when a program uses FBm or turbulence noise (fbm, wrinkled, windy, marble),
+// whose octave count follows the pixel footprint.
+template <typename TextureTable>
+inline bool texture_program_has_noise(TextureTable textures, int slotLimit, int programInfo, int programRef) {
+    int slot = (programInfo >> 8) & 0xFF;
+    int count = min(programRef & 31, GPU_TEXTURE_PROGRAM_MAX_NODES);
+    uint firstRow = uint((programRef >> 5) & 0x7FF);
+    if (count <= 0 || slot >= slotLimit) return false;
+    for (int i = 0; i < count; ++i) {
+        int type = int(textures[slot].read(uint2(0, firstRow + uint(i))).x);
+        if (type >= 5 && type <= 8) return true;
     }
     return false;
 }
@@ -544,46 +645,80 @@ inline void apply_material_roughness_programs(thread GPU_Material &mat, TextureT
     }
 }
 
-inline float mix_material_amount(GPU_Material mat, float2 uv,
+// The amount texture's program on a mix material (target 14), or 0.
+inline int mix_material_amount_program(GPU_Material mat) {
+    return (((mat.paramPrograms0.x >> 16) & 0xFF) == 14) ? (mat.paramPrograms0.x & 0xFFFF) : 0;
+}
+
+inline float mix_material_amount(GPU_Material mat, float2 uv, float3 p,
                                  array<texture2d<float>, 127> textures) {
     float amount = mat.roughness.x;
     int amountTexIndex = as_type<int>(mat.sigmaA.x);
-    if (amountTexIndex >= 0 && amountTexIndex < 127) {
+    int program = mix_material_amount_program(mat);
+    if (program != 0 && ((mat.textureProgramInfo >> 8) & 0xFF) < 127) {
+        amount = eval_texture_program(textures, 127, mat.textureProgramInfo, program, uv, p, float3(0.0f, 0.0f, 1.0f)).x;
+    } else if (amountTexIndex >= 0 && amountTexIndex < 127) {
         float2 scaledUV = material_texture_uv(mat, uv);
         amount = sample_texture_wrap(textures[amountTexIndex], scaledUV, mat.albedoWrapMode).r * mat.texScaleR;
     }
     return clamp(amount, 0.0f, 1.0f);
 }
 
-inline float mix_material_amount_sppm(GPU_Material mat, float2 uv,
+inline float mix_material_amount_sppm(GPU_Material mat, float2 uv, float3 p,
                                       array<texture2d<float>, 119> textures) {
     float amount = mat.roughness.x;
     int amountTexIndex = as_type<int>(mat.sigmaA.x);
-    if (amountTexIndex >= 0 && amountTexIndex < 119) {
+    int program = mix_material_amount_program(mat);
+    if (program != 0 && ((mat.textureProgramInfo >> 8) & 0xFF) < 119) {
+        amount = eval_texture_program(textures, 119, mat.textureProgramInfo, program, uv, p, float3(0.0f, 0.0f, 1.0f)).x;
+    } else if (amountTexIndex >= 0 && amountTexIndex < 119) {
         float2 scaledUV = material_texture_uv(mat, uv);
         amount = sample_texture_wrap(textures[amountTexIndex], scaledUV, mat.albedoWrapMode).r * mat.texScaleR;
     }
     return clamp(amount, 0.0f, 1.0f);
 }
 
-// Resolve mix materials (type 9) by deterministic probabilistic selection.
-// Uses a hash of (pixelIndex, sampleIndex, materialIndex) to pick sub-material.
+// pbrt-v4 MixMaterial::ChooseMaterial draws its random number from a hash of the hit
+// (point, direction and the two sub-materials), so every hit along a path and every
+// level of a nested mix chooses independently. The hash here takes the pixel, the
+// sample, the hit point and the mix material being resolved, and is fully mixed so that
+// no two of those choices are correlated. The kernel that routes hits to the shade
+// queues and the shade kernels call this with the same inputs and get the same answer.
+inline float mix_material_random(uint pixelIndex, uint sampleIdx, float3 p, int mixMatIdx, uint level) {
+    uint h = pixelIndex * 0x9E3779B1u + 0x7F4A7C15u;
+    h = (h ^ (h >> 15)) * 0x85EBCA77u;
+    h ^= sampleIdx * 0xC2B2AE3Du;
+    h = (h ^ (h >> 13)) * 0x27D4EB2Fu;
+    h ^= as_type<uint>(p.x) * 0x165667B1u;
+    h = (h ^ (h >> 16)) * 0x85EBCA6Bu;
+    h ^= as_type<uint>(p.y) * 0xD3A2646Cu;
+    h = (h ^ (h >> 13)) * 0xC2B2AE35u;
+    h ^= as_type<uint>(p.z) * 0xFD7046C5u;
+    h = (h ^ (h >> 16)) * 0x9E3779B1u;
+    h ^= (uint(mixMatIdx) + 1u) * 0xB55A4F09u + level * 0x68E31DA4u;
+    h ^= h >> 16; h *= 0x85EBCA6Bu;
+    h ^= h >> 13; h *= 0xC2B2AE35u;
+    h ^= h >> 16;
+    return float(h >> 8) * (1.0f / 16777216.0f);
+}
+
+// Resolve mix materials (type 9) by probabilistic selection.
 // Returns the resolved (non-mix) material index and writes the resolved GPU_Material to outMat.
 inline int resolve_mix_material(int startMatIdx, uint pixelIndex, uint sampleIdx,
-                                float2 uv, device GPU_Material *materials,
+                                float2 uv, float3 p, device GPU_Material *materials,
                                 array<texture2d<float>, 127> textures,
                                 thread GPU_Material &outMat) {
     int resolvedMatIdx = startMatIdx;
     GPU_Material mat = materials[resolvedMatIdx];
-    while (mat.type == 9) {
+    uint level = 0u;
+    while (mat.type == 9 && level < 16u) {
         int sub1 = mat.albedoTexIndex;
         int sub2 = mat.bumpTexIndex;
-        float amount = mix_material_amount(mat, uv, textures);
-        uint h = (pixelIndex * 2654435761u) ^ (sampleIdx * 2246822519u)
-               ^ (uint(resolvedMatIdx) * 3266489917u);
-        float r = float(h & 0xFFFFu) / 65535.0f;
+        float amount = mix_material_amount(mat, uv, p, textures);
+        float r = mix_material_random(pixelIndex, sampleIdx, p, resolvedMatIdx, level);
         resolvedMatIdx = (r < amount) ? sub2 : sub1;
         mat = materials[resolvedMatIdx];
+        level += 1u;
     }
     outMat = mat;
     return resolvedMatIdx;
@@ -686,20 +821,20 @@ inline void apply_conductor_reflectance(thread GPU_Material &mat, float3 reflect
 }
 
 inline int resolve_mix_material_sppm(int startMatIdx, uint pixelIndex, uint sampleIdx,
-                                     float2 uv, device GPU_Material *materials,
+                                     float2 uv, float3 p, device GPU_Material *materials,
                                      array<texture2d<float>, 119> textures,
                                      thread GPU_Material &outMat) {
     int resolvedMatIdx = startMatIdx;
     GPU_Material mat = materials[resolvedMatIdx];
-    while (mat.type == 9) {
+    uint level = 0u;
+    while (mat.type == 9 && level < 16u) {
         int sub1 = mat.albedoTexIndex;
         int sub2 = mat.bumpTexIndex;
-        float amount = mix_material_amount_sppm(mat, uv, textures);
-        uint h = (pixelIndex * 2654435761u) ^ (sampleIdx * 2246822519u)
-               ^ (uint(resolvedMatIdx) * 3266489917u);
-        float r = float(h & 0xFFFFu) / 65535.0f;
+        float amount = mix_material_amount_sppm(mat, uv, p, textures);
+        float r = mix_material_random(pixelIndex, sampleIdx, p, resolvedMatIdx, level);
         resolvedMatIdx = (r < amount) ? sub2 : sub1;
         mat = materials[resolvedMatIdx];
+        level += 1u;
     }
     outMat = mat;
     return resolvedMatIdx;
@@ -947,6 +1082,10 @@ inline float4 sample_rgb_spectrum_runtime(float3 rgbIn, float4 lambda, device co
 #define SENSOR_SAMPLE_COUNT_OFFSET 13
 #define SENSOR_MAX_COMPONENT_OFFSET 14
 #define SENSOR_CURVE_BASE_OFFSET 16
+// Tabulated emission spectra follow the sensor block: one unused float, then
+// EMISSION_TABLE_SAMPLES floats per slot (1 nm steps from 360 nm).
+#define EMISSION_TABLE_SAMPLES 471
+#define EMISSION_TABLE_BASE (SENSOR_PARAM_BASE + SENSOR_CURVE_BASE_OFFSET + 3 * 471)
 
 inline float cie_table_sample(constant float *table, float lambda) {
     if (lambda <= kCIELambdaMin) return table[0];
@@ -1015,6 +1154,17 @@ constant uint GPU_RENDER_OPTION_LIGHT_SAMPLER_SHIFT = 3u;
 constant uint GPU_RENDER_OPTION_LIGHT_SAMPLER_MASK = 3u;
 constant uint GPU_RENDER_OPTION_INDEPENDENT_SAMPLER = 32u;
 constant uint GPU_RENDER_OPTION_GPU_DIAGNOSTICS = 64u;
+constant uint GPU_RENDER_OPTION_RAY_EPSILON_SHIFT = 24u;
+constant uint GPU_RENDER_OPTION_RAY_EPSILON_MASK = 63u;
+
+// Factor for the fixed ray offsets (origin offsets, minimum hit distances). They suit
+// scenes about a unit or more across; pbrt-v4 offsets by the hit's floating-point
+// error bounds, which shrink with the coordinates, so a scene modelled at a much
+// smaller scale carries 2^-n here (see GPURenderOptions.rayEpsilonExponent).
+inline float gpu_ray_epsilon_scale(uint renderOptions) {
+    uint n = (renderOptions >> GPU_RENDER_OPTION_RAY_EPSILON_SHIFT) & GPU_RENDER_OPTION_RAY_EPSILON_MASK;
+    return n == 0u ? 1.0f : exp2(-float(n));
+}
 
 inline bool gpu_diagnostics_enabled(uint renderOptions) {
     return (renderOptions & GPU_RENDER_OPTION_GPU_DIAGNOSTICS) != 0u;
@@ -1160,8 +1310,14 @@ inline float3 sensor_rgb_to_output_rgb(float3 sensorRGB,
 // lens[0] = interface count n, lens[1..4] = film extent (pMin.xy, pMax.xy), lens[5] = film
 // diagonal, lens[6] = exit pupil bound count, lens[7] = z of the rear element. Then the n
 // interfaces (curvature radius, thickness, eta, aperture radius) from the scene side to the
-// film side, then the exit pupil bounds (pMin.xy, pMax.xy) by film radius. Lengths in metres.
+// film side, then the exit pupil bounds (pMin.xy, pMax.xy) by film radius, then the
+// aperture image: its width and height (0 0 for a round stop) and its values row by row.
+// Lengths in metres.
 // Returns the ray's weight, 0 when the ray does not make it through the lens.
+inline float realistic_aperture_value(device const float *aperture, int width, int height, int x, int y) {
+    return (x >= 0 && y >= 0 && x < width && y < height) ? aperture[2 + y * width + x] : 0.0f;
+}
+
 inline float realistic_camera_generate_ray(device const float *lens,
                                            GPU_Camera camera,
                                            float2 pRaster,
@@ -1197,6 +1353,10 @@ inline float realistic_camera_generate_ray(device const float *lens,
     float3 o = float3(pFilm.x, pFilm.y, -pFilm.z);
     float3 d = float3(dFilm.x, dFilm.y, -dFilm.z);
     float elementZ = 0.0f;
+    device const float *aperture = lens + 8 + 4 * n + 4 * boundCount;
+    int apertureWidth = int(aperture[0]);
+    int apertureHeight = int(aperture[1]);
+    float apertureWeight = 1.0f;
     for (int i = n - 1; i >= 0; --i) {
         device const float *element = lens + 8 + 4 * i;
         float radius = element[0];
@@ -1232,7 +1392,23 @@ inline float realistic_camera_generate_ray(device const float *lens,
             if (dot(normal, -d) < 0.0f) normal = -normal;
         }
         float3 pHit = o + t * d;
-        if (pHit.x * pHit.x + pHit.y * pHit.y > apertureRadius * apertureRadius) return 0.0f;
+        if (isStop && apertureWidth > 0 && apertureHeight > 0) {
+            // The diaphragm's shape: an image over the square around the stop, looked up
+            // bilinearly and black outside (pbrt-v4 TraceLensesFromFilm).
+            float2 st = (pHit.xy / apertureRadius + 1.0f) * 0.5f * float2(float(apertureWidth), float(apertureHeight)) - 0.5f;
+            if (!all(isfinite(st))) return 0.0f;
+            float2 base = floor(st);
+            if (base.x < -1.0f || base.y < -1.0f || base.x > float(apertureWidth) || base.y > float(apertureHeight)) return 0.0f;
+            int xi = int(base.x), yi = int(base.y);
+            float2 f = st - base;
+            apertureWeight = (1.0f - f.x) * (1.0f - f.y) * realistic_aperture_value(aperture, apertureWidth, apertureHeight, xi, yi)
+                           + f.x * (1.0f - f.y) * realistic_aperture_value(aperture, apertureWidth, apertureHeight, xi + 1, yi)
+                           + (1.0f - f.x) * f.y * realistic_aperture_value(aperture, apertureWidth, apertureHeight, xi, yi + 1)
+                           + f.x * f.y * realistic_aperture_value(aperture, apertureWidth, apertureHeight, xi + 1, yi + 1);
+            if (!(apertureWeight > 0.0f)) return 0.0f;
+        } else if (pHit.x * pHit.x + pHit.y * pHit.y > apertureRadius * apertureRadius) {
+            return 0.0f;
+        }
         o = pHit;
         if (!isStop) {
             float etaI = eta;
@@ -1258,7 +1434,7 @@ inline float realistic_camera_generate_ray(device const float *lens,
 
     float cos4 = dFilm.z * dFilm.z;
     cos4 *= cos4;
-    float weight = cos4 * pupilArea / max(1e-20f, lensRearZ * lensRearZ);
+    float weight = apertureWeight * cos4 * pupilArea / max(1e-20f, lensRearZ * lensRearZ);
     return (isfinite(weight) && dFilm.z > 0.0f) ? weight : 0.0f;
 }
 
@@ -1751,7 +1927,15 @@ inline float bdpt_ld_sample(uint iterationIndex, uint streamIndex, uint dimensio
                               uint64_t(rngSeed));
     float u;
     if (dimension < GPU_LD_PRIME_TABLE_SIZE) {
-        u = owen_scrambled_radical_inverse(GPU_LD_PRIMES[dimension], uint64_t(iterationIndex), uint(h >> 32u));
+        // Each pixel starts at its own index of the sequence, the same for every
+        // dimension (pbrt-v4's Halton sampler also gives each pixel its own
+        // indices). With index 0 for all pixels the scrambled leading digits repeat:
+        // the first sample is exactly 0 for 1/base of the pixels, which biases
+        // renders with a few samples per pixel.
+        uint64_t pixelOffset = mix_rng_seed(uint64_t(streamIndex) * 0xA24BAED4963EE407ULL ^
+                                            uint64_t(rngSeed) * 0x9FB21C651E98DF25ULL) >> 32u;
+        u = owen_scrambled_radical_inverse(GPU_LD_PRIMES[dimension], pixelOffset + uint64_t(iterationIndex),
+                                           uint(h >> 32u));
     } else {
         u = uint_to_float01(uint(mix_rng_seed(h ^ uint64_t(iterationIndex) * 0xD6E8FEB86659FD93ULL) >> 32u));
     }

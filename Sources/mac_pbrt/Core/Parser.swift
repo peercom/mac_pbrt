@@ -380,7 +380,8 @@ public class PBRTParser {
                     focusDistance: state.realisticFocusDistance,
                     apertureDiameterMM: state.realisticApertureDiameterMM,
                     approximateFOV: fov,
-                    mediumName: state.cameraMediumName
+                    mediumName: state.cameraMediumName,
+                    aperture: state.realisticAperture
                ) {
                 camera = realisticCamera
             } else {
@@ -455,6 +456,18 @@ public class PBRTParser {
                 state.realisticApertureDiameterMM = apertureDiameter
                 state.lensRadius = max(0.0, apertureDiameter / 2000.0)
             }
+            if type == "realistic" {
+                state.realisticAperture = nil
+                if let apertureName = cameraParams["aperture"] as? String, !apertureName.isEmpty {
+                    // pbrt-v4: a built-in shape, else an image file.
+                    let aperture = RealisticCamera.ApertureImage.builtin(named: apertureName)
+                        ?? RealisticCamera.ApertureImage.fromImage(at: resolveLensFileURL(apertureName))
+                    if aperture == nil {
+                        print("Warning: Camera \"realistic\": could not read aperture \"\(apertureName)\"; using a round aperture.")
+                    }
+                    state.realisticAperture = aperture
+                }
+            }
             if let fd = cameraParams["focaldistance"] as? Float {
                 state.focalDistance = fd
             }
@@ -471,8 +484,12 @@ public class PBRTParser {
                 state.frameAspectRatio = frameAspectRatio
             }
             if let screen = cameraParams["screenwindow"] as? [Float], screen.count >= 4 {
-                state.screenWindow = Bounds3f(Point3f(screen[0], screen[2], 0),
-                                              Point3f(screen[1], screen[3], 0))
+                // pbrt-v4 assigns the four values as given; a reversed pair mirrors the
+                // image along that axis, so the corners must not be sorted.
+                var window = Bounds3f(Point3f(0, 0, 0))
+                window.pMin = Point3f(screen[0], screen[2], 0)
+                window.pMax = Point3f(screen[1], screen[3], 0)
+                state.screenWindow = window
             }
             
         case "Film":

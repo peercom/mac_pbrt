@@ -421,6 +421,51 @@ extension SampledSpectrum where T == Float {
         return result
     }
 
+    /// Registers a tabulated emission spectrum for per-wavelength evaluation on the GPU.
+    ///
+    /// Returns the code a light keeps in its blackbody temperature field (negative, so it
+    /// cannot be mistaken for a temperature) and pbrt-v4's SpectrumToPhotometric of the
+    /// spectrum, i.e. the sum of Y(lambda) * s(lambda) over 360...830 nm.
+    public static func registerEmissionSpectrum(pairs values: [Float]) -> (code: Float, photometric: Float)? {
+        guard values.count >= 4, values.count % 2 == 0, let cie = cieTables, cie.y.count >= emissionTableSampleCount else {
+            return nil
+        }
+        let pairs = sortedPairs(values)
+        var table = [Float](repeating: 0, count: emissionTableSampleCount)
+        var photometric: Float = 0
+        for i in 0..<emissionTableSampleCount {
+            let w = Float(360 + i)
+            // pbrt's PiecewiseLinearSpectrum is zero outside its tabulated range.
+            guard w >= pairs[0].w, w <= pairs[pairs.count - 1].w else { continue }
+            table[i] = max(0, interpolatePairs(pairs, wavelength: w))
+            photometric += table[i] * cie.y[i]
+        }
+        guard photometric > 1e-20, photometric.isFinite else { return nil }
+        emissionTableLock.lock()
+        defer { emissionTableLock.unlock() }
+        if let index = emissionTableIndex[table] {
+            return (-Float(index + 1), photometric)
+        }
+        guard emissionTables.count < 1 << 20 else { return nil }
+        emissionTables.append(table)
+        emissionTableIndex[table] = emissionTables.count - 1
+        return (-Float(emissionTables.count), photometric)
+    }
+
+    /// The 1 nm table (360...830 nm) behind a code from `registerEmissionSpectrum`.
+    public static func emissionSpectrumTable(forCode code: Float) -> [Float]? {
+        guard code <= -1, code.isFinite else { return nil }
+        let index = Int(-code) - 1
+        emissionTableLock.lock()
+        defer { emissionTableLock.unlock() }
+        return index < emissionTables.count ? emissionTables[index] : nil
+    }
+
+    public static let emissionTableSampleCount = 471
+    private static let emissionTableLock = NSLock()
+    nonisolated(unsafe) private static var emissionTables: [[Float]] = []
+    nonisolated(unsafe) private static var emissionTableIndex: [[Float]: Int] = [:]
+
     /// Named emission spectrum (for example "stdillum-A") as a unit-luminance RGB illuminant.
     public static func getNamedIlluminant(_ name: String) -> Spectrumf? {
         let key = canonicalNamedSpectrumKey(name)

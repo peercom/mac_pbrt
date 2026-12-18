@@ -11,8 +11,11 @@ public struct Curve: Shape {
     public let basis: String
     public let p: [Point3f]
     public let width: [Float]
+    /// Normals of a "ribbon" curve at the ends of its cubic segments (one more than it
+    /// has segments), in object space; empty for other curve types.
+    public let n: [Normal3f]
     
-    public init(objectToWorld: Transform, worldToObject: Transform, reverseOrientation: Bool, type: String, basis: String, p: [Point3f], width: [Float]) {
+    public init(objectToWorld: Transform, worldToObject: Transform, reverseOrientation: Bool, type: String, basis: String, p: [Point3f], width: [Float], n: [Normal3f] = []) {
         self.objectToWorld = objectToWorld
         self.worldToObject = worldToObject
         self.reverseOrientation = reverseOrientation
@@ -21,6 +24,7 @@ public struct Curve: Shape {
         self.basis = basis
         self.p = p
         self.width = width
+        self.n = n
     }
     
     public func area() -> Float {

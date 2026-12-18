@@ -24,6 +24,9 @@ extension WavefrontIntegrator {
         let matIdx = Int32(gpuMaterials.count)
         if let constantAlpha = mat.alphaTexture as? ConstantTexture<Float>, constantAlpha.value < 1 {
             constantAlphaByGPUMaterial[matIdx] = max(0, constantAlpha.value)
+        } else if let alphaTexture = mat.alphaTexture, !(alphaTexture is ConstantTexture<Float>),
+                  simd_length(emission) > 0 {
+            alphaTextureByGPUMaterial[matIdx] = alphaTexture
         }
         // Reserve slot to prevent infinite recursion with self-referencing mix
         materialMap[cacheKey] = matIdx
@@ -73,9 +76,10 @@ extension WavefrontIntegrator {
             bumpTexIndex = bumpTexInfo.index
             bumpTexTransform = gpuTextureTransform(bumpTexInfo)
             bumpWrapMode = bumpTexInfo.wrapMode
-            // Procedural or nested displacement is evaluated per hit, at the
-            // shifted points bump mapping needs.
-            if !isPlainGPUTexture(dispTex),
+            // Displacement is evaluated per hit, at the shifted points bump mapping needs
+            // and under the pixel's footprint (pbrt-v4 BumpMap); images included, which
+            // the program reads with exact bilinear weights and any mapping.
+            if !(dispTex is ConstantTexture<Float>),
                let program = compileTextureProgram(dispTex, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader) {
                 displacementProgram = program.ref
                 textureProgramSlot = program.slot
@@ -96,7 +100,7 @@ extension WavefrontIntegrator {
             alphaWrapMode = alphaTexInfo.wrapMode
             // Anything but an image or a constant (3D procedurals above all) is evaluated
             // at the hit point; the texture baked over uv stays as the fallback.
-            if !isPlainGPUTexture(alphaTex),
+            if !isPlainGPUTexture(alphaTex) || imageUsesNonUVMapping(alphaTex),
                let program = compileTextureProgram(alphaTex, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader) {
                 alphaProgram = program.ref
                 textureProgramSlot = program.slot
@@ -153,6 +157,20 @@ extension WavefrontIntegrator {
                 bumpWrapMode: bumpWrapMode,
                 alphaWrapMode: alphaWrapMode,
                 normalWrapMode: normalWrapMode)
+            // pbrt-v4 evaluates the amount texture at the hit: procedurals, 3D textures
+            // and non-uv mappings go through a texture program (target 14).
+            var mixProgramSlot = textureProgramSlot
+            var amountEntry: Int32 = 0
+            if !(mix.amount is ConstantTexture<Float>),
+               !isPlainGPUTexture(mix.amount) || imageUsesNonUVMapping(mix.amount),
+               let program = compileTextureProgram(mix.amount, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader) {
+                amountEntry = (14 << 16) | (program.ref & 0xFFFF)
+                mixProgramSlot = program.slot
+            }
+            if (amountEntry != 0 || alphaProgram != 0), mixProgramSlot >= 0 {
+                gpuMaterials[Int(matIdx)].paramPrograms0 = simd_int4(amountEntry, 0, 0, 0)
+                gpuMaterials[Int(matIdx)].textureProgramInfo = ((alphaProgram & 0xFFFF) << 16) | (mixProgramSlot << 8)
+            }
             return matIdx
         }
 
@@ -195,6 +213,9 @@ extension WavefrontIntegrator {
             k = simd_float3(1.0, 1.0, 1.0)
             let cdEta = evaluateFloatOrDefault(coatedDiffuse.eta, si: dummySI, defaultValue: 1.5)
             eta = simd_float3(cdEta, cdEta, cdEta)
+            if let etaSpectrum = coatedDiffuse.etaSpectrum {
+                eta = evaluateOrDefault(etaSpectrum, si: dummySI)
+            }
             let coatAlb = clampAlbedo(evaluateOrDefault(coatedDiffuse.albedo, si: dummySI))
             let coatG = max(Float(-1.0), min(Float(1.0), evaluateFloatOrDefault(coatedDiffuse.g, si: dummySI, defaultValue: 0.0)))
             let coatThickness = max(Float(0.0), evaluateFloatOrDefault(coatedDiffuse.thickness, si: dummySI, defaultValue: 0.01))
@@ -230,6 +251,10 @@ extension WavefrontIntegrator {
                 let texInfo = loadGPUTextureWithInfo(tex: fromReflectance.reflectance, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
                 albedoTexIndex = texInfo.index; albedoProgram = texInfo.program; if texInfo.program != 0 { textureProgramSlot = texInfo.programSlot }; texUScale = texInfo.uScale; texVScale = texInfo.vScale; texUOffset = texInfo.uOffset; texVOffset = texInfo.vOffset; texScaleRGB = texInfo.rgbScale; albedoWrapMode = texInfo.wrapMode; texMappingType = texInfo.mappingType; textureFromRender = texInfo.textureFromRender; planarS = texInfo.planarS; planarT = texInfo.planarT
                 conductorReflectanceFlag = 1
+            } else if cc.conductorK is ConductorKFromReflectanceTexture {
+                // A constant `reflectance`: the shader recovers it from k and derives k per
+                // wavelength from the reflectance spectrum, as pbrt-v4 does.
+                conductorReflectanceFlag = 2
             }
             var iur = evaluateFloatOrDefault(cc.interfaceURoughness, si: dummySI, defaultValue: 0.1)
             var ivr = evaluateFloatOrDefault(cc.interfaceVRoughness, si: dummySI, defaultValue: 0.1)
@@ -238,8 +263,12 @@ extension WavefrontIntegrator {
                 ivr = TrowbridgeReitzDistribution.roughnessToAlpha(roughness: ivr)
             }
             roughness = simd_float2(iur, ivr)
-            let iEta = evaluateFloatOrDefault(cc.interfaceEta, si: dummySI, defaultValue: 1.5)
+            var iEta = evaluateFloatOrDefault(cc.interfaceEta, si: dummySI, defaultValue: 1.5)
             eta = simd_float3(iEta, iEta, iEta)
+            if let etaSpectrum = cc.interfaceEtaSpectrum {
+                eta = evaluateOrDefault(etaSpectrum, si: dummySI)
+                iEta = eta.x  // the shader divides the conductor's eta and k by mat.eta.x
+            }
             // PBRT v4 CoatedConductorMaterial: the conductor sits under the
             // coating, so its eta and k are relative to the interface IOR.
             let conductorRelativeIOR = iEta == 0 ? Float(1) : iEta
@@ -300,6 +329,9 @@ extension WavefrontIntegrator {
             type = 5
             let etaVal = evaluateFloatOrDefault(thin.index, si: dummySI, defaultValue: 1.5)
             eta = simd_float3(etaVal, etaVal, etaVal)
+            if let etaSpectrum = thin.etaSpectrum {
+                eta = evaluateOrDefault(etaSpectrum, si: dummySI)
+            }
             albedoColor = simd_float3(1.0, 1.0, 1.0)
         } else if let metal = mat as? MetalMaterial {
             type = 3
@@ -435,10 +467,13 @@ extension WavefrontIntegrator {
         } else if let dt = mat as? DiffuseTransmissionMaterial {
             type = 11
             let scaleVal = evaluateFloatOrDefault(dt.scale, si: dummySI, defaultValue: 1.0)
-            albedoColor = clampAlbedo(evaluateOrDefault(dt.reflectance, si: dummySI) * scaleVal)
+            // pbrt-v4 DiffuseTransmissionMaterial: r = Clamp(scale * reflectance(lambda), 0, 1)
+            // per wavelength, so "scale" stays separate (roughness.y) and the shader applies
+            // it to the sampled spectra.
+            albedoColor = clampAlbedo(evaluateOrDefault(dt.reflectance, si: dummySI))
             let dtTexInfo = loadGPUTextureWithInfo(tex: dt.reflectance, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
-            albedoTexIndex = dtTexInfo.index; albedoProgram = dtTexInfo.program; if dtTexInfo.program != 0 { textureProgramSlot = dtTexInfo.programSlot }; texUScale = dtTexInfo.uScale; texVScale = dtTexInfo.vScale; texUOffset = dtTexInfo.uOffset; texVOffset = dtTexInfo.vOffset; texScaleRGB = dtTexInfo.rgbScale * scaleVal; albedoWrapMode = dtTexInfo.wrapMode; texMappingType = dtTexInfo.mappingType; textureFromRender = dtTexInfo.textureFromRender; planarS = dtTexInfo.planarS; planarT = dtTexInfo.planarT
-            k = clampAlbedo(evaluateOrDefault(dt.transmittance, si: dummySI) * scaleVal)
+            albedoTexIndex = dtTexInfo.index; albedoProgram = dtTexInfo.program; if dtTexInfo.program != 0 { textureProgramSlot = dtTexInfo.programSlot }; texUScale = dtTexInfo.uScale; texVScale = dtTexInfo.vScale; texUOffset = dtTexInfo.uOffset; texVOffset = dtTexInfo.vOffset; texScaleRGB = dtTexInfo.rgbScale; albedoWrapMode = dtTexInfo.wrapMode; texMappingType = dtTexInfo.mappingType; textureFromRender = dtTexInfo.textureFromRender; planarS = dtTexInfo.planarS; planarT = dtTexInfo.planarT
+            k = clampAlbedo(evaluateOrDefault(dt.transmittance, si: dummySI))
             let transTexInfo = loadGPUTextureWithInfo(tex: dt.transmittance, textures: &textures, textureMap: &textureMap, textureLoader: textureLoader)
             roughness = simd_float2(Float(bitPattern: UInt32(bitPattern: transTexInfo.index)), scaleVal)
             // The image's own "scale" (a ScaleTexture around it) multiplies each texel.
@@ -537,6 +572,10 @@ extension WavefrontIntegrator {
                     addParam(8, hair.eumelanin); addParam(9, hair.pheomelanin)
                 }
                 addParam(10, hair.betaM); addParam(11, hair.betaN); addParam(12, hair.alpha); addParam(13, hair.eta)
+            } else if let dt = mat as? DiffuseTransmissionMaterial,
+                      !isPlainGPUTexture(dt.transmittance) || imageUsesNonUVMapping(dt.transmittance) {
+                // Target 15: the transmittance tree (3D procedurals, mixes, non-uv mappings).
+                addParam(15, dt.transmittance)
             }
             while paramEntries.count < 8 { paramEntries.append(0) }
 

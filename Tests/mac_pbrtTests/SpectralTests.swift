@@ -79,4 +79,64 @@ final class SpectralTests: XCTestCase {
         XCTAssertEqual(values[0], 10, accuracy: 1e-6)
         XCTAssertEqual(values[3], 40, accuracy: 1e-6)
     }
+
+    func testEmissionSpectrumRegistryTabulatesPerNanometre() throws {
+        // A blue step: 1 up to 500 nm, 0 from 510 nm on.
+        let step: [Float] = [300, 1, 500, 1, 510, 0, 800, 0]
+        let first = try XCTUnwrap(Spectrumf.registerEmissionSpectrum(pairs: step))
+        let again = try XCTUnwrap(Spectrumf.registerEmissionSpectrum(pairs: step))
+        XCTAssertLessThanOrEqual(first.code, -1)
+        XCTAssertEqual(first.code, again.code)
+
+        let table = try XCTUnwrap(Spectrumf.emissionSpectrumTable(forCode: first.code))
+        XCTAssertEqual(table.count, Spectrumf.emissionTableSampleCount)
+        XCTAssertEqual(table[0], 1, accuracy: 1e-6)          // 360 nm
+        XCTAssertEqual(table[505 - 360], 0.5, accuracy: 1e-4)
+        XCTAssertEqual(table[600 - 360], 0, accuracy: 1e-6)
+        XCTAssertEqual(table[830 - 360], 0, accuracy: 1e-6)  // beyond the tabulated range
+
+        // pbrt-v4 SpectrumToPhotometric: the sum of Y(lambda) * s(lambda) per nanometre.
+        let cie = try XCTUnwrap(Spectrumf.cieTables)
+        var expected: Float = 0
+        for i in 0..<table.count { expected += table[i] * cie.y[i] }
+        XCTAssertEqual(first.photometric, expected, accuracy: expected * 1e-5)
+
+        XCTAssertNil(Spectrumf.registerEmissionSpectrum(pairs: [300, 0, 800, 0]))
+        XCTAssertNil(Spectrumf.emissionSpectrumTable(forCode: 6500))
+    }
+
+    func testLightAndCameraEdgeCasesFollowPBRT() throws {
+        let scene = """
+        Film "rgb" "integer xresolution" [32] "integer yresolution" [32]
+        Camera "perspective" "float fov" [40] "float screenwindow" [1 -1 -1 1]
+        WorldBegin
+        LightSource "infinite" "rgb L" [6 5 4] "point3 portal" [-1 4 0  1 4 0  1 4 2  -1 4 2]
+        LightSource "point" "rgb I" [2 2 2] "float power" [0]
+        LightSource "spot" "spectrum I" [300 1 500 1 510 0 800 0] "float scale" [3]
+        WorldEnd
+        """
+        let parsed = try XCTUnwrap(PBRTParser(lexer: PBRTLexer(string: scene)).parse())
+
+        // A reversed screen window mirrors the image; its corners stay as written.
+        let camera = try XCTUnwrap(parsed.camera as? PerspectiveCamera)
+        XCTAssertEqual(camera.screenWindow.pMin.x, 1, accuracy: 1e-6)
+        XCTAssertEqual(camera.screenWindow.pMax.x, -1, accuracy: 1e-6)
+
+        // "L" with a portal is a one-colour image light seen through the portal.
+        let portalLight = try XCTUnwrap(parsed.scene.lights.compactMap { $0 as? ImageInfiniteLight }.first)
+        XCTAssertEqual(portalLight.portalVertices?.count, 4)
+        XCTAssertEqual(portalLight.resolution.x, 1)
+        XCTAssertEqual(portalLight.imagePixels.first?.x ?? 0, 6, accuracy: 1e-5)
+        XCTAssertEqual(portalLight.imagePixels.first?.z ?? 0, 4, accuracy: 1e-5)
+
+        // A power of zero is ignored, leaving the intensity as written.
+        let point = try XCTUnwrap(parsed.scene.lights.compactMap { $0 as? PointLight }.first)
+        XCTAssertEqual(point.i.values[0], 2 / 10567.084, accuracy: 1e-8)
+
+        // A tabulated spectrum is emitted per wavelength, scaled by its own photometric integral.
+        let spot = try XCTUnwrap(parsed.scene.lights.compactMap { $0 as? SpotLight }.first)
+        let table = try XCTUnwrap(Spectrumf.registerEmissionSpectrum(pairs: [300, 1, 500, 1, 510, 0, 800, 0]))
+        XCTAssertEqual(spot.blackbodyTemperature, table.code)
+        XCTAssertEqual(spot.blackbodyScale, 3 / table.photometric, accuracy: 3 / table.photometric * 1e-5)
+    }
 }

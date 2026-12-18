@@ -345,7 +345,9 @@ public func turbulence(_ p: Point3f, omega: Float, octaves: Int) -> Float {
         lambda *= 1.99
         o *= omega
     }
-    return sum
+    // pbrt-v4 Turbulence() always adds one more term; with every octave resolved it is
+    // the average value 0.2 at the next octave's weight.
+    return sum + o * 0.2
 }
 
 // MARK: - Procedural 3D Textures

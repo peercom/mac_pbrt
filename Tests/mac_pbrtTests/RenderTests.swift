@@ -118,4 +118,74 @@ final class RenderTests: XCTestCase {
             .appendingPathComponent("Fixtures/render")
             .appendingPathComponent(filename)
     }
+
+    func testMeshAndCurveInputValidationMatchesPBRT() throws {
+        func shapes(_ body: String) throws -> (meshes: [TriangleMesh], curves: [Curve]) {
+            let scene = """
+            Film "rgb" "integer xresolution" [8] "integer yresolution" [8]
+            Camera "perspective"
+            WorldBegin
+            \(body)
+            WorldEnd
+            """
+            let parsed = try XCTUnwrap(PBRTParser(lexer: PBRTLexer(string: scene)).parse())
+            var meshes: [TriangleMesh] = []
+            var curves: [Curve] = []
+            func visit(_ primitive: Primitive) {
+                if let aggregate = primitive as? SimpleAggregate {
+                    aggregate.primitives.forEach(visit)
+                } else if let bvh = primitive as? BVHAccel {
+                    bvh.primitives.forEach(visit)
+                } else if let mesh = primitive as? MeshPrimitive {
+                    meshes.append(mesh.mesh)
+                } else if let geometric = primitive as? GeometricPrimitive, let curve = geometric.shape as? Curve {
+                    curves.append(curve)
+                }
+            }
+            visit(parsed.scene.aggregate)
+            return (meshes, curves)
+        }
+        let quad = "\"point3 P\" [0 0 0  1 0 0  1 1 0  0 1 0]"
+
+        // Triangle::CreateMesh: excess indices are dropped, not the mesh.
+        let excess = try shapes("Shape \"trianglemesh\" \"integer indices\" [0 1 2 0 2] \(quad)")
+        XCTAssertEqual(excess.meshes.map(\.nTriangles), [1])
+
+        // "N" and "uv" whose count differs from "P" are discarded.
+        let badNormals = try shapes("Shape \"trianglemesh\" \"integer indices\" [0 1 2 0 2 3] \(quad) \"normal N\" [0 0 1  0 0 1] \"point2 uv\" [0 0  1 0  1 1  0 1]")
+        XCTAssertEqual(badNormals.meshes.count, 1)
+        XCTAssertNil(badNormals.meshes.first?.n)
+        XCTAssertEqual(badNormals.meshes.first?.uv?.count, 4)
+        let badUVs = try shapes("Shape \"trianglemesh\" \"integer indices\" [0 1 2 0 2 3] \(quad) \"normal N\" [0 0 1  0 0 1  0 0 1  0 0 1] \"point2 uv\" [0 0  1 0  1 1]")
+        XCTAssertEqual(badUVs.meshes.first?.n?.count, 4)
+        XCTAssertNil(badUVs.meshes.first?.uv)
+
+        // An index outside "P" discards the mesh.
+        XCTAssertTrue(try shapes("Shape \"trianglemesh\" \"integer indices\" [0 1 7] \(quad)").meshes.isEmpty)
+
+        // A mesh left without a complete primitive is skipped rather than handed to the
+        // acceleration structure with zero triangles, which would stop the render.
+        XCTAssertTrue(try shapes("Shape \"trianglemesh\" \"integer indices\" [0 1] \(quad)").meshes.isEmpty)
+        XCTAssertTrue(try shapes("Shape \"bilinearmesh\" \"integer indices\" [0 1 2] \(quad)").meshes.isEmpty)
+
+        // Curve::Create: a ribbon needs one normal per segment end; other types ignore "N".
+        let curveP = "\"point3 P\" [0 0 0  1 1 0  2 -1 0  3 0 0]"
+        let ribbon = try shapes("Shape \"curve\" \(curveP) \"string type\" \"ribbon\" \"normal N\" [0 0 1  1 0 1]")
+        XCTAssertEqual(ribbon.curves.count, 1)
+        XCTAssertEqual(ribbon.curves.first?.type, "ribbon")
+        XCTAssertEqual(ribbon.curves.first?.n.count, 2)
+        XCTAssertTrue(try shapes("Shape \"curve\" \(curveP) \"string type\" \"ribbon\"").curves.isEmpty)
+        XCTAssertTrue(try shapes("Shape \"curve\" \(curveP) \"string type\" \"ribbon\" \"normal N\" [0 0 1  1 0 1  0 1 0]").curves.isEmpty)
+        let flat = try shapes("Shape \"curve\" \(curveP) \"normal N\" [0 0 1  1 0 1]")
+        XCTAssertEqual(flat.curves.first?.n.count, 0)
+    }
+
+    func testTurbulenceAddsPBRTsUnresolvedOctaveTerm() {
+        // pbrt-v4 Turbulence(): after the resolved octaves comes one term of the average
+        // value 0.2 at the next octave's weight.
+        let p = Point3f(0.3, 1.7, -2.2)
+        XCTAssertEqual(turbulence(p, omega: 0.5, octaves: 0), 0.2, accuracy: 1e-6)
+        let one = abs(perlinNoise(p.x, p.y, p.z))
+        XCTAssertEqual(turbulence(p, omega: 0.5, octaves: 1), one + 0.5 * 0.2, accuracy: 1e-6)
+    }
 }

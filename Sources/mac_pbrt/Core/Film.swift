@@ -1,5 +1,6 @@
 import Foundation
 import CoreGraphics
+import ImageIO
 import simd
 
 @inline(__always)
@@ -333,7 +334,12 @@ public class Film: @unchecked Sendable {
         return data
     }
 
-    public func makeHDRImage() -> CGImage? {
+    /// The film as a linear floating-point image. By default its values are converted to
+    /// linear sRGB. With `inFilmColorSpace` they stay in the film's own colour space
+    /// (the image is still tagged linear sRGB, so that an encoder leaves them alone);
+    /// that is only meaningful together with the colour space's chromaticities, see
+    /// `writeEXR(to:)`.
+    public func makeHDRImage(inFilmColorSpace: Bool = false) -> CGImage? {
         let width = fullResolution.x
         let height = fullResolution.y
         let componentCount = width * height * 4
@@ -347,8 +353,8 @@ public class Film: @unchecked Sendable {
             let weight = weights[index]
             // Keep HDR output in raw linear film space for PBRT-like export semantics.
             let normalizedPixel = weight > 0 ? (pixel * (1.0 / weight)) : pixel
-            let converted = outputColorToLinearSRGB(simd_float3(normalizedPixel.x, normalizedPixel.y, normalizedPixel.z),
-                                                    from: outputColorSpaceName)
+            let filmRGB = simd_float3(normalizedPixel.x, normalizedPixel.y, normalizedPixel.z)
+            let converted = inFilmColorSpace ? filmRGB : outputColorToLinearSRGB(filmRGB, from: outputColorSpaceName)
             
             // Sanitize values
             var valR = converted.x.isNaN || converted.x.isInfinite ? 0.0 : converted.x
@@ -380,5 +386,117 @@ public class Film: @unchecked Sendable {
             shouldInterpolate: false,
             intent: .defaultIntent
         )
+    }
+
+    /// xy chromaticities (red, green, blue, white) of pbrt-v4's colour spaces other than
+    /// sRGB; nil for sRGB and unknown names.
+    static func colorSpaceChromaticities(named colorSpace: String) -> [Float]? {
+        switch colorSpace.lowercased() {
+        case "dci-p3": return [0.68, 0.32, 0.265, 0.690, 0.15, 0.06, 0.3127, 0.3290]
+        case "rec2020": return [0.708, 0.292, 0.170, 0.797, 0.131, 0.046, 0.3127, 0.3290]
+        case "aces2065-1": return [0.7347, 0.2653, 0.0, 1.0, 0.0001, -0.077, 0.32168, 0.33767]
+        default: return nil
+        }
+    }
+
+    /// Writes the film as an OpenEXR file the way pbrt-v4's RGBFilm does: the pixel
+    /// values are the film's own RGB, and a film in another colour space than sRGB
+    /// records its primaries in the "chromaticities" attribute. Image I/O always
+    /// writes Rec. 709 values and no chromaticities, so the attribute is added to its
+    /// output afterwards; if that is not possible the values are converted to linear
+    /// sRGB instead, which shows the same colours.
+    @discardableResult
+    public func writeEXR(to url: URL) -> Bool {
+        func encode(_ image: CGImage) -> Data? {
+            let data = NSMutableData()
+            guard let destination = CGImageDestinationCreateWithData(data, "com.ilm.openexr-image" as CFString, 1, nil) else {
+                return nil
+            }
+            CGImageDestinationAddImage(destination, image, nil)
+            return CGImageDestinationFinalize(destination) ? data as Data : nil
+        }
+        if let chromaticities = Film.colorSpaceChromaticities(named: outputColorSpaceName),
+           let image = makeHDRImage(inFilmColorSpace: true),
+           let encoded = encode(image),
+           let tagged = Film.insertingEXRChromaticities(chromaticities, into: encoded) {
+            return (try? tagged.write(to: url)) != nil
+        }
+        guard let image = makeHDRImage(), let encoded = encode(image) else { return false }
+        return (try? encoded.write(to: url)) != nil
+    }
+
+    /// Adds a "chromaticities" attribute (red, green, blue and white xy) to a single-part
+    /// scan-line OpenEXR file, or replaces the one it has. The attribute goes at the end
+    /// of the header, and the chunk offsets that follow are moved by its size. Returns
+    /// nil for any file this does not understand (tiled, deep, multi-part, malformed).
+    static func insertingEXRChromaticities(_ chromaticities: [Float], into file: Data) -> Data? {
+        let bytes = [UInt8](file)
+        guard chromaticities.count == 8, bytes.count > 16 else { return nil }
+        func u32(_ i: Int) -> UInt32 {
+            UInt32(bytes[i]) | UInt32(bytes[i + 1]) << 8 | UInt32(bytes[i + 2]) << 16 | UInt32(bytes[i + 3]) << 24
+        }
+        func u64(_ i: Int) -> UInt64 { UInt64(u32(i)) | UInt64(u32(i + 4)) << 32 }
+        func littleEndian<T: FixedWidthInteger>(_ value: T) -> [UInt8] {
+            withUnsafeBytes(of: value.littleEndian) { Array($0) }
+        }
+        let version = u32(4)
+        // Version 2; no tiles (0x200), deep data (0x800) or multiple parts (0x1000).
+        guard u32(0) == 20000630, version & 0xFF == 2, version & 0x1A00 == 0 else { return nil }
+
+        var position = 8
+        var compression: UInt8?
+        var dataWindow: (yMin: Int32, yMax: Int32)?
+        var existingValue: Int?
+        while position < bytes.count, bytes[position] != 0 {
+            guard let nameEnd = bytes[position...].firstIndex(of: 0),
+                  let typeEnd = bytes[(nameEnd + 1)...].firstIndex(of: 0),
+                  typeEnd + 5 <= bytes.count else { return nil }
+            let name = String(decoding: bytes[position..<nameEnd], as: UTF8.self)
+            let size = Int(Int32(bitPattern: u32(typeEnd + 1)))
+            let value = typeEnd + 5
+            guard size >= 0, value + size <= bytes.count else { return nil }
+            if name == "compression", size == 1 { compression = bytes[value] }
+            if name == "dataWindow", size == 16 {
+                dataWindow = (Int32(bitPattern: u32(value + 4)), Int32(bitPattern: u32(value + 12)))
+            }
+            if name == "chromaticities", size == 32 { existingValue = value }
+            position = value + size
+        }
+        guard position < bytes.count else { return nil }
+        let chromaticityBytes = chromaticities.flatMap { littleEndian($0.bitPattern) }
+        if let existingValue {
+            var replaced = bytes
+            replaced.replaceSubrange(existingValue..<(existingValue + 32), with: chromaticityBytes)
+            return Data(replaced)
+        }
+
+        let linesPerChunk: Int
+        switch compression {
+        case 0, 1, 2: linesPerChunk = 1       // none, RLE, ZIPS
+        case 3, 5: linesPerChunk = 16         // ZIP, PXR24
+        case 4, 6, 7, 8: linesPerChunk = 32   // PIZ, B44, B44A, DWAA
+        case 9: linesPerChunk = 256           // DWAB
+        default: return nil
+        }
+        guard let dataWindow, dataWindow.yMax >= dataWindow.yMin else { return nil }
+        let height = Int(dataWindow.yMax) - Int(dataWindow.yMin) + 1
+        let chunkCount = (height + linesPerChunk - 1) / linesPerChunk
+        let tableStart = position + 1
+        let tableEnd = tableStart + chunkCount * 8
+        guard tableEnd <= bytes.count else { return nil }
+
+        var attribute = Array("chromaticities".utf8) + [0] + Array("chromaticities".utf8) + [0]
+        attribute += littleEndian(Int32(32))
+        attribute += chromaticityBytes
+
+        var result = Array(bytes[0..<position]) + attribute + [0]
+        result.reserveCapacity(bytes.count + attribute.count)
+        for chunk in 0..<chunkCount {
+            let offset = u64(tableStart + chunk * 8)
+            guard offset >= UInt64(tableEnd), offset < UInt64(bytes.count) else { return nil }
+            result += littleEndian(offset + UInt64(attribute.count))
+        }
+        result += bytes[tableEnd...]
+        return Data(result)
     }
 }

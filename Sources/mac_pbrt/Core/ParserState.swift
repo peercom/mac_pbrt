@@ -123,6 +123,8 @@ public class ParserState {
     public var realisticFallbackFocalLengthMM: Float?
     public var realisticLensFileURL: URL?
     public var realisticApertureDiameterMM: Float = 1.0
+    /// The realistic camera's diaphragm shape ("aperture"); nil for a round one.
+    public var realisticAperture: RealisticCamera.ApertureImage?
     public var realisticFocusDistance: Float = 10.0
     public var screenWindow: Bounds3f?
     public var frameAspectRatio: Float?

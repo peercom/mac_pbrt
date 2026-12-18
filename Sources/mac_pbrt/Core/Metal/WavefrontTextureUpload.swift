@@ -377,11 +377,32 @@ extension WavefrontIntegrator {
         let tableBytes = Self.sensorParamBase * MemoryLayout<Float>.stride
         let length = tableBytes + sensorParamCount * MemoryLayout<Float>.stride
         let pageSize = Int(getpagesize())
-        let mappingLength = ((length + pageSize - 1) / pageSize) * pageSize
+        let fileMappingLength = ((length + pageSize - 1) / pageSize) * pageSize
         var info = stat()
-        guard fstat(fd, &info) == 0, info.st_size >= mappingLength,
-              let mapping = mmap(nil, mappingLength, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0),
-              mapping != MAP_FAILED else { return nil }
+        guard fstat(fd, &info) == 0, info.st_size >= fileMappingLength else { return nil }
+        // Tabulated emission spectra follow the sensor block. Reserve zero-filled
+        // pages for them and map the table file over the start of that range.
+        let emissionBytes = (1 + emissionSpectrumSlotCapacity * Spectrumf.emissionTableSampleCount) * MemoryLayout<Float>.stride
+        let extendedLength = ((length + emissionBytes + pageSize - 1) / pageSize) * pageSize
+        var mappingLength = fileMappingLength
+        var mapped: UnsafeMutableRawPointer?
+        if extendedLength > fileMappingLength,
+           let region = mmap(nil, extendedLength, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0),
+           region != MAP_FAILED {
+            if let fileMapping = mmap(region, fileMappingLength, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_FIXED, fd, 0),
+               fileMapping != MAP_FAILED {
+                mapped = region
+                mappingLength = extendedLength
+            } else {
+                munmap(region, extendedLength)
+            }
+        }
+        if mapped == nil,
+           let fileMapping = mmap(nil, fileMappingLength, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0),
+           fileMapping != MAP_FAILED {
+            mapped = fileMapping
+        }
+        guard let mapping = mapped else { return nil }
         sensorTail.withUnsafeBytes { bytes in
             mapping.advanced(by: tableBytes).copyMemory(from: bytes.baseAddress!, byteCount: bytes.count)
         }
@@ -392,7 +413,42 @@ extension WavefrontIntegrator {
             return buffer
         }
         defer { munmap(mapping, mappingLength) }
-        return device.makeBuffer(bytes: mapping, length: length, options: .storageModeShared)
+        return device.makeBuffer(bytes: mapping, length: mappingLength, options: .storageModeShared)
+    }
+
+    /// How many tabulated emission spectra one render can address.
+    static let emissionSpectrumSlotCapacity = 32
+    /// Float index of the emission-spectrum block (shader: EMISSION_TABLE_BASE).
+    static let emissionTableBase = sensorParamBase + 16 + 3 * 471
+
+    /// The (temperature, scale) pair a light sends to the GPU. A blackbody passes through;
+    /// a tabulated spectrum's code is replaced by -(slot + 1) of its table in the spectrum
+    /// buffer. Without a free slot the light falls back to its RGB emission.
+    func gpuEmissionSpectrum(temperature: Float, scale: Float) -> (temperature: Float, scale: Float) {
+        guard temperature < 0 else { return (temperature, scale) }
+        if let slot = emissionSpectrumSlotByCode[temperature] {
+            return (-Float(slot + 1), scale)
+        }
+        let samples = Spectrumf.emissionTableSampleCount
+        guard let buffer = rgb2specDataBuffer, let table = Spectrumf.emissionSpectrumTable(forCode: temperature),
+              table.count == samples else {
+            return (0, 0)
+        }
+        let slot = emissionSpectrumSlotByCode.count
+        let floatCount = buffer.length / MemoryLayout<Float>.stride
+        let capacity = min(Self.emissionSpectrumSlotCapacity, max(0, (floatCount - Self.emissionTableBase - 1) / samples))
+        guard slot < capacity else {
+            if !warnedEmissionSpectrumSlots {
+                warnedEmissionSpectrumSlots = true
+                DiagnosticsLogger().log("Warning: more than \(capacity) distinct tabulated light spectra; the rest are emitted through their RGB approximation.")
+            }
+            return (0, 0)
+        }
+        let destination = buffer.contents().assumingMemoryBound(to: Float.self)
+            .advanced(by: Self.emissionTableBase + 1 + slot * samples)
+        table.withUnsafeBufferPointer { destination.update(from: $0.baseAddress!, count: samples) }
+        emissionSpectrumSlotByCode[temperature] = slot
+        return (-Float(slot + 1), scale)
     }
 
     struct NamedSensorCurves {
@@ -609,6 +665,15 @@ extension WavefrontIntegrator {
             return true
         }
         return false
+    }
+
+    /// True for an image (bare or under a constant scale) placed with a planar, spherical
+    /// or cylindrical mapping. Only the albedo slot carries such a mapping in the material
+    /// record; the other slots evaluate the image through a texture program.
+    func imageUsesNonUVMapping<T: MIPMapSample>(_ tex: Texture<T>) -> Bool {
+        let image = (tex as? ImageTexture<T>) ?? ((tex as? ScaleTexture<T>)?.tex as? ImageTexture<T>)
+        guard let image else { return false }
+        return !(image.mapping is UVMapping2D)
     }
 
     /// A constant, including a constant float texture used where a spectrum is expected
@@ -1053,13 +1118,152 @@ extension WavefrontIntegrator {
         return scaledTex
     }
 
+    /// PNGs that the system texture loader does not read the way pbrt-v4's ReadPNG does:
+    /// 16-bit files (the loader has no 16-bit sRGB format, so they stayed encoded) and
+    /// grey images with alpha (pbrt decodes them as plain grey and drops the alpha).
+    /// Returns linear values, top row first, with 1 (grey), 3 (RGB) or 4 (RGBA) channels.
+    /// As in pbrt, the colour encoding is applied to every channel, alpha included.
+    func pbrtDecodedPNG(url: URL, encoding: ImageTextureEncoding) -> DecodedImageSamples? {
+        guard url.pathExtension.lowercased() == "png",
+              let header = pngHeaderInfo(url: url),
+              header.bitDepth == 16 || header.colorType == 4,
+              let raw = decodeImageRawSamples(url: url) else {
+            return nil
+        }
+        func toLinear(_ v: Float) -> Float {
+            switch encoding {
+            case .linear: return v
+            case .sRGB: return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+            case .gamma(let gamma): return pow(v, gamma)
+            }
+        }
+        let outChannels = raw.channels == 2 ? 1 : raw.channels
+        var linear = [Float](repeating: 0, count: raw.width * raw.height * outChannels)
+        for i in 0..<(raw.width * raw.height) {
+            for c in 0..<outChannels {
+                linear[i * outChannels + c] = toLinear(raw.samples[i * raw.channels + c])
+            }
+        }
+        return DecodedImageSamples(width: raw.width, height: raw.height, channels: outChannels, samples: linear)
+    }
+
+    /// Fills the MIP levels of a texture created with them (bump maps pick a level by
+    /// the pixel footprint, as pbrt-v4's MIPMap does).
+    func generateMipmapsIfPossible(_ texture: MTLTexture) {
+        guard texture.mipmapLevelCount > 1,
+              let cmdBuf = context.commandQueue.makeCommandBuffer(),
+              let blit = cmdBuf.makeBlitCommandEncoder() else { return }
+        blit.generateMipmaps(for: texture)
+        blit.endEncoding()
+        cmdBuf.commit()
+        if let failure = cmdBuf.executionFailureAfterWaiting() {
+            recordTextureUploadIssue(.textureOptimizationSkipped(failure.localizedDescription))
+        }
+    }
+
+    /// Linear RGBA float texture with mip levels from decoded samples (grey is replicated).
+    func makeLinearFloatTexture(_ image: DecodedImageSamples, label: String) -> MTLTexture? {
+        let width = image.width, height = image.height
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba32Float, width: width, height: height, mipmapped: true)
+        desc.usage = [.shaderRead]
+        desc.storageMode = .managed
+        guard let tex = context.device.makeTexture(descriptor: desc) else {
+            recordTextureUploadIssue(.textureAllocation("float texture \(label) (\(width)x\(height))"))
+            return nil
+        }
+        var rgba = [Float](repeating: 1, count: width * height * 4)
+        for y in 0..<height {
+            let dstRow = (height - 1 - y) * width
+            for x in 0..<width {
+                let src = (y * width + x) * image.channels
+                let dst = (dstRow + x) * 4
+                if image.channels == 1 {
+                    rgba[dst] = image.samples[src]; rgba[dst + 1] = image.samples[src]; rgba[dst + 2] = image.samples[src]
+                } else {
+                    rgba[dst] = image.samples[src]; rgba[dst + 1] = image.samples[src + 1]; rgba[dst + 2] = image.samples[src + 2]
+                    if image.channels == 4 { rgba[dst + 3] = image.samples[src + 3] }
+                }
+            }
+        }
+        rgba.withUnsafeBytes { raw in
+            tex.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0,
+                        withBytes: raw.baseAddress!, bytesPerRow: width * 16)
+        }
+        if let cmdBuf = context.commandQueue.makeCommandBuffer(),
+           let blit = cmdBuf.makeBlitCommandEncoder() {
+            blit.generateMipmaps(for: tex)
+            blit.endEncoding()
+            cmdBuf.commit()
+            if let failure = cmdBuf.executionFailureAfterWaiting() {
+                recordTextureUploadIssue(.textureOptimizationSkipped(failure.localizedDescription))
+                return nil
+            }
+        } else {
+            recordTextureUploadIssue(.mipmapGenerationSkipped(label))
+        }
+        tex.label = label
+        return optimizeTexture(tex, srgb: false)
+    }
+
+    /// One-channel texture for a float lookup of decoded samples, by pbrt-v4's channel
+    /// rule: the alpha of a four-channel image, the mean of R, G and B, or the grey value.
+    func makeLinearScalarTexture(_ image: DecodedImageSamples, label: String) -> MTLTexture? {
+        let width = image.width, height = image.height
+        var values = [UInt16](repeating: 0, count: width * height)
+        for y in 0..<height {
+            let dstRow = (height - 1 - y) * width
+            for x in 0..<width {
+                let src = (y * width + x) * image.channels
+                let value: Float
+                switch image.channels {
+                case 4: value = image.samples[src + 3]
+                case 3: value = (image.samples[src] + image.samples[src + 1] + image.samples[src + 2]) / 3
+                default: value = image.samples[src]
+                }
+                values[dstRow + x] = UInt16(min(max(value, 0), 1) * 65535 + 0.5)
+            }
+        }
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r16Unorm, width: width, height: height, mipmapped: true)
+        desc.usage = .shaderRead
+        desc.storageMode = .shared
+        guard let texture = self.context.device.makeTexture(descriptor: desc) else {
+            recordTextureUploadIssue(.textureAllocation("float texture \(label) (\(width)x\(height))"))
+            return nil
+        }
+        values.withUnsafeBytes { raw in
+            texture.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0,
+                            withBytes: raw.baseAddress!, bytesPerRow: width * 2)
+        }
+        generateMipmapsIfPossible(texture)
+        texture.label = label
+        return texture
+    }
+
     /// Single-channel texture holding the mean of the linear R, G and B values of an image,
-    /// or nil when the image is greyscale (every channel then already holds that value)
-    /// or cannot be decoded.
+    /// or nil when the image cannot be decoded or is greyscale with an encoding the
+    /// texture loader handles (every channel then already holds that value).
     func makeChannelAverageTexture(url: URL, encoding: ImageTextureEncoding) -> MTLTexture? {
         let ext = url.pathExtension.lowercased()
         // Float formats keep their precision on the regular path.
-        guard !["exr", "pfm", "hdr"].contains(ext), let image = decodeImageRGBA(url: url) else {
+        guard !["exr", "pfm", "hdr"].contains(ext) else { return nil }
+        // An image with an alpha channel that is not used as alpha (TGA, BMP, ...): the
+        // mean is of the colour as stored, not premultiplied by that alpha.
+        if let raw = decodeImageRawSamples(url: url), raw.channels == 4 {
+            func toLinear(_ v: Float) -> Float {
+                switch encoding {
+                case .linear: return v
+                case .sRGB: return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+                case .gamma(let gamma): return pow(v, gamma)
+                }
+            }
+            var rgb = [Float](repeating: 0, count: raw.width * raw.height * 3)
+            for i in 0..<(raw.width * raw.height) {
+                for c in 0..<3 { rgb[i * 3 + c] = toLinear(raw.samples[i * 4 + c]) }
+            }
+            return makeLinearScalarTexture(DecodedImageSamples(width: raw.width, height: raw.height, channels: 3, samples: rgb),
+                                           label: url.path)
+        }
+        guard let image = decodeImageRGBA(url: url) else {
             return nil
         }
         let width = image.width
@@ -1075,7 +1279,12 @@ extension WavefrontIntegrator {
                 }
             }
         }
-        guard isColoured else { return nil }
+        // A greyscale image already holds its value in every channel, and the texture
+        // loader decodes linear and sRGB ones itself. It knows no other gamma, so a
+        // gamma-encoded greyscale image is decoded here too.
+        var loaderDecodes = true
+        if case .gamma = encoding { loaderDecodes = false }
+        guard isColoured || !loaderDecodes else { return nil }
 
         var toLinear = [Float](repeating: 0, count: 256)
         for i in 0..<256 {
@@ -1096,7 +1305,7 @@ extension WavefrontIntegrator {
                 values[dstRow + x] = UInt16(min(max(mean, 0), 1) * 65535 + 0.5)
             }
         }
-        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r16Unorm, width: width, height: height, mipmapped: false)
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r16Unorm, width: width, height: height, mipmapped: true)
         desc.usage = .shaderRead
         desc.storageMode = .shared
         guard let texture = self.context.device.makeTexture(descriptor: desc) else {
@@ -1107,6 +1316,7 @@ extension WavefrontIntegrator {
             texture.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0,
                             withBytes: raw.baseAddress!, bytesPerRow: width * 2)
         }
+        generateMipmapsIfPossible(texture)
         return texture
     }
 
@@ -1201,6 +1411,16 @@ extension WavefrontIntegrator {
         } else {
             let url = URL(fileURLWithPath: filename)
             let useSRGB = imgTex.mipmap.encoding.usesSRGBTextureSampling
+            if let decoded = pbrtDecodedPNG(url: url, encoding: imgTex.mipmap.encoding),
+               let texMetal = makeLinearFloatTexture(decoded, label: filename) {
+                GlobalMetalTextureCache.shared.insert(texMetal, forKey: textureCacheKey)
+                let albedoTexIndex = Int32(textures.count)
+                textures.append(texMetal)
+                textureMap[textureCacheKey] = albedoTexIndex
+                MemoryTracker.shared.track("MTLTexture.image", bytes: texMetal.width * texMetal.height * 16)
+                diagnostics.log(.debug, "GPU texture (decoded 16-bit or grey+alpha PNG) loaded: \(filename)")
+                return albedoTexIndex
+            }
             // pbrt-v4 GammaColorEncoding ("encoding" "gamma x"): linear = value^x. The GPU
             // only decodes sRGB itself, so the pixels are re-encoded from gamma to sRGB.
             if case .gamma(let gamma) = imgTex.mipmap.encoding {
@@ -1396,6 +1616,16 @@ extension WavefrontIntegrator {
         } else {
             let url = URL(fileURLWithPath: imgTex.filename)
             let useSRGB = imgTex.mipmap.encoding.usesSRGBTextureSampling
+            if let decoded = pbrtDecodedPNG(url: url, encoding: imgTex.mipmap.encoding),
+               let scalar = makeLinearScalarTexture(decoded, label: imgTex.filename) {
+                GlobalMetalTextureCache.shared.insert(scalar, forKey: cacheKey)
+                let idx = Int32(textures.count)
+                textures.append(scalar)
+                textureMap[cacheKey] = idx
+                MemoryTracker.shared.track("MTLTexture.floatDecoded", bytes: scalar.width * scalar.height * 2)
+                diagnostics.log(.debug, "GPU float texture (decoded 16-bit or grey+alpha PNG) loaded: \(imgTex.filename)")
+                return idx
+            }
             do {
                 if imgTex.channelHint == .alpha {
                     guard let image = decodeImageRGBA(url: url) else {
