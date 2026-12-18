@@ -380,7 +380,8 @@ public class PBRTParser {
                     focusDistance: state.realisticFocusDistance,
                     apertureDiameterMM: state.realisticApertureDiameterMM,
                     approximateFOV: fov,
-                    mediumName: state.cameraMediumName
+                    mediumName: state.cameraMediumName,
+                    aperture: state.realisticAperture
                ) {
                 camera = realisticCamera
             } else {
@@ -454,6 +455,18 @@ public class PBRTParser {
             if type == "realistic", let apertureDiameter = cameraParams["aperturediameter"] as? Float {
                 state.realisticApertureDiameterMM = apertureDiameter
                 state.lensRadius = max(0.0, apertureDiameter / 2000.0)
+            }
+            if type == "realistic" {
+                state.realisticAperture = nil
+                if let apertureName = cameraParams["aperture"] as? String, !apertureName.isEmpty {
+                    // pbrt-v4: a built-in shape, else an image file.
+                    let aperture = RealisticCamera.ApertureImage.builtin(named: apertureName)
+                        ?? RealisticCamera.ApertureImage.fromImage(at: resolveLensFileURL(apertureName))
+                    if aperture == nil {
+                        print("Warning: Camera \"realistic\": could not read aperture \"\(apertureName)\"; using a round aperture.")
+                    }
+                    state.realisticAperture = aperture
+                }
             }
             if let fd = cameraParams["focaldistance"] as? Float {
                 state.focalDistance = fd

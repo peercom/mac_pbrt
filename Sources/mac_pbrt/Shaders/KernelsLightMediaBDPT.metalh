@@ -1127,6 +1127,27 @@ inline float analytic_sphere_light_hit_radius(GPU_Light light, float sampleRadiu
     return light.portalV1.x > 0.0f ? light.portalV1.x : sampleRadius;
 }
 
+// How far `p` is from the surface rays hit of an analytic sphere light, relative to its
+// radius, and the outward normal there. Under a scaling transform that surface is a
+// larger sphere or an ellipsoid, so the test is made in the sphere's own space
+// (worldToLight holds its world-to-object transform then).
+inline float analytic_sphere_light_hit_error(GPU_Light light, float sampleRadius, float3 p,
+                                             thread float3 &outwardNormal) {
+    if (light.portalV1.x > 0.0f) {
+        float3 pObj = (light.worldToLight * float4(p, 1.0f)).xyz;
+        float3x3 linear = float3x3(light.worldToLight[0].xyz, light.worldToLight[1].xyz, light.worldToLight[2].xyz);
+        // A normal transforms with the inverse transpose of object-to-world.
+        float3 n = pObj * linear;
+        float nLen = length(n);
+        outwardNormal = (nLen > 0.0f && isfinite(nLen)) ? n / nLen : float3(0.0f, 1.0f, 0.0f);
+        return abs(length(pObj) - sampleRadius) / max(sampleRadius, 1e-8f);
+    }
+    float3 d = p - light.position;
+    float len = length(d);
+    outwardNormal = len > 0.0f ? d / len : float3(0.0f, 1.0f, 0.0f);
+    return abs(len - sampleRadius) / max(sampleRadius, 1e-8f);
+}
+
 inline float analytic_sphere_light_hit_normal_sign(GPU_Light light) {
     return (light.type == 6 && light.texIndex < 0 &&
             (int)round(light.coneAngles.y) == 1 && (((int)round(light.portalV0.z)) & 2) != 0) ? -1.0f : 1.0f;
@@ -2672,7 +2693,9 @@ inline int bdpt_surface_ray_medium_index(float3 w,
     return (dot(w, n) > 0.0f) ? outsideMediumIndex : insideMediumIndex;
 }
 
-inline float3 spawn_surface_ray_origin(float3 p, float3 geomN, float3 shadingN, float3 w) {
+// `epsilonScale` is gpu_ray_epsilon_scale() of the render: it shrinks the fixed part of
+// the offset for scenes modelled at a small scale.
+inline float3 spawn_surface_ray_origin(float3 p, float3 geomN, float3 shadingN, float3 w, float epsilonScale) {
     float3 ng = normalize(geomN);
     if (!all(isfinite(ng)) || length(ng) < 1e-6f) {
         ng = normalize(shadingN);
@@ -2686,8 +2709,12 @@ inline float3 spawn_surface_ray_origin(float3 p, float3 geomN, float3 shadingN, 
     // the GPU pipeline yet, so estimate it from the world-space hit position.
     constexpr float gamma7 = (7.0f * FLT_EPSILON) / (1.0f - 7.0f * FLT_EPSILON);
     float epsilon = dot(abs(ng), abs(p)) * gamma7;
-    epsilon = max(epsilon, 5.0e-5f);
+    epsilon = max(epsilon, 5.0e-5f * epsilonScale);
     return p + ng * (epsilon * side);
+}
+
+inline float3 spawn_surface_ray_origin(float3 p, float3 geomN, float3 shadingN, float3 w) {
+    return spawn_surface_ray_origin(p, geomN, shadingN, w, 1.0f);
 }
 
 inline void setup_shadow_segment(float3 p,
@@ -2700,15 +2727,17 @@ inline void setup_shadow_segment(float3 p,
                                  float3 nLight,
                                  thread float3& shadowOrigin,
                                  thread float3& shadowDirection,
-                                 thread float& shadowMaxDistance) {
-    shadowOrigin = spawn_surface_ray_origin(p, geomN, shadingN, L);
+                                 thread float& shadowMaxDistance,
+                                 float epsilonScale) {
+    shadowOrigin = spawn_surface_ray_origin(p, geomN, shadingN, L, epsilonScale);
+    float minDistance = 1e-4f * epsilonScale;
     
     if (!hasLightEndpoint) {
         shadowDirection = normalize(L);
         float3 pf = shadowOrigin;
         float3 toLightInitial = p + L * dist;
         float d = length(toLightInitial - pf);
-        shadowMaxDistance = max(d, 1e-4f);
+        shadowMaxDistance = max(d, minDistance);
         return;
     }
 
@@ -2717,18 +2746,26 @@ inline void setup_shadow_segment(float3 p,
         ln = -L;
     }
     
-    float3 pLightOffset = spawn_surface_ray_origin(pLight, ln, ln, -L);
+    float3 pLightOffset = spawn_surface_ray_origin(pLight, ln, ln, -L, epsilonScale);
     float3 toLight = pLightOffset - shadowOrigin;
     float d = length(toLight);
     
-    if (d <= 1e-6f) {
+    if (d <= 1e-6f * epsilonScale) {
         shadowDirection = normalize(L);
-        shadowMaxDistance = 1e-4f;
+        shadowMaxDistance = minDistance;
         return;
     }
     
     shadowDirection = toLight / d;
-    shadowMaxDistance = max(d, 1e-4f);
+    shadowMaxDistance = max(d, minDistance);
+}
+
+inline void setup_shadow_segment(float3 p, float3 geomN, float3 shadingN, float3 L, float dist,
+                                 bool hasLightEndpoint, float3 pLight, float3 nLight,
+                                 thread float3& shadowOrigin, thread float3& shadowDirection,
+                                 thread float& shadowMaxDistance) {
+    setup_shadow_segment(p, geomN, shadingN, L, dist, hasLightEndpoint, pLight, nLight,
+                         shadowOrigin, shadowDirection, shadowMaxDistance, 1.0f);
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -2883,6 +2920,32 @@ inline float point_segment_distance2(float3 pt, float3 a, float3 b) {
     float t = (len2 > 1e-20f) ? clamp(dot(pt - a, ab) / len2, 0.0f, 1.0f) : 0.0f;
     float3 d = pt - (a + ab * t);
     return dot(d, d);
+}
+
+// Ray against the triangle (a, b, c): the distance along `d` and the weights of b and c.
+inline bool ribbon_triangle_hit(float3 o, float3 d, float3 a, float3 b, float3 c,
+                                thread float &t, thread float &wb, thread float &wc) {
+    float3 e1 = b - a;
+    float3 e2 = c - a;
+    float3 pv = cross(d, e2);
+    float det = dot(e1, pv);
+    if (abs(det) <= 1e-30f) return false;
+    float invDet = 1.0f / det;
+    float3 tv = o - a;
+    wb = dot(tv, pv) * invDet;
+    if (!(wb >= 0.0f && wb <= 1.0f)) return false;
+    float3 qv = cross(tv, e1);
+    wc = dot(d, qv) * invDet;
+    if (!(wc >= 0.0f && wb + wc <= 1.0f)) return false;
+    t = dot(e2, qv) * invDet;
+    return isfinite(t);
+}
+
+// pbrt-v4 "ribbon" curve normal at u: the two end normals, spherically interpolated.
+inline float3 ribbon_curve_normal(float3 n0, float3 n1, float normalAngle, float u) {
+    float sinAngle = sin(normalAngle);
+    if (normalAngle < 1e-5f || abs(sinAngle) < 1e-6f) return n0;
+    return (sin((1.0f - u) * normalAngle) * n0 + sin(u * normalAngle) * n1) / sinAngle;
 }
 
 inline bool analytic_intersection_eval(raytracing::ray ray,
@@ -3051,6 +3114,87 @@ inline bool analytic_intersection_eval(raytracing::ray ray,
         float R = sqrt(dist2);
         float v = (radius - R) / (radius - innerRadius);
         uv = float2(u, v);
+    } else if (shape.type == 3 && shape.phiMax > 1.5f) {
+        // --- RIBBON CURVE ---
+        // pbrt-v4 curve type "ribbon": a strip whose face follows the normals given at the
+        // two ends of the segment (worldToObject[0] and [1], in the space of the control
+        // points), so it twists with them and is thin seen edge-on. As in pbrt, the ray
+        // sees a strip that faces it, as a flat curve does, whose width is the curve's
+        // width times |normal . ray direction|. The strip is built from 12 pieces along
+        // the Bezier curve, each a quad between the two edges.
+        float3 curveRayO = (instWorldToObject * float4(ray.origin, 1.0f)).xyz;
+        float3 curveRayD = (instWorldToObject * float4(ray.direction, 0.0f)).xyz;
+        float3 cp0 = shape.objectToWorld[0];
+        float3 cp1 = shape.objectToWorld[1];
+        float3 cp2 = shape.objectToWorld[2];
+        float3 cp3 = shape.objectToWorld[3];
+        float width0 = max(shape.radius, 1e-8f);
+        float width1 = max(shape.zMin, 1e-8f);
+        float3 n0 = shape.worldToObject[0];
+        float3 n1 = shape.worldToObject[1];
+        float normalAngle = acos(clamp(dot(n0, n1), -1.0f, 1.0f));
+
+        float3 rayUnit = curveRayD * rsqrt(max(dot(curveRayD, curveRayD), 1e-30f));
+        float bestT = maxDistance;
+        float bestU = 0.0f;
+        float bestV = 0.5f;
+        bool found = false;
+        constexpr int ribbonPieces = 12;
+        float3 prevP = cp0;
+        float3 prevEdge = float3(0.0f);
+        bool prevValid = false;
+        for (int i = 0; i <= ribbonPieces; ++i) {
+            float u = float(i) / float(ribbonPieces);
+            float omt = 1.0f - u;
+            float3 pt = omt * omt * omt * cp0 + 3.0f * omt * omt * u * cp1 +
+                        3.0f * omt * u * u * cp2 + u * u * u * cp3;
+            float3 tangent = omt * omt * (cp1 - cp0) + 2.0f * omt * u * (cp2 - cp1) + u * u * (cp3 - cp2);
+            if (dot(tangent, tangent) <= 1e-16f) tangent = cp3 - cp0;
+            float3 across = cross(rayUnit, tangent);
+            float acrossLen2 = dot(across, across);
+            bool valid = acrossLen2 > 1e-24f && isfinite(acrossLen2);
+            float facing = abs(dot(ribbon_curve_normal(n0, n1, normalAngle, u), rayUnit));
+            float3 edge = valid ? across * (0.5f * mix(width0, width1, u) * facing * rsqrt(acrossLen2)) : float3(0.0f);
+            // A ray that starts on the ribbon (within half its width of the curve) does
+            // not hit it again: the strip turns to face each ray, so a scattered or shadow
+            // ray would otherwise meet the strip it has just left. pbrt gets the same
+            // effect by offsetting such rays by the curve's width.
+            float guard = 0.5f * max(mix(width0, width1, u), mix(width0, width1, max(0.0f, u - 1.0f / float(ribbonPieces)))) * 1.002f + 1e-6f;
+            bool leaving = i > 0 && point_segment_distance2(curveRayO, prevP, pt) <= guard * guard;
+            if (i > 0 && valid && prevValid && !leaving) {
+                float3 a0 = prevP - prevEdge, a1 = prevP + prevEdge;
+                float3 b0 = pt - edge, b1 = pt + edge;
+                float uPrev = float(i - 1) / float(ribbonPieces);
+                float t, wb, wc;
+                if (ribbon_triangle_hit(curveRayO, curveRayD, a0, a1, b1, t, wb, wc) &&
+                    t > minDistance && t < bestT) {
+                    bestT = t; bestU = mix(uPrev, u, wc); bestV = wb + wc; found = true;
+                }
+                if (ribbon_triangle_hit(curveRayO, curveRayD, a0, b1, b0, t, wb, wc) &&
+                    t > minDistance && t < bestT) {
+                    bestT = t; bestU = mix(uPrev, u, wb + wc); bestV = wb; found = true;
+                }
+            }
+            prevP = pt; prevEdge = edge; prevValid = valid;
+        }
+        if (!found) return false;
+        tHit = bestT;
+        float omtU = 1.0f - bestU;
+        float3 tangent = omtU * omtU * (cp1 - cp0) + 2.0f * omtU * bestU * (cp2 - cp1) + bestU * bestU * (cp3 - cp2);
+        if (dot(tangent, tangent) <= 1e-16f) tangent = cp3 - cp0;
+        tangent = normalize(tangent);
+        // pbrt: dpdv = cross(nHit, dpdu), n = cross(dpdu, dpdv), i.e. the ribbon's normal
+        // with its component along the curve removed.
+        float3 nHit = ribbon_curve_normal(n0, n1, normalAngle, bestU);
+        float3 faceN = nHit - tangent * dot(nHit, tangent);
+        if (dot(faceN, faceN) <= 1e-16f) faceN = -curveRayD;
+        float3x3 instW2O3 = float3x3(inst.worldToObject[0], inst.worldToObject[1], inst.worldToObject[2]);
+        localN = transpose(instW2O3) * normalize(faceN);
+        // dpdu, returned with length 2 like a quadric's: the normal above is the surface
+        // normal as it stands, not a ray-facing one.
+        float3 tangentWorld = float3x3(inst.objectToWorld[0], inst.objectToWorld[1], inst.objectToWorld[2]) * tangent;
+        if (dot(tangentWorld, tangentWorld) > 1e-30f) curveTangentOut = normalize(tangentWorld) * 2.0f;
+        uv = float2(clamp(bestU, 0.0f, 1.0f), clamp(bestV, 0.0f, 1.0f));
     } else if (shape.type == 3) {
         // --- CUBIC CURVE ---
         // Native curve records store Bezier control points in objectToWorld[0..3] and
@@ -3210,7 +3354,7 @@ inline bool analytic_intersection_eval(raytracing::ray ray,
                                   bestU * bestU * (cp3 - cp2);
             if (dot(exactTangent, exactTangent) > 1e-16f) bestTangent = normalize(exactTangent);
         }
-        // phiMax carries pbrt's curve type: 0 = flat, 1 = cylinder.
+        // phiMax carries pbrt's curve type: 0 = flat, 1 = cylinder (2 = ribbon, above).
         float3 tangentWorld = float3x3(inst.objectToWorld[0], inst.objectToWorld[1], inst.objectToWorld[2]) * bestTangent;
         if (dot(tangentWorld, tangentWorld) > 1e-30f) bestTangent = normalize(tangentWorld);
         curveTangentOut = bestTangent * (shape.phiMax > 0.5f ? 3.0f : 1.0f);

@@ -215,4 +215,29 @@ final class GPURenderOptionsTests: XCTestCase {
         XCTAssertEqual(GPURenderOptions.lightSamplerModeBits("power"), 2)
         XCTAssertEqual(GPURenderOptions.lightSamplerModeBits("unknown"), 0)
     }
+
+    func testRayEpsilonExponentFollowsSceneExtent() throws {
+        // Scenes a unit or more across keep the shaders' offsets as they are.
+        XCTAssertEqual(GPURenderOptions.rayEpsilonExponent(sceneExtent: 1000), 0)
+        XCTAssertEqual(GPURenderOptions.rayEpsilonExponent(sceneExtent: 1), 0)
+        XCTAssertEqual(GPURenderOptions.rayEpsilonExponent(sceneExtent: 0), 0)
+        XCTAssertEqual(GPURenderOptions.rayEpsilonExponent(sceneExtent: .nan), 0)
+        // Smaller scenes: n with 2^-n <= extent.
+        XCTAssertEqual(GPURenderOptions.rayEpsilonExponent(sceneExtent: 0.25), 2)
+        XCTAssertEqual(GPURenderOptions.rayEpsilonExponent(sceneExtent: 0.2), 3)
+        XCTAssertEqual(GPURenderOptions.rayEpsilonExponent(sceneExtent: 1e-4), 14)
+        XCTAssertEqual(GPURenderOptions.rayEpsilonExponent(sceneExtent: 1e-30), 40)
+
+        let source = try ShaderSourceTestSupport.shaderSource(relativePath: "Sources/mac_pbrt/Shaders/KernelsCore.metalh")
+        XCTAssertEqual(GPURenderOptions.rayEpsilonShift,
+                       try ShaderSourceTestSupport.uintConstant(named: "GPU_RENDER_OPTION_RAY_EPSILON_SHIFT", in: source))
+        XCTAssertEqual(GPURenderOptions.rayEpsilonMask,
+                       try ShaderSourceTestSupport.uintConstant(named: "GPU_RENDER_OPTION_RAY_EPSILON_MASK", in: source))
+
+        let plain = GPURenderOptions.pack(RenderOptions(), usesIndependentSampler: false)
+        let small = GPURenderOptions.pack(RenderOptions(), usesIndependentSampler: false, rayEpsilonExponent: 14)
+        XCTAssertEqual(small & ~(GPURenderOptions.rayEpsilonMask << GPURenderOptions.rayEpsilonShift), plain)
+        XCTAssertEqual((small >> GPURenderOptions.rayEpsilonShift) & GPURenderOptions.rayEpsilonMask, 14)
+        XCTAssertEqual((plain >> GPURenderOptions.rayEpsilonShift) & GPURenderOptions.rayEpsilonMask, 0)
+    }
 }

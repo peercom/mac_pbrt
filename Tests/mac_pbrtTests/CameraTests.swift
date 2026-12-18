@@ -180,4 +180,63 @@ final class CameraTests: XCTestCase {
         XCTAssertEqual(camera.focusDistance, 10, accuracy: 1e-6)
         XCTAssertEqual(camera.filmDiagonalMM, 35, accuracy: 1e-6)
     }
+
+    func testRealisticCameraApertureShapesMatchPBRT() throws {
+        typealias Aperture = RealisticCamera.ApertureImage
+        XCTAssertNil(Aperture.builtin(named: "hexagon"))
+        for name in ["gaussian", "square", "pentagon", "star"] {
+            let aperture = try XCTUnwrap(Aperture.builtin(named: name), name)
+            XCTAssertEqual(aperture.width, 256)
+            XCTAssertEqual(aperture.height, 256)
+            // Normalised to be as bright as a round stop.
+            let average = aperture.values.reduce(0, +) / Float(aperture.values.count)
+            XCTAssertEqual(average, Float.pi / 4, accuracy: 1e-3, name)
+            XCTAssertGreaterThan(aperture.bilerp(u: 0.5, v: 0.5), 0, name)
+            XCTAssertEqual(aperture.bilerp(u: 1.2, v: 0.5), 0, name)
+            XCTAssertEqual(aperture.bilerp(u: 0.5, v: -0.2), 0, name)
+        }
+        // The square covers the middle half of each axis with one value.
+        let square = try XCTUnwrap(Aperture.builtin(named: "square"))
+        XCTAssertEqual(square.bilerp(u: 0.5, v: 0.5), Float.pi, accuracy: 1e-4)
+        XCTAssertEqual(square.bilerp(u: 0.1, v: 0.5), 0)
+        // Stored bottom row first: an image bright only in its top rows is bright at v near 1.
+        let topBright = try XCTUnwrap(Aperture(width: 2, height: 4, topDownValues: [1, 1, 0, 0, 0, 0, 0, 0]))
+        XCTAssertGreaterThan(topBright.bilerp(u: 0.5, v: 0.875), 0)
+        XCTAssertEqual(topBright.bilerp(u: 0.5, v: 0.125), 0)
+        XCTAssertNil(Aperture(width: 2, height: 2, topDownValues: [0, 0, 0, 0]))
+    }
+
+    func testParserGivesRealisticCameraItsApertureShape() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let lensURL = root.appendingPathComponent("test_scenes/full scenes/lenses/dgauss.50mm.dat")
+        func camera(_ extra: String) throws -> RealisticCamera {
+            let scene = """
+            Film "rgb" "integer xresolution" [64] "integer yresolution" [64] "float diagonal" [35]
+            Camera "realistic" "string lensfile" ["\(lensURL.path)"] "float aperturediameter" [12] "float focusdistance" [10] \(extra)
+            WorldBegin
+            WorldEnd
+            """
+            let parsed = try XCTUnwrap(PBRTParser(lexer: PBRTLexer(string: scene)).parse())
+            return try XCTUnwrap(parsed.camera as? RealisticCamera)
+        }
+        let round = try camera("")
+        XCTAssertNil(round.aperture)
+        // Without a shape the lens data ends with an empty aperture image.
+        XCTAssertEqual(Array(round.gpuLensData().suffix(2)), [0, 0])
+
+        let star = try camera("\"string aperture\" \"star\"")
+        let aperture = try XCTUnwrap(star.aperture)
+        XCTAssertEqual(aperture, RealisticCamera.ApertureImage.builtin(named: "star"))
+        let data = star.gpuLensData()
+        XCTAssertEqual(data.count, round.gpuLensData().count + aperture.values.count)
+        XCTAssertEqual(Array(data.suffix(aperture.values.count)), aperture.values)
+
+        // The shape decides which rays pass: the centre of the star is open, and a ray
+        // through the stop carries the image's value as its weight.
+        let centre = star.generateRay(sample: CameraSample(pFilm: Point3f(32, 32, 0), pLens: Point3f(0.5, 0.5, 0), time: 0))
+        let roundCentre = round.generateRay(sample: CameraSample(pFilm: Point3f(32, 32, 0), pLens: Point3f(0.5, 0.5, 0), time: 0))
+        XCTAssertGreaterThan(centre.weight, 0)
+        XCTAssertGreaterThan(roundCentre.weight, 0)
+        XCTAssertNotEqual(centre.weight, roundCentre.weight)
+    }
 }

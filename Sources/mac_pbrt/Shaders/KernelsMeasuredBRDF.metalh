@@ -719,7 +719,7 @@ kernel void shade_surface_measured(
     float3 radiance = float3(0);
     RNG rng_dl;
     init_rng(&rng_dl, index, sampleIndex * 3812497ULL + 34567ULL);
-    float3 lightCtxP = spawn_surface_ray_origin(hit.p, geom_n, n, wo_world);
+    float3 lightCtxP = spawn_surface_ray_origin(hit.p, geom_n, n, wo_world, gpu_ray_epsilon_scale(ray.renderOptions));
 
     float lightChoicePMF = 1.0f;
     uint sampledLightIndex = 0u;
@@ -841,7 +841,7 @@ kernel void shade_surface_measured(
 
         float3 shadowOrigin, shadowDirection; float shadowMaxDistance;
         setup_shadow_segment(hit.p, geom_n, n, L, dist, hasLightEndpoint, lightPoint, lightNormal,
-                             shadowOrigin, shadowDirection, shadowMaxDistance);
+                             shadowOrigin, shadowDirection, shadowMaxDistance, gpu_ray_epsilon_scale(ray.renderOptions));
 
         if (enableQueuedShadowRays != 0u) {
             uint out = atomic_fetch_add_explicit(&shadowRayCount[0], 1u, memory_order_relaxed);
@@ -897,7 +897,7 @@ kernel void shade_surface_measured(
     // Convert wi from local to world
     float3 wi_world = normalize(bsdf_sample.wi.x * ss + bsdf_sample.wi.y * ts + bsdf_sample.wi.z * n);
 
-    rays[index].origin = spawn_surface_ray_origin(hit.p, geom_n, n, wi_world);
+    rays[index].origin = spawn_surface_ray_origin(hit.p, geom_n, n, wi_world, gpu_ray_epsilon_scale(ray.renderOptions));
     rays[index].direction = wi_world;
     rays[index].mediumIndex = spawned_ray_medium(wi_world, medium_n, geom_n, ray.mediumIndex, inst.insideMediumIndex, inst.outsideMediumIndex);
     rays[index].tMax = 1e30f;

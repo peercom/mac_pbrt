@@ -479,7 +479,10 @@ extension WavefrontIntegrator {
         if emissiveTriangleCount > 0 && !resources.emitterTotalArea.isEmpty {
             let baseIndex = Int32(gpuLights.count)
             for slot in resources.emitterTotalArea.indices {
-                let totalArea = max(resources.emitterTotalArea[slot], 1e-6)
+                // The shaders take this as the emitter's area when they choose one of its
+                // triangles and weigh a hit on it, so it has to be the real area even for
+                // a scene modelled at a very small scale; 1e-8 is their own lower bound.
+                let totalArea = max(resources.emitterTotalArea[slot], 1e-8)
                 let avgEmission: simd_float3
                 let centroid: simd_float3
                 let avgNormal: simd_float3
@@ -905,9 +908,13 @@ extension WavefrontIntegrator {
         let hitRadius: Float = {
             guard let sphere = area.shape as? Sphere else { return 0 }
             let axes = [Vector3f(1, 0, 0), Vector3f(0, 1, 0), Vector3f(0, 0, 1)]
-            let scale = axes.map { sphere.objectToWorld.apply($0).length }.reduce(0, +) / 3
-            return abs(scale - 1) > 1e-4 ? sphere.radius * scale : 0
+            let scales = axes.map { sphere.objectToWorld.apply($0).length }
+            let scale = scales.reduce(0, +) / 3
+            return scales.contains { abs($0 - 1) > 1e-4 } ? sphere.radius * scale : 0
         }()
+        // A scaled sphere is hit as a larger sphere or an ellipsoid; the shader matches
+        // hits to this light in the sphere's own space.
+        let sphereWorldToObject = hitRadius > 0 ? (area.shape as? Sphere)?.worldToObject.m.toSIMD4x4() : nil
         // Bit 0: sampled points emit inward (Sphere::Sample flips for ReverseOrientation
         // only). Bit 1: a ray that hits the sphere sees the inward normal (Sphere::Intersect
         // also flips under a transform that swaps handedness).
@@ -928,6 +935,7 @@ extension WavefrontIntegrator {
             position: center,
             direction: normal,
             type: 6,
+            worldToLight: sphereWorldToObject ?? matrix_identity_float4x4,
             coneAngles: simd_float2(areaValue, fallbackShapeType),
             texIndex: -1,
             envMapSizeIntegral: .zero,

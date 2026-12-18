@@ -103,7 +103,7 @@ Full source-factory comparison update, May 12, 2026:
 | `trianglemesh` | Implemented | Native Metal acceleration structure |
 | `plymesh` | Implemented | PLY loader → triangle mesh; honors `ReverseOrientation` |
 | `bilinearmesh` | Implemented | Tessellated to triangles |
-| `curve` | Implemented | Bezier curves, tessellated; area and light sampling use the tessellated surface approximation |
+| `curve` | Implemented | Bezier curves, tessellated; area and light sampling use the tessellated surface approximation. "ribbon" curves follow their `N` normals (width scaled by the normal's facing to the ray, as in pbrt). |
 | `loopsubdiv` | Implemented | Tessellated at scene build time in object space; honors `ReverseOrientation` |
 | `nurbs` (compatibility extension) | Partial | Not registered by the local PBRT-v4 `Shape::Create()` factory; mac_pbrt tessellates it to triangles at scene build time for legacy/import compatibility. Supports non-rational `P`, `P` + `weights`, `point3 Pw` fallback, and `point4 Pw` homogeneous control points |
 
@@ -121,7 +121,7 @@ Full source-factory comparison update, May 12, 2026:
 | `orthographic` | Implemented | GPU + CPU paths; supports PBRT `screenwindow`, `frameaspectratio`, and PBRT landscape/portrait default screen-window mapping |
 | `spherical` | Implemented | PBRT v4 default equal-area mapping plus explicit `mapping "equirectangular"` |
 | Depth of Field | Implemented | `lensradius`/`focaldistance` parsed from camera params and passed through to GPU thin-lens DoF |
-| `realistic` | CPU implementation with GPU caveat | Lens files load into a CPU `RealisticCamera` with spherical element tracing, thick-lens focus, exit-pupil sampling, and PBRT-style ray weighting. GPU wavefront/SPPM still use a perspective approximation derived from the lens metadata until lens-table ray generation is ported to Metal |
+| `realistic` | CPU implementation with GPU caveat | Lens files load into a CPU `RealisticCamera` with spherical element tracing, thick-lens focus, exit-pupil sampling, and PBRT-style ray weighting. GPU wavefront/SPPM still use a perspective approximation derived from the lens metadata until lens-table ray generation is ported to Metal. The `aperture` shapes (`gaussian`, `square`, `pentagon`, `star`, or an image file) are supported on CPU and GPU. |
 
 **Summary:** 4 PBRT v4 camera names are accepted. `perspective`, `orthographic`, and `spherical` are native in CPU/GPU paths; `realistic` now has true CPU lens tracing, with GPU paths still approximated.
 
@@ -147,7 +147,7 @@ Full source-factory comparison update, May 12, 2026:
 
 | PBRT v4 Integrator | Status | Notes |
 |---|---|---|
-| `path` / `volpath` | Native GPU implementation with caveat | App/runtime routes these to the primary GPU wavefront renderer. This is the main production path, but it is not a source-identical port of PBRT's queue/data-layout/light-sampler architecture. The older CPU `SamplerIntegrator` remains minimal and only does direct lighting + specular bounces |
+| `path` / `volpath` | Native GPU implementation with caveat | App/runtime routes these to the primary GPU wavefront renderer. This is the main production path, but it is not a source-identical port of PBRT's queue/data-layout/light-sampler architecture. The older CPU `SamplerIntegrator` remains minimal and only does direct lighting + specular bounces. Unlike pbrt's PathIntegrator, `path` also renders participating media here. |
 | `simplevolpath` | Accepted, mapped to GPU wavefront | No dedicated PBRT `SimpleVolPathIntegrator`; accepted scenes run through the native GPU wavefront volumetric path |
 | `ambientocclusion` | **CPU implementation** | Dedicated CPU AO integrator with PBRT-style `cossample` and `maxdistance`; returns white visibility weighted by cosine or uniform hemisphere sampling, uses `Interaction.spawnRay` offsets for visibility, and skips null/interface surfaces instead of treating them as blockers |
 | `simplepath` | **CPU implementation** | Dedicated CPU SimplePath integrator with PBRT-style `samplelights` and `samplebsdf` toggles, direct light sampling without MIS, emissive/infinite-light handling for specular or no-light-sampling paths, PBRT-style skip-through handling for null/interface surfaces, and uniform fallback direction sampling when BSDF sampling is disabled |
@@ -217,7 +217,7 @@ All five PBRT v4 filters are implemented. PBRT `Filter` directives and legacy `P
 | Feature | Status | Notes |
 |---|---|---|
 | `Option` directives | Implemented with caveat | Known PBRT options parse without unsupported-feature warnings. `seed` propagates to seeded samplers, GPU camera RNG, and SPPM/BDPT unless an explicit integrator seed overrides it; `disablepixeljitter` affects StratifiedSampler default jitter, GPU camera sample jitter, and CPU camera samples for dedicated CPU integrators; `disablewavelengthjitter` pins GPU wavelength packet sampling; `disabletexturefiltering` marks image textures for nearest GPU material sampling; `disableimagetextures` collapses lazy CPU image maps to a 1x1 average and routes GPU image maps through baked texture evaluation instead of file upload; `forcediffuse` coerces non-interface materials to matte representatives at parse/build time. Other known options are recognized but not all have renderer-wide behavior parity |
-| RGB film output | Implemented | HDR (EXR) and LDR (PNG) |
+| RGB film output | Implemented | HDR (EXR) and LDR (PNG). EXR files hold the film colour space's own values and name non-sRGB spaces in `chromaticities`, as pbrt does. |
 | Color spaces | Implemented | sRGB, DCI-P3, Rec2020, ACES |
 | Tone mapping | Implemented | |
 | Spectral rendering | Implemented | D65 illuminant, 4-wavelength packets, CIE XYZ sensor |

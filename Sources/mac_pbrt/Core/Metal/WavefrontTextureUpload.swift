@@ -1240,8 +1240,8 @@ extension WavefrontIntegrator {
     }
 
     /// Single-channel texture holding the mean of the linear R, G and B values of an image,
-    /// or nil when the image is greyscale (every channel then already holds that value)
-    /// or cannot be decoded.
+    /// or nil when the image cannot be decoded or is greyscale with an encoding the
+    /// texture loader handles (every channel then already holds that value).
     func makeChannelAverageTexture(url: URL, encoding: ImageTextureEncoding) -> MTLTexture? {
         let ext = url.pathExtension.lowercased()
         // Float formats keep their precision on the regular path.
@@ -1279,7 +1279,12 @@ extension WavefrontIntegrator {
                 }
             }
         }
-        guard isColoured else { return nil }
+        // A greyscale image already holds its value in every channel, and the texture
+        // loader decodes linear and sRGB ones itself. It knows no other gamma, so a
+        // gamma-encoded greyscale image is decoded here too.
+        var loaderDecodes = true
+        if case .gamma = encoding { loaderDecodes = false }
+        guard isColoured || !loaderDecodes else { return nil }
 
         var toLinear = [Float](repeating: 0, count: 256)
         for i in 0..<256 {

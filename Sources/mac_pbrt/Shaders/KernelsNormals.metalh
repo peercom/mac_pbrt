@@ -103,6 +103,22 @@ inline TexFootprint surface_pixel_footprint(GPU_ShadeFrame frame, uint pathDepth
     return fp;
 }
 
+// A material's colour program at a hit. Noise textures take the pixel footprint for
+// their octave count (pbrt-v4 FBm and Turbulence); everything else in the program is
+// evaluated unfiltered, as before.
+template <typename TextureTable>
+inline float3 eval_material_albedo_program(TextureTable textures, int slotLimit, GPU_Material mat,
+                                           GPU_ShadeFrame frame, uint pathDepth, float3 rayO, float3 rayD,
+                                           float2 uv, float3 p, float3 n) {
+    int program = material_albedo_program(mat);
+    TexFootprint fp = no_tex_footprint();
+    if (texture_program_has_noise(textures, slotLimit, mat.textureProgramInfo, program)) {
+        fp = surface_pixel_footprint(frame, pathDepth, rayO, rayD, p, n);
+    }
+    return eval_texture_program_core(textures, slotLimit, mat.textureProgramInfo, program, uv, p, n,
+                                     float4(0.0f), fp.dpdx, fp.dpdy, false, true);
+}
+
 // The footprint is only worked out for materials that use it.
 inline TexFootprint material_bump_footprint(GPU_Material mat, GPU_ShadeFrame frame, uint pathDepth,
                                             float3 rayO, float3 rayD, float3 p, float3 n) {

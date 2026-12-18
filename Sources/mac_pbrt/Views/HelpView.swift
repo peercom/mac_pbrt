@@ -86,7 +86,9 @@ enum HelpContent {
                 output formats:
 
                 - **PNG** — 8-bit LDR with tone mapping applied
-                - **EXR** — OpenEXR 32-bit HDR (linear, no tone mapping)
+                - **EXR** — OpenEXR 32-bit HDR (linear, no tone mapping). Values are in the \
+                film's colour space; other spaces than sRGB are named in the file's \
+                chromaticities, as pbrt-v4 writes them
                 - **HDR** — Radiance RGBE format (linear)
                 - **TIFF** — Standard TIFF format
 
@@ -900,6 +902,8 @@ enum HelpContent {
 
                 Parameters:
                 - `type` — "flat", "ribbon", or "cylinder"
+                - `N` (normal array) — For "ribbon": the ribbon's facing at each segment end \
+                (one more normal than segments)
                 - `P` (point3 array) — Control points (4 per cubic Bezier segment)
                 - `width0`, `width1` (float) — Start/end widths
                 - `splitdepth` (integer) — Subdivision level

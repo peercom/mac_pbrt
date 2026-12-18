@@ -52,6 +52,140 @@ private struct Bounds2f {
 }
 
 public struct RealisticCamera: Camera {
+    /// The shape of the diaphragm (pbrt-v4's "aperture" parameter): how much light
+    /// passes at each point of the square around the aperture stop. Rows run from the
+    /// bottom of the stop upwards, and the values average pi / 4 so that the image is as
+    /// bright as with a round stop.
+    public struct ApertureImage: Sendable, Equatable {
+        public let width: Int
+        public let height: Int
+        public let values: [Float]
+
+        /// From an image as stored (first row at the top), flipped and normalised the way
+        /// pbrt-v4's RealisticCamera::Create does. Nil when the image is empty or black.
+        public init?(width: Int, height: Int, topDownValues: [Float]) {
+            guard width > 0, height > 0, topDownValues.count == width * height else { return nil }
+            let sum = topDownValues.reduce(0, +)
+            let average = sum / Float(width * height)
+            guard average.isFinite, average > 0 else { return nil }
+            let scale = (Float.pi / 4) / average
+            var flipped = [Float](repeating: 0, count: width * height)
+            for y in 0..<height {
+                for x in 0..<width {
+                    flipped[(height - 1 - y) * width + x] = topDownValues[y * width + x] * scale
+                }
+            }
+            self.width = width
+            self.height = height
+            self.values = flipped
+        }
+
+        /// Bilinear lookup at `uv` in [0, 1]^2, black outside the image (pbrt-v4
+        /// Image::BilerpChannel with WrapMode::Black).
+        public func bilerp(u: Float, v: Float) -> Float {
+            let x = u * Float(width) - 0.5
+            let y = v * Float(height) - 0.5
+            guard x.isFinite, y.isFinite else { return 0 }
+            let xf = x.rounded(.down), yf = y.rounded(.down)
+            guard xf >= -1, yf >= -1, xf <= Float(width), yf <= Float(height) else { return 0 }
+            let xi = Int(xf), yi = Int(yf)
+            let dx = x - xf, dy = y - yf
+            func at(_ px: Int, _ py: Int) -> Float {
+                (px >= 0 && py >= 0 && px < width && py < height) ? values[py * width + px] : 0
+            }
+            return (1 - dx) * (1 - dy) * at(xi, yi) + dx * (1 - dy) * at(xi + 1, yi)
+                + (1 - dx) * dy * at(xi, yi + 1) + dx * dy * at(xi + 1, yi + 1)
+        }
+
+        /// pbrt-v4's built-in diaphragm shapes "gaussian", "square", "pentagon" and
+        /// "star"; nil for any other name.
+        public static func builtin(named name: String) -> ApertureImage? {
+            let res = 256
+            var image = [Float](repeating: 0, count: res * res)
+            func coordinate(_ i: Int) -> Float { -1 + 2 * (Float(i) + 0.5) / Float(res) }
+            func rasterize(_ vertices: [(x: Float, y: Float)]) {
+                for y in 0..<res {
+                    for x in 0..<res {
+                        let px = coordinate(x), py = coordinate(y)
+                        var winding = 0
+                        for i in 0..<vertices.count {
+                            let a = vertices[i], b = vertices[(i + 1) % vertices.count]
+                            let e = (px - a.x) * (b.y - a.y) - (py - a.y) * (b.x - a.x)
+                            if a.y <= py {
+                                if b.y > py && e > 0 { winding += 1 }
+                            } else if b.y <= py && e < 0 {
+                                winding -= 1
+                            }
+                        }
+                        image[y * res + x] = winding == 0 ? 0 : 1
+                    }
+                }
+            }
+            switch name {
+            case "gaussian":
+                for y in 0..<res {
+                    for x in 0..<res {
+                        let r2 = coordinate(x) * coordinate(x) + coordinate(y) * coordinate(y)
+                        image[y * res + x] = max(0, exp(-r2) - exp(-1))
+                    }
+                }
+            case "square":
+                for y in (res / 4)..<(3 * res / 4) {
+                    for x in (res / 4)..<(3 * res / 4) {
+                        image[y * res + x] = 4
+                    }
+                }
+            case "pentagon":
+                let c1 = (Float(5).squareRoot() - 1) / 4
+                let c2 = (Float(5).squareRoot() + 1) / 4
+                let s1 = (10 + 2 * Float(5).squareRoot()).squareRoot() / 4
+                let s2 = (10 - 2 * Float(5).squareRoot()).squareRoot() / 4
+                let vertices: [(x: Float, y: Float)] = [(0, 1), (s1, c1), (s2, -c2), (-s2, -c2), (-s1, c1)]
+                rasterize(vertices.map { (x: $0.x * 0.8, y: $0.y * 0.8) })
+            case "star":
+                let inner = cos(72 * Float.pi / 180) / cos(36 * Float.pi / 180)
+                var vertices: [(x: Float, y: Float)] = []
+                for i in 0..<10 {
+                    let r: Float = (i & 1) != 0 ? 1 : inner
+                    let angle = Float.pi * Float(i) / 5
+                    vertices.append((x: r * cos(angle), y: r * sin(angle)))
+                }
+                rasterize(vertices.reversed())
+            default:
+                return nil
+            }
+            return ApertureImage(width: res, height: res, topDownValues: image)
+        }
+
+        /// The average of an image file's colour channels, decoded from sRGB.
+        public static func fromImage(at url: URL) -> ApertureImage? {
+            func linear(_ v: Float) -> Float {
+                v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+            }
+            if let raw = decodeImageRawSamples(url: url) {
+                let colours = raw.channels >= 3 ? 3 : 1
+                var mono = [Float](repeating: 0, count: raw.width * raw.height)
+                for i in 0..<(raw.width * raw.height) {
+                    var sum: Float = 0
+                    for c in 0..<colours { sum += linear(raw.samples[i * raw.channels + c]) }
+                    mono[i] = sum / Float(colours)
+                }
+                return ApertureImage(width: raw.width, height: raw.height, topDownValues: mono)
+            }
+            guard let rgba = decodeImageRGBA(url: url) else { return nil }
+            var mono = [Float](repeating: 0, count: rgba.width * rgba.height)
+            for y in 0..<rgba.height {
+                for x in 0..<rgba.width {
+                    let o = y * rgba.bytesPerRow + x * 4
+                    let sum = linear(Float(rgba.data[o]) / 255) + linear(Float(rgba.data[o + 1]) / 255)
+                        + linear(Float(rgba.data[o + 2]) / 255)
+                    mono[y * rgba.width + x] = sum / 3
+                }
+            }
+            return ApertureImage(width: rgba.width, height: rgba.height, topDownValues: mono)
+        }
+    }
+
     private struct LensElementInterface {
         var curvatureRadius: Float
         var thickness: Float
@@ -69,14 +203,17 @@ public struct RealisticCamera: Camera {
     public let focusDistance: Float
     public let apertureDiameterMM: Float
     public let approximateFOV: Float
+    /// The diaphragm's shape; nil for a round one.
+    public let aperture: ApertureImage?
 
     public var gpuApproximationWarning: String {
         "Camera \"realistic\": this integrator connects paths to the camera, which pbrt's realistic camera does not support either; it uses a perspective camera matched to \(lensFileURL.lastPathComponent) (same field of view and on-axis exposure, no vignetting or lens distortion)."
     }
 
     /// Lens description for the GPU ray generator (`realistic_camera_generate_ray`):
-    /// an 8-float header, the interfaces from the scene side to the film side, then the
-    /// exit pupil bounds.
+    /// an 8-float header, the interfaces from the scene side to the film side, the exit
+    /// pupil bounds, then the aperture image: its width and height (0 0 for a round stop)
+    /// and its values row by row.
     public func gpuLensData() -> [Float] {
         var data: [Float] = [
             Float(elementInterfaces.count),
@@ -91,6 +228,12 @@ public struct RealisticCamera: Camera {
         }
         for bounds in exitPupilBounds {
             data.append(contentsOf: [bounds.pMin.x, bounds.pMin.y, bounds.pMax.x, bounds.pMax.y])
+        }
+        if let aperture {
+            data.append(contentsOf: [Float(aperture.width), Float(aperture.height)])
+            data.append(contentsOf: aperture.values)
+        } else {
+            data.append(contentsOf: [0, 0])
         }
         return data
     }
@@ -142,7 +285,8 @@ public struct RealisticCamera: Camera {
                  focusDistance: Float,
                  apertureDiameterMM: Float,
                  approximateFOV: Float,
-                 mediumName: String = "") {
+                 mediumName: String = "",
+                 aperture: ApertureImage? = nil) {
         guard let lensParameters = Self.readLensParameters(from: lensFileURL),
               lensParameters.count >= 4,
               lensParameters.count % 4 == 0 else {
@@ -159,6 +303,7 @@ public struct RealisticCamera: Camera {
         self.focusDistance = focusDistance
         self.apertureDiameterMM = apertureDiameterMM
         self.approximateFOV = approximateFOV
+        self.aperture = aperture
 
         let aspect = Float(max(1, fullResolution.y)) / Float(max(1, fullResolution.x))
         let diagonal = max(1e-6, filmDiagonalMM / 1000.0)
@@ -249,7 +394,7 @@ public struct RealisticCamera: Camera {
 
     private func traceLensesFromFilm(_ rCamera: Ray) -> (ray: Ray, weight: Float)? {
         var elementZ: Float = 0
-        let weight: Float = 1
+        var weight: Float = 1
         var rLens = Ray(o: Point3f(rCamera.o.x, rCamera.o.y, -rCamera.o.z),
                         d: Vector3f(rCamera.d.x, rCamera.d.y, -rCamera.d.z),
                         time: rCamera.time)
@@ -274,7 +419,12 @@ public struct RealisticCamera: Camera {
             }
 
             let pHit = rLens.at(t)
-            if pHit.x * pHit.x + pHit.y * pHit.y > element.apertureRadius * element.apertureRadius {
+            if isStop, let aperture {
+                // The aperture image covers the square around the stop.
+                weight = aperture.bilerp(u: (pHit.x / element.apertureRadius + 1) / 2,
+                                         v: (pHit.y / element.apertureRadius + 1) / 2)
+                if !(weight > 0) { return nil }
+            } else if pHit.x * pHit.x + pHit.y * pHit.y > element.apertureRadius * element.apertureRadius {
                 return nil
             }
             rLens.o = pHit

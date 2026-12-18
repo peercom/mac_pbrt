@@ -128,6 +128,10 @@ inline float3 sppm_material_albedo_rgb(GPU_Material mat, float2 uv,
         float4 texColor = sample_texture_wrap(textures[mat.albedoTexIndex], scaled_uv, mat.albedoWrapMode);
         albedo = texColor.rgb * float3(mat.texScaleR, mat.texScaleG, mat.texScaleB);
     }
+    if (mat.type == 11) {
+        // Diffuse transmission keeps "scale" apart (roughness.y); this path applies it in RGB.
+        albedo *= mat.roughness.y;
+    }
     if (mat.type == 0 || mat.type == 7 || mat.type == 10 || mat.type == 11) {
         albedo = clamp(albedo, float3(0.0f), float3(1.0f));
     }
@@ -136,7 +140,7 @@ inline float3 sppm_material_albedo_rgb(GPU_Material mat, float2 uv,
 
 inline float3 sppm_material_transmission_rgb(GPU_Material mat, float2 uv,
                                              array<texture2d<float>, 119> textures) {
-    float3 transmission = clamp(mat.k, float3(0.0f), float3(1.0f));
+    float3 transmission = clamp(mat.k * (mat.type == 11 ? mat.roughness.y : 1.0f), float3(0.0f), float3(1.0f));
     if (mat.type == 11) {
         int transTexIdx = as_type<int>(mat.roughness.x);
         if (transTexIdx >= 0 && transTexIdx < 119) {

@@ -282,7 +282,9 @@ public class SceneBuilder {
                                   vRoughness: m.vRoughness, index: m.index,
                                   etaSpectrum: m.etaSpectrum, remapRoughness: m.remapRoughness)
         } else if let m = material as? ThinDielectricMaterial {
-            clone = ThinDielectricMaterial(index: m.index)
+            let thin = ThinDielectricMaterial(index: m.index)
+            thin.etaSpectrum = m.etaSpectrum
+            clone = thin
         } else if let m = material as? CoatedDiffuseMaterial {
             clone = CoatedDiffuseMaterial(reflectance: m.reflectance,
                                           uRoughness: m.uRoughness,
@@ -294,6 +296,7 @@ public class SceneBuilder {
                                           maxDepth: m.maxDepth,
                                           nSamples: m.nSamples,
                                           remapRoughness: m.remapRoughness)
+            (clone as? CoatedDiffuseMaterial)?.etaSpectrum = m.etaSpectrum
         } else if let m = material as? CoatedConductorMaterial {
             clone = CoatedConductorMaterial(conductorEta: m.conductorEta,
                                             conductorK: m.conductorK,
@@ -308,6 +311,7 @@ public class SceneBuilder {
                                             maxDepth: m.maxDepth,
                                             nSamples: m.nSamples,
                                             remapRoughness: m.remapRoughness)
+            (clone as? CoatedConductorMaterial)?.interfaceEtaSpectrum = m.interfaceEtaSpectrum
         } else if let m = material as? HairMaterial {
             clone = HairMaterial(sigmaA: m.sigmaA, color: m.color,
                                  eumelanin: m.eumelanin, pheomelanin: m.pheomelanin,
@@ -1037,7 +1041,9 @@ public class SceneBuilder {
             material = GlassMaterial(kr: ConstantTexture(value: Spectrumf(constant: 1.0)), kt: ConstantTexture(value: Spectrumf(constant: 1.0)), uRoughness: uRoughness, vRoughness: vRoughness, index: eta, etaSpectrum: etaSpectrum, remapRoughness: remap)
         } else if type == "thindielectric" {
             let eta = getFloatTexture(name: "eta", params: params, defaultVal: 1.5)
-            material = ThinDielectricMaterial(index: eta)
+            let thin = ThinDielectricMaterial(index: eta)
+            thin.etaSpectrum = etaSpectrumTexture(name: "eta", params: params)
+            material = thin
         } else if type == "conductor" {
             let defaultCuEta = Spectrumf.getNamedSpectrum("metal-Cu-eta") ?? Spectrumf(values: [0.15, 0.15, 0.15, 1.0])
             let defaultCuK = Spectrumf.getNamedSpectrum("metal-Cu-k") ?? Spectrumf(values: [3.0, 3.0, 3.0, 1.0])
@@ -1124,13 +1130,15 @@ public class SceneBuilder {
             let nSamples = (params["nsamples"] as? Int) ?? 1
             let remap = (params["remaproughness"] as? Bool) ?? true
 
-            material = CoatedConductorMaterial(
+            let coatedConductor = CoatedConductorMaterial(
                 conductorEta: cEta, conductorK: cK,
                 conductorURoughness: condUR, conductorVRoughness: condVR,
                 interfaceURoughness: intUR, interfaceVRoughness: intVR,
                 thickness: thickness, interfaceEta: intEta,
                 albedo: ccAlbedo, g: ccG,
                 maxDepth: maxDepth, nSamples: nSamples, remapRoughness: remap)
+            coatedConductor.interfaceEtaSpectrum = etaSpectrumTexture(name: "interface.eta", params: params)
+            material = coatedConductor
         } else if type == "coateddiffuse" {
             var reflectance = getSpectrumTexture(name: "reflectance", params: params, defaultVal: Spectrumf(constant: 0.5))
             if paramValue("reflectance", params: params) == nil && paramValue("Kd", params: params) != nil {
@@ -1160,7 +1168,9 @@ public class SceneBuilder {
             let nSamples = (params["nsamples"] as? Int) ?? 1
             let remap = (params["remaproughness"] as? Bool) ?? true
 
-            material = CoatedDiffuseMaterial(reflectance: reflectance, uRoughness: ur, vRoughness: vr, thickness: thickness, eta: eta, albedo: albedo, g: g, maxDepth: maxDepth, nSamples: nSamples, remapRoughness: remap)
+            let coatedDiffuse = CoatedDiffuseMaterial(reflectance: reflectance, uRoughness: ur, vRoughness: vr, thickness: thickness, eta: eta, albedo: albedo, g: g, maxDepth: maxDepth, nSamples: nSamples, remapRoughness: remap)
+            coatedDiffuse.etaSpectrum = etaSpectrumTexture(name: "eta", params: params)
+            material = coatedDiffuse
         } else if type == "hair" {
             var sigmaA: Texture<Spectrumf>? = nil
             if paramValue("sigma_a", params: params) != nil {
@@ -1383,6 +1393,16 @@ public class SceneBuilder {
         }
         if texNameRaw is String { unresolvedMaterialReferences += 1 }
         return ConstantTexture(value: defaultVal)
+    }
+
+    /// An index of refraction given as a spectrum: inline wavelength-value pairs, a named
+    /// spectrum or a spectrum file. pbrt-v4 reads "eta" with GetOneSpectrum, evaluates it at
+    /// the first wavelength and drops the others when it is not constant. Nil for a float
+    /// or a float texture, which `getFloatTexture` covers.
+    private func etaSpectrumTexture(name: String, params: [String: Any]) -> Texture<Spectrumf>? {
+        guard let raw = paramValue(name, params: params), !(raw is Float) else { return nil }
+        if let texName = raw as? String, namedFloatTextures[texName] != nil { return nil }
+        return getSpectrumTexture(name: name, params: params, defaultVal: Spectrumf(constant: 1.5))
     }
 
     private func scalarValue(from spec: Spectrumf) -> Float {
@@ -1935,10 +1955,17 @@ public class SceneBuilder {
                 }
             }
             
-            guard let validIndices = indices else { return }
+            guard var validIndices = indices else { return }
             
+            // pbrt-v4 BilinearPatch::CreateMesh drops the excess indices.
             if validIndices.count % 4 != 0 {
-                diagnostics.log("Error: Bilinear mesh indices count must be a multiple of 4. Got \(validIndices.count)")
+                diagnostics.log("Warning: Bilinear mesh indices count \(validIndices.count) is not a multiple of 4. Discarding \(validIndices.count % 4) excess.")
+                validIndices.removeLast(validIndices.count % 4)
+            }
+            // Nothing left to draw. pbrt-v4 stops with "unable to create shape"; skip
+            // the shape so the rest of the scene still renders.
+            guard !validIndices.isEmpty else {
+                diagnostics.log("Error: Bilinear mesh has no complete patch. Skipping this shape.")
                 return
             }
             
@@ -2016,9 +2043,6 @@ public class SceneBuilder {
         case "curve":
             if verboseParseLogging { diagnostics.log(.debug, "Parsing curve") }
             let curveType = (params["type"] as? String) ?? "flat"
-            if curveType == "ribbon" {
-                warnUnimplemented("curve type \"ribbon\" (drawn as a flat, ray-facing curve)")
-            }
             let basis = (params["basis"] as? String) ?? "bezier"
             guard let rawP = params["P"] as? [Point3f] else {
                 diagnostics.log("Warning: Missing 'P' array in curve")
@@ -2095,6 +2119,23 @@ public class SceneBuilder {
                 P.append(contentsOf: i == 0 ? seg : Array(seg.dropFirst()))
             }
 
+            // pbrt-v4 Curve::Create: a ribbon needs one normal per segment end; other
+            // curve types ignore "N".
+            var curveNormals: [Normal3f] = []
+            if curveType == "ribbon" {
+                guard let normals = params["N"] as? [Normal3f], !normals.isEmpty else {
+                    diagnostics.log("Error: Must provide normals \"N\" at curve endpoints with ribbon curves.")
+                    return
+                }
+                guard normals.count == segments.count + 1 else {
+                    diagnostics.log("Error: Invalid number of normals \(normals.count): must provide \(segments.count + 1) normals for ribbon curves with \(segments.count) segments.")
+                    return
+                }
+                curveNormals = normals
+            } else if params["N"] != nil {
+                diagnostics.log("Warning: Curve normals are only used with \"ribbon\" type curves. Discarding.")
+            }
+
             shape = Curve(
                 objectToWorld: currentTransform,
                 worldToObject: currentTransform.inverse(),
@@ -2102,18 +2143,40 @@ public class SceneBuilder {
                 type: curveType,
                 basis: "bezier",
                 p: P,
-                width: widthArray
+                width: widthArray,
+                n: curveNormals
             )
         case "trianglemesh":
             if verboseParseLogging { diagnostics.log(.debug, "Parsing trianglemesh") }
             // 1. Extract raw arrays
-            if let indices = params["indices"] as? [Int],
+            if var indices = params["indices"] as? [Int],
                let points = params["P"] as? [Point3f] {
                 
-                // 2. Validate data
+                // 2. Validate data, as pbrt-v4 Triangle::CreateMesh does: excess indices
+                // are dropped, and "N" and "uv" whose count differs from "P" are discarded.
                 if indices.count % 3 != 0 {
-                    diagnostics.log("Error: Triangle mesh indices count must be a multiple of 3. Got \(indices.count)")
+                    diagnostics.log("Warning: Triangle mesh indices count \(indices.count) is not a multiple of 3. Discarding \(indices.count % 3) excess.")
+                    indices.removeLast(indices.count % 3)
+                }
+                // Nothing left to draw. pbrt-v4 stops with "unable to create shape"; skip
+                // the shape so the rest of the scene still renders.
+                guard !indices.isEmpty else {
+                    diagnostics.log("Error: trianglemesh has no complete triangle. Skipping this shape.")
                     return
+                }
+                guard indices.allSatisfy({ $0 >= 0 && $0 < points.count }) else {
+                    diagnostics.log("Error: trianglemesh has a vertex index outside its \"P\" array (\(points.count) values). Discarding this mesh.")
+                    return
+                }
+                var meshNormals = params["N"] as? [Normal3f]
+                if let normals = meshNormals, normals.count != points.count {
+                    diagnostics.log("Warning: Number of \"N\"s for triangle mesh must match \"P\"s. Discarding \"N\"s.")
+                    meshNormals = nil
+                }
+                var meshUVs = textureCoordinates(from: params)
+                if let uvs = meshUVs, uvs.count != points.count {
+                    diagnostics.log("Warning: Number of \"uv\"s for triangle mesh must match \"P\"s. Discarding uvs.")
+                    meshUVs = nil
                 }
                 
                 let nTriangles = indices.count / 3
@@ -2122,8 +2185,8 @@ public class SceneBuilder {
                     nVertices: points.count,
                     vertexIndices: indices,
                     p: points,
-                    n: params["N"] as? [Normal3f],
-                    uv: textureCoordinates(from: params),
+                    n: meshNormals,
+                    uv: meshUVs,
                     reverseOrientation: state.graphicsState.reverseOrientation
                 )
                 if let tangents = params["S"] as? [Vector3f], tangents.count == points.count {

@@ -330,9 +330,13 @@ extension WavefrontIntegrator {
         let processMediumThreadsPerThreadgroupWidth = activeMediumPipelines.map { threadgroupWidth1D(for: $0.process) } ?? 1
         let nullBoundaryThreadsPerThreadgroupWidth = threadgroupWidth1D(for: pipelines.continueNullBoundaryHitsPipeline)
         // Extra intersect/medium/null passes per bounce for rays crossing null
-        // interfaces. A ray left over after the last pass continues in the next bounce and
-        // so loses one bounce of depth; eight passes cover nine crossings in a row.
-        let maxNullBoundaryPassesPerBounce = 8
+        // interfaces. pbrt-v4 crosses any number of them without spending path depth; a
+        // ray left over after the last pass here continues in the next bounce and so
+        // loses one bounce of depth. n passes cover n + 1 crossings in a row; a segment
+        // crosses a convex interface shape at most twice, so the count follows the number
+        // of interface shapes, between 8 and 32 (every pass is dispatched whether or not
+        // any ray still needs it).
+        let maxNullBoundaryPassesPerBounce = min(32, max(8, 2 * nullBoundaryInstanceCount))
         let compactHitsThreadsPerThreadgroupWidth = threadgroupWidth1D(for: pipelines.compactSurfaceHitsPipeline)
         let escapedThreadsPerThreadgroupWidth = threadgroupWidth1D(for: pipelines.handleEscapedRaysPipeline)
         let emissiveThreadsPerThreadgroupWidth = threadgroupWidth1D(for: pipelines.handleEmissiveHitsPipeline)
@@ -495,9 +499,19 @@ extension WavefrontIntegrator {
             if hasLocalLight { samplingOptions.lightSamplerStrategy = "bvh" }
         }
         let cameraSeed = UInt32(truncatingIfNeeded: Int64(samplingOptions.seed))
+        // Largest coordinate magnitude of the scene and the camera: sizes the ray offsets.
+        var sceneExtent: Float = 0
+        for v in [worldBounds.pMin.toSIMD3(), worldBounds.pMax.toSIMD3()] where v.x.isFinite && v.y.isFinite && v.z.isFinite {
+            sceneExtent = max(sceneExtent, simd_reduce_max(simd_abs(v)))
+        }
+        let cameraOrigin = camera.cameraToWorld.m.toSIMD4x4().columns.3
+        if cameraOrigin.x.isFinite && cameraOrigin.y.isFinite && cameraOrigin.z.isFinite {
+            sceneExtent = max(sceneExtent, simd_reduce_max(simd_abs(simd_float3(cameraOrigin.x, cameraOrigin.y, cameraOrigin.z))))
+        }
         let renderOptionBits = GPURenderOptions.pack(samplingOptions,
                                                    usesIndependentSampler: sampler is IndependentSampler,
-                                                   enableGPUDiagnostics: diagnostics.gpuReadbacksEnabled)
+                                                   enableGPUDiagnostics: diagnostics.gpuReadbacksEnabled,
+                                                   rayEpsilonExponent: GPURenderOptions.rayEpsilonExponent(sceneExtent: sceneExtent))
         let filmFilterMetadata = makeGPUFilmFilterMetadata(scene.pixelFilter)
         let rasterOffset = simd_uint2(UInt32(max(0, film.sampleBoundsMin.x)),
                                       UInt32(max(0, film.sampleBoundsMin.y)))

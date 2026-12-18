@@ -599,15 +599,7 @@ enum RenderOutputWriter {
     }
 
     private static func writeEXR(film: Film, to url: URL) throws {
-        guard let hdrImage = film.makeHDRImage(),
-              let destination = CGImageDestinationCreateWithURL(url as CFURL,
-                                                                "com.ilm.openexr-image" as CFString,
-                                                                1,
-                                                                nil) else {
-            throw OutputError.encodingFailed("EXR")
-        }
-        CGImageDestinationAddImage(destination, hdrImage, nil)
-        guard CGImageDestinationFinalize(destination) else {
+        guard film.writeEXR(to: url) else {
             throw OutputError.encodingFailed("EXR")
         }
     }

@@ -206,6 +206,8 @@ public class WavefrontIntegrator: Integrator {
     }()
     var meshGeometryCache: [ObjectIdentifier: (accel: MTLAccelerationStructure, vertexOffset: UInt32, indexOffset: UInt32)] = [:]
     var hasNullBoundaries = false
+    /// Number of instances with an interface (null) material.
+    var nullBoundaryInstanceCount = 0
     var hasSurfaceEmission = false
     var materialQueueKinds: Set<Int> = Set(0..<7)
 

@@ -57,15 +57,9 @@ enum RenderFinalization {
                                    useACES: request.useACES)
         try? text.write(to: statsURL, atomically: true, encoding: .utf8)
 
-        guard let hdrImage = request.film.makeHDRImage(),
-              let exrURL = request.diagnosticsLogger.debugArtifactURL(named: "mac_pbrt_gui_last.exr"),
-              let destination = CGImageDestinationCreateWithURL(exrURL as CFURL,
-                                                                "com.ilm.openexr-image" as CFString,
-                                                                1,
-                                                                nil) else {
+        guard let exrURL = request.diagnosticsLogger.debugArtifactURL(named: "mac_pbrt_gui_last.exr") else {
             return
         }
-        CGImageDestinationAddImage(destination, hdrImage, nil)
-        CGImageDestinationFinalize(destination)
+        request.film.writeEXR(to: exrURL)
     }
 }
